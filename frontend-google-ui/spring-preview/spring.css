@@ -231,50 +231,57 @@
   & > div:has(> h1 .animate-shimmer)::after {
     content: "";
     position: absolute;
-    bottom: -50px;
-    height: 53px;
-    background: center / contain no-repeat;
+    bottom: -56px;
+    width: 56px;
+    height: 86px;
     pointer-events: none;
   }
 
+  /* 移动端左右镜像对称：左（灯笼 + 鞭炮） / 右（鞭炮 + 灯笼） */
   & > div:has(> h1 .animate-shimmer)::before {
-    --firecracker-width: 18px;
-
-    box-sizing: border-box;
-    left: -18px;
-    bottom: -56px;
-    width: var(--firecracker-width);
-    height: calc(var(--firecracker-width) * 684 / 144);
-    padding-block: calc(var(--firecracker-width) * 235 / 144) calc(var(--firecracker-width) * 123 / 144);
-    background: var(--spring-firecracker-art);
+    left: -10px;
+    background:
+      url("./lantern-ink.webp") left 0 / 34px 58px no-repeat,
+      url("./firecracker-plaque.webp") right 6px / 18px 29px no-repeat,
+      url("./firecracker-strand.webp") right 35px / 18px 40px no-repeat,
+      url("./firecracker-tassel.webp") right 75px / 18px 15px no-repeat;
   }
 
   & > div:has(> h1 .animate-shimmer)::after {
-    right: 0;
-    bottom: -52px;
-    width: 34px;
-    height: 58px;
-    background-image: var(--spring-lantern);
+    right: -10px;
+    background:
+      url("./lantern-ink.webp") right 0 / 34px 58px no-repeat,
+      url("./firecracker-plaque.webp") left 6px / 18px 29px no-repeat,
+      url("./firecracker-strand.webp") left 35px / 18px 40px no-repeat,
+      url("./firecracker-tassel.webp") left 75px / 18px 15px no-repeat;
   }
 
   @media (min-width: 64rem) {
     & > div:has(> h1 .animate-shimmer)::before,
     & > div:has(> h1 .animate-shimmer)::after {
-      top: 27px;
+      top: 24px;
       bottom: auto;
+      width: 112px;
+      height: 156px;
     }
 
+    /* 桌面端左右镜像对称：左（灯笼 + 鞭炮） / 右（鞭炮 + 灯笼） */
     & > div:has(> h1 .animate-shimmer)::before {
-      --firecracker-width: 25px;
-
-      top: 62px;
-      left: -51px;
+      left: -126px;
+      background:
+        url("./lantern-ink.webp") left 0 / 72px 130px no-repeat,
+        url("./firecracker-plaque.webp") right 28px / 25px 41px no-repeat,
+        url("./firecracker-strand.webp") right 69px / 25px 57px no-repeat,
+        url("./firecracker-tassel.webp") right 126px / 25px 21px no-repeat;
     }
 
     & > div:has(> h1 .animate-shimmer)::after {
-      right: -92px;
-      width: 72px;
-      height: 130px;
+      right: -126px;
+      background:
+        url("./lantern-ink.webp") right 0 / 72px 130px no-repeat,
+        url("./firecracker-plaque.webp") left 28px / 25px 41px no-repeat,
+        url("./firecracker-strand.webp") left 69px / 25px 57px no-repeat,
+        url("./firecracker-tassel.webp") left 126px / 25px 21px no-repeat;
     }
   }
 }

@@ -238,33 +238,56 @@ export default function HomePage({ onNavigate, onLogout }: HomePageProps) {
       <style>{`
         @keyframes culture-credit-rise {
           0% {
-            transform: translateY(54px);
+            transform: translate3d(0, 100vh, 0);
             opacity: 0;
           }
-          14% {
-            opacity: 0.42;
+          8% {
+            opacity: 0.3;
           }
-          54% {
-            opacity: 0.34;
-          }
-          78% {
-            transform: translateY(-24px);
-            opacity: 0;
+          90% {
+            opacity: 0.3;
           }
           100% {
-            transform: translateY(-24px);
+            transform: translate3d(0, -110%, 0);
             opacity: 0;
           }
         }
+        .culture-credit-track {
+          animation: culture-credit-rise 22s linear infinite;
+          will-change: transform;
+        }
       `}</style>
+      {/* 纵向全屏滚动字幕：位于模块图层之下，淡雅克制不遮挡内容 */}
+      {!isCultureEditorOpen && (
+        <div
+          className="pointer-events-none fixed inset-y-0 left-7 z-0 hidden w-72 overflow-hidden md:block"
+          style={{
+            WebkitMaskImage: 'linear-gradient(to bottom, transparent 0%, #000 10%, #000 90%, transparent 100%)',
+            maskImage: 'linear-gradient(to bottom, transparent 0%, #000 10%, #000 90%, transparent 100%)',
+          }}
+        >
+          <div className="culture-credit-track space-y-2.5 pl-1 select-none">
+            {cultureMottos.map((motto, idx) => (
+              <div
+                key={`${motto}-${idx}`}
+                className="text-sm font-black tracking-[0.18em] text-slate-700/75"
+              >
+                {motto}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* 保留左上方双击编辑触发区与编辑器 */}
       <div
-        className="absolute left-7 top-7 z-10 hidden w-80 text-left md:block"
+        className="absolute left-7 top-7 z-20 hidden w-80 text-left md:block"
         onDoubleClick={openCultureEditor}
-        title="双击编辑团队标语"
+        title="双击左上方编辑团队标语"
       >
         {isCultureEditorOpen ? (
           <div
-            className="rounded-2xl border border-white/70 bg-white/75 p-3 shadow-xl shadow-slate-200/60 backdrop-blur-xl"
+            className="rounded-2xl border border-white/70 bg-white/85 p-3 shadow-xl shadow-slate-200/60 backdrop-blur-xl"
             onDoubleClick={(event) => event.stopPropagation()}
           >
             <textarea
@@ -309,23 +332,7 @@ export default function HomePage({ onNavigate, onLogout }: HomePageProps) {
             </div>
           </div>
         ) : (
-          <div className="h-24 overflow-hidden">
-            <div className="pointer-events-none absolute inset-x-0 top-0 h-8 bg-gradient-to-b from-background to-transparent" />
-            <div className="pointer-events-none absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-background to-transparent" />
-            <div
-              className="pointer-events-none space-y-2 pl-1"
-              style={{ animation: 'culture-credit-rise 7.5s ease-in-out infinite' }}
-            >
-              {cultureMottos.map((motto) => (
-                <div
-                  key={motto}
-                  className="text-sm font-black tracking-[0.18em] text-slate-700/80 drop-shadow-sm"
-                >
-                  {motto}
-                </div>
-              ))}
-            </div>
-          </div>
+          <div className="h-24 w-full cursor-pointer" />
         )}
       </div>
       <div className="absolute top-5 right-6 z-20">
@@ -341,7 +348,7 @@ export default function HomePage({ onNavigate, onLogout }: HomePageProps) {
       <motion.div
         initial={{ opacity: 0, y: 20 }}
         animate={{ opacity: 1, y: 0 }}
-        className="text-center mb-8 relative mt-4"
+        className="text-center mb-8 relative z-10 mt-4"
       >
         <h1 className="text-6xl md:text-7xl font-black tracking-tighter leading-tight flex flex-wrap justify-center gap-x-4">
             <span className="text-transparent bg-clip-text bg-gradient-to-r from-slate-900 via-slate-500 to-slate-900 animate-shimmer">欢迎来到</span>
@@ -367,7 +374,7 @@ export default function HomePage({ onNavigate, onLogout }: HomePageProps) {
       </motion.div>
 
       <motion.div
-        className="grid md:grid-cols-2 xl:grid-cols-3 gap-5 w-full max-w-[70rem] mt-8"
+        className="relative z-10 grid md:grid-cols-2 xl:grid-cols-3 gap-5 w-full max-w-[70rem] mt-8"
         initial="hidden"
         animate="visible"
         variants={{
