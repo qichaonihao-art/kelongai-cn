@@ -256,6 +256,43 @@ export default function HomePage({ onNavigate, onLogout }: HomePageProps) {
           animation: culture-credit-rise 22s linear infinite;
           will-change: transform;
         }
+        @keyframes ai-stroke-draw {
+          0% {
+            stroke-dashoffset: 360;
+            opacity: 0.95;
+          }
+          72% {
+            stroke-dashoffset: 0;
+            opacity: 1;
+          }
+          100% {
+            stroke-dashoffset: 0;
+            opacity: 0.28;
+          }
+        }
+        @keyframes ai-fill-ignite {
+          0%, 42% {
+            opacity: 0;
+            filter: drop-shadow(0 0 0 rgba(6, 182, 212, 0));
+          }
+          78% {
+            opacity: 1;
+            filter: drop-shadow(0 0 18px rgba(6, 182, 212, 0.45));
+          }
+          100% {
+            opacity: 1;
+            filter: drop-shadow(0 6px 16px rgba(37, 99, 235, 0.22));
+          }
+        }
+        .home-ai-stroke {
+          stroke-dasharray: 360;
+          stroke-dashoffset: 360;
+          animation: ai-stroke-draw 1.65s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+        }
+        .home-ai-fill {
+          opacity: 0;
+          animation: ai-fill-ignite 1.85s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+        }
       `}</style>
       {/* 纵向全屏滚动字幕：位于模块图层之下，淡雅克制不遮挡内容 */}
       {!isCultureEditorOpen && (
@@ -350,18 +387,62 @@ export default function HomePage({ onNavigate, onLogout }: HomePageProps) {
         animate={{ opacity: 1, y: 0 }}
         className="text-center mb-8 relative z-10 mt-4"
       >
-        <h1 className="text-6xl md:text-7xl font-black tracking-tighter leading-tight flex flex-wrap justify-center gap-x-4">
+        <h1 className="text-6xl md:text-7xl font-black tracking-tighter leading-tight flex flex-wrap items-center justify-center gap-x-3">
             <span className="text-transparent bg-clip-text bg-gradient-to-r from-slate-900 via-slate-500 to-slate-900 animate-shimmer">欢迎来到</span>
-            <span className="relative inline-block">
-              <span className="relative z-10 text-transparent bg-clip-text bg-gradient-to-r from-indigo-600 via-white/80 to-violet-600 animate-shimmer italic px-2">AI</span>
-              <motion.span
-                initial={{ scaleX: 0 }}
-                animate={{ scaleX: 1 }}
-                transition={{ delay: 0.5, duration: 0.8 }}
-                className="absolute bottom-2 left-0 w-full h-4 bg-indigo-100/60 -z-10 origin-left rounded-full"
-              />
+            <span className="relative inline-flex items-center justify-center px-1" aria-label="AI">
+              <svg
+                viewBox="0 0 116 84"
+                className="h-[1.08em] w-auto overflow-visible select-none"
+                role="img"
+                aria-hidden="true"
+              >
+                <defs>
+                  <linearGradient id="home-ai-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+                    <stop offset="0%" stopColor="#1d4ed8">
+                      <animate attributeName="stop-color" values="#1d4ed8;#06b6d4;#7c3aed;#1d4ed8" dur="5s" repeatCount="indefinite" />
+                    </stop>
+                    <stop offset="50%" stopColor="#06b6d4">
+                      <animate attributeName="stop-color" values="#06b6d4;#7c3aed;#2563eb;#06b6d4" dur="5s" repeatCount="indefinite" />
+                    </stop>
+                    <stop offset="100%" stopColor="#7c3aed">
+                      <animate attributeName="stop-color" values="#7c3aed;#2563eb;#06b6d4;#7c3aed" dur="5s" repeatCount="indefinite" />
+                    </stop>
+                  </linearGradient>
+                  <linearGradient id="home-ai-stroke-grad" x1="0%" y1="0%" x2="100%" y2="0%">
+                    <stop offset="0%" stopColor="#2563eb" />
+                    <stop offset="50%" stopColor="#06b6d4" />
+                    <stop offset="100%" stopColor="#7c3aed" />
+                  </linearGradient>
+                </defs>
+                {/* 充能点亮填充层 */}
+                <text
+                  x="58"
+                  y="68"
+                  textAnchor="middle"
+                  fill="url(#home-ai-grad)"
+                  className="home-ai-fill"
+                  style={{ fontSize: '74px', fontWeight: 900, fontStyle: 'italic', letterSpacing: '-0.04em' }}
+                >
+                  AI
+                </text>
+                {/* 激光描边逐笔重绘层 */}
+                <text
+                  x="58"
+                  y="68"
+                  textAnchor="middle"
+                  fill="none"
+                  stroke="url(#home-ai-stroke-grad)"
+                  strokeWidth="2.4"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  className="home-ai-stroke"
+                  style={{ fontSize: '74px', fontWeight: 900, fontStyle: 'italic', letterSpacing: '-0.04em' }}
+                >
+                  AI
+                </text>
+              </svg>
             </span>
-            <span className="text-transparent bg-clip-text bg-gradient-to-r from-violet-600 via-white/80 to-emerald-600 animate-shimmer">创意工作台</span>
+            <span className="text-transparent bg-clip-text bg-gradient-to-r from-slate-900 via-slate-500 to-slate-900 animate-shimmer">创意工作台</span>
           </h1>
         <motion.p
           initial={{ opacity: 0 }}
