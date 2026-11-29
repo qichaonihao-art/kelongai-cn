@@ -823,20 +823,21 @@ export default function VoiceTransferPage({
 
                     {onlineLoading && onlineProgress && (
                       <div
-                        className="mt-4 rounded-2xl border border-rose-200/70 bg-rose-50/40 p-4"
+                        className="relative mt-4 overflow-hidden rounded-2xl border border-rose-200/80 bg-rose-50/50 p-4"
                         role="status"
                         aria-live="polite"
                       >
-                        <div className="flex items-center justify-between gap-3">
+                        <div className="copy-transfer-scan pointer-events-none absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-rose-300/25 to-transparent" />
+                        <div className="relative flex items-center justify-between gap-3">
                           <div className="flex min-w-0 items-center gap-2">
-                            <LoaderCircle className="size-4 shrink-0 animate-spin text-rose-600" />
+                            <LoaderCircle className="size-4 shrink-0 animate-spin text-rose-600 motion-reduce:animate-none" />
                             <div className="truncate text-xs font-semibold text-slate-800">{onlineProgress.message}</div>
                           </div>
                           <div className="shrink-0 font-mono text-xs font-semibold text-rose-700 tabular-nums">
                             {Math.round(onlineProgress.percent)}% · {onlineElapsedSeconds}s
                           </div>
                         </div>
-                        <div className="mt-3 grid grid-cols-4 gap-1.5">
+                        <div className="relative mt-3 grid grid-cols-4 gap-1.5">
                           {([
                             ['parsing', '解析链接'],
                             ['downloading', '下载视频'],
@@ -854,19 +855,19 @@ export default function VoiceTransferPage({
                                   done
                                     ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
                                     : active
-                                      ? 'border-rose-200 bg-white text-rose-700'
+                                      ? 'border-rose-200 bg-white text-rose-700 shadow-2xs'
                                       : 'border-transparent bg-transparent text-slate-400'
                                 )}
                               >
-                                {done ? '✓ ' : ''}
+                                {done ? '✓ ' : active ? '● ' : ''}
                                 {label}
                               </div>
                             );
                           })}
                         </div>
-                        <div className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-rose-100">
+                        <div className="relative mt-2.5 h-1.5 overflow-hidden rounded-full bg-rose-100">
                           <div
-                            className="h-full rounded-full bg-rose-500 transition-[width] duration-500"
+                            className="h-full rounded-full bg-gradient-to-r from-rose-500 to-rose-400 transition-[width] duration-500"
                             style={{ width: `${onlineProgress.percent}%` }}
                           />
                         </div>
@@ -1236,43 +1237,52 @@ export default function VoiceTransferPage({
               )}
 
               {stage !== 'idle' && (
-                <div className="mt-4 rounded-2xl border border-rose-200/70 bg-rose-50/40 p-4" role="status" aria-live="polite">
-                  <div className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-900">
+                <div className="relative mt-4 overflow-hidden rounded-2xl border border-rose-200/80 bg-rose-50/50 p-4" role="status" aria-live="polite">
+                  <div className="copy-transfer-scan pointer-events-none absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-rose-300/25 to-transparent" />
+                  <div className="relative flex items-center justify-between gap-2 text-xs font-semibold text-slate-900">
                     <span className="flex items-center gap-2">
                       <LoaderCircle className="size-4 animate-spin text-rose-600 motion-reduce:animate-none" />
                       {stage === 'separating'
                         ? '第 1/2 步 · 分离背景音并检测音色'
                         : `第 2/2 步 · 克隆${confirmedSpeaker ? `「${confirmedSpeaker.label}」` : '音色'}并生成 MP3`}
                     </span>
-                    <span className="font-mono text-[11px] font-medium tabular-nums text-rose-700">
+                    <span className="rounded-full bg-white/90 px-2 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-rose-700 ring-1 ring-rose-100">
                       {Math.floor(Math.max(0, stageNow - stageStartedAt) / 60000)}分
                       {String(Math.floor(Math.max(0, stageNow - stageStartedAt) / 1000) % 60).padStart(2, '0')}秒
                     </span>
                   </div>
-                  <p className="mt-1.5 text-xs text-slate-500">
+                  <p className="relative mt-1.5 text-xs text-slate-500">
                     {stage === 'separating'
                       ? '正在等待分离服务处理；如检测到多种音色，会暂停供你试听。'
                       : '首次生成可能需要等待音色部署；再次生成会复用当前音色。'}
                   </p>
-                  <div className="mt-3 grid grid-cols-2 gap-2 text-center text-[11px] font-medium">
+                  <div className="relative mt-3 h-1.5 overflow-hidden rounded-full bg-rose-100">
+                    <div
+                      className="h-full rounded-full bg-gradient-to-r from-rose-500 to-amber-400 transition-[width] duration-700"
+                      style={{ width: stage === 'separating' ? '45%' : '85%' }}
+                    />
+                  </div>
+                  <div className="relative mt-3 grid grid-cols-2 gap-2 text-center text-[11px] font-medium">
                     <span
                       className={cn(
-                        'rounded-lg border px-2 py-1.5',
+                        'flex items-center justify-center gap-1.5 rounded-lg border px-2 py-1.5',
                         stage === 'separating'
-                          ? 'border-rose-200 bg-white text-rose-700'
+                          ? 'border-rose-200 bg-white text-rose-700 shadow-2xs'
                           : 'border-emerald-200 bg-emerald-50 text-emerald-700'
                       )}
                     >
+                      {stage === 'separating' && <span className="size-1.5 animate-pulse rounded-full bg-rose-500" />}
                       {stage === 'synthesizing' ? '✓ ' : ''}人声分离
                     </span>
                     <span
                       className={cn(
-                        'rounded-lg border px-2 py-1.5',
+                        'flex items-center justify-center gap-1.5 rounded-lg border px-2 py-1.5',
                         stage === 'synthesizing'
-                          ? 'border-rose-200 bg-white text-rose-700'
+                          ? 'border-rose-200 bg-white text-rose-700 shadow-2xs'
                           : 'border-transparent bg-white/60 text-slate-400'
                       )}
                     >
+                      {stage === 'synthesizing' && <span className="size-1.5 animate-pulse rounded-full bg-rose-500" />}
                       音色克隆与导出
                     </span>
                   </div>

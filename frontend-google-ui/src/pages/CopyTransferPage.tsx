@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { CheckCircle2, Download, FileAudio, ImagePlus, LoaderCircle, Upload } from 'lucide-react';
+import { ArrowRight, CheckCircle2, Download, FileAudio, ImagePlus, LoaderCircle, Upload } from 'lucide-react';
 import HomeBackButton from '@/src/components/HomeBackButton';
 import ModuleQuickNav, { type ModuleId } from '@/src/components/ModuleQuickNav';
 import CreativeSubNav from '@/src/components/CreativeSubNav';
@@ -286,10 +286,12 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
     finally { setBusy(false); }
   }
 
+  const sourceFieldInput =
+    'w-full rounded-xl border border-slate-200/90 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none transition-colors placeholder:text-slate-400 focus:border-slate-400 focus:ring-4 focus:ring-slate-200/60 disabled:opacity-60';
+  const targetFieldInput =
+    'w-full rounded-xl border border-amber-200/90 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none transition-colors placeholder:text-slate-400 focus:border-amber-500 focus:ring-4 focus:ring-amber-500/15 disabled:opacity-60';
   const input =
     'w-full rounded-xl border border-slate-200/90 bg-[#f8f9fb] px-3.5 py-2.5 text-sm text-slate-900 outline-none transition-colors placeholder:text-slate-400 focus:border-amber-400 focus:bg-white focus:ring-4 focus:ring-amber-500/10 disabled:opacity-60';
-  const targetInput =
-    'w-full rounded-xl border border-amber-200/75 bg-amber-50/25 px-3.5 py-2.5 text-sm text-slate-900 outline-none transition-colors placeholder:text-slate-400 focus:border-amber-400 focus:bg-white focus:ring-4 focus:ring-amber-500/10 disabled:opacity-60';
   const activeRow = rows.find((row) => ['上传中', '分析中', '生成中'].includes(row.stage));
   const doneCount = rows.filter((row) => row.stage === '已完成').length;
   const reviewCount = rows.filter((row) => row.stage === '待确认').length;
@@ -381,37 +383,57 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
             </div>
           </div>
 
-          <div className="mt-5 grid gap-3 md:grid-cols-[9rem_minmax(0,1fr)_minmax(0,1fr)]">
-            <div className="hidden md:block" />
-            <div className="hidden rounded-xl bg-slate-100/90 px-3.5 py-2 text-xs font-semibold text-slate-600 md:block">原产品</div>
-            <div className="hidden rounded-xl border border-amber-200/60 bg-amber-50/80 px-3.5 py-2 text-xs font-semibold text-amber-800 md:block">目标产品</div>
-            {fields.map(({ key, label, sourceHint, targetHint }) => (
-              <div className="contents" key={key}>
-                <span className="self-center text-xs font-semibold text-slate-600">{label}</span>
-                <label className="text-xs text-slate-500 md:text-transparent">
-                  <span className="md:sr-only">原产品</span>
-                  <input
-                    className={`${input} mt-1 md:mt-0`}
-                    aria-label={`原产品${label}`}
-                    value={profile.source[key]}
-                    placeholder={sourceHint}
-                    disabled={busy}
-                    onChange={(e) => setProfile((value) => ({ ...value, source: { ...value.source, [key]: e.target.value } }))}
-                  />
-                </label>
-                <label className="text-xs text-amber-700 md:text-transparent">
-                  <span className="md:sr-only">目标产品</span>
-                  <input
-                    className={`${targetInput} mt-1 md:mt-0`}
-                    aria-label={`目标产品${label}`}
-                    value={profile.target[key]}
-                    placeholder={targetHint}
-                    disabled={busy}
-                    onChange={(e) => setProfile((value) => ({ ...value, target: { ...value.target, [key]: e.target.value } }))}
-                  />
-                </label>
+          <div className="mt-5 grid items-stretch gap-4 lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
+            {/* 左侧独立面板：原产品 */}
+            <div className="overflow-hidden rounded-2xl border border-slate-200/90 bg-slate-50/75">
+              <div className="bg-slate-800 px-5 py-3.5 text-center">
+                <h3 className="text-base font-bold tracking-wide text-white">原产品</h3>
               </div>
-            ))}
+              <div className="space-y-3 p-4 sm:p-5">
+                {fields.map(({ key, label, sourceHint }) => (
+                  <label key={key} className="block">
+                    <span className="mb-1 block text-xs font-semibold text-slate-600">{label}</span>
+                    <input
+                      className={sourceFieldInput}
+                      aria-label={`原产品${label}`}
+                      value={profile.source[key]}
+                      placeholder={sourceHint}
+                      disabled={busy}
+                      onChange={(e) => setProfile((value) => ({ ...value, source: { ...value.source, [key]: e.target.value } }))}
+                    />
+                  </label>
+                ))}
+              </div>
+            </div>
+
+            {/* 中间流向指示 */}
+            <div className="hidden items-center justify-center lg:flex">
+              <span className="flex size-9 items-center justify-center rounded-full border border-amber-200 bg-amber-50 text-amber-600 shadow-2xs">
+                <ArrowRight className="size-4" strokeWidth={2.2} />
+              </span>
+            </div>
+
+            {/* 右侧独立面板：目标产品 */}
+            <div className="overflow-hidden rounded-2xl border border-amber-200/90 bg-amber-50/45">
+              <div className="bg-amber-600 px-5 py-3.5 text-center">
+                <h3 className="text-base font-bold tracking-wide text-white">目标产品</h3>
+              </div>
+              <div className="space-y-3 p-4 sm:p-5">
+                {fields.map(({ key, label, targetHint }) => (
+                  <label key={key} className="block">
+                    <span className="mb-1 block text-xs font-semibold text-amber-900/80">{label}</span>
+                    <input
+                      className={targetFieldInput}
+                      aria-label={`目标产品${label}`}
+                      value={profile.target[key]}
+                      placeholder={targetHint}
+                      disabled={busy}
+                      onChange={(e) => setProfile((value) => ({ ...value, target: { ...value.target, [key]: e.target.value } }))}
+                    />
+                  </label>
+                ))}
+              </div>
+            </div>
           </div>
 
           <label className="mt-5 block text-xs font-semibold text-slate-600">
@@ -531,13 +553,19 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
           </div>
 
           {activeRow && (
-            <div role="status" aria-live="polite" className="mt-4 rounded-2xl border border-amber-200/70 bg-amber-50/45 p-4">
-              <div className="flex items-center justify-between gap-3">
+            <div role="status" aria-live="polite" className="relative mt-4 overflow-hidden rounded-2xl border border-amber-200/80 bg-amber-50/55 p-4">
+              <div className="copy-transfer-scan pointer-events-none absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-amber-300/30 to-transparent" />
+              <div className="relative flex items-center justify-between gap-3">
                 <div className="flex min-w-0 items-center gap-2.5">
-                  <LoaderCircle className="size-4 shrink-0 animate-spin text-amber-600 motion-reduce:animate-none" />
+                  <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-white text-amber-600 shadow-2xs ring-1 ring-amber-200/70">
+                    <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" />
+                  </span>
                   <div className="min-w-0">
-                    <div className="truncate text-xs font-semibold text-slate-900">
-                      {activeRow.stage} · {activeRow.file.name}
+                    <div className="flex items-center gap-2">
+                      <span className="size-1.5 animate-pulse rounded-full bg-amber-500" />
+                      <span className="truncate text-xs font-semibold text-slate-900">
+                        {activeRow.stage} · {activeRow.file.name}
+                      </span>
                     </div>
                     <p className="mt-0.5 text-xs text-slate-500">
                       {activeRow.detail || '正在准备'} · 已用时 {Math.floor(Math.max(0, now - (activeRow.startedAt || now)) / 60000)}分
@@ -545,10 +573,13 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
                     </p>
                   </div>
                 </div>
-                <span className="font-mono text-sm font-semibold tabular-nums text-amber-700">{activeRow.progress ?? 0}%</span>
+                <span className="font-mono text-lg font-bold tabular-nums text-amber-700">{activeRow.progress ?? 0}%</span>
               </div>
-              <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-amber-100">
-                <div className="h-full rounded-full bg-amber-500 transition-[width] duration-700" style={{ width: `${activeRow.progress ?? 0}%` }} />
+              <div className="relative mt-3 h-2 overflow-hidden rounded-full bg-amber-100">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-amber-500 to-orange-400 transition-[width] duration-700"
+                  style={{ width: `${activeRow.progress ?? 0}%` }}
+                />
               </div>
             </div>
           )}
