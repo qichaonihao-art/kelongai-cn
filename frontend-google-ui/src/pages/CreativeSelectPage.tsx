@@ -1,4 +1,5 @@
 import { AudioLines, FileAudio, FileText, Scissors, Video } from 'lucide-react';
+import { motion } from 'motion/react';
 import ModuleQuickNav, { type ModuleId } from '@/src/components/ModuleQuickNav';
 import HomeBackButton from '@/src/components/HomeBackButton';
 
@@ -39,21 +40,57 @@ export default function CreativeSelectPage({
       </div>
 
       <main className="mx-auto w-full max-w-[58rem] pb-20 pt-14 sm:pt-20 lg:pt-24">
-        <h1 className="mb-8 border-b border-[#dbe4df] pb-5 text-[29px] font-semibold tracking-[-0.025em] text-[#213d34] sm:mb-9 sm:text-[32px]">创意创作</h1>
-        <div className="grid gap-3.5 sm:grid-cols-6">
+        <motion.h1
+          initial={{ opacity: 0, y: 20 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.35, ease: 'easeOut' }}
+          className="mb-8 border-b border-[#dbe4df] pb-5 text-[29px] font-semibold tracking-[-0.025em] text-[#213d34] sm:mb-9 sm:text-[32px]"
+        >
+          创意创作
+        </motion.h1>
+        <motion.div
+          className="grid gap-3.5 sm:grid-cols-6"
+          initial="hidden"
+          animate="visible"
+          variants={{
+            hidden: { opacity: 0 },
+            visible: {
+              opacity: 1,
+              transition: { staggerChildren: 0.08, delayChildren: 0.1 },
+            },
+          }}
+        >
           {tools.map((tool, index) => {
             const Icon = tool.icon;
-            return <button
-              key={tool.id}
-              type="button"
-              onClick={actions[tool.id]}
-              className={`flex min-h-[152px] flex-col items-start justify-between rounded-[14px] border p-5 text-left shadow-[0_8px_18px_-14px_rgba(29,57,48,0.35)] transition-[transform,background-color,box-shadow] duration-200 hover:-translate-y-0.5 hover:shadow-[0_16px_28px_-18px_rgba(29,57,48,0.35)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3d8660] focus-visible:ring-offset-2 sm:min-h-[164px] sm:p-6 ${index < 3 ? 'sm:col-span-2' : 'sm:col-span-3'} ${tool.surface} motion-reduce:transform-none`}
-            >
-              <span className={`flex size-11 items-center justify-center rounded-[11px] ${tool.iconColor}`}><Icon className="size-[21px]" strokeWidth={1.75} /></span>
-              <span className={`text-[18px] font-semibold tracking-[-0.018em] ${tool.titleColor}`}>{tool.title}</span>
-            </button>;
+            return (
+              <motion.button
+                key={tool.id}
+                type="button"
+                onClick={actions[tool.id]}
+                variants={{
+                  hidden: { opacity: 0, y: 44, scale: 0.92, filter: 'blur(10px)' },
+                  visible: {
+                    opacity: 1,
+                    y: 0,
+                    scale: 1,
+                    filter: 'blur(0px)',
+                    transition: { type: 'spring', stiffness: 100, damping: 18, mass: 0.8 },
+                  },
+                }}
+                whileHover={{
+                  y: -6,
+                  scale: 1.02,
+                  transition: { type: 'spring', stiffness: 300, damping: 20 },
+                }}
+                whileTap={{ scale: 0.985 }}
+                className={`flex min-h-[152px] flex-col items-start justify-between rounded-[14px] border p-5 text-left shadow-[0_8px_18px_-14px_rgba(29,57,48,0.35)] transition-[background-color,box-shadow] duration-200 hover:shadow-[0_16px_28px_-18px_rgba(29,57,48,0.35)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3d8660] focus-visible:ring-offset-2 sm:min-h-[164px] sm:p-6 ${index < 3 ? 'sm:col-span-2' : 'sm:col-span-3'} ${tool.surface}`}
+              >
+                <span className={`flex size-11 items-center justify-center rounded-[11px] ${tool.iconColor}`}><Icon className="size-[21px]" strokeWidth={1.75} /></span>
+                <span className={`text-[18px] font-semibold tracking-[-0.018em] ${tool.titleColor}`}>{tool.title}</span>
+              </motion.button>
+            );
           })}
-        </div>
+        </motion.div>
       </main>
     </div>
   );
