@@ -21410,6 +21410,34 @@ const copyTransferService = createCopyTransferService({
 });
 
 const copyTransferJobs = new Map();
+const voiceSeparationJobs = new Map();
+const activeVoiceSeparations = new Map();
+
+function enqueueVoiceSeparation(body) {
+  const key = JSON.stringify([body?.sourceId, body?.startSeconds, body?.endSeconds, body?.scene]);
+  const activeId = activeVoiceSeparations.get(key);
+  if (activeId && voiceSeparationJobs.has(activeId)) return { jobId: activeId, status: 'running' };
+  const id = randomBytes(12).toString('hex');
+  const job = { status: 'running', stage: '准备音频', percent: 5 };
+  voiceSeparationJobs.set(id, job);
+  activeVoiceSeparations.set(key, id);
+  void voiceTransferService.separateVocal(body, {
+    onProgress: (stage, percent) => {
+      job.stage = stage;
+      job.percent = Math.max(0, Math.min(99, Number(percent) || 0));
+    },
+  }).then((result) => {
+    job.result = result;
+    job.status = 'completed';
+    job.stage = '分离完成';
+    job.percent = 100;
+  }).catch((error) => {
+    job.error = error?.message || '人声与 BGM 分离失败';
+    job.status = 'failed';
+  }).finally(() => activeVoiceSeparations.delete(key));
+  setTimeout(() => voiceSeparationJobs.delete(id), 2 * 60 * 60 * 1000).unref?.();
+  return { jobId: id, status: job.status };
+}
 let copyTransferQueue = Promise.resolve();
 
 function enqueueCopyTransferJob(task) {
@@ -21488,8 +21516,13 @@ async function handleVoiceTransferRoute(req, res, url) {
     }
     if (req.method === 'POST' && url.pathname === '/api/voice-transfer/separate') {
       const body = await readRequestBody(req);
-      const result = await voiceTransferService.separateVocal(body);
-      sendJson(res, 200, result);
+      sendJson(res, 202, enqueueVoiceSeparation(body));
+      return;
+    }
+    if (req.method === 'GET' && url.pathname.startsWith('/api/voice-transfer/separation-job/')) {
+      const id = url.pathname.slice('/api/voice-transfer/separation-job/'.length);
+      const job = voiceSeparationJobs.get(id);
+      sendJson(res, job ? 200 : 404, job || { error: '分离任务已过期，请重新提取音色' });
       return;
     }
     if (req.method === 'POST' && url.pathname === '/api/voice-transfer/synthesize') {

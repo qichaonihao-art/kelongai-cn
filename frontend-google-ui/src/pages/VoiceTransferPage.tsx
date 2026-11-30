@@ -170,6 +170,7 @@ export default function VoiceTransferPage({
   const [stage, setStage] = useState<PipelineStage>('idle');
   const [stageStartedAt, setStageStartedAt] = useState(Date.now());
   const [stageNow, setStageNow] = useState(Date.now());
+  const [separationProgress, setSeparationProgress] = useState({ stage: '准备音频', percent: 5 });
   const [result, setResult] = useState<GeneratedResult | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -487,6 +488,7 @@ export default function VoiceTransferPage({
     setError('');
     setNotice('');
     setStage('separating');
+    setSeparationProgress({ stage: '准备音频', percent: 5 });
     try {
       const response = await fetch('/api/voice-transfer/separate', {
         method: 'POST',
@@ -502,7 +504,31 @@ export default function VoiceTransferPage({
       if (!response.ok) {
         throw new Error(await readApiError(response, '人声与 BGM 分离失败，请重试'));
       }
-      const data = await response.json();
+      const submitted = await response.json();
+      if (!submitted.jobId) throw new Error('未能创建分离任务，请重试');
+      let data: any;
+      let connectionFailures = 0;
+      const deadline = Date.now() + 10 * 60 * 1000;
+      while (Date.now() < deadline) {
+        await new Promise((resolve) => window.setTimeout(resolve, 2000));
+        try {
+          const poll = await fetch(`/api/voice-transfer/separation-job/${encodeURIComponent(submitted.jobId)}`, { credentials: 'include' });
+          if (!poll.ok) throw new Error(await readApiError(poll, '查询分离进度失败'));
+          const job = await poll.json();
+          connectionFailures = 0;
+          setSeparationProgress({ stage: String(job.stage || '正在分离'), percent: Number(job.percent) || 0 });
+          if (job.status === 'failed') { data = job; break; }
+          if (job.status === 'completed') { data = job.result; break; }
+        } catch (pollError) {
+          if (++connectionFailures < 5) {
+            setSeparationProgress((current) => ({ ...current, stage: '连接短暂中断，正在恢复进度' }));
+            continue;
+          }
+          throw pollError;
+        }
+      }
+      if (data?.status === 'failed') throw new Error(data.error || '人声与 BGM 分离失败');
+      if (!data?.vocalId) throw new Error('分离任务等待超时，请重新提取音色');
       const speakers: DetectedSpeaker[] = Array.isArray(data.speakers) && data.speakers.length > 0
         ? data.speakers.map((sp: any, idx: number) => ({
             speakerId: sp.speakerId ?? idx,
@@ -1254,13 +1280,13 @@ export default function VoiceTransferPage({
                   </div>
                   <p className="relative mt-1.5 text-xs text-slate-500">
                     {stage === 'separating'
-                      ? '正在等待分离服务处理；如检测到多种音色，会暂停供你试听。'
+                      ? `${separationProgress.stage} · ${separationProgress.percent}%（检测到多种音色时会暂停供你试听）`
                       : '首次生成可能需要等待音色部署；再次生成会复用当前音色。'}
                   </p>
                   <div className="relative mt-3 h-1.5 overflow-hidden rounded-full bg-rose-100">
                     <div
                       className="h-full rounded-full bg-gradient-to-r from-rose-500 to-amber-400 transition-[width] duration-700"
-                      style={{ width: stage === 'separating' ? '45%' : '85%' }}
+                      style={{ width: stage === 'separating' ? `${separationProgress.percent}%` : '85%' }}
                     />
                   </div>
                   <div className="relative mt-3 grid grid-cols-2 gap-2 text-center text-[11px] font-medium">

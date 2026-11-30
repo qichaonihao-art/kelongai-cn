@@ -553,7 +553,7 @@ export function createVoiceTransferService({
       let sentences = [];
 
       try {
-        if (forCopyTransfer) onProgress('提取原音轨', 12);
+        onProgress('提取原音轨', 12);
         await exec('ffmpeg', [
           '-y', '-i', sourcePath,
           '-map', '0:a:0', '-vn',
@@ -562,7 +562,7 @@ export function createVoiceTransferService({
           sliceWavPath,
         ], { timeout: 2 * 60 * 1000, killSignal: 'SIGKILL', maxBuffer: 4 * 1024 * 1024 });
 
-        if (forCopyTransfer) onProgress('分离人声与 BGM', 25);
+        onProgress('分离人声与 BGM', 25);
         const { voiceUrl, musicUrl, retried } = await separateVoiceWithMediaKit(sliceWavPath, scene, mediaKey, mediaBase, () => onProgress('人声分离服务波动，自动重试一次', 30));
         if (forCopyTransfer) {
           if (musicUrl) {
@@ -572,8 +572,9 @@ export function createVoiceTransferService({
             musicId = vocalId;
           }
         }
+        onProgress('下载分离后的人声', 42);
         await downloadFile(voiceUrl, rawVocalPath);
-        if (forCopyTransfer) onProgress('准备原声样本', 48);
+        onProgress('准备原声样本', 48);
         if (forCopyTransfer) {
           // Preserve the source timeline. The voice-transfer cleaner removes pauses,
           // which would make ASR timestamps unusable for a BGM-aligned edit.
@@ -597,7 +598,7 @@ export function createVoiceTransferService({
         let speakers = [];
         if (typeof diarizeVocal === 'function') {
           try {
-            if (forCopyTransfer) onProgress('转写文案与识别说话人', 60);
+            onProgress(forCopyTransfer ? '转写文案与识别说话人' : '检测说话人', 60);
             const rawSentences = await diarizeVocal({ audioPath: cleanVocalPath });
             if (forCopyTransfer) sentences = rawSentences;
             const grouped = groupSpeakerSegments(rawSentences, cleanDuration + 0.5);
@@ -665,6 +666,7 @@ export function createVoiceTransferService({
         }
         const requiresSpeakerSelection = speakers.length > 1;
 
+        onProgress('整理音色样本', 90);
         separationCache.set(cacheKey, {
           vocalId,
           vocalPath: cleanVocalPath,
