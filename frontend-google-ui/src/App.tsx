@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { Component, useEffect, useState, type ErrorInfo, type ReactNode } from 'react';
+import { Component, useCallback, useEffect, useRef, useState, type ErrorInfo, type ReactNode } from 'react';
 import LoginPage from './pages/LoginPage';
 import HomePage from './pages/HomePage';
 import VoiceCloningPage from './pages/VoiceCloningPage';
@@ -26,7 +26,59 @@ import { getAuthStatus, loginWithPassword, logout } from './lib/auth';
 import { invalidateVideoLibraryCache } from './lib/videoLibraryViewCache';
 import type { ModuleId } from './components/ModuleQuickNav';
 
-type Page = 'login' | 'home' | 'universal' | 'creative-video' | 'creative-clip' | 'creative-copy' | 'creative-voice-transfer' | 'creative-copy-transfer' | ModuleId;
+type CreativeSubPage = 'creative-video' | 'creative-clip' | 'creative-copy' | 'creative-voice-transfer' | 'creative-copy-transfer';
+type Page = 'login' | 'home' | 'universal' | CreativeSubPage | ModuleId;
+
+const CREATIVE_SUB_PAGES: ReadonlySet<CreativeSubPage> = new Set([
+  'creative-video',
+  'creative-clip',
+  'creative-copy',
+  'creative-voice-transfer',
+  'creative-copy-transfer',
+]);
+
+const AUTHENTICATED_PAGES: ReadonlySet<Exclude<Page, 'login'>> = new Set([
+  'home',
+  'universal',
+  'voice',
+  'creative',
+  'creative-video',
+  'creative-clip',
+  'creative-copy',
+  'creative-voice-transfer',
+  'creative-copy-transfer',
+  'douyin',
+  'collection',
+  'image',
+  'topmodel',
+  'feeding',
+  'timeline',
+  'video-library',
+]);
+
+function isCreativeSubPage(page: Page): page is CreativeSubPage {
+  return CREATIVE_SUB_PAGES.has(page as CreativeSubPage);
+}
+
+function readPageFromHash(): Exclude<Page, 'login'> {
+  if (typeof window === 'undefined') return 'home';
+  const raw = window.location.hash.replace(/^#\/?/, '').trim();
+  if (AUTHENTICATED_PAGES.has(raw as Exclude<Page, 'login'>)) {
+    return raw as Exclude<Page, 'login'>;
+  }
+  return 'home';
+}
+
+function writePageToHash(page: Exclude<Page, 'login'>, replace = false) {
+  if (typeof window === 'undefined') return;
+  const nextHash = `#/${page}`;
+  if (window.location.hash === nextHash) return;
+  if (replace) {
+    window.history.replaceState(null, '', nextHash);
+  } else {
+    window.history.pushState(null, '', nextHash);
+  }
+}
 
 class AppErrorBoundary extends Component<{ children: ReactNode }, { hasError: boolean }> {
   state = { hasError: false };
@@ -65,6 +117,19 @@ export default function App() {
   const [currentPage, setCurrentPage] = useState<Page>('login');
   const [authChecked, setAuthChecked] = useState(false);
   const [incomingCreativeClip, setIncomingCreativeClip] = useState<IncomingCreativeClip | null>(null);
+  const [mountedCreativePages, setMountedCreativePages] = useState<CreativeSubPage[]>([]);
+  const creativePaneRefs = useRef<Partial<Record<CreativeSubPage, HTMLDivElement | null>>>({});
+
+  const ensureCreativeMounted = useCallback((page: Page) => {
+    if (!isCreativeSubPage(page)) return;
+    setMountedCreativePages((previous) => (previous.includes(page) ? previous : [...previous, page]));
+  }, []);
+
+  const navigateTo = useCallback((page: Exclude<Page, 'login'>, options?: { replace?: boolean }) => {
+    ensureCreativeMounted(page);
+    setCurrentPage(page);
+    writePageToHash(page, Boolean(options?.replace));
+  }, [ensureCreativeMounted]);
 
   useEffect(() => {
     let cancelled = false;
@@ -73,7 +138,18 @@ export default function App() {
       try {
         const authenticated = await getAuthStatus();
         if (!cancelled) {
-          setCurrentPage(authenticated ? 'home' : 'login');
+          if (authenticated) {
+            const initialPage = readPageFromHash();
+            ensureCreativeMounted(initialPage);
+            setCurrentPage(initialPage);
+            writePageToHash(initialPage, true);
+          } else {
+            setCurrentPage('login');
+          }
+        }
+      } catch {
+        if (!cancelled) {
+          setCurrentPage('login');
         }
       } finally {
         if (!cancelled) {
@@ -87,37 +163,68 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [ensureCreativeMounted]);
+
+  useEffect(() => {
+    if (!authChecked || currentPage === 'login') return;
+    const syncFromHash = () => {
+      const target = readPageFromHash();
+      ensureCreativeMounted(target);
+      setCurrentPage(target);
+    };
+    window.addEventListener('hashchange', syncFromHash);
+    window.addEventListener('popstate', syncFromHash);
+    return () => {
+      window.removeEventListener('hashchange', syncFromHash);
+      window.removeEventListener('popstate', syncFromHash);
+    };
+  }, [authChecked, currentPage === 'login', ensureCreativeMounted]);
+
+  // 保活的子标签切到后台隐藏时，暂停其中正在播放的音视频，避免后台串音。
+  useEffect(() => {
+    for (const subPage of mountedCreativePages) {
+      if (subPage === currentPage) continue;
+      const container = creativePaneRefs.current[subPage];
+      if (!container) continue;
+      container.querySelectorAll('audio, video').forEach((media) => {
+        const el = media as HTMLMediaElement;
+        if (!el.paused) el.pause();
+      });
+    }
+  }, [currentPage, mountedCreativePages]);
 
   const handleLogin = async (password: string) => {
     const result = await loginWithPassword(password);
     if (result.ok) {
       invalidateVideoLibraryCache();
-      setCurrentPage('home');
+      navigateTo(readPageFromHash(), { replace: true });
     }
     return result;
   };
 
-  const handleNavigate = (page: Page) => {
-    setCurrentPage(page);
+  const handleNavigate = (page: Exclude<Page, 'login'>) => {
+    navigateTo(page);
   };
 
   const handleBackToHome = () => {
-    setCurrentPage('home');
+    navigateTo('home');
   };
 
   const handleBackToCreative = () => {
-    setCurrentPage('creative');
+    navigateTo('creative');
   };
 
   const handleBackToDouyin = () => {
-    setCurrentPage('douyin');
+    navigateTo('douyin');
   };
 
   const handleLogout = async () => {
     invalidateVideoLibraryCache();
     await logout();
+    setMountedCreativePages([]);
+    setIncomingCreativeClip(null);
     setCurrentPage('login');
+    writePageToHash('home', true);
   };
 
   if (!authChecked) {
@@ -144,68 +251,98 @@ export default function App() {
         <CreativeSelectPage
           onBack={handleBackToHome}
           onNavigate={handleNavigate}
-          onSelectVideo={() => setCurrentPage('creative-video')}
-          onSelectClip={() => setCurrentPage('creative-clip')}
-          onSelectCopy={() => setCurrentPage('creative-copy')}
-          onSelectVoiceTransfer={() => setCurrentPage('creative-voice-transfer')}
-          onSelectCopyTransfer={() => setCurrentPage('creative-copy-transfer')}
+          onSelectVideo={() => navigateTo('creative-video')}
+          onSelectClip={() => navigateTo('creative-clip')}
+          onSelectCopy={() => navigateTo('creative-copy')}
+          onSelectVoiceTransfer={() => navigateTo('creative-voice-transfer')}
+          onSelectCopyTransfer={() => navigateTo('creative-copy-transfer')}
         />
       )}
-      {currentPage === 'creative-video' && (
-        <CreativeCreationPage
-          onBack={handleBackToCreative}
-          onNavigate={handleNavigate}
-          onSwitchToClip={() => setCurrentPage('creative-clip')}
-          onSwitchToCopy={() => setCurrentPage('creative-copy')}
-          onSwitchToVoiceTransfer={() => setCurrentPage('creative-voice-transfer')}
-          onSwitchToCopyTransfer={() => setCurrentPage('creative-copy-transfer')}
-          incomingClip={incomingCreativeClip}
-          onIncomingClipConsumed={() => setIncomingCreativeClip(null)}
-        />
+      {mountedCreativePages.includes('creative-video') && (
+        <div
+          ref={(el) => { creativePaneRefs.current['creative-video'] = el; }}
+          hidden={currentPage !== 'creative-video'}
+          aria-hidden={currentPage !== 'creative-video'}
+        >
+          <CreativeCreationPage
+            onBack={handleBackToCreative}
+            onNavigate={handleNavigate}
+            onSwitchToClip={() => navigateTo('creative-clip')}
+            onSwitchToCopy={() => navigateTo('creative-copy')}
+            onSwitchToVoiceTransfer={() => navigateTo('creative-voice-transfer')}
+            onSwitchToCopyTransfer={() => navigateTo('creative-copy-transfer')}
+            incomingClip={incomingCreativeClip}
+            onIncomingClipConsumed={() => setIncomingCreativeClip(null)}
+          />
+        </div>
       )}
-      {currentPage === 'creative-clip' && (
-        <ClipExtractionPage
-          onBack={handleBackToCreative}
-          onNavigate={handleNavigate}
-          onSwitchToVideo={() => setCurrentPage('creative-video')}
-          onSwitchToCopy={() => setCurrentPage('creative-copy')}
-          onSwitchToVoiceTransfer={() => setCurrentPage('creative-voice-transfer')}
-          onSwitchToCopyTransfer={() => setCurrentPage('creative-copy-transfer')}
-          onUseInCreative={(clip, mode) => {
-            setIncomingCreativeClip({ ...clip, mode, token: Date.now() });
-            setCurrentPage('creative-video');
-          }}
-        />
+      {mountedCreativePages.includes('creative-clip') && (
+        <div
+          ref={(el) => { creativePaneRefs.current['creative-clip'] = el; }}
+          hidden={currentPage !== 'creative-clip'}
+          aria-hidden={currentPage !== 'creative-clip'}
+        >
+          <ClipExtractionPage
+            onBack={handleBackToCreative}
+            onNavigate={handleNavigate}
+            onSwitchToVideo={() => navigateTo('creative-video')}
+            onSwitchToCopy={() => navigateTo('creative-copy')}
+            onSwitchToVoiceTransfer={() => navigateTo('creative-voice-transfer')}
+            onSwitchToCopyTransfer={() => navigateTo('creative-copy-transfer')}
+            onUseInCreative={(clip, mode) => {
+              setIncomingCreativeClip({ ...clip, mode, token: Date.now() });
+              navigateTo('creative-video');
+            }}
+          />
+        </div>
       )}
-      {currentPage === 'creative-copy' && (
-        <CopywritingPage
-          onBack={handleBackToCreative}
-          onNavigate={handleNavigate}
-          onSwitchToVideo={() => setCurrentPage('creative-video')}
-          onSwitchToClip={() => setCurrentPage('creative-clip')}
-          onSwitchToVoiceTransfer={() => setCurrentPage('creative-voice-transfer')}
-          onSwitchToCopyTransfer={() => setCurrentPage('creative-copy-transfer')}
-        />
+      {mountedCreativePages.includes('creative-copy') && (
+        <div
+          ref={(el) => { creativePaneRefs.current['creative-copy'] = el; }}
+          hidden={currentPage !== 'creative-copy'}
+          aria-hidden={currentPage !== 'creative-copy'}
+        >
+          <CopywritingPage
+            onBack={handleBackToCreative}
+            onNavigate={handleNavigate}
+            onSwitchToVideo={() => navigateTo('creative-video')}
+            onSwitchToClip={() => navigateTo('creative-clip')}
+            onSwitchToVoiceTransfer={() => navigateTo('creative-voice-transfer')}
+            onSwitchToCopyTransfer={() => navigateTo('creative-copy-transfer')}
+          />
+        </div>
       )}
-      {currentPage === 'creative-voice-transfer' && (
-        <VoiceTransferPage
-          onBack={handleBackToCreative}
-          onNavigate={handleNavigate}
-          onSwitchToVideo={() => setCurrentPage('creative-video')}
-          onSwitchToClip={() => setCurrentPage('creative-clip')}
-          onSwitchToCopy={() => setCurrentPage('creative-copy')}
-          onSwitchToCopyTransfer={() => setCurrentPage('creative-copy-transfer')}
-        />
+      {mountedCreativePages.includes('creative-voice-transfer') && (
+        <div
+          ref={(el) => { creativePaneRefs.current['creative-voice-transfer'] = el; }}
+          hidden={currentPage !== 'creative-voice-transfer'}
+          aria-hidden={currentPage !== 'creative-voice-transfer'}
+        >
+          <VoiceTransferPage
+            onBack={handleBackToCreative}
+            onNavigate={handleNavigate}
+            onSwitchToVideo={() => navigateTo('creative-video')}
+            onSwitchToClip={() => navigateTo('creative-clip')}
+            onSwitchToCopy={() => navigateTo('creative-copy')}
+            onSwitchToCopyTransfer={() => navigateTo('creative-copy-transfer')}
+          />
+        </div>
       )}
-      {currentPage === 'creative-copy-transfer' && (
-        <CopyTransferPage
-          onBack={handleBackToCreative}
-          onNavigate={handleNavigate}
-          onSwitchToVideo={() => setCurrentPage('creative-video')}
-          onSwitchToClip={() => setCurrentPage('creative-clip')}
-          onSwitchToCopy={() => setCurrentPage('creative-copy')}
-          onSwitchToVoiceTransfer={() => setCurrentPage('creative-voice-transfer')}
-        />
+      {mountedCreativePages.includes('creative-copy-transfer') && (
+        <div
+          ref={(el) => { creativePaneRefs.current['creative-copy-transfer'] = el; }}
+          hidden={currentPage !== 'creative-copy-transfer'}
+          aria-hidden={currentPage !== 'creative-copy-transfer'}
+        >
+          <CopyTransferPage
+            onBack={handleBackToCreative}
+            onNavigate={handleNavigate}
+            onSwitchToVideo={() => navigateTo('creative-video')}
+            onSwitchToClip={() => navigateTo('creative-clip')}
+            onSwitchToCopy={() => navigateTo('creative-copy')}
+            onSwitchToVoiceTransfer={() => navigateTo('creative-voice-transfer')}
+          />
+        </div>
       )}
       {currentPage === 'douyin' && (
         <DouyinDownloaderPage
