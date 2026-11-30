@@ -824,8 +824,10 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
     setIsDownloadBusy(true);
     setError('');
     setNotice('正在准备下载，请选择或确认今天的保存位置…');
+    let downloadStage: 'choosing-folder' | 'preparing' = 'choosing-folder';
     try {
       const handle = await resolveDownloadFolder();
+      downloadStage = 'preparing';
       if (!mountedRef.current) return;
 
       const [{ items: folderItems }, index, summary] = await Promise.all([
@@ -907,7 +909,9 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
         ? `下载已终止：已保存 ${progress.downloaded} 个，跳过重复 ${progress.duplicates} 个，未完成素材可以点击“重试未完成”。`
         : `已保存到“${handle.name}”：保存 ${progress.downloaded} 个，跳过重复 ${progress.duplicates} 个，失败 ${progress.failed} 个。`);
     } catch (downloadError) {
-      if (downloadError instanceof DOMException && downloadError.name === 'AbortError') setNotice('已取消选择，未开始下载。');
+      if (downloadError instanceof DOMException && downloadError.name === 'AbortError' && downloadStage === 'choosing-folder') {
+        setNotice('浏览器未完成保存文件夹选择，或拒绝使用该位置；下载尚未开始。请在“下载”中新建普通文件夹后重试。');
+      }
       else { setNotice(''); setError(downloadError instanceof Error ? downloadError.message : '下载失败'); }
     } finally {
       downloadBusyRef.current = false;
