@@ -1,6 +1,6 @@
 import VideoLibraryThumbnail from '../components/VideoLibraryThumbnail';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, CheckCircle2, Download, Folder, FolderCog, FolderInput, FolderOpen, Loader2, Pause, Pencil, Play, Plus, RefreshCw, Search, Square, Trash2, Upload, Video, X } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, Download, Folder, FolderCog, FolderInput, FolderOpen, Loader2, Pause, Pencil, Play, Plus, RefreshCw, Square, Trash2, Upload, Video, X } from 'lucide-react';
 import { cn } from '@/src/lib/utils';
 import ModuleQuickNav, { type ModuleId } from '@/src/components/ModuleQuickNav';
 import HomeBackButton from '@/src/components/HomeBackButton';
@@ -154,13 +154,11 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
   const [overviewCounts, setOverviewCounts] = useState<Record<string, number>>(initialView?.counts || {});
   const [recentFolders, setRecentFolders] = useState(() => new Set(initialView?.recentFolders));
   const [loadedKey, setLoadedKey] = useState<string | null>(initialView ? videoLibraryViewKey() : null);
-  const [activeQuery, setActiveQuery] = useState('');
   const displayedKeyRef = useRef<string | null>(initialView ? videoLibraryViewKey() : null);
   const requestRef = useRef<{ id: number; controller: AbortController | null }>({ id: 0, controller: null });
   const summaryRequestRef = useRef<AbortController | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [selectedFolder, setSelectedFolder] = useState('');
-  const [search, setSearch] = useState('');
   const [folderDraft, setFolderDraft] = useState(DEFAULT_FOLDER);
   const [newFolderDraft, setNewFolderDraft] = useState('');
   const [selectedItem, setSelectedItem] = useState<VideoLibraryItem | null>(null);
@@ -242,12 +240,10 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
     setLoadedKey(key);
   }
 
-  async function refresh(overrides?: { folder?: string; query?: string }, background = false) {
+  async function refresh(overrides?: { folder?: string }, background = false) {
     if (background && requestRef.current.controller) return;
     const folder = overrides?.folder ?? selectedFolder;
-    const query = overrides?.query ?? (background ? activeQuery : search.trim());
-    const key = videoLibraryViewKey(folder, query);
-    setActiveQuery(query);
+    const key = videoLibraryViewKey(folder, '');
     requestRef.current.controller?.abort();
     const controller = new AbortController();
     const id = requestRef.current.id + 1;
@@ -261,11 +257,11 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
     if (!background) setError('');
     if (!background) void refreshUnreadSummary();
     try {
-      const result = await getVideoLibraryView({ folder, query }, controller.signal);
+      const result = await getVideoLibraryView({ folder, query: '' }, controller.signal);
       if (controller.signal.aborted || requestRef.current.id !== id || !mountedRef.current) return;
       if (revision !== getVideoLibraryCacheRevision()) {
         requestRef.current.controller = null;
-        return refresh({ folder, query }, background);
+        return refresh({ folder }, background);
       }
       if (background) {
         const previousIds = new Set(items.map((item) => `${item.id}:${item.folderName}`));
@@ -288,7 +284,7 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
   }
 
   useEffect(() => {
-    void refresh({ folder: selectedFolder, query: activeQuery });
+    void refresh({ folder: selectedFolder });
     return () => {
       requestRef.current.controller?.abort();
       summaryRequestRef.current?.abort();
@@ -300,10 +296,10 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
     const timer = window.setInterval(() => {
       if (document.visibilityState === 'hidden') return;
       // Do not download the whole-library unread summary on every task poll.
-      void refresh({ folder: selectedFolder, query: activeQuery }, true);
+      void refresh({ folder: selectedFolder }, true);
     }, 10_000);
     return () => window.clearInterval(timer);
-  }, [items, selectedFolder, activeQuery]);
+  }, [items, selectedFolder]);
 
   useEffect(() => {
     let cancelled = false;
@@ -327,7 +323,7 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
     return () => { cancelled = true; };
   }, []);
 
-  useEffect(() => { setCheckedVideoIds(new Set()); }, [selectedFolder, search]);
+  useEffect(() => { setCheckedVideoIds(new Set()); }, [selectedFolder]);
 
   useEffect(() => {
     setCheckedVideoIds((previous) => new Set([...previous].filter((id) => items.some((item) => item.id === id))));
@@ -360,19 +356,19 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
   }, [items, shotRoleView]);
 
   const folderCounts = useMemo(() => {
-    if (!selectedFolder && !activeQuery) return new Map(Object.entries(overviewCounts));
+    if (!selectedFolder) return new Map(Object.entries(overviewCounts));
     const counts = new Map<string, number>();
     items.forEach((item) => counts.set(item.folderName, (counts.get(item.folderName) || 0) + 1));
     return counts;
-  }, [items, selectedFolder, activeQuery, overviewCounts]);
+  }, [items, selectedFolder, overviewCounts]);
 
   const sortedFolders = useMemo(
     () => sortVideoLibraryFoldersByCount(folders, folderCounts),
     [folders, folderCounts],
   );
 
-  const isFolderHome = !selectedFolder && !activeQuery;
-  const isCurrentViewLoaded = loadedKey === videoLibraryViewKey(selectedFolder, activeQuery);
+  const isFolderHome = !selectedFolder;
+  const isCurrentViewLoaded = loadedKey === videoLibraryViewKey(selectedFolder, '');
   const folderHomeContent = (
     <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
       {sortedFolders.map((folder) => (
@@ -479,10 +475,8 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
     progress = { ...progress, currentName: '' };
     setUploadProgress(progress);
     setIsUploading(false);
-    setSearch('');
-    setActiveQuery('');
     setSelectedFolder(folderDraft);
-    await refresh({ folder: folderDraft, query: '' });
+    await refresh({ folder: folderDraft });
     setNotice(`批量上传完成：成功 ${progress.uploaded} 个，已存在 ${progress.duplicates} 个，失败 ${progress.failed} 个`);
   }
 
@@ -593,7 +587,7 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
       setRenameFolderDraft('');
       setNotice(`文件夹“${previousFolder}”已重命名为“${renamedFolder}”，所有设备都会同步`);
       void refreshUnreadSummary();
-      void refresh({ folder: selectedFolder === previousFolder ? renamedFolder : selectedFolder, query: activeQuery }, true);
+      void refresh({ folder: selectedFolder === previousFolder ? renamedFolder : selectedFolder }, true);
     } catch (renameError) {
       if (mountedRef.current) setError(renameError instanceof Error ? renameError.message : '重命名文件夹失败');
     } finally {
@@ -1087,12 +1081,15 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
   return (
     <main className="min-h-screen bg-slate-100 px-3 py-4 text-slate-900 md:px-6">
       <section className="mx-auto max-w-7xl rounded-2xl border border-white/80 bg-white/90 p-3 shadow-sm md:p-4">
-        <div className="mb-3 flex min-w-0 items-center gap-2 border-b border-slate-100 pb-3">
+        <div className={cn('flex min-w-0 items-center gap-2', (selectedFolder || error || notice) && 'mb-3 border-b border-slate-100 pb-3')}>
           <HomeBackButton onClick={onBack} />
           <div className="min-w-0 flex-1 overflow-hidden">
             <ModuleQuickNav current="video-library" onNavigate={onNavigate} />
           </div>
-          <button type="button" onClick={() => void handleMarkAllRead()} disabled={isMarkingAllRead || unreadVideoIds.size === 0} className="ml-auto inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs font-black text-slate-700 shadow-sm hover:border-sky-300 hover:text-sky-700 disabled:cursor-not-allowed disabled:opacity-50" title="将视频素材库中所有未读视频标为已读">
+          <button type="button" onClick={() => void refresh()} className="ml-auto inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-sky-200 bg-sky-50 px-3 py-2.5 text-xs font-black text-sky-700 shadow-sm hover:border-sky-300 hover:bg-sky-100" title="刷新素材库">
+            <RefreshCw className={cn('size-4', isRefreshing && 'animate-spin')} />刷新
+          </button>
+          <button type="button" onClick={() => void handleMarkAllRead()} disabled={isMarkingAllRead || unreadVideoIds.size === 0} className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs font-black text-slate-700 shadow-sm hover:border-sky-300 hover:text-sky-700 disabled:cursor-not-allowed disabled:opacity-50" title="将视频素材库中所有未读视频标为已读">
             {isMarkingAllRead ? <Loader2 className="size-4 animate-spin" /> : <CheckCircle2 className="size-4" />}
             <span className="hidden sm:inline">全部标为已读</span><span className="sm:hidden">全部已读</span>
           </button>
@@ -1100,33 +1097,22 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
             <Plus className="size-4" />新建文件夹
           </button>
         </div>
-        <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
-          <div className="relative min-w-0 flex-1 lg:flex-none lg:w-72 xl:w-80">
-            <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
-            <input value={search} onChange={(event) => setSearch(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') void refresh(); }} placeholder="搜索素材" className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 pl-9 pr-3 text-xs font-semibold outline-none focus:border-sky-300 focus:bg-white" />
-          </div>
-          <button type="button" onClick={() => void refresh()} className="inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-xl border-2 border-sky-300 bg-sky-50 px-4 text-sm font-black text-sky-700 shadow-sm transition-all hover:-translate-y-0.5 hover:border-sky-400 hover:bg-sky-100 hover:shadow-md"><RefreshCw className={cn('size-4.5', isRefreshing && 'animate-spin')} />刷新</button>
-          <div className="flex gap-2 overflow-x-auto">
-            {selectedFolder && <button type="button" onClick={() => setSelectedFolder('')} className="inline-flex h-11 whitespace-nowrap items-center gap-2 rounded-xl border-2 border-slate-800 bg-slate-900 px-4 text-sm font-black text-white shadow-md transition-all hover:-translate-y-0.5 hover:bg-slate-800 hover:shadow-lg"><ArrowLeft className="size-4.5" />返回文件夹</button>}
-          </div>
-        </div>
-        {(error || notice) && <div className={cn('mt-3 rounded-2xl px-4 py-3 text-sm font-bold', error ? 'bg-red-50 text-red-600' : 'bg-emerald-50 text-emerald-700')}>{error || notice}</div>}
+        {(error || notice) && <div className={cn('rounded-2xl px-4 py-3 text-sm font-bold', selectedFolder && 'mb-3', error ? 'bg-red-50 text-red-600' : 'bg-emerald-50 text-emerald-700')}>{error || notice}</div>}
         {selectedFolder && (
-          <div className="mt-3 grid grid-cols-2 gap-2 rounded-2xl bg-slate-100 p-2">
-            <button type="button" onClick={() => setShotRoleView('regular')} className={cn('rounded-xl px-3 py-3 text-sm font-black', shotRoleView === 'regular' ? 'bg-white text-sky-700 shadow-sm' : 'text-slate-500')}>
-              普通素材（{items.filter((item) => Number(item.shotRole) !== 1).length}）<span className="mt-1 block text-[10px] font-semibold">轻剪均分到镜头2～6</span>
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <button type="button" onClick={() => setSelectedFolder('')} className="inline-flex h-11 shrink-0 whitespace-nowrap items-center justify-center gap-2 rounded-xl border-2 border-slate-800 bg-slate-900 px-4 text-sm font-black text-white shadow-sm transition-all hover:-translate-y-0.5 hover:bg-slate-800 hover:shadow-md">
+              <ArrowLeft className="size-4" />返回文件夹
             </button>
-            <button type="button" onClick={() => setShotRoleView('shot-one')} className={cn('rounded-xl px-3 py-3 text-sm font-black', shotRoleView === 'shot-one' ? 'bg-white text-amber-700 shadow-sm' : 'text-slate-500')}>
-              镜头一（{items.filter((item) => Number(item.shotRole) === 1).length}）<span className="mt-1 block text-[10px] font-semibold">轻剪全部放入镜头1</span>
-            </button>
+            <div className="grid flex-1 grid-cols-2 gap-2 rounded-2xl bg-slate-100 p-1.5">
+              <button type="button" onClick={() => setShotRoleView('regular')} className={cn('rounded-xl px-3 py-2 text-sm font-black', shotRoleView === 'regular' ? 'bg-white text-sky-700 shadow-sm' : 'text-slate-500')}>
+                普通素材（{items.filter((item) => Number(item.shotRole) !== 1).length}）<span className="mt-0.5 block text-[10px] font-semibold">轻剪均分到镜头2～6</span>
+              </button>
+              <button type="button" onClick={() => setShotRoleView('shot-one')} className={cn('rounded-xl px-3 py-2 text-sm font-black', shotRoleView === 'shot-one' ? 'bg-white text-amber-700 shadow-sm' : 'text-slate-500')}>
+                镜头一（{items.filter((item) => Number(item.shotRole) === 1).length}）<span className="mt-0.5 block text-[10px] font-semibold">轻剪全部放入镜头1</span>
+              </button>
+            </div>
           </div>
         )}
-        <div className="mt-3 flex flex-wrap items-center gap-3 rounded-xl bg-sky-50 px-3 py-2 text-xs font-bold text-sky-800">
-          <FolderOpen className="size-4" />
-          <span>批量保存位置：{localFolderName && isVideoLibraryDestinationCurrent(localFolderUpdatedAt) ? localFolderName : '批量下载时选择'}</span>
-          <button type="button" onClick={() => void changeDownloadFolder()} disabled={isDownloadBusy || isLocalBindingLoading} className="inline-flex items-center gap-1 rounded-lg border border-sky-200 bg-white px-3 py-1.5 disabled:opacity-50"><FolderCog className="size-3.5" />更换保存位置</button>
-          <span className="text-[11px] font-medium text-slate-500">仅批量下载使用 · 当天有效；单条下载无需选择文件夹，按浏览器设置保存</span>
-        </div>
       </section>
 
       <div className="mx-auto mt-4 max-w-7xl">
@@ -1207,6 +1193,16 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
                 >
                   {localDownloadProgress?.folderName === folder && localDownloadProgress.status === 'running' ? <Loader2 className="size-3.5 animate-spin" /> : <Download className="size-3.5" />}
                   下载新素材（{folderUnreadCounts.get(folder) || 0}）
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void changeDownloadFolder()}
+                  disabled={isDownloadBusy || isLocalBindingLoading}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-black text-slate-600 hover:border-sky-300 hover:text-sky-700 disabled:opacity-50"
+                  title={localFolderName && isVideoLibraryDestinationCurrent(localFolderUpdatedAt) ? `当前批量保存位置：${localFolderName}（点击更换，当天有效）` : '设置批量下载保存位置（当天有效）'}
+                >
+                  <FolderCog className="size-3.5" />
+                  {localFolderName && isVideoLibraryDestinationCurrent(localFolderUpdatedAt) ? `保存到：${localFolderName}` : '更换保存位置'}
                 </button>
                 <button type="button" onClick={() => openUpload(folder)} className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-black text-slate-600 hover:bg-slate-50"><Plus className="size-3" />上传</button>
               </div>

@@ -65,12 +65,12 @@ try {
   await page.route('**/api/**', handleApi);
   await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/__download_test`);
   await page.getByRole('button', { name: '打开A文件夹', exact: true }).waitFor();
-  const search = page.getByPlaceholder('搜索素材');
-  await search.fill('素材'); await search.press('Enter');
+  assert.equal(await page.getByPlaceholder('搜索素材').count(), 0, 'search input is removed');
+  assert.equal(await page.getByRole('button', { name: '更换保存位置', exact: true }).count(), 0, 'batch destination button is hidden on folder home');
+  await page.getByRole('button', { name: '打开A文件夹', exact: true }).click();
   await page.getByRole('heading', { name: '素材1.mp4', exact: true }).waitFor();
-  assert.equal(await page.getByRole('button', { name: '返回文件夹', exact: true }).count(), 0, 'search download does not require a selected library folder');
   const card = page.locator('article').filter({ has: page.getByRole('heading', { name: '素材1.mp4', exact: true }) });
-  assert.equal(await page.getByRole('button', { name: '更换保存位置', exact: true }).isDisabled(), true, 'directory binding is still pending');
+  assert.equal(await page.getByRole('button', { name: '更换保存位置', exact: true }).first().isDisabled(), true, 'directory binding is still pending');
   const before = calls.length;
   const downloadEvent = page.waitForEvent('download');
   await card.getByRole('button', { name: '下载', exact: true }).click();
