@@ -241,10 +241,13 @@ async function main() {
   assert((await getVideoLibraryLocalFolderBinding())?.handle === secondDirectory, '取消更换保留之前的位置');
   cancelPicker = false;
   abortWrite = true;
-  let rejectedWrite = false;
-  try { await chooseVideoLibraryLocalFolder(); } catch { rejectedWrite = true; }
-  assert(rejectedWrite, '绑定事务失败不得提前报告已保存');
+  const thirdDirectory = new MemoryDirectory();
+  thirdDirectory.name = '仅本次有效的位置';
+  pickedDirectory = thirdDirectory;
+  const unrememberedBinding = await chooseVideoLibraryLocalFolder();
+  assert(unrememberedBinding.handle === thirdDirectory, '浏览器已授权文件夹时，本地绑定保存失败仍可继续本次下载');
   abortWrite = false;
+  assert((await getVideoLibraryLocalFolderBinding())?.handle === secondDirectory, '绑定事务失败不会改写原有保存位置');
   bindings.forEach((binding) => { binding.updatedAt = Date.now() - 48 * 60 * 60 * 1000; });
   assert(await getVideoLibraryLocalFolderBinding() === null, '刷新页面不会恢复过期位置');
   assert(!await ensureVideoLibraryLocalFolderPermission({ kind: 'directory', name: '拒绝授权', getFileHandle: directory.getFileHandle.bind(directory), queryPermission: async () => 'prompt', requestPermission: async () => 'denied' }), '拒绝授权不允许写入');

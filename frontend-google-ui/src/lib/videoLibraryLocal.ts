@@ -104,7 +104,13 @@ export async function chooseVideoLibraryLocalFolder(): Promise<StoredFolderBindi
   if (!window.showDirectoryPicker) throw new Error('当前浏览器不支持直接保存到本地文件夹，请使用最新版 Chrome 或 Edge。');
   const handle = await window.showDirectoryPicker({ mode: 'readwrite', startIn: 'downloads' });
   const binding: StoredFolderBinding = { folderName: DAILY_DESTINATION_KEY, handle, updatedAt: Date.now() };
-  await runBindingRequest('readwrite', (store) => store.put(binding));
+  // The picker has already granted this page access. A broken or blocked
+  // IndexedDB must not discard that handle and cancel the current download.
+  try {
+    await runBindingRequest('readwrite', (store) => store.put(binding));
+  } catch (error) {
+    console.warn('[video library local] could not remember download folder', error);
+  }
   return binding;
 }
 
