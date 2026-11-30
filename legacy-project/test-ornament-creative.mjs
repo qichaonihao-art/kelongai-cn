@@ -6,7 +6,7 @@ import { mkdtempSync, writeFileSync, readFileSync } from 'node:fs';
 import { Readable } from 'node:stream';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ORNAMENT_FRAMEWORKS, ORNAMENT_BACK_DIRECTIONS, ORNAMENT_ORBIT_DIRECTIONS, ORNAMENT_MARKER, ORNAMENT_RED_CLOTH_DIRECTION, buildOrnamentVideoRequest, buildOrnamentIdeasRequest, normalizeOrnamentProfile, ornamentScaleRules, inspectOrnamentPromptIssues, ensureOrnamentPrompt, ornamentProfileFromPrompt } from './ornament-creative.mjs';
+import { ORNAMENT_FRAMEWORKS, ORNAMENT_BACK_DIRECTIONS, ORNAMENT_ORBIT_DIRECTIONS, ORNAMENT_UNMANNED_DIRECTIONS, ORNAMENT_SINGLE_SHOT_DIRECTIONS, ORNAMENT_MARKER, ORNAMENT_RED_CLOTH_DIRECTION, buildOrnamentVideoRequest, buildOrnamentIdeasRequest, normalizeOrnamentProfile, ornamentScaleRules, inspectOrnamentPromptIssues, ensureOrnamentPrompt, ornamentProfileFromPrompt } from './ornament-creative.mjs';
 import { productUsageHash } from './sticker-creative.mjs';
 process.env.RUNTIME_STATE_DIR = mkdtempSync(join(tmpdir(), 'kelong-ornament-test-'));
 process.env.KELONG_SKIP_LISTEN = '1';
@@ -37,15 +37,28 @@ assert.match(customScale, /肩宽的62.5%/);
 assert.match(customScale, /全身高的18.2%/);
 assert.doesNotMatch(customScale, /本款20×20厘米|宽约半个成人肩宽/);
 for (const framework of ORNAMENT_FRAMEWORKS) {
- const request = buildOrnamentVideoRequest(profile, framework, {}, {});
- assert.ok(request.includes(defaultScale), '全部框架的提示词请求都携带真实尺度参照');
- assert.match(request, /全片最多4个镜头/);
- assert.match(request, /4至8秒优先1个、必要时最多2个/);
- const finalPrompt = ensureOrnamentPrompt('展示摆台。', profile, framework.directionNumber);
- assert.ok(finalPrompt.includes(defaultScale));
- assert.match(finalPrompt, /全片最多4个镜头/);
+ const n = framework.directionNumber;
+ const expectedScale = ornamentScaleRules(profile, n);
+ const request = buildOrnamentVideoRequest(profile, framework, {}, { label: '现代简约', direction: '简洁布艺家具；人物穿现代针织上衣。', wardrobe: ['雾蓝'] });
+ assert.ok(request.includes(expectedScale), `方向${n}提示词请求应携带对应的真实尺度参照`);
+ const finalPrompt = ensureOrnamentPrompt('展示摆台。', profile, n);
+ assert.ok(finalPrompt.includes(expectedScale));
  assert.equal((finalPrompt.match(/【摆台与人物真实比例】/g) || []).length, 1);
- if (framework.directionNumber <= 28) assert.doesNotMatch(framework.shotRule, /12%-20%|25%-40%|10%-20%/);
+ if (ORNAMENT_SINGLE_SHOT_DIRECTIONS.has(n)) {
+  assert.match(request, /严格一镜到底，全片只能有1个连续镜头/);
+  assert.match(finalPrompt, /【单镜头连续锁定】/);
+ } else {
+  assert.match(request, /4至8秒优先1个连续镜头/);
+  assert.match(finalPrompt, /全片最多4个镜头/);
+ }
+ if (ORNAMENT_UNMANNED_DIRECTIONS.has(n)) {
+  assert.doesNotMatch(request, /先建立正常体型成年人|人物搬运|双手只是轻扶|服装建议主色|不双手持框在胸前静止展示/, `无人方向${n}不得注入人物或服装触发词`);
+  assert.match(finalPrompt, /严禁出现任何人物、人影或人手/);
+ }
+ if (ORNAMENT_BACK_DIRECTIONS.has(n)) {
+  assert.doesNotMatch(finalPrompt, /马与题字|"colors":/, `纯背面方向${n}不得在档案中泄露正面图案字段`);
+ }
+ if (n <= 28) assert.doesNotMatch(framework.shotRule, /12%-20%|25%-40%|10%-20%/);
 }
 const plan = { durationMin: 5, durationMax: 8, stylePreset: 'modern-minimal', ratio: '9:16', productType: 'ornament' };
 const imageData = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
@@ -164,12 +177,12 @@ for (const f of ORNAMENT_FRAMEWORKS.filter(f => f.directionNumber !== 29)) {
   assert.doesNotMatch(f.shotRule, /全程不推近|人物持续同框/);
  }
  if (f.directionNumber >= 11 && f.directionNumber <= 34) assert.match(f.shotRule, /人物|产品/);
- assert.match(request, /【镜头数量与动作收尾】/);
+ assert.match(request, /【镜头数量与动作收尾】|【单镜头连续锁定】/);
  assert.ok(ensureOrnamentPrompt('模型正文', profile, f.directionNumber).includes(f.shotRule), '提交模型前也确定性保留构图要求');
 }
 for (const n of ORNAMENT_ORBIT_DIRECTIONS) {
  const request = buildOrnamentVideoRequest(profile, ORNAMENT_FRAMEWORKS[n - 1], plan, {});
- assert.match(request, /四条大环绕，只能用1个连续镜头/);
+ assert.match(request, /全片只能有1个连续镜头/);
  assert.match(request, /全片一镜到底/);
 }
 
@@ -285,7 +298,7 @@ assert.equal(payloads.length, beforePreparation + 15, '五批方案每轮调用�
 const safeVideoRequest = buildOrnamentVideoRequest(profile, { directionNumber: 22, summary: '摆台使用树脂，取下主体。' }, { ...plan, scene: '书桌另一侧铺素白宣纸' }, {});
 assert.match(safeVideoRequest, /已按风格展开的创意方案/);
 assert.match(safeVideoRequest, /方案仅决定这些约束内的具体执行/);
-assert.match(safeVideoRequest, /不采纳方案中相冲突的拆架/);
+assert.match(safeVideoRequest, /严禁采纳摘要或用户计划中的拆架/);
 assert.match(safeVideoRequest, /书桌另一侧铺素白宣纸/);
 assert.ok(safeVideoRequest.includes(ORNAMENT_FRAMEWORKS[21].action));
 const forbidden = /【挂画生成尺寸补偿锁定】|【挂画真实尺寸强制锁定】|【卷轴打开方式固定要求】|【千问 Wan3.0 专用·(?:静态挂画|安装|展开)/;
@@ -294,7 +307,7 @@ for (const f of ORNAMENT_FRAMEWORKS) {
  const result = await server.generatePaintingIdeaPromptCore('prompt', 'test', profile, { ...f, productType: 'ornament' }, plan);
  assert.ok(result.prompt.startsWith(ORNAMENT_MARKER)); assert.equal(result.duration, 6);
  assert.doesNotMatch(result.prompt, /铝合金|木背板|木质背板|金色边框|公共背面/);
- assert.match(result.prompt, /主体与本款支撑保持固定连接/); assert.doesNotMatch(result.prompt, forbidden);
+ assert.match(result.prompt, /主体与本款(?:背面固定撑件|支撑)保持固定连接|本款摆台结构一体稳定/); assert.doesNotMatch(result.prompt, forbidden);
  assert.equal(ornamentProfileFromPrompt(result.prompt).productType, 'ornament');
  assert.equal(ensureOrnamentPrompt(result.prompt, profile, f.directionNumber), result.prompt);
  assert.equal(inspectOrnamentPromptIssues(result.prompt).length, 0);
@@ -323,7 +336,7 @@ for (const model of ['doubao-seedance-2-0-mini-260615', 'wan3.0-video', 'MiniMax
  const response = res(); await server.handleSeedanceCreateTask(await ornamentReq({ model, prompt, productType: 'ornament', directionNumber: 1, duration: 6, imageHash: 'manual-ornament-test', resolution: model === 'MiniMax-H3' ? '768p' : '480p', ratio: '9:16', generateAudio: true }), response);
  assert.equal(response.status, 200, response.body);
  assert.match(JSON.stringify(payloads.at(-1).payload), /外框宽25厘米、高30厘米/);
- assert.ok(JSON.stringify(payloads.at(-1).payload).includes(JSON.stringify(customScale).slice(1, -1)));
+ assert.ok(JSON.stringify(payloads.at(-1).payload).includes(JSON.stringify(ornamentScaleRules(customProfile, 1)).slice(1, -1)));
  if (model === 'wan3.0-video') { assert.equal(payloads.at(-1).payload.parameters.audio, true); assert.match(payloads.at(-1).payload.input.prompt, /固定一体摆台刚体与单件锁定/); }
  if (model.startsWith('doubao')) assert.equal(payloads.at(-1).payload.generate_audio, true); assert.doesNotMatch(JSON.stringify(payloads.at(-1)), forbidden);
  assert.deepEqual(sentVideoImages(), [frontUrl]);
@@ -331,7 +344,7 @@ for (const model of ['doubao-seedance-2-0-mini-260615', 'wan3.0-video', 'MiniMax
  assert.doesNotMatch(JSON.stringify(payloads.at(-1)), forbidden);
  const sent = payloads.at(-1).payload;
  assert.match(JSON.stringify(sent), /外框宽25厘米、高30厘米/);
- assert.ok(JSON.stringify(sent).includes(JSON.stringify(customScale).slice(1, -1)));
+ assert.ok(JSON.stringify(sent).includes(JSON.stringify(ornamentScaleRules(customProfile, 30)).slice(1, -1)));
  if (model === 'wan3.0-video') { assert.equal(sent.parameters.audio, true); assert.match(sent.input.prompt, /固定一体摆台刚体与单件锁定/); }
  if (model.startsWith('doubao')) assert.equal(sent.generate_audio, true);
  assert.deepEqual(sentVideoImages(), [frontUrl]);
