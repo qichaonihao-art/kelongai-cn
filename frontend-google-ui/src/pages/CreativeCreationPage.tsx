@@ -4328,7 +4328,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
       variationRound,
       creativeSessionId: paintingCreativeSessionId,
       styleVersion: 2,
-      ornamentFrameworkVersion: isOrnament ? 5 : undefined,
+      ornamentFrameworkVersion: isOrnament ? 7 : undefined,
       profile: {
         structureVersion: isOrnament ? ORNAMENT_STRUCTURE_VERSION : undefined,
         productType: paintingProductType,
@@ -6057,7 +6057,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
                         <label className="flex items-center gap-1">高<input aria-label="贴画高度（厘米）" type="number" min={10} max={500} value={stickerHeightCm} disabled={paintingDraftBusy} onChange={(event) => changeStickerDimension('height', Number(event.target.value))} className="w-20 rounded-lg border border-slate-200 px-2 py-1" />厘米</label>
                       </div>
                       <p className="mt-2 text-[11px] leading-5 text-slate-500">PVC柔性背胶 · 白色画背 · 可揭背膜 · 二维印刷装饰边线。以茶室、客厅、书房为主，30个成品展示＋10个形态与安装方向。</p>
-                    </> : isOrnament ? <p className="mt-2 text-[11px] leading-5 text-slate-500">使用本款正面与背面确定外观和固定支撑结构。共50个方向（5批满编）：前40个已优化为场景扫拍、环视与背景生活陈列，并新增10个高转化衍生框架（含托持红布揭幕、边框/指尖质感特写与客厅电视柜大空间扫拍）。</p> : <p className="mt-2 text-[11px] leading-5 text-slate-500">沿用原有40个挂画框架及尺寸补偿规则。</p>}
+                    </> : isOrnament ? <p className="mt-2 text-[11px] leading-5 text-slate-500">使用本款正面与背面确定外观和固定支撑结构。共50个方向（5批满编）：前40个包含4个实拍背面方向、4个连续大弧环绕方向，其余以正面扫拍与生活陈列为主；另有10个衍生框架。</p> : <p className="mt-2 text-[11px] leading-5 text-slate-500">沿用原有40个挂画框架及尺寸补偿规则。</p>}
                         {isOrnament && (
                       <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
                         <div className="mb-2 text-xs font-bold text-slate-600">摆台外框尺寸</div>

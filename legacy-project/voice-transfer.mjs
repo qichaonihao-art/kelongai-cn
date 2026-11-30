@@ -25,6 +25,14 @@ function fail(message, statusCode = 400) {
   return Object.assign(new Error(message), { statusCode });
 }
 
+function transientMediaError(message, statusCode = 502) {
+  return Object.assign(fail(message, statusCode), { retryable: true });
+}
+
+function isTransientMediaStatus(status) {
+  return status === 408 || status === 429 || status >= 500;
+}
+
 export function normalizeVoiceTransferId(value) {
   const cleaned = String(value || '').trim().toLowerCase();
   return /^[a-f0-9]{16,48}$/.test(cleaned) ? cleaned : '';
@@ -237,12 +245,12 @@ export function createVoiceTransferService({
       headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
       body: '{}',
       signal: AbortSignal.timeout(60 * 1000),
-    });
+    }).catch((error) => { throw transientMediaError(`申请人声分离上传地址时网络中断：${error?.message || '连接失败'}`); });
     const requestText = await requestResponse.text();
     const requestPayload = safeJsonParse(requestText, null);
     if (!requestResponse.ok || requestPayload?.success === false) {
       const msg = requestPayload?.error?.message || requestPayload?.message || `申请 AI MediaKit 上传地址失败（HTTP ${requestResponse.status}）`;
-      throw fail(msg, requestResponse.status >= 400 ? requestResponse.status : 502);
+      throw (isTransientMediaStatus(requestResponse.status) ? transientMediaError : fail)(msg, requestResponse.status >= 400 ? requestResponse.status : 502);
     }
     const uploadResult = requestPayload?.result || requestPayload?.data?.result || requestPayload?.data || {};
     const mediaUri = String(uploadResult?.file_id || uploadResult?.fileId || '').trim();
@@ -264,15 +272,16 @@ export function createVoiceTransferService({
       body: createReadStream(filePath),
       duplex: 'half',
       signal: AbortSignal.timeout(2 * 60 * 1000),
-    });
+    }).catch((error) => { throw transientMediaError(`上传人声分离音频时网络中断：${error?.message || '连接失败'}`); });
     if (!uploadResponse.ok) {
       const errText = await uploadResponse.text().catch(() => '');
-      throw fail(`上传音频到 AI MediaKit 失败（HTTP ${uploadResponse.status}${errText ? `：${errText.slice(0, 120)}` : ''}）`, 502);
+      const msg = `上传音频到 AI MediaKit 失败（HTTP ${uploadResponse.status}${errText ? `：${errText.slice(0, 120)}` : ''}）`;
+      throw (isTransientMediaStatus(uploadResponse.status) ? transientMediaError : fail)(msg, 502);
     }
     return mediaUri;
   }
 
-  async function separateVoiceWithMediaKit(sliceWavPath, scene, apiKey, mediaBase) {
+  async function separateVoiceAttempt(sliceWavPath, scene, apiKey, mediaBase) {
     const mediaUri = await uploadAudioToMediaKit(sliceWavPath, apiKey, mediaBase);
 
     const submitResponse = await fetchImpl(`${mediaBase}/api/v1/tools/separate-voice`, {
@@ -284,12 +293,12 @@ export function createVoiceTransferService({
         output_format: 'wav',
       }),
       signal: AbortSignal.timeout(60 * 1000),
-    });
+    }).catch((error) => { throw transientMediaError(`提交人声分离任务时网络中断：${error?.message || '连接失败'}`); });
     const submitText = await submitResponse.text();
     const submitPayload = safeJsonParse(submitText, null);
     if (!submitResponse.ok || submitPayload?.success === false) {
       const msg = submitPayload?.error?.message || submitPayload?.message || `提交人声分离任务失败（HTTP ${submitResponse.status}）`;
-      throw fail(msg, submitResponse.status >= 400 ? submitResponse.status : 502);
+      throw (isTransientMediaStatus(submitResponse.status) ? transientMediaError : fail)(msg, submitResponse.status >= 400 ? submitResponse.status : 502);
     }
     const taskId = String(submitPayload?.task_id || submitPayload?.data?.task_id || '').trim();
     if (!taskId) {
@@ -297,19 +306,32 @@ export function createVoiceTransferService({
     }
 
     const deadline = Date.now() + separatePollTimeoutMs;
+    let transientPollFailures = 0;
     while (Date.now() < deadline) {
       await sleepImpl(separatePollIntervalMs);
-      const pollResponse = await fetchImpl(`${mediaBase}/api/v1/tasks/${encodeURIComponent(taskId)}`, {
-        method: 'GET',
-        headers: { Authorization: `Bearer ${apiKey}` },
-        signal: AbortSignal.timeout(30 * 1000),
-      });
-      const pollText = await pollResponse.text();
+      let pollResponse;
+      let pollText;
+      try {
+        pollResponse = await fetchImpl(`${mediaBase}/api/v1/tasks/${encodeURIComponent(taskId)}`, {
+          method: 'GET',
+          headers: { Authorization: `Bearer ${apiKey}` },
+          signal: AbortSignal.timeout(30 * 1000),
+        });
+        pollText = await pollResponse.text();
+      } catch (error) {
+        if (++transientPollFailures <= 2) continue;
+        throw transientMediaError(`查询人声分离进度时网络不稳定：${error?.message || '连接中断'}`);
+      }
       const pollPayload = safeJsonParse(pollText, null);
       if (!pollResponse.ok) {
         const msg = pollPayload?.error?.message || pollPayload?.message || `查询人声分离状态失败（HTTP ${pollResponse.status}）`;
+        if (isTransientMediaStatus(pollResponse.status)) {
+          if (++transientPollFailures <= 2) continue;
+          throw transientMediaError(msg);
+        }
         throw fail(msg, 502);
       }
+      transientPollFailures = 0;
       const task = pollPayload?.data || pollPayload || {};
       const status = String(task.status || '').toLowerCase();
       if (status === 'completed' || status === 'succeeded') {
@@ -326,10 +348,28 @@ export function createVoiceTransferService({
       }
       if (['failed', 'cancelled', 'canceled', 'expired'].includes(status)) {
         const msg = task.error?.message || task.error_message || task.message || '人声背景音分离失败，请重试';
-        throw fail(msg, 502);
+        // A completed failed job is often transient on the upstream service. A
+        // known invalid input is not; asking the same audio to run again will not help.
+        if (/(invalid|unsupported|too short|no audio|无效|不支持|过短|格式错误|无音轨|为空)/i.test(msg)) throw fail(msg, 422);
+        throw transientMediaError(msg);
       }
     }
     throw fail('人声背景音分离超时，请稍后重试', 504);
+  }
+
+  async function separateVoiceWithMediaKit(sliceWavPath, scene, apiKey, mediaBase, onRetry = () => {}) {
+    try {
+      return await separateVoiceAttempt(sliceWavPath, scene, apiKey, mediaBase);
+    } catch (error) {
+      if (!error?.retryable) throw error;
+      onRetry();
+      await sleepImpl(1500);
+      try {
+        return { ...await separateVoiceAttempt(sliceWavPath, scene, apiKey, mediaBase), retried: true };
+      } catch (retryError) {
+        throw fail(`${retryError?.message || '人声分离失败'}（已自动重试一次）`, retryError?.statusCode || 502);
+      }
+    }
   }
 
   async function downloadFile(urlString, destPath) {
@@ -523,7 +563,7 @@ export function createVoiceTransferService({
         ], { timeout: 2 * 60 * 1000, killSignal: 'SIGKILL', maxBuffer: 4 * 1024 * 1024 });
 
         if (forCopyTransfer) onProgress('分离人声与 BGM', 25);
-        const { voiceUrl, musicUrl } = await separateVoiceWithMediaKit(sliceWavPath, scene, mediaKey, mediaBase);
+        const { voiceUrl, musicUrl, retried } = await separateVoiceWithMediaKit(sliceWavPath, scene, mediaKey, mediaBase, () => onProgress('人声分离服务波动，自动重试一次', 30));
         if (forCopyTransfer) {
           if (musicUrl) {
             await downloadFile(musicUrl, musicPath);
@@ -651,6 +691,7 @@ export function createVoiceTransferService({
           musicId: forCopyTransfer ? musicId : undefined,
           requiresSpeakerSelection,
           cached: false,
+          retried: Boolean(retried),
         };
       } catch (error) {
         await unlink(cleanVocalPath).catch(() => {});

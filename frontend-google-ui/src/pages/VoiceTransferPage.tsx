@@ -539,6 +539,7 @@ export default function VoiceTransferPage({
       setVocal(extracted);
       setSelectedSpeakerVocalId(speakers[0].vocalId);
       setConfirmedSpeakerVocalId(requiresSpeakerSelection ? '' : speakers[0].vocalId);
+      if (data.retried) setNotice('分离服务短暂波动，已自动重试成功。');
       return extracted;
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : '人声与 BGM 分离失败');

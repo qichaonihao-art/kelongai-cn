@@ -17490,10 +17490,9 @@ function getPaintingBatchReferenceSpecs(task, batchRun) {
     }
     const frontSpec = { imagePath: batchRun.imagePath || '', baseName: 'ornament-main', mimeType: batchRun.options?.ornamentFrontMimeType };
     const backSpec = { imagePath: back.imagePath, baseName: 'ornament-back', mimeType: back.mimeType };
-    const sideSpec = side?.imagePath ? { imagePath: side.imagePath, baseName: 'ornament-side', mimeType: side.mimeType } : null;
     const mode = ornamentReferenceMode(task?.directionNumber);
-    if (mode === 'back') return sideSpec ? [backSpec, sideSpec] : [backSpec];
-    if (mode === 'side') return sideSpec ? [frontSpec, sideSpec] : [frontSpec, backSpec];
+    if (mode === 'back') return [backSpec];
+    if (mode === 'orbit') return [frontSpec, backSpec];
     return [frontSpec];
   }
   if (isStickerProduct(batchRun?.profile)) return [{ imagePath: batchRun.imagePath || '', baseName: 'sticker-main', label: 'PVC贴画完整正面位图参考：整张图片必须作为一个不可拆分的平面印刷纹理使用，图内任何颜色区域都不是独立物体，四周裁切线之外直接是墙面' }];
@@ -19664,10 +19663,10 @@ async function handleSeedanceCreateTask(req, res) {
       const selectedViews = refMode === 'front'
         ? [views[0]]
         : refMode === 'back'
-          ? (views[2] ? [views[1], views[2]] : [views[1]])
-          : refMode === 'side'
-            ? (views[2] ? [views[0], views[2]] : [views[0], views[1]])
-            : views;
+          ? [views[1]]
+          : refMode === 'orbit'
+            ? [views[0], views[1]]
+          : views;
       uploadedFiles.unshift(...selectedViews);
       prompt += `\n${ornamentReferenceGuide(views.length === 3, refMode)}`;
     } else if (body.ornamentFrontFile || body.ornamentBackFile || body.ornamentSideFile) {

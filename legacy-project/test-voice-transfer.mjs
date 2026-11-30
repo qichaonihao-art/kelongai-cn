@@ -36,11 +36,12 @@ test('normalizeVoiceTransferScene defaults to Narrate and accepts Audio', () => 
   assert.equal(normalizeVoiceTransferScene('invalid-scene'), 'Narrate');
 });
 
-test('voiceTransferService upload -> separate -> synthesize MP3 with DEPLOYING retry and voice reuse', async () => {
+test('voiceTransferService retries transient separation failure before cloning and reuses voice', async () => {
   const tempDir = await mkdtemp(path.join(tmpdir(), 'vt-test-'));
   try {
     const fetchCalls = [];
     let pollCount = 0;
+    let submitCount = 0;
     const fakeVocalWav = makeFakeWavBuffer(128);
     const fakeTtsWav = makeFakeWavBuffer(256);
 
@@ -91,20 +92,25 @@ test('voiceTransferService upload -> separate -> synthesize MP3 with DEPLOYING r
         return new Response('', { status: 200 });
       }
       if (String(url).endsWith('/api/v1/tools/separate-voice')) {
+        submitCount += 1;
         const payload = JSON.parse(String(options.body || '{}'));
         assert.equal(payload.audio_url, 'mediakit://audio-123');
         assert.equal(payload.scene, 'Narrate');
         assert.equal(payload.output_format, 'wav');
         return new Response(JSON.stringify({
           success: true,
-          task_id: 'amk-tool-separate-voice-test1',
+          task_id: `amk-tool-separate-voice-test${submitCount}`,
         }), { status: 200 });
       }
       if (String(url).includes('/api/v1/tasks/amk-tool-separate-voice-test1')) {
         pollCount += 1;
         if (pollCount === 1) {
-          return new Response(JSON.stringify({ success: true, status: 'processing' }), { status: 200 });
+          return new Response(JSON.stringify({ message: 'temporary overload' }), { status: 503 });
         }
+        return new Response(JSON.stringify({ success: true, status: 'failed', error_message: '人声背景音分离失败' }), { status: 200 });
+      }
+      if (String(url).includes('/api/v1/tasks/amk-tool-separate-voice-test2')) {
+        pollCount += 1;
         return new Response(JSON.stringify({
           success: true,
           status: 'completed',
@@ -188,7 +194,10 @@ test('voiceTransferService upload -> separate -> synthesize MP3 with DEPLOYING r
     assert.equal(sep1.ok, true);
     assert.equal(sep1.cached, false);
     assert.equal(sep1.scene, 'Narrate');
-    assert.equal(pollCount, 2);
+    assert.equal(sep1.retried, true);
+    assert.equal(submitCount, 2);
+    assert.equal(pollCount, 3);
+    assert.equal(fetchCalls.filter(({ url }) => url.endsWith('/api/v1/tools-sync/request-media-upload-url')).length, 2);
 
     // 2b. Same range/scene hits cache without calling MediaKit again
     const sep2 = await service.separateVocal({
