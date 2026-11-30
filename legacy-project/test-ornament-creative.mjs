@@ -104,6 +104,18 @@ for (const f of ORNAMENT_FRAMEWORKS) {
  assert.match(prompt, /【构图美学与光影质感】/);
  if (![2, 41, 45, 46].includes(f.directionNumber)) assert.match(prompt, /【摆台原位绝对静止锁】/);
  else assert.doesNotMatch(prompt, /【摆台原位绝对静止锁】/);
+ if (!ORNAMENT_BACK_DIRECTIONS.has(f.directionNumber) && !ORNAMENT_ORBIT_DIRECTIONS.has(f.directionNumber)) {
+  assert.doesNotMatch(prompt, /第21、22、25、26号|连续大弧环绕|依次看到正面、真实侧沿和背面/, `正面方向${f.directionNumber}不得泄露大弧环绕触发词`);
+  if (![29, 45, 46].includes(f.directionNumber)) assert.doesNotMatch(prompt, /红布/, `非红布方向${f.directionNumber}不得泄露红布触发词`);
+  if (f.directionNumber !== 41) assert.doesNotMatch(prompt, /礼赠|呈递交接/, `非礼赠方向${f.directionNumber}不得泄露礼赠触发词`);
+  if (f.directionNumber !== 49) assert.doesNotMatch(prompt, /指尖轻划/, `非指尖特写方向${f.directionNumber}不得泄露指尖轻划触发词`);
+ }
+ if (ORNAMENT_BACK_DIRECTIONS.has(f.directionNumber)) {
+  assert.match(buildOrnamentVideoRequest(profile, f, plan, {}), /紧贴最底边下沿中央的固定件（绝不在背板正中高度）/);
+ }
+ if (ORNAMENT_ORBIT_DIRECTIONS.has(f.directionNumber)) {
+  assert.match(buildOrnamentVideoRequest(profile, f, plan, {}), /背面固定件紧贴最底边下沿中央（绝不在背板正中高度）/);
+ }
 }
 assert.deepEqual(ORNAMENT_FRAMEWORKS.filter(f => /传递|呈递|递给|交接/.test(f.action) && !/焦点交接/.test(f.title)).map(f => f.directionNumber), [41]);
 assert.match(ORNAMENT_FRAMEWORKS[40].action, /走近/);
