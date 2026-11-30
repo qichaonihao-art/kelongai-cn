@@ -104,3 +104,7 @@ Before proposing changes to skill design, workflow philosophy, or architecture, 
 - One problem per PR
 - Test on at least one harness and report results in the environment table
 - Describe the problem you solved, not just what you changed
+
+## Local workflow: fixed-support ornament videos
+
+Before changing the `摆件固定一体` video frameworks, prompts, reference-image routing, or their UI, record the **pre-change** checkpoint in `docs/ornament-rollback-points.md`. Include the current Git commit, local time, affected files, current direction count, and any uncommitted changes to those files. If any affected file has uncommitted changes, save its pre-change content in a dated checkpoint directory before editing; a commit hash alone cannot restore uncommitted content. After the change, record the result and validation in the same log. Keep changes to other product modules intact when restoring this module.

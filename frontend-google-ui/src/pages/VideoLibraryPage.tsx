@@ -1,13 +1,16 @@
 import VideoLibraryThumbnail from '../components/VideoLibraryThumbnail';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, CheckCircle2, Download, Folder, FolderCog, FolderInput, FolderOpen, Loader2, Pause, Pencil, Play, Plus, RefreshCw, Square, Trash2, Upload, Video, X } from 'lucide-react';
+import { ArrowLeft, CheckCheck, CheckCircle2, Download, Folder, FolderCog, FolderInput, FolderOpen, FolderPlus, Loader2, Pause, Pencil, Play, Plus, RefreshCw, RotateCw, Square, Tag, Trash2, Upload, Video, X } from 'lucide-react';
 import { cn } from '@/src/lib/utils';
 import ModuleQuickNav, { type ModuleId } from '@/src/components/ModuleQuickNav';
 import HomeBackButton from '@/src/components/HomeBackButton';
 import {
+  createVideoLibraryCategory,
+  deleteVideoLibraryCategory,
   deleteVideoLibrarySelection,
   createVideoLibraryFolder,
   deleteVideoLibraryFolder,
+  getVideoLibraryCategories,
   renameVideoLibraryFolder,
   formatVideoLibrarySize,
   formatVideoLibraryTime,
@@ -39,6 +42,14 @@ import {
 
 import { cacheVideoLibraryView, getVideoLibraryCacheRevision, readCachedVideoLibraryView, videoLibraryViewKey, type VideoLibraryView } from '@/src/lib/videoLibraryViewCache';
 import { startVideoLibraryBrowserDownload } from '@/src/lib/videoLibraryDownload';
+import {
+  ALL_CATEGORY_ID,
+  OTHER_CATEGORY_ID,
+  classifyVideoLibraryFolder,
+  filterVideoLibraryFoldersByCategory,
+  mergeVideoLibraryCategories,
+  type VideoLibraryCategory,
+} from '@/src/lib/videoLibraryCategories';
 
 interface VideoLibraryPageProps {
   onBack: () => void;
@@ -192,6 +203,22 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
   const [localFolderUpdatedAt, setLocalFolderUpdatedAt] = useState(0);
   const [isLocalBindingLoading, setIsLocalBindingLoading] = useState(false);
   const [localDownloadProgress, setLocalDownloadProgress] = useState<LocalDownloadProgress | null>(null);
+  const [customCategories, setCustomCategories] = useState<VideoLibraryCategory[]>([]);
+  const [isCategoriesLoaded, setIsCategoriesLoaded] = useState(false);
+  const [selectedCategoryId, setSelectedCategoryId] = useState<string>(() => {
+    if (typeof window === 'undefined') return ALL_CATEGORY_ID;
+    try {
+      return window.localStorage.getItem('kelongai.videoLibrarySelectedCategory.v1') || ALL_CATEGORY_ID;
+    } catch {
+      return ALL_CATEGORY_ID;
+    }
+  });
+  const [isCategoryModalOpen, setIsCategoryModalOpen] = useState(false);
+  const [newCategoryName, setNewCategoryName] = useState('');
+  const [newCategoryKeywords, setNewCategoryKeywords] = useState('');
+  const [categoryError, setCategoryError] = useState('');
+  const [isSavingCategory, setIsSavingCategory] = useState(false);
+  const [deletingCategoryId, setDeletingCategoryId] = useState<string | null>(null);
 
   function applyUnreadSummary(summary: Awaited<ReturnType<typeof getVideoLibrarySummary>>) {
     const unread = calculateVideoLibraryUnread(summary);
@@ -210,6 +237,17 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
       if (!controller.signal.aborted && mountedRef.current && revision === getVideoLibraryCacheRevision()) applyUnreadSummary(summary);
     } catch {
       // Unread reminders must never delay the visible library.
+    }
+  }
+
+  async function refreshCategories() {
+    try {
+      const remoteCategories = await getVideoLibraryCategories();
+      if (mountedRef.current) setCustomCategories(remoteCategories);
+    } catch {
+      // 类别同步失败时不阻塞素材库展示。
+    } finally {
+      if (mountedRef.current) setIsCategoriesLoaded(true);
     }
   }
 
@@ -255,7 +293,10 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
     setIsLoading(displayedKeyRef.current !== key);
     setIsRefreshing(true);
     if (!background) setError('');
-    if (!background) void refreshUnreadSummary();
+    if (!background) {
+      void refreshUnreadSummary();
+      void refreshCategories();
+    }
     try {
       const result = await getVideoLibraryView({ folder, query: '' }, controller.signal);
       if (controller.signal.aborted || requestRef.current.id !== id || !mountedRef.current) return;
@@ -338,6 +379,12 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
     };
   }, []);
 
+  useEffect(() => {
+    if (!notice || notice.startsWith('正在')) return;
+    const timer = window.setTimeout(() => setNotice(''), 2000);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
+
   useEffect(() => () => {
     const warmed = previewWarmupRef.current?.video;
     if (!warmed) return;
@@ -367,37 +414,194 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
     [folders, folderCounts],
   );
 
+  const categories = useMemo(
+    () => mergeVideoLibraryCategories(customCategories),
+    [customCategories],
+  );
+
+  const folderCategoryMap = useMemo(() => {
+    const map = new Map<string, VideoLibraryCategory | null>();
+    sortedFolders.forEach((folder) => {
+      map.set(folder, classifyVideoLibraryFolder(folder, categories));
+    });
+    return map;
+  }, [sortedFolders, categories]);
+
+  const categoryStats = useMemo(() => {
+    const counts = new Map<string, number>();
+    const unreadCounts = new Map<string, number>();
+    let otherCount = 0;
+    let otherUnread = 0;
+    let totalUnread = 0;
+    sortedFolders.forEach((folder) => {
+      const unread = folderUnreadCounts.get(folder) || 0;
+      totalUnread += unread;
+      const category = folderCategoryMap.get(folder);
+      if (category) {
+        counts.set(category.id, (counts.get(category.id) || 0) + 1);
+        unreadCounts.set(category.id, (unreadCounts.get(category.id) || 0) + unread);
+      } else {
+        otherCount += 1;
+        otherUnread += unread;
+      }
+    });
+    return { counts, unreadCounts, otherCount, otherUnread, totalUnread };
+  }, [sortedFolders, folderCategoryMap, folderUnreadCounts]);
+
   const isFolderHome = !selectedFolder;
   const isCurrentViewLoaded = loadedKey === videoLibraryViewKey(selectedFolder, '');
-  const folderHomeContent = (
+
+  const visibleFolders = useMemo(
+    () => filterVideoLibraryFoldersByCategory(sortedFolders, selectedCategoryId, categories),
+    [sortedFolders, selectedCategoryId, categories],
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      window.localStorage.setItem('kelongai.videoLibrarySelectedCategory.v1', selectedCategoryId);
+    } catch {
+      // 浏览器禁用本地存储时不影响正常切换。
+    }
+  }, [selectedCategoryId]);
+
+  useEffect(() => {
+    if (selectedCategoryId === ALL_CATEGORY_ID) return;
+    if (selectedCategoryId === OTHER_CATEGORY_ID) {
+      if (isCurrentViewLoaded && isCategoriesLoaded && categoryStats.otherCount === 0) {
+        setSelectedCategoryId(ALL_CATEGORY_ID);
+      }
+      return;
+    }
+    if (isCategoriesLoaded && !categories.some((item) => item.id === selectedCategoryId)) {
+      setSelectedCategoryId(ALL_CATEGORY_ID);
+    }
+  }, [selectedCategoryId, categories, categoryStats.otherCount, isCategoriesLoaded, isCurrentViewLoaded]);
+
+  function categoryBadgeTone(categoryId: string) {
+    if (categoryId === 'ornament') return 'border-amber-200/80 bg-amber-50/90 text-amber-700';
+    if (categoryId === 'sticker') return 'border-emerald-200/80 bg-emerald-50/90 text-emerald-700';
+    if (categoryId === 'hanging') return 'border-sky-200/80 bg-sky-50/90 text-sky-700';
+    return 'border-violet-200/80 bg-violet-50/90 text-violet-700';
+  }
+
+  function categoryActiveStyle(categoryId: string) {
+    if (categoryId === 'ornament') return 'border-transparent bg-gradient-to-r from-amber-500 to-orange-500 text-white shadow-md shadow-amber-500/25';
+    if (categoryId === 'sticker') return 'border-transparent bg-gradient-to-r from-emerald-500 to-teal-500 text-white shadow-md shadow-emerald-500/25';
+    if (categoryId === 'hanging') return 'border-transparent bg-gradient-to-r from-sky-500 to-blue-600 text-white shadow-md shadow-sky-500/25';
+    if (categoryId === ALL_CATEGORY_ID) return 'border-transparent bg-slate-900 text-white shadow-md shadow-slate-900/20';
+    if (categoryId === OTHER_CATEGORY_ID) return 'border-transparent bg-slate-700 text-white shadow-md shadow-slate-700/20';
+    return 'border-transparent bg-gradient-to-r from-violet-500 to-purple-600 text-white shadow-md shadow-violet-500/25';
+  }
+
+  function categoryDotColor(categoryId: string) {
+    if (categoryId === 'ornament') return 'bg-amber-500';
+    if (categoryId === 'sticker') return 'bg-emerald-500';
+    if (categoryId === 'hanging') return 'bg-sky-500';
+    if (categoryId === ALL_CATEGORY_ID) return 'bg-slate-800';
+    if (categoryId === OTHER_CATEGORY_ID) return 'bg-slate-400';
+    return 'bg-violet-500';
+  }
+
+  async function handleAddCategory() {
+    if (isSavingCategory) return;
+    const name = newCategoryName.trim();
+    if (!name) {
+      setCategoryError('请输入类别名称');
+      return;
+    }
+    if (categories.some((item) => item.name === name)) {
+      setCategoryError(`类别“${name}”已存在`);
+      return;
+    }
+    setIsSavingCategory(true);
+    setCategoryError('');
+    try {
+      const created = await createVideoLibraryCategory(name, newCategoryKeywords);
+      if (!mountedRef.current) return;
+      setCustomCategories((previous) => [...previous.filter((item) => item.id !== created.id), created]);
+      setNewCategoryName('');
+      setNewCategoryKeywords('');
+      setSelectedCategoryId(created.id);
+      setNotice(`已新增类别“${created.name}”，所有设备都会同步`);
+    } catch (addError) {
+      if (mountedRef.current) setCategoryError(addError instanceof Error ? addError.message : '新增类别失败');
+    } finally {
+      if (mountedRef.current) setIsSavingCategory(false);
+    }
+  }
+
+  async function handleDeleteCategory(category: VideoLibraryCategory) {
+    if (category.builtIn || deletingCategoryId) return;
+    setDeletingCategoryId(category.id);
+    setCategoryError('');
+    try {
+      await deleteVideoLibraryCategory(category.id);
+      if (!mountedRef.current) return;
+      setCustomCategories((previous) => previous.filter((item) => item.id !== category.id));
+      if (selectedCategoryId === category.id) setSelectedCategoryId(ALL_CATEGORY_ID);
+      setNotice(`已删除自定义类别“${category.name}”，所有设备都会同步`);
+    } catch (deleteError) {
+      if (mountedRef.current) setCategoryError(deleteError instanceof Error ? deleteError.message : '删除类别失败');
+    } finally {
+      if (mountedRef.current) setDeletingCategoryId(null);
+    }
+  }
+
+  const activeCategoryLabel = selectedCategoryId === OTHER_CATEGORY_ID
+    ? '其他'
+    : categories.find((item) => item.id === selectedCategoryId)?.name || '全部';
+  const folderHomeContent = visibleFolders.length === 0 ? (
+    <div className="rounded-2xl border border-dashed border-slate-300 bg-white/80 py-16 text-center">
+      <Tag className="mx-auto size-9 text-slate-300" />
+      <h2 className="mt-3 text-base font-black text-slate-700">“{activeCategoryLabel}”分类下还没有款式文件夹</h2>
+      <p className="mt-1 text-xs font-semibold text-slate-400">文件夹名称包含“{activeCategoryLabel}”等关键词时会自动归类到这里</p>
+      <div className="mt-5 flex items-center justify-center gap-2">
+        <button type="button" onClick={() => setSelectedCategoryId(ALL_CATEGORY_ID)} className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-black text-slate-600 hover:bg-slate-50">
+          查看全部
+        </button>
+        <button type="button" onClick={() => { setError(''); setNewFolderDraft(selectedCategoryId !== ALL_CATEGORY_ID && selectedCategoryId !== OTHER_CATEGORY_ID ? activeCategoryLabel : ''); setIsFolderOpen(true); }} className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2 text-xs font-black text-white hover:bg-slate-800">
+          <Plus className="size-3.5" />新建文件夹
+        </button>
+      </div>
+    </div>
+  ) : (
     <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
-      {sortedFolders.map((folder) => (
-        <div key={folder} className="group relative flex aspect-[1.35] flex-col items-center justify-center rounded-2xl border border-slate-200 bg-white p-4 text-center shadow-sm transition-all hover:-translate-y-0.5 hover:border-sky-300 hover:shadow-md">
-          {(folderUnreadCounts.get(folder) || 0) > 0 && (
-            <span className="absolute right-3 top-3 flex min-w-6 h-6 items-center justify-center rounded-full bg-red-500 px-1.5 text-[10px] font-black text-white shadow-sm">
-              {(folderUnreadCounts.get(folder) || 0) > 99 ? '99+' : folderUnreadCounts.get(folder)}
-            </span>
-          )}
-          <button type="button" onClick={() => setSelectedFolder(folder)} className="flex h-full w-full flex-col items-center justify-center rounded-xl" aria-label={`打开${folder}文件夹`}>
-            {recentFolders.has(folder)
-              ? <Folder className="size-11 fill-current text-emerald-600 transition-colors group-hover:text-emerald-700" />
-              : <FolderOpen className="size-11 text-sky-400 transition-colors group-hover:text-sky-500" />}
-            <span className="mt-3 max-w-full truncate text-sm font-black text-slate-700">{folder}</span>
-            <span className="mt-1 text-[11px] font-bold text-slate-400">{folderCounts.get(folder) || 0} 个视频</span>
-            {recentFolders.has(folder) && <span className="mt-1 text-[11px] font-bold text-emerald-700">近 7 天有新增</span>}
-          </button>
-          {folder !== DEFAULT_FOLDER && (
-            <button type="button" onClick={() => startRenameFolder(folder)} disabled={deletingFolder !== null || isDeleting || isDownloadBusy || isRenamingFolder} className="pointer-events-none absolute bottom-2 left-2 inline-flex size-7 items-center justify-center rounded-lg text-slate-400 opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 hover:bg-sky-50 hover:text-sky-600 disabled:cursor-not-allowed disabled:opacity-50" title={`重命名文件夹“${folder}”`} aria-label={`重命名${folder}文件夹`}>
-              <Pencil className="size-4" />
+      {visibleFolders.map((folder) => {
+        const matchedCategory = folderCategoryMap.get(folder) || null;
+        return (
+          <div key={folder} className="group relative flex aspect-[1.35] flex-col items-center justify-center rounded-2xl border border-slate-200 bg-white p-4 text-center shadow-sm transition-all hover:-translate-y-0.5 hover:border-sky-300 hover:shadow-md">
+            {matchedCategory && selectedCategoryId === ALL_CATEGORY_ID && (
+              <span className={cn('absolute left-3 top-3 rounded-full border px-2 py-0.5 text-[10px] font-black', categoryBadgeTone(matchedCategory.id))}>
+                {matchedCategory.name}
+              </span>
+            )}
+            {(folderUnreadCounts.get(folder) || 0) > 0 && (
+              <span className="absolute right-3 top-3 flex min-w-6 h-6 items-center justify-center rounded-full bg-red-500 px-1.5 text-[10px] font-black text-white shadow-sm">
+                {(folderUnreadCounts.get(folder) || 0) > 99 ? '99+' : folderUnreadCounts.get(folder)}
+              </span>
+            )}
+            <button type="button" onClick={() => setSelectedFolder(folder)} className="flex h-full w-full flex-col items-center justify-center rounded-xl" aria-label={`打开${folder}文件夹`}>
+              {recentFolders.has(folder)
+                ? <Folder className="size-11 fill-current text-emerald-600 transition-colors group-hover:text-emerald-700" />
+                : <FolderOpen className="size-11 text-sky-400 transition-colors group-hover:text-sky-500" />}
+              <span className="mt-3 max-w-full truncate text-sm font-black text-slate-700">{folder}</span>
+              <span className="mt-1 text-[11px] font-bold text-slate-400">{folderCounts.get(folder) || 0} 个视频</span>
+              {recentFolders.has(folder) && <span className="mt-1 text-[11px] font-bold text-emerald-700">近 7 天有新增</span>}
             </button>
-          )}
-          {folder !== DEFAULT_FOLDER && (
-            <button type="button" onClick={() => void handleDeleteFolder(folder)} disabled={deletingFolder !== null || isDeleting || isDownloadBusy} className={cn('pointer-events-none absolute bottom-2 right-2 inline-flex size-7 items-center justify-center rounded-lg text-slate-400 opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 hover:bg-red-50 hover:text-red-600 disabled:cursor-wait disabled:opacity-50', deletingFolder === folder && 'pointer-events-auto opacity-100')} title={`删除文件夹“${folder}”（仅限空文件夹）`} aria-label={`删除${folder}文件夹`}>
-              {deletingFolder === folder ? <Loader2 className="size-4 animate-spin" /> : <Trash2 className="size-4" />}
-            </button>
-          )}
-        </div>
-      ))}
+            {folder !== DEFAULT_FOLDER && (
+              <button type="button" onClick={() => startRenameFolder(folder)} disabled={deletingFolder !== null || isDeleting || isDownloadBusy || isRenamingFolder} className="pointer-events-none absolute bottom-2 left-2 inline-flex size-7 items-center justify-center rounded-lg text-slate-400 opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 hover:bg-sky-50 hover:text-sky-600 disabled:cursor-not-allowed disabled:opacity-50" title={`重命名文件夹“${folder}”`} aria-label={`重命名${folder}文件夹`}>
+                <Pencil className="size-4" />
+              </button>
+            )}
+            {folder !== DEFAULT_FOLDER && (
+              <button type="button" onClick={() => void handleDeleteFolder(folder)} disabled={deletingFolder !== null || isDeleting || isDownloadBusy} className={cn('pointer-events-none absolute bottom-2 right-2 inline-flex size-7 items-center justify-center rounded-lg text-slate-400 opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 hover:bg-red-50 hover:text-red-600 disabled:cursor-wait disabled:opacity-50', deletingFolder === folder && 'pointer-events-auto opacity-100')} title={`删除文件夹“${folder}”（仅限空文件夹）`} aria-label={`删除${folder}文件夹`}>
+                {deletingFolder === folder ? <Loader2 className="size-4 animate-spin" /> : <Trash2 className="size-4" />}
+              </button>
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 
@@ -1084,24 +1288,146 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
 
   return (
     <main className="min-h-screen bg-slate-100 px-3 py-4 text-slate-900 md:px-6">
+      {notice && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="pointer-events-none fixed inset-x-0 top-4 z-50 flex justify-center px-4"
+        >
+          <div className="pointer-events-auto flex max-w-xl items-center gap-2 rounded-2xl border border-emerald-200/80 bg-white/95 px-4 py-2.5 text-xs font-black text-emerald-700 shadow-lg shadow-slate-900/10 backdrop-blur">
+            <CheckCircle2 className="size-4 shrink-0 text-emerald-500" />
+            <span>{notice}</span>
+          </div>
+        </div>
+      )}
       <section className="mx-auto max-w-7xl rounded-2xl border border-white/80 bg-white/90 p-3 shadow-sm md:p-4">
-        <div className={cn('flex min-w-0 items-center gap-2', (selectedFolder || error || notice) && 'mb-3 border-b border-slate-100 pb-3')}>
+        <div className={cn('flex min-w-0 items-center gap-2', (selectedFolder || error || isFolderHome) && 'mb-3 border-b border-slate-100 pb-3')}>
           <HomeBackButton onClick={onBack} />
           <div className="min-w-0 flex-1 overflow-hidden">
             <ModuleQuickNav current="video-library" onNavigate={onNavigate} />
           </div>
-          <button type="button" onClick={() => void refresh()} className="ml-auto inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-sky-200 bg-sky-50 px-3 py-2.5 text-xs font-black text-sky-700 shadow-sm hover:border-sky-300 hover:bg-sky-100" title="刷新素材库">
-            <RefreshCw className={cn('size-4', isRefreshing && 'animate-spin')} />刷新
-          </button>
-          <button type="button" onClick={() => void handleMarkAllRead()} disabled={isMarkingAllRead || unreadVideoIds.size === 0} className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs font-black text-slate-700 shadow-sm hover:border-sky-300 hover:text-sky-700 disabled:cursor-not-allowed disabled:opacity-50" title="将视频素材库中所有未读视频标为已读">
-            {isMarkingAllRead ? <Loader2 className="size-4 animate-spin" /> : <CheckCircle2 className="size-4" />}
-            <span className="hidden sm:inline">全部标为已读</span><span className="sm:hidden">全部已读</span>
-          </button>
-          <button type="button" onClick={() => { setError(''); setNewFolderDraft(''); setIsFolderOpen(true); }} className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-slate-900 px-3 py-2.5 text-xs font-black text-white shadow-sm hover:bg-slate-800">
-            <Plus className="size-4" />新建文件夹
-          </button>
+          <div className="ml-auto flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void refresh()}
+              className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border border-sky-200 bg-sky-50 px-3 text-xs font-black text-sky-700 shadow-xs transition-all hover:border-sky-300 hover:bg-sky-100"
+              title="刷新素材库"
+            >
+              <RotateCw className={cn('size-3.5', isRefreshing && 'animate-spin')} strokeWidth={2.4} />
+              <span>刷新</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleMarkAllRead()}
+              disabled={isMarkingAllRead || unreadVideoIds.size === 0}
+              className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-black text-slate-700 shadow-xs transition-all hover:border-slate-300 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-45"
+              title="将视频素材库中所有未读视频标为已读"
+            >
+              {isMarkingAllRead ? <Loader2 className="size-3.5 animate-spin" /> : <CheckCheck className="size-3.5 text-emerald-600" strokeWidth={2.4} />}
+              <span className="hidden sm:inline">全部标为已读</span><span className="sm:hidden">全部已读</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => { setError(''); setNewFolderDraft(''); setIsFolderOpen(true); }}
+              className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 text-xs font-black text-white shadow-xs transition-all hover:bg-slate-800"
+            >
+              <FolderPlus className="size-3.5" strokeWidth={2.4} />
+              <span>新建文件夹</span>
+            </button>
+          </div>
         </div>
-        {(error || notice) && <div className={cn('rounded-2xl px-4 py-3 text-sm font-bold', selectedFolder && 'mb-3', error ? 'bg-red-50 text-red-600' : 'bg-emerald-50 text-emerald-700')}>{error || notice}</div>}
+        {error && (
+          <div className={cn('flex items-center justify-between gap-3 rounded-2xl bg-red-50 px-4 py-2.5 text-xs font-bold text-red-600', (selectedFolder || isFolderHome) && 'mb-3')}>
+            <span>{error}</span>
+            <button type="button" onClick={() => setError('')} className="rounded-lg p-1 text-red-400 hover:bg-red-100 hover:text-red-600" aria-label="关闭错误提示">
+              <X className="size-3.5" />
+            </button>
+          </div>
+        )}
+        {isFolderHome && (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setSelectedCategoryId(ALL_CATEGORY_ID)}
+                className={cn(
+                  'inline-flex h-9 items-center gap-2 rounded-xl border px-3.5 text-xs font-black transition-all duration-150',
+                  selectedCategoryId === ALL_CATEGORY_ID
+                    ? categoryActiveStyle(ALL_CATEGORY_ID)
+                    : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900'
+                )}
+              >
+                <span className={cn('size-2 rounded-full', selectedCategoryId === ALL_CATEGORY_ID ? 'bg-white' : categoryDotColor(ALL_CATEGORY_ID))} />
+                <span>全部</span>
+                <span className={cn('rounded-md px-1.5 py-0.5 text-[10px] font-black tabular-nums', selectedCategoryId === ALL_CATEGORY_ID ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-500')}>
+                  {sortedFolders.length}
+                </span>
+              </button>
+              {categories.map((category) => {
+                const count = categoryStats.counts.get(category.id) || 0;
+                const unread = categoryStats.unreadCounts.get(category.id) || 0;
+                const active = selectedCategoryId === category.id;
+                return (
+                  <button
+                    key={category.id}
+                    type="button"
+                    onClick={() => setSelectedCategoryId(category.id)}
+                    className={cn(
+                      'relative inline-flex h-9 items-center gap-2 rounded-xl border px-3.5 text-xs font-black transition-all duration-150',
+                      active
+                        ? categoryActiveStyle(category.id)
+                        : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900'
+                    )}
+                  >
+                    <span className={cn('size-2 rounded-full', active ? 'bg-white' : categoryDotColor(category.id))} />
+                    <span>{category.name}</span>
+                    <span className={cn('rounded-md px-1.5 py-0.5 text-[10px] font-black tabular-nums', active ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-500')}>
+                      {count}
+                    </span>
+                    {unread > 0 && (
+                      <span className="absolute -right-1 -top-1 size-2.5 rounded-full bg-rose-500 ring-2 ring-white" title={`${unread} 个未看视频`} />
+                    )}
+                  </button>
+                );
+              })}
+              {categoryStats.otherCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedCategoryId(OTHER_CATEGORY_ID)}
+                  className={cn(
+                    'relative inline-flex h-9 items-center gap-2 rounded-xl border px-3.5 text-xs font-black transition-all duration-150',
+                    selectedCategoryId === OTHER_CATEGORY_ID
+                      ? categoryActiveStyle(OTHER_CATEGORY_ID)
+                      : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900'
+                  )}
+                >
+                  <span className={cn('size-2 rounded-full', selectedCategoryId === OTHER_CATEGORY_ID ? 'bg-white' : categoryDotColor(OTHER_CATEGORY_ID))} />
+                  <span>其他</span>
+                  <span className={cn('rounded-md px-1.5 py-0.5 text-[10px] font-black tabular-nums', selectedCategoryId === OTHER_CATEGORY_ID ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-500')}>
+                    {categoryStats.otherCount}
+                  </span>
+                  {categoryStats.otherUnread > 0 && (
+                    <span className="absolute -right-1 -top-1 size-2.5 rounded-full bg-rose-500 ring-2 ring-white" title={`${categoryStats.otherUnread} 个未看视频`} />
+                  )}
+                </button>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setCategoryError('');
+                setNewCategoryName('');
+                setNewCategoryKeywords('');
+                setIsCategoryModalOpen(true);
+              }}
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-bold text-slate-600 transition-colors hover:border-sky-300 hover:bg-sky-50 hover:text-sky-700"
+              title="新增或管理款式分类"
+            >
+              <Plus className="size-3.5" strokeWidth={2.4} />
+              <span>新增类别</span>
+            </button>
+          </div>
+        )}
         {selectedFolder && (
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
             <button type="button" onClick={() => setSelectedFolder('')} className="inline-flex h-11 shrink-0 whitespace-nowrap items-center justify-center gap-2 rounded-xl border-2 border-slate-800 bg-slate-900 px-4 text-sm font-black text-white shadow-sm transition-all hover:-translate-y-0.5 hover:bg-slate-800 hover:shadow-md">
@@ -1270,7 +1596,85 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
         </div>
       )}
 
-      {isFolderOpen && <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4" onMouseDown={() => setIsFolderOpen(false)}><div className="w-full max-w-sm rounded-3xl border border-white/80 bg-white p-6 shadow-2xl" onMouseDown={(event) => event.stopPropagation()}><div className="flex items-center justify-between"><h2 className="text-xl font-black">新建文件夹</h2><button type="button" onClick={() => setIsFolderOpen(false)} className="rounded-xl p-2 text-slate-400 hover:bg-slate-100"><X className="size-5" /></button></div><input autoFocus value={newFolderDraft} onChange={(event) => setNewFolderDraft(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') void handleCreateFolder(); }} placeholder="例如：富贵牡丹" className="mt-5 h-11 w-full rounded-2xl border border-slate-200 bg-slate-50 px-3 text-sm font-bold outline-none focus:border-sky-300 focus:bg-white" /><button type="button" onClick={() => void handleCreateFolder()} className="mt-4 w-full rounded-2xl bg-slate-900 py-3 text-sm font-black text-white hover:bg-slate-800">创建文件夹</button></div></div>}
+      {isFolderOpen && <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4" onMouseDown={() => setIsFolderOpen(false)}><div className="w-full max-w-sm rounded-3xl border border-white/80 bg-white p-6 shadow-2xl" onMouseDown={(event) => event.stopPropagation()}><div className="flex items-center justify-between"><h2 className="text-xl font-black">新建文件夹</h2><button type="button" onClick={() => setIsFolderOpen(false)} className="rounded-xl p-2 text-slate-400 hover:bg-slate-100"><X className="size-5" /></button></div><input autoFocus value={newFolderDraft} onChange={(event) => setNewFolderDraft(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') void handleCreateFolder(); }} placeholder="例如：富贵牡丹挂画" className="mt-5 h-11 w-full rounded-2xl border border-slate-200 bg-slate-50 px-3 text-sm font-bold outline-none focus:border-sky-300 focus:bg-white" /><button type="button" onClick={() => void handleCreateFolder()} className="mt-4 w-full rounded-2xl bg-slate-900 py-3 text-sm font-black text-white hover:bg-slate-800">创建文件夹</button></div></div>}
+
+      {isCategoryModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4" onMouseDown={() => setIsCategoryModalOpen(false)}>
+          <div className="w-full max-w-md rounded-3xl border border-white/80 bg-white p-6 shadow-2xl" onMouseDown={(event) => event.stopPropagation()}>
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="text-lg font-black text-slate-900">管理款式类别</h2>
+                <p className="mt-0.5 text-xs font-semibold text-slate-400">文件夹名称包含对应关键词时会自动归类</p>
+              </div>
+              <button type="button" onClick={() => setIsCategoryModalOpen(false)} className="rounded-xl p-2 text-slate-400 hover:bg-slate-100"><X className="size-5" /></button>
+            </div>
+
+            <div className="mt-4 space-y-3 rounded-2xl bg-slate-50 p-4">
+              <div>
+                <label className="block text-xs font-black text-slate-600">新类别名称</label>
+                <input
+                  autoFocus
+                  value={newCategoryName}
+                  disabled={isSavingCategory}
+                  onChange={(event) => { setNewCategoryName(event.target.value); if (categoryError) setCategoryError(''); }}
+                  onKeyDown={(event) => { if (event.key === 'Enter') void handleAddCategory(); }}
+                  placeholder="例如：冰箱贴、香薰、屏风"
+                  className="mt-1.5 h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-xs font-bold outline-none focus:border-sky-400 disabled:opacity-60"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-black text-slate-600">额外匹配关键词（可选，空格或逗号分隔）</label>
+                <input
+                  value={newCategoryKeywords}
+                  disabled={isSavingCategory}
+                  onChange={(event) => setNewCategoryKeywords(event.target.value)}
+                  onKeyDown={(event) => { if (event.key === 'Enter') void handleAddCategory(); }}
+                  placeholder="默认自动匹配类别名称，可补充同义词"
+                  className="mt-1.5 h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold outline-none focus:border-sky-400 disabled:opacity-60"
+                />
+              </div>
+              {categoryError && <p className="text-xs font-bold text-red-600">{categoryError}</p>}
+              <button
+                type="button"
+                disabled={isSavingCategory}
+                onClick={() => void handleAddCategory()}
+                className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-slate-900 py-2.5 text-xs font-black text-white hover:bg-slate-800 disabled:opacity-50"
+              >
+                {isSavingCategory ? <Loader2 className="size-4 animate-spin" /> : <Plus className="size-4" />}
+                {isSavingCategory ? '正在保存' : '添加类别（全设备同步）'}
+              </button>
+            </div>
+
+            <div className="mt-5">
+              <div className="text-xs font-black text-slate-500">当前类别</div>
+              <div className="mt-2 space-y-2 max-h-52 overflow-y-auto pr-1">
+                {categories.map((category) => (
+                  <div key={category.id} className="flex items-center justify-between gap-2 rounded-xl border border-slate-200/80 bg-white px-3 py-2">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className={cn('rounded-full border px-2 py-0.5 text-[11px] font-black', categoryBadgeTone(category.id))}>{category.name}</span>
+                        {category.builtIn && <span className="text-[10px] font-bold text-slate-400">内置</span>}
+                      </div>
+                      <p className="mt-1 truncate text-[11px] font-medium text-slate-400">关键词：{category.keywords.join('、')}</p>
+                    </div>
+                    {!category.builtIn && (
+                      <button
+                        type="button"
+                        disabled={deletingCategoryId !== null}
+                        onClick={() => void handleDeleteCategory(category)}
+                        className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-red-50 hover:text-red-500 disabled:opacity-50"
+                        title={`删除类别“${category.name}”`}
+                      >
+                        {deletingCategoryId === category.id ? <Loader2 className="size-3.5 animate-spin" /> : <Trash2 className="size-3.5" />}
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {renamingFolder && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4" onMouseDown={closeRenameFolder}>

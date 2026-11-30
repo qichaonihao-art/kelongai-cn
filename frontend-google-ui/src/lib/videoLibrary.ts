@@ -1,4 +1,5 @@
 import { invalidateVideoLibraryCache, type VideoLibraryView } from './videoLibraryViewCache';
+import type { VideoLibraryCategory } from './videoLibraryCategories';
 
 export interface VideoLibraryItem {
   id: number;
@@ -379,6 +380,37 @@ export async function deleteVideoLibraryVideo(id: number) {
   const json = await readJson(response);
   if (!response.ok) throw new Error(errorMessage(json, '删除视频失败'));
   invalidateVideoLibraryCache();
+}
+
+export async function getVideoLibraryCategories(signal?: AbortSignal): Promise<VideoLibraryCategory[]> {
+  const response = await fetch('/api/video-library/categories', {
+    credentials: 'include',
+    signal,
+  });
+  const json = await readJson(response);
+  if (!response.ok) throw new Error(errorMessage(json, '读取款式类别失败'));
+  return Array.isArray(json?.categories) ? json.categories as VideoLibraryCategory[] : [];
+}
+
+export async function createVideoLibraryCategory(name: string, keywords?: string | string[]): Promise<VideoLibraryCategory> {
+  const response = await fetch('/api/video-library/categories', {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name, keywords }),
+  });
+  const json = await readJson(response);
+  if (!response.ok) throw new Error(errorMessage(json, '新增款式类别失败'));
+  return json?.category as VideoLibraryCategory;
+}
+
+export async function deleteVideoLibraryCategory(id: string): Promise<void> {
+  const response = await fetch(`/api/video-library/categories/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    credentials: 'include',
+  });
+  const json = await readJson(response);
+  if (!response.ok) throw new Error(errorMessage(json, '删除款式类别失败'));
 }
 
 // Snapshot explicit IDs only; a failed item must not stop the remaining selection.

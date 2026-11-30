@@ -1793,6 +1793,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
     durationMin: 5,
     durationMax: 10,
     stylePreset: 'modern-minimal',
+    newYearBaseStyle: 'modern-minimal',
     character: '',
     audio: '',
     ratio: '9:16',
@@ -4476,6 +4477,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
         durationMax: idea.durationMax || paintingPlan.durationMax,
         ratio: paintingPlan.ratio,
         stylePreset: paintingPlan.stylePreset,
+        newYearBaseStyle: paintingPlan.newYearBaseStyle,
         character: paintingPlan.character,
         audio: paintingPlan.audio,
         scene: paintingPlan.scene,
@@ -4778,7 +4780,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
       setPaintingBatchResolution(run.resolution);
       paintingBatchPreferenceRef.current[getPaintingProductType(run.profile)] = { model: run.model, resolution: run.resolution };
       if (run.profile.productType !== 'ornament') setPaintingProfile(run.profile);
-      setPaintingPlan(run.plan);
+      setPaintingPlan({ ...run.plan, newYearBaseStyle: run.plan.newYearBaseStyle || 'modern-minimal' });
       if (run.profile.productType === 'ornament') {
         setOrnamentWidthCm(Number(run.profile.widthCm) || 20);
         setOrnamentHeightCm(Number(run.profile.heightCm) || 20);
@@ -5290,7 +5292,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
         return true;
       }));
       if (item.profile.structureVersion !== ORNAMENT_STRUCTURE_VERSION || !restoredFile || !restoredViews.every(Boolean)) {
-        if (item.plan) setPaintingPlan(item.plan);
+        if (item.plan) setPaintingPlan({ ...item.plan, newYearBaseStyle: item.plan.newYearBaseStyle || 'modern-minimal' });
         setPaintingError('请补齐本款正面和背面，重新分析摆件后再生成。');
         return;
       }
@@ -5339,7 +5341,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
     setPaintingVariationRound(restoredRound);
     setPaintingCreativeSessionId(item.creativeSessionId || '');
     if (item.plan) {
-      setPaintingPlan(item.plan);
+      setPaintingPlan({ ...item.plan, newYearBaseStyle: item.plan.newYearBaseStyle || 'modern-minimal' });
     } else {
       setPaintingPlan((previous) => ({
         ...previous,
@@ -6326,6 +6328,34 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
                             选定后，场景、人物服装、色彩、光线、镜头、声音和文案语气会整套保持一致。
                           </span>
                         </label>
+                        {paintingPlan.stylePreset === 'new-year' && (
+                          <label className="text-[11px] font-semibold text-slate-500 sm:col-span-2">
+                            新年主题搭配的装修风格
+                            <select
+                              value={paintingPlan.newYearBaseStyle || 'modern-minimal'}
+                              onChange={(event) => {
+                                setPaintingPlan((previous) => ({ ...previous, newYearBaseStyle: event.target.value }));
+                                setPaintingIdeas([]);
+                                setPaintingSelectedIdea(null);
+                                setPaintingFrameworkBatch(0);
+                                setPaintingBatchIdeas([]);
+                                setPaintingFullPrompt('');
+                                if (paintingSeedanceSourceRef.current?.prompt.trim() === seedancePrompt.trim()) {
+                                  setSeedancePrompt('');
+                                  paintingSeedanceSourceRef.current = null;
+                                }
+                              }}
+                              className="mt-1 block h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-700 outline-none focus:border-rose-300"
+                            >
+                              {PAINTING_STYLE_OPTIONS.filter((option) => option.value !== 'new-year').map((option) => (
+                                <option key={option.value} value={option.value}>{option.label} · {option.description}</option>
+                              ))}
+                            </select>
+                            <span className="mt-1 block text-[10px] font-medium leading-4 text-slate-400">
+                              保留所选装修的家具、材质与人物服装，在场景中自然加入少量春节装饰。
+                            </span>
+                          </label>
+                        )}
                         <div className="text-[11px] font-semibold text-slate-500">
                           方案数量
                           <div className="mt-1 flex h-9 items-center rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-600">
@@ -9025,7 +9055,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
                 ['计费单价', `${getSeedanceRatePerSecond(paintingBatchModel, paintingBatchResolution) ?? '暂无法估算'}元/秒`],
                 ['画面比例', paintingPlan.ratio || seedanceRatio],
                 ['单条时长', `${paintingPlan.durationMin}-${paintingPlan.durationMax} 秒`],
-                ['本轮风格', getPaintingStyleLabel(paintingPlan.stylePreset)],
+                ['本轮风格', paintingPlan.stylePreset === 'new-year' ? `新年主题 · ${getPaintingStyleLabel(paintingPlan.newYearBaseStyle || 'modern-minimal')}` : getPaintingStyleLabel(paintingPlan.stylePreset)],
                 ['生成声音', (paintingBatchModel === 'wan3.0-video' ? paintingWanGenerateAudio : seedanceGenerateAudio) ? '开启' : '关闭'],
               ].map(([label, value]) => (
                 <div key={label} className="rounded-xl bg-slate-50 px-3 py-2">

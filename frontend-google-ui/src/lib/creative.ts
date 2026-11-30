@@ -961,6 +961,7 @@ export interface PaintingMaterialPlan {
   durationMin: number;
   durationMax: number;
   stylePreset: string;
+  newYearBaseStyle?: string;
   character: string;
   audio: string;
   ratio: string;
@@ -1192,6 +1193,7 @@ export async function generatePaintingIdeaPrompt(
     durationMax?: number;
     ratio?: string;
     stylePreset?: string;
+    newYearBaseStyle?: string;
     character?: string;
     audio?: string;
     scene?: string;

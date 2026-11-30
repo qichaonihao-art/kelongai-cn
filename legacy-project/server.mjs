@@ -2089,6 +2089,13 @@ function getCollectionDb() {
         created_at INTEGER NOT NULL DEFAULT (unixepoch())
       );
 
+      CREATE TABLE IF NOT EXISTS video_library_categories (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL UNIQUE,
+        keywords_json TEXT NOT NULL DEFAULT '[]',
+        created_at INTEGER NOT NULL DEFAULT (unixepoch())
+      );
+
       CREATE TABLE IF NOT EXISTS painting_folder_bindings (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         painting_name TEXT NOT NULL DEFAULT '',
@@ -2751,6 +2758,94 @@ function dbCreateVideoLibraryFolder(folderName) {
   const normalized = sanitizeVideoLibraryFolder(folderName);
   getCollectionDb().prepare('INSERT OR IGNORE INTO video_library_folders (folder_name) VALUES (?)').run(normalized);
   return normalized;
+}
+
+const BUILTIN_VIDEO_LIBRARY_CATEGORY_NAMES = new Set(['摆台', '贴画', '挂画']);
+
+function normalizeVideoLibraryCategoryKeywords(name, rawKeywords) {
+  const parts = Array.isArray(rawKeywords)
+    ? rawKeywords
+    : String(rawKeywords || '').split(/[\s,，、/|+]+/).filter(Boolean);
+  const seen = new Set();
+  const result = [];
+  for (const item of [name, ...parts]) {
+    const trimmed = String(item || '').trim().slice(0, 30);
+    if (!trimmed) continue;
+    const key = trimmed.toLocaleLowerCase('zh-CN');
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(trimmed);
+  }
+  return result;
+}
+
+function dbGetVideoLibraryCategories() {
+  const rows = getCollectionDb().prepare(
+    'SELECT id, name, keywords_json FROM video_library_categories ORDER BY created_at ASC, id ASC'
+  ).all();
+  return rows.map((row) => {
+    let parsedKeywords = [];
+    try {
+      const raw = JSON.parse(row.keywords_json || '[]');
+      if (Array.isArray(raw)) parsedKeywords = raw;
+    } catch {
+      parsedKeywords = [];
+    }
+    return {
+      id: `db-${Number(row.id)}`,
+      name: String(row.name || '').trim(),
+      keywords: normalizeVideoLibraryCategoryKeywords(String(row.name || '').trim(), parsedKeywords),
+      builtIn: false,
+    };
+  }).filter((item) => item.name && !BUILTIN_VIDEO_LIBRARY_CATEGORY_NAMES.has(item.name));
+}
+
+function dbCreateVideoLibraryCategory(name, rawKeywords) {
+  const cleanedName = String(name || '').trim().slice(0, 30);
+  if (!cleanedName) {
+    const error = new Error('请输入类别名称');
+    error.statusCode = 400;
+    throw error;
+  }
+  if (BUILTIN_VIDEO_LIBRARY_CATEGORY_NAMES.has(cleanedName)) {
+    const error = new Error(`“${cleanedName}”是系统内置类别，无需重复添加`);
+    error.statusCode = 409;
+    throw error;
+  }
+  const existing = getCollectionDb().prepare('SELECT id FROM video_library_categories WHERE name = ?').get(cleanedName);
+  if (existing) {
+    const error = new Error(`类别“${cleanedName}”已存在`);
+    error.statusCode = 409;
+    throw error;
+  }
+  const keywords = normalizeVideoLibraryCategoryKeywords(cleanedName, rawKeywords);
+  const info = getCollectionDb().prepare(
+    'INSERT INTO video_library_categories (name, keywords_json) VALUES (?, ?)'
+  ).run(cleanedName, JSON.stringify(keywords));
+  return {
+    id: `db-${Number(info.lastInsertRowid)}`,
+    name: cleanedName,
+    keywords,
+    builtIn: false,
+  };
+}
+
+function dbDeleteVideoLibraryCategory(rawId) {
+  const idMatch = String(rawId || '').match(/^(?:db-)?(\d+)$/);
+  if (!idMatch) {
+    const error = new Error('类别编号不合法');
+    error.statusCode = 400;
+    throw error;
+  }
+  const numericId = Number(idMatch[1]);
+  const existing = getCollectionDb().prepare('SELECT id, name FROM video_library_categories WHERE id = ?').get(numericId);
+  if (!existing) {
+    const error = new Error('类别不存在或已被其他设备删除');
+    error.statusCode = 404;
+    throw error;
+  }
+  getCollectionDb().prepare('DELETE FROM video_library_categories WHERE id = ?').run(numericId);
+  return { id: `db-${numericId}`, name: existing.name };
 }
 
 function dbGetVideoLibraryItem(id) {
@@ -3990,6 +4085,36 @@ async function handleGetVideoLibraryFolders(req, res) {
   const folders = dbGetVideoLibraryFolders().sort((left, right) =>
     (counts.get(right) || 0) - (counts.get(left) || 0));
   sendJson(res, 200, { ok: true, folders, counts: Object.fromEntries(counts), recentFolders });
+}
+
+async function handleGetVideoLibraryCategories(req, res) {
+  try {
+    const categories = dbGetVideoLibraryCategories();
+    sendJson(res, 200, { ok: true, categories });
+  } catch (error) {
+    sendJson(res, 500, { error: error.message || '读取款式类别失败' });
+  }
+}
+
+async function handleCreateVideoLibraryCategory(req, res) {
+  try {
+    const body = await readRequestBody(req);
+    const category = dbCreateVideoLibraryCategory(readValue(body?.name), body?.keywords);
+    sendJson(res, 201, { ok: true, category });
+  } catch (error) {
+    sendJson(res, error.statusCode || 500, { error: error.message || '新增款式类别失败' });
+  }
+}
+
+async function handleDeleteVideoLibraryCategory(req, res, rawId) {
+  try {
+    const deleted = dbDeleteVideoLibraryCategory(decodeURIComponent(rawId).trim());
+    sendJson(res, 200, { ok: true, category: deleted });
+  } catch (error) {
+    sendJson(res, error instanceof URIError ? 400 : (error.statusCode || 500), {
+      error: error instanceof URIError ? '类别编号不合法' : (error.message || '删除款式类别失败'),
+    });
+  }
 }
 
 async function handleGetVideoLibrarySummary(req, res) {
@@ -16277,8 +16402,22 @@ const PAINTING_STYLE_PROFILES = {
   },
 };
 
-function resolvePaintingStyleProfile(value) {
-  return PAINTING_STYLE_PROFILES[readValue(value)] || PAINTING_STYLE_PROFILES['modern-minimal'];
+function resolvePaintingStyleProfile(value, newYearBaseStyle) {
+  const styleKey = readValue(value);
+  if (styleKey !== PAINTING_NEW_YEAR_STYLE) {
+    return PAINTING_STYLE_PROFILES[styleKey] || PAINTING_STYLE_PROFILES['modern-minimal'];
+  }
+  const baseKey = readValue(newYearBaseStyle);
+  const base = baseKey && baseKey !== PAINTING_NEW_YEAR_STYLE
+    ? PAINTING_STYLE_PROFILES[baseKey] || PAINTING_STYLE_PROFILES['modern-minimal']
+    : PAINTING_STYLE_PROFILES['modern-minimal'];
+  const festival = PAINTING_STYLE_PROFILES[PAINTING_NEW_YEAR_STYLE];
+  return {
+    label: `${festival.label} · ${base.label}`,
+    direction: `装修基础必须保持「${base.label}」：${base.direction} 春节只叠加在这一装修风格的现有空间中，不改换家具材质、空间风格或服装款式，不把现代、轻奢等场景统一变为传统中式场景。${festival.direction}`,
+    wardrobe: festival.wardrobe,
+    newYearTheme: true,
+  };
 }
 
 const PAINTING_REAL_SIZE_RULE = '【第一道锁·40×80厘米真实尺寸】这是宽40厘米、高80厘米、宽高比1:2的小型竖幅挂画，不是大型卷轴。优先按可见关系执行：挂画宽度约等于普通成年女性肩宽，不得明显宽于肩膀；画高严格约为完整站立成年人身高的一半。挂在标准房门旁时，画高约为门高的40%，画宽约为门宽的一半；挂在1.8-2.0米三人沙发上方时，画宽约为沙发宽度的五分之一。人物、房门或沙发必须与挂画处于相近景深，禁止用远近错位伪造比例。输出视频9:16只是视频画布，绝不是挂画外形；空间镜头使用45-55mm等效标准透视，禁止超广角、近大远小和先做巨幅画再缩小。';
@@ -16754,7 +16893,7 @@ async function generateStickerIdeasCore(body, apiKey) {
   const profile = normalizeStickerProfile(body.profile);
   const plan = body.plan || {};
   const batch = ((Math.trunc(Number(body.batch) || 0) % 4) + 4) % 4;
-  const style = resolvePaintingStyleProfile(plan.stylePreset);
+  const style = resolvePaintingStyleProfile(plan.stylePreset, plan.newYearBaseStyle);
   const request = buildStickerIdeasRequest(profile, plan, batch, Number(body.variationRound) || 0, body.avoidIdeas, style);
   const call = (text) => callDoubaoArkText({ apiKey, model: DEFAULT_DOUBAO_MULTIMODAL_MODEL, content: [{ type: 'input_text', text }] });
   const answer = await call(request);
@@ -16791,7 +16930,7 @@ async function generateStickerIdeaPromptCore(apiKey, profile, idea, context) {
   const normalized = normalizeStickerProfile(profile);
   const range = stickerDuration(idea.directionNumber, idea.durationMin || context.durationMin, idea.durationMax || context.durationMax);
   const stylePreset = idea.stylePreset || context.stylePreset;
-  const style = resolvePaintingStyleProfile(stylePreset);
+  const style = resolvePaintingStyleProfile(stylePreset, context.newYearBaseStyle);
   const request = buildStickerVideoRequest(normalized, idea, context, style);
   // 单次生成使用75秒超时，避免偶发上游悬挂导致界面长期等待。
   const call = (text) => callDoubaoArkText({
@@ -16818,7 +16957,7 @@ async function generateOrnamentIdeasCore(body, apiKey) {
   const frameworks = ORNAMENT_FRAMEWORKS.slice(batch * 10, batch * 10 + 10);
   const count = frameworks.length;
   const variationRound = Math.max(0, Math.trunc(Number(body.variationRound) || 0));
-  const request = buildOrnamentIdeasRequest(profile, plan, batch, variationRound, resolvePaintingStyleProfile(plan.stylePreset), body.avoidIdeas);
+  const request = buildOrnamentIdeasRequest(profile, plan, batch, variationRound, resolvePaintingStyleProfile(plan.stylePreset, plan.newYearBaseStyle), body.avoidIdeas);
   const call = (text) => callDoubaoArkText({ apiKey, model: DEFAULT_DOUBAO_MULTIMODAL_MODEL, content: [{ type: 'input_text', text }] });
   const answer = await call(request);
   const parsed = await parsePaintingIdeasWithJsonRetry(answer, () => call(`${request}\n上一次结果无法解析，请只输出完整合法JSON数组，不得截断。`));
@@ -16843,12 +16982,13 @@ async function generateOrnamentIdeaPromptCore(apiKey, profile, idea, context) {
   requireCurrentOrnamentProfile(profile);
   const normalized = normalizeOrnamentProfile(profile);
   const range = ornamentDuration(idea.durationMin || context.durationMin, idea.durationMax || context.durationMax);
-  const request = buildOrnamentVideoRequest(normalized, idea, context, resolvePaintingStyleProfile(context.stylePreset));
+  const style = resolvePaintingStyleProfile(context.stylePreset, context.newYearBaseStyle);
+  const request = buildOrnamentVideoRequest(normalized, idea, context, style);
   const call = (text) => callDoubaoArkText({ apiKey, model: DEFAULT_DOUBAO_MULTIMODAL_MODEL, content: [{ type: 'input_text', text }], timeoutMs: 75 * 1000 });
   const prompt = String(await call(request) || '').trim();
   if (!prompt) throw new Error('模型返回的提示词为空');
   const duration = resolveMaterialPromptDuration(prompt, range);
-  return { prompt: ensureOrnamentPrompt(normalizeMaterialPromptDuration(prompt, duration), normalized, idea.directionNumber, { style: resolvePaintingStyleProfile(context.stylePreset), scene: context.scene, character: context.character, variationIndex: context.elementVariationIndex }), duration };
+  return { prompt: ensureOrnamentPrompt(normalizeMaterialPromptDuration(prompt, duration), normalized, idea.directionNumber, { style, scene: context.scene, character: context.character, variationIndex: context.elementVariationIndex }), duration };
 }
 
 function assertMaterialProductType(productType, ...sources) {
@@ -16891,7 +17031,7 @@ async function generatePaintingIdeasCore(body, apiKey, requestId) {
     const ratio = readValue(plan.ratio) || '9:16';
     const scene = readValue(plan.scene);
     const extraRequirements = readValue(plan.extraRequirements);
-    const styleProfile = resolvePaintingStyleProfile(plan.stylePreset);
+    const styleProfile = resolvePaintingStyleProfile(plan.stylePreset, plan.newYearBaseStyle);
     const variationRound = Math.max(0, Number.parseInt(String(body.variationRound || 0), 10) || 0);
     const avoidIdeas = Array.isArray(body.avoidIdeas)
       ? body.avoidIdeas.map((item) => readValue(item).slice(0, 120)).filter(Boolean).slice(0, 12)
@@ -17138,7 +17278,7 @@ async function generatePaintingIdeaPromptCore(requestId, apiKey, profile, idea, 
   const fallbackDuration =
     Number(idea?.duration) || Number(context.duration) || (hasDurationRange ? Math.round((durationMin + durationMax) / 2) : 8);
   const ratio = readValue(idea?.ratio) || readValue(context.ratio) || '9:16';
-  const styleProfile = resolvePaintingStyleProfile(idea?.stylePreset || context.stylePreset);
+  const styleProfile = resolvePaintingStyleProfile(idea?.stylePreset || context.stylePreset, context.newYearBaseStyle);
   const character = readValue(idea?.character) || readValue(context.character);
   const audio = readValue(idea?.audio) || readValue(context.audio);
   const scene = readValue(idea?.scene) || readValue(context.scene);
@@ -17257,7 +17397,7 @@ ${hasDurationRange ? `8. 总时长必须在 ${durationMin}~${durationMax} 秒之
   if (isContentDetailScan) {
     promptText = ensurePaintingContentDetailVariant(promptText, elementVariationIndex);
   }
-  if (styleProfile === PAINTING_STYLE_PROFILES[PAINTING_NEW_YEAR_STYLE]) {
+  if (styleProfile.newYearTheme) {
     const sceneStyle = `\n\n【新年主题】${styleProfile.direction}`;
     promptText = promptText.replace(/(\n[ \t]*总时长[：:][^\n]*)?$/, (durationLine) => sceneStyle + durationLine);
   }
@@ -22243,6 +22383,21 @@ const server = createServer(async (req, res) => {
 
   if (req.method === 'DELETE' && url.pathname.startsWith('/api/video-library/folders/')) {
     await handleDeleteVideoLibraryFolder(req, res, url.pathname.slice('/api/video-library/folders/'.length));
+    return;
+  }
+
+  if (req.method === 'GET' && url.pathname === '/api/video-library/categories') {
+    await handleGetVideoLibraryCategories(req, res);
+    return;
+  }
+
+  if (req.method === 'POST' && url.pathname === '/api/video-library/categories') {
+    await handleCreateVideoLibraryCategory(req, res);
+    return;
+  }
+
+  if (req.method === 'DELETE' && url.pathname.startsWith('/api/video-library/categories/')) {
+    await handleDeleteVideoLibraryCategory(req, res, url.pathname.slice('/api/video-library/categories/'.length));
     return;
   }
 

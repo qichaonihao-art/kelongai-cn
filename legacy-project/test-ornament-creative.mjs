@@ -529,6 +529,28 @@ for (const [stylePreset, label, feature] of styleCases) {
 }
 console.log('PASS: 10 styles carry concrete scenery and wardrobe through prompt generation, manual and batch video payloads; natural side/table display replaces chest-held poses.');
 
+for (const [baseStyle, feature] of [['modern-minimal', '简洁布艺家具'], ['oriental-luxury', '深胡桃木柜体与细木格栅']]) {
+ const festivePlan = { ...plan, stylePreset: 'new-year', newYearBaseStyle: baseStyle };
+ reply = JSON.stringify(ORNAMENT_FRAMEWORKS.slice(0, 10).map(f => ({ title: f.title, summary: `边柜旁有${feature}，角落摆一枝红果；${f.action}` })));
+ const prepared = await server.generatePaintingIdeasCore({ productType: 'ornament', profile, plan: festivePlan, batch: 0 }, 'test', `new-year-${baseStyle}`);
+ assert.equal(prepared.ideas.length, 10);
+ const ideasRequest = JSON.stringify(payloads.at(-1).payload);
+ assert.ok(ideasRequest.includes(feature));
+ assert.ok(ideasRequest.includes('春节'));
+ reply = '创意内容：镜头缓慢经过边柜，摆件固定不动。\n总时长：6秒';
+ const generated = await server.generatePaintingIdeaPromptCore(`new-year-${baseStyle}`, 'test', profile, prepared.ideas[0], festivePlan);
+ const promptRequest = JSON.stringify(payloads.at(-1).payload);
+ assert.ok(promptRequest.includes(feature));
+ assert.ok(promptRequest.includes('春节'));
+ assert.ok(generated.prompt.includes(feature));
+ assert.ok(generated.prompt.includes('春节'));
+}
+reply = '创意内容：现代轻奢客厅展示摆件。\n总时长：6秒';
+const regularStyle = await server.generatePaintingIdeaPromptCore('regular-luxury', 'test', profile, { directionNumber: 13, productType: 'ornament' }, { ...plan, stylePreset: 'modern-luxury', newYearBaseStyle: 'oriental-luxury' });
+assert.ok(regularStyle.prompt.includes('石材、金属、皮质'));
+assert.doesNotMatch(regularStyle.prompt, /春节|红果枝|新年主题/);
+console.log('PASS: New Year decor combines with chosen renovation style; regular style remains non-festive.');
+
 console.log('PASS: real-world scale anchors replace oversized human-shot occupancy; default and custom dimensions survive manual/batch payloads.');
 const expandedIdeas = JSON.stringify(ORNAMENT_FRAMEWORKS.slice(0, 10).map(f => ({ title: f.title, summary: '奶油墙面、圆润布艺椅、暖光灯；' + f.action })));
 reply = expandedIdeas;
