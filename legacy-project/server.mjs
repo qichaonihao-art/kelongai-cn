@@ -1,4 +1,5 @@
 import { createMediaProcessExecutor } from './media-process-queue.mjs';
+import { diagnoseCreativeFailure, sampleHostPressure } from './request-failure-diagnostics.mjs';
 import { createClipSceneDetectionService, getClipEndBeforeDetectedCut } from './clip-scene-detection.mjs';
 import { ALIYUN_VOICE_MODEL, LEGACY_ALIYUN_VOICE_MODEL, canReuseAliyunShotVoice, createAliyunVoiceService } from './aliyun-voice.mjs';
 import { createPersonReplacementService } from './person-replacement.mjs';
@@ -15013,14 +15014,16 @@ async function handleDoubaoMultimodal(req, res) {
       });
       const rawError = json?.error?.message || json?.message || json?.code || '';
       const zhError = translateUpstreamError(rawError, `方舟 API 请求失败（状态码 ${upstreamRes.status}）`);
+      const diagnostic = diagnoseCreativeFailure({ source: 'doubao', stage, upstreamStatus: upstreamRes.status, pressure: sampleHostPressure(), requestId });
       if (shouldStream) {
-        writeSseEvent(res, 'error', { error: zhError, upstream: json || responseText });
+        writeSseEvent(res, 'error', { error: `${diagnostic.message} ${zhError}（请求编号：${requestId}）`, upstream: json || responseText, diagnostic });
         res.end();
         return;
       }
       sendJson(res, upstreamRes.status, {
         error: zhError,
-        upstream: json || responseText
+        upstream: json || responseText,
+        diagnostic,
       });
       return;
     }
@@ -15082,6 +15085,7 @@ async function handleDoubaoMultimodal(req, res) {
       error?.name === 'TimeoutError' ||
       error?.name === 'AbortError' ||
       /network|fetch failed|terminated|socket|connection|econn|timeout|timed out|aborted/i.test(String(error?.message || ''));
+    const timedOut = error?.name === 'TimeoutError' || /timeout|timed out/i.test(String(error?.message || ''));
 
     const zhError = isBodyParseOrSizeError
       ? error.message
@@ -15089,14 +15093,19 @@ async function handleDoubaoMultimodal(req, res) {
         ? '豆包连接偶发中断或超时，系统已尝试兜底重试；如果仍失败，请稍后再试。'
         : translateUpstreamError(error?.message, `豆包请求失败，请稍后重试。`);
 
+    const diagnostic = !isBodyParseOrSizeError
+      ? diagnoseCreativeFailure({ source: 'doubao', stage, timeout: timedOut, networkError: isNetworkOrTimeoutError && !timedOut, pressure: sampleHostPressure(), requestId })
+      : null;
+
     if (shouldStream) {
-      writeSseEvent(res, 'error', { error: zhError, debug: { originalMessage: error?.message || '', stage } });
+      writeSseEvent(res, 'error', { error: diagnostic ? `${diagnostic.message}（请求编号：${requestId}）` : zhError, diagnostic, debug: { originalMessage: error?.message || '', stage } });
       res.end();
       return;
     }
 
     sendJson(res, isBodyParseOrSizeError ? 400 : (isNetworkOrTimeoutError ? 504 : 500), {
       error: zhError,
+      diagnostic,
       debug: { originalMessage: error?.message || '', stage }
     });
   }
@@ -19720,11 +19729,13 @@ async function handleSeedanceGetTask(req, res, taskId) {
 async function handleSeedanceCreateTask(req, res) {
   const requestId = randomBytes(6).toString('hex');
   const startedAt = Date.now();
+  let stage = 'read_body';
 
   try {
     const body = isMultipartFormRequest(req)
       ? await readSeedanceTaskFormBody(req)
       : await readRequestBody(req);
+    stage = 'prepare_media';
     const model = readValue(body?.model) || 'doubao-seedance-2-0-260128';
     const taskMode = readValue(body?.taskMode) || 'generate';
     const resolution = readValue(body?.resolution) || '720p';
@@ -20078,6 +20089,7 @@ async function handleSeedanceCreateTask(req, res) {
       referenceVideoCount: referenceVideoUrls.length,
     });
 
+    stage = 'request_upstream';
     const upstreamRes = await fetch(upstreamUrl, {
       method: 'POST',
       headers: {
@@ -20088,6 +20100,7 @@ async function handleSeedanceCreateTask(req, res) {
       body: JSON.stringify(requestPayload),
       signal: AbortSignal.timeout(60 * 1000)
     });
+    stage = 'read_upstream_response';
     const responseText = await upstreamRes.text();
     let json = null;
     try {
@@ -20102,9 +20115,11 @@ async function handleSeedanceCreateTask(req, res) {
         elapsedMs: Date.now() - startedAt
       });
       const rawError = json?.error?.message || json?.message || json?.code || '';
+      const diagnostic = diagnoseCreativeFailure({ source: 'video', stage, upstreamStatus: upstreamRes.status, pressure: sampleHostPressure(), requestId });
       sendJson(res, upstreamRes.status, {
         error: translateUpstreamError(rawError, `${modelLabel} 创建任务失败（状态码 ${upstreamRes.status}）`),
-        upstream: json || responseText
+        upstream: json || responseText,
+        diagnostic,
       });
       return;
     }
@@ -20133,13 +20148,20 @@ async function handleSeedanceCreateTask(req, res) {
   } catch (error) {
     console.error('[seedance create task] request failed', {
       requestId,
+      stage,
       message: error?.message || '',
       stack: error?.stack || '',
       elapsedMs: Date.now() - startedAt
     });
     const isBodyParseError = error?.message === '请求体不是合法 JSON';
+    const timedOut = error?.name === 'TimeoutError' || /timeout|timed out/i.test(String(error?.message || ''));
+    const networkError = error?.name === 'AbortError' || /aborted|fetch failed|socket|econn/i.test(String(error?.message || ''));
+    const diagnostic = !isBodyParseError && (timedOut || networkError)
+      ? diagnoseCreativeFailure({ source: 'video', stage, timeout: timedOut, networkError, pressure: sampleHostPressure(), requestId })
+      : null;
     sendJson(res, isBodyParseError ? 400 : Number(error?.statusCode) || 500, {
       error: isBodyParseError || error?.statusCode === 400 ? error.message : translateUpstreamError(error?.message, '视频生成任务创建失败，请稍后重试。'),
+      diagnostic,
       debug: { originalMessage: error?.message || '' }
     });
   }

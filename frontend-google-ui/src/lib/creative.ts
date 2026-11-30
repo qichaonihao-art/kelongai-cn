@@ -758,14 +758,20 @@ export async function sendCreativeMessage(options: {
 
     if (!response.ok) {
       let message = `${providerLabel}回答失败（HTTP ${response.status}）`;
+      let hadErrorDetails = false;
       try {
         const json = await response.json();
         if (json?.error) {
+          hadErrorDetails = true;
           message = String(json.error);
+          if (response.status >= 500 && typeof json?.diagnostic?.message === 'string') {
+            message = `${json.diagnostic.message}（请求编号：${json.diagnostic.requestId}）${json.error ? ` 原始错误：${String(json.error).slice(0, 240)}` : ''}`;
+          }
           if (json?.debug?.stage) {
             message += `，阶段：${String(json.debug.stage)}`;
           }
         } else if (json?.upstream) {
+          hadErrorDetails = true;
           message = typeof json.upstream === 'string'
             ? json.upstream
             : JSON.stringify(json.upstream);
@@ -775,6 +781,9 @@ export async function sendCreativeMessage(options: {
           const text = await response.text();
           if (text) message = text;
         } catch {}
+      }
+      if (response.status === 504 && !hadErrorDetails) {
+        message = `${providerLabel}请求返回 504，网关或模型服务超时；服务端未返回可核实的原因。`;
       }
       throw new Error(message);
     }
@@ -878,12 +887,17 @@ export async function createSeedanceTask(options: {
     });
   }
 
-  const response = await fetch('/api/seedance/tasks', {
-    method: 'POST',
-    credentials: 'include',
-    ...(headers ? { headers } : {}),
-    body,
-  });
+  let response: Response;
+  try {
+    response = await fetch('/api/seedance/tasks', {
+      method: 'POST',
+      credentials: 'include',
+      ...(headers ? { headers } : {}),
+      body,
+    });
+  } catch {
+    throw new Error('视频提交连接中断，无法确认模型是否已受理。请先核对任务记录，避免重复提交。');
+  }
 
   const json = await response.json().catch(() => null);
   if (!response.ok) {
@@ -893,6 +907,11 @@ export async function createSeedanceTask(options: {
       message = String(json.error);
     } else if (json?.upstream) {
       message = typeof json.upstream === 'string' ? json.upstream : JSON.stringify(json.upstream);
+    }
+    if (typeof json?.diagnostic?.message === 'string' && response.status >= 500) {
+      message = `${json.diagnostic.message}（请求编号：${json.diagnostic.requestId}）${json.error ? ` 原始错误：${String(json.error).slice(0, 240)}` : ''}`;
+    } else if (response.status === 504) {
+      message = `${json?.error ? `${message} ` : '视频提交返回 504，服务端未返回可核实的原因。'}模型可能已受理；请先核对任务记录，避免重复提交。`;
     }
     throw new Error(message);
   }
