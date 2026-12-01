@@ -28,6 +28,31 @@ export function normalizePaintingImages(painting) {
   return { source: normalize(painting.source), target };
 }
 
+export function resolveReplacementTempo(length, slot, originalText = '') {
+  if (!Number.isFinite(length) || length <= 0.2) {
+    throw fail(`「${String(originalText).slice(0, 18)}」新生成的语音异常为空，请稍后重试`, 502);
+  }
+  if (!Number.isFinite(slot) || slot <= 0.1) {
+    throw fail(`「${String(originalText).slice(0, 18)}」原句时间窗异常，请重新分析`, 422);
+  }
+  const rawTempo = length / slot;
+  if (!Number.isFinite(rawTempo)) {
+    throw fail(`「${String(originalText).slice(0, 18)}」语音时长计算异常，请重试`, 422);
+  }
+  if (rawTempo > 1.35) {
+    throw fail(
+      `「${String(originalText).slice(0, 18)}」新语音（${length.toFixed(1)}秒）比原句（${slot.toFixed(1)}秒）长太多，请精简几个字后重试`,
+      422
+    );
+  }
+  // When synthesized speech is noticeably shorter than the original slot (e.g. slower original
+  // delivery or natural pauses), keep natural speed (1.0x) and let BGM fill the trailing breath.
+  if (rawTempo < 0.88) {
+    return { tempo: 1.0, playedDuration: Math.min(slot, length) };
+  }
+  return { tempo: rawTempo, playedDuration: Math.min(slot, length / rawTempo) };
+}
+
 function fail(message, statusCode = 400) {
   return Object.assign(new Error(message), { statusCode });
 }
@@ -152,11 +177,8 @@ export function createCopyTransferService({ uploadTempDir, voiceService, exec, e
       const audioPath = path.join(uploadTempDir, path.basename(new URL(generated.audioUrl, 'http://localhost').pathname));
       const length = await probeDuration(audioPath);
       const slot = sentence.end - sentence.start;
-      const tempo = length / slot;
-      if (!Number.isFinite(tempo) || tempo < 0.85 || tempo > 1.15) {
-        throw fail(`「${sentence.original.slice(0, 18)}」新语音时长与原句相差过大，请调整字数后重试`, 422);
-      }
-      replacements.push({ ...sentence, audioPath, tempo });
+      const { tempo, playedDuration } = resolveReplacementTempo(length, slot, sentence.original);
+      replacements.push({ ...sentence, audioPath, tempo, playedDuration });
       completedCount += 1;
       onProgress(`阿里云音色配音 · ${completedCount}/${changedCount} 句`, 8 + Math.round(completedCount / changedCount * 68));
     }
@@ -182,7 +204,9 @@ export function createCopyTransferService({ uploadTempDir, voiceService, exec, e
       addOriginal(cursor, replacement.start);
       const label = `new${index}`;
       const span = replacement.end - replacement.start;
-      filters.push(`[${index + (musicPath ? 2 : 1)}:a]aresample=24000,atempo=${replacement.tempo.toFixed(5)},atrim=duration=${span.toFixed(3)},asetpts=PTS-STARTPTS,afade=t=in:st=0:d=0.015,afade=t=out:st=${Math.max(0, span - 0.015).toFixed(3)}:d=0.015,adelay=${Math.round(replacement.start * 1000)}:all=1[${label}]`);
+      const fadeEnd = Math.max(0, Math.min(span, replacement.playedDuration || span) - 0.015);
+      const tempoFilter = Math.abs(replacement.tempo - 1) < 0.005 ? '' : `,atempo=${replacement.tempo.toFixed(5)}`;
+      filters.push(`[${index + (musicPath ? 2 : 1)}:a]aresample=24000${tempoFilter},atrim=duration=${span.toFixed(3)},asetpts=PTS-STARTPTS,afade=t=in:st=0:d=0.015,afade=t=out:st=${fadeEnd.toFixed(3)}:d=0.015,adelay=${Math.round(replacement.start * 1000)}:all=1[${label}]`);
       parts.push(`[${label}]`);
       cursor = replacement.end;
     });

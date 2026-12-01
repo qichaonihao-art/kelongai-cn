@@ -65,6 +65,12 @@ interface Row {
 }
 
 type PaintingImages = { source: File | null; target: File | null };
+interface SavedTemplate {
+  label: string;
+  profile: Profile;
+  paintingChanged?: boolean;
+  hasImages?: boolean;
+}
 type SourceInputMode = 'upload' | 'link';
 type OnlineLoadStage = 'parsing' | 'downloading' | 'checking' | 'loading';
 interface OnlineLoadProgress {
@@ -75,6 +81,79 @@ interface OnlineLoadProgress {
 
 const MAX_IMAGE_PICK_BYTES = 10 * 1024 * 1024;
 const MAX_IMAGE_PAYLOAD_BYTES = 1.8 * 1024 * 1024;
+const TEMPLATE_IMAGE_DB_NAME = 'kelongai-copy-transfer-db';
+const TEMPLATE_IMAGE_STORE = 'template-images';
+
+function openTemplateImageDb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(TEMPLATE_IMAGE_DB_NAME, 1);
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      if (!db.objectStoreNames.contains(TEMPLATE_IMAGE_STORE)) {
+        db.createObjectStore(TEMPLATE_IMAGE_STORE);
+      }
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error || new Error('无法打开本地图片缓存'));
+  });
+}
+
+async function saveTemplateImagesToDb(label: string, images: PaintingImages): Promise<void> {
+  if (typeof indexedDB === 'undefined') return;
+  const db = await openTemplateImageDb();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(TEMPLATE_IMAGE_STORE, 'readwrite');
+      const store = tx.objectStore(TEMPLATE_IMAGE_STORE);
+      if (!images.source && !images.target) {
+        store.delete(label);
+      } else {
+        store.put(
+          {
+            source: images.source || null,
+            sourceName: images.source?.name || '',
+            target: images.target || null,
+            targetName: images.target?.name || '',
+            updatedAt: Date.now(),
+          },
+          label
+        );
+      }
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error || new Error('保存画心图片失败'));
+    });
+  } finally {
+    db.close();
+  }
+}
+
+async function loadTemplateImagesFromDb(label: string): Promise<PaintingImages | null> {
+  if (typeof indexedDB === 'undefined') return null;
+  const db = await openTemplateImageDb();
+  try {
+    const record = await new Promise<any>((resolve, reject) => {
+      const tx = db.transaction(TEMPLATE_IMAGE_STORE, 'readonly');
+      const req = tx.objectStore(TEMPLATE_IMAGE_STORE).get(label);
+      req.onsuccess = () => resolve(req.result || null);
+      req.onerror = () => reject(req.error || new Error('读取画心图片失败'));
+    });
+    if (!record) return null;
+    const toFile = (blob: any, name: string, fallbackName: string): File | null => {
+      if (!blob) return null;
+      if (blob instanceof File) return blob;
+      if (blob instanceof Blob) {
+        return new File([blob], name || fallbackName, { type: blob.type || 'image/jpeg', lastModified: Date.now() });
+      }
+      return null;
+    };
+    return {
+      source: toFile(record.source, String(record.sourceName || ''), '原画心.jpg'),
+      target: toFile(record.target, String(record.targetName || ''), '目标画心.jpg'),
+    };
+  } finally {
+    db.close();
+  }
+}
 
 function formatFileSize(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
@@ -360,9 +439,20 @@ function uploadFile(file: File, onProgress: (percent: number) => void): Promise<
 }
 
 export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, onSwitchToClip, onSwitchToCopy, onSwitchToVoiceTransfer }: Props) {
-  const [templates, setTemplates] = useState<{ label: string; profile: Profile }[]>(() => {
-    try { const saved = JSON.parse(localStorage.getItem('copy-transfer-templates') || '[]'); return Array.isArray(saved) ? saved.map((item) => ({ label: String(item.label || ''), profile: normalizeProfile(item.profile) })) : []; }
-    catch { return []; }
+  const [templates, setTemplates] = useState<SavedTemplate[]>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('copy-transfer-templates') || '[]');
+      return Array.isArray(saved)
+        ? saved.map((item) => ({
+            label: String(item.label || ''),
+            profile: normalizeProfile(item.profile),
+            paintingChanged: Boolean(item.paintingChanged),
+            hasImages: Boolean(item.hasImages),
+          }))
+        : [];
+    } catch {
+      return [];
+    }
   });
   const [profile, setProfile] = useState<Profile>(() => {
     try { return normalizeProfile(JSON.parse(localStorage.getItem('copy-transfer-profile') || '{}')); }
@@ -580,7 +670,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
 
   async function analyzeAll() {
     if (busy || onlineLoading || !profile.source.name.trim() || !profile.source.usage.trim() || !profile.target.name.trim() || !profile.target.usage.trim()) { setMessage('请先填写原产品和目标产品的名称、使用方式'); return; }
-    if (paintingChanged && !batchImages.target && rows.some((row) => (row.stage === '待处理' || row.stage === '失败') && (!row.imageMode || row.imageMode === 'batch'))) { setMessage('画面不同时，请先上传本批次的目标画心，或为每条素材单独设置'); return; }
+    if (paintingChanged && !batchImages.target && rows.some((row) => (row.stage === '待处理' || (row.stage === '失败' && !row.planId)) && (!row.imageMode || row.imageMode === 'batch'))) { setMessage('画面不同时，请先上传本批次的目标画心，或为每条素材单独设置'); return; }
     setBusy(true);
     setMessage(
       requireConfirm
@@ -589,7 +679,16 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
     );
     try {
       // One at a time, including upload and ASR, to protect the shared server.
-      for (const row of rows.filter((item) => item.stage === '待处理' || item.stage === '失败')) await analyzeOne(row, profile, requireConfirm);
+      for (const row of rows) {
+        if (row.stage === '待处理' || (row.stage === '失败' && !row.planId)) {
+          await analyzeOne(row, profile, requireConfirm);
+        } else if (row.stage === '失败' && row.planId && row.revisions) {
+          // Analysis already succeeded; only retry MP3 synthesis without re-charging ASR/LLM.
+          await renderOne({ ...row, approved: true });
+        } else if (!requireConfirm && (row.stage === '待确认' || row.stage === '待生成') && row.planId && row.revisions) {
+          await renderOne({ ...row, approved: true });
+        }
+      }
     } finally { setBusy(false); }
   }
 
@@ -665,14 +764,42 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
   const doneCount = rows.filter((row) => row.stage === '已完成').length;
   const reviewCount = rows.filter((row) => row.stage === '待确认').length;
 
-  function saveTemplate() {
+  async function saveTemplate() {
     if (!profile.source.name.trim() || !profile.source.usage.trim() || !profile.target.name.trim() || !profile.target.usage.trim()) { setMessage('先填写两边的产品名称与使用方式'); return; }
     const label = `${profile.source.name} → ${profile.target.name}`;
-    const next = [...templates.filter((item) => item.label !== label), { label, profile }].slice(-30);
+    const hasImages = Boolean(paintingChanged && (batchImages.source || batchImages.target));
+    const entry: SavedTemplate = { label, profile, paintingChanged, hasImages };
+    const next = [...templates.filter((item) => item.label !== label), entry].slice(-30);
     setTemplates(next);
     localStorage.setItem('copy-transfer-templates', JSON.stringify(next));
     localStorage.setItem('copy-transfer-profile', JSON.stringify(profile));
-    setMessage(`已保存「${label}」`);
+    try {
+      await saveTemplateImagesToDb(label, paintingChanged ? batchImages : { source: null, target: null });
+      setMessage(hasImages ? `已保存「${label}」（含画心图片）` : `已保存「${label}」`);
+    } catch {
+      setMessage(`已保存「${label}」（画心图片缓存失败，请稍后重试）`);
+    }
+  }
+
+  async function applySavedTemplate(label: string) {
+    const item = templates.find((t) => t.label === label);
+    if (!item) return;
+    setProfile(item.profile);
+    const shouldUsePainting = Boolean(item.paintingChanged);
+    setPaintingChanged(shouldUsePainting);
+    if (shouldUsePainting) {
+      try {
+        const savedImages = await loadTemplateImagesFromDb(item.label);
+        setBatchImages(savedImages || { source: null, target: null });
+        if (savedImages?.target || savedImages?.source) {
+          setMessage(`已加载「${item.label}」及保存的画心图片`);
+        }
+      } catch {
+        setBatchImages({ source: null, target: null });
+      }
+    } else {
+      setBatchImages({ source: null, target: null });
+    }
   }
 
   return (
@@ -730,14 +857,13 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
                   defaultValue=""
                   disabled={busy}
                   onChange={(e) => {
-                    const item = templates.find((t) => t.label === e.target.value);
-                    if (item) setProfile(item.profile);
+                    if (e.target.value) void applySavedTemplate(e.target.value);
                   }}
                 >
                   <option value="">选择已保存方案</option>
                   {templates.map((item) => (
                     <option key={item.label} value={item.label}>
-                      {item.label}
+                      {item.hasImages ? `${item.label}（含画心图）` : item.label}
                     </option>
                   ))}
                 </select>
@@ -1055,7 +1181,16 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
           <div className="mt-4 flex flex-wrap items-center gap-2.5">
             <button
               type="button"
-              disabled={busy || onlineLoading || !rows.some((row) => row.stage === '待处理' || row.stage === '失败')}
+              disabled={
+                busy ||
+                onlineLoading ||
+                !rows.some(
+                  (row) =>
+                    row.stage === '待处理' ||
+                    row.stage === '失败' ||
+                    (!requireConfirm && (row.stage === '待确认' || row.stage === '待生成') && Boolean(row.planId))
+                )
+              }
               onClick={analyzeAll}
               className="h-10 rounded-xl bg-amber-600 px-5 text-xs font-medium text-white shadow-[0_8px_20px_-8px_rgba(217,119,6,0.5)] transition-colors hover:bg-amber-700 disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none"
             >
@@ -1328,12 +1463,14 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
                             )}
                             {row.stage === '生成中'
                               ? '正在生成 MP3…'
-                              : row.approved && row.stage === '待生成'
-                                ? '立即生成这条 MP3'
-                                : '确认文案并生成 MP3'}
+                              : row.stage === '失败' && row.planId
+                                ? '重新生成这条 MP3'
+                                : row.approved && row.stage === '待生成'
+                                  ? '立即生成这条 MP3'
+                                  : '确认文案并生成 MP3'}
                           </button>
 
-                          {!row.approved && row.stage !== '生成中' && (
+                          {!row.approved && row.stage === '待确认' && (
                             <button
                               type="button"
                               disabled={busy || onlineLoading}
