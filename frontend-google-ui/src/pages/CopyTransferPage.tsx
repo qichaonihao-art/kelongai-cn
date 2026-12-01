@@ -103,6 +103,13 @@ function isSupportedImageFile(file: File): boolean {
   return file.type.startsWith('image/') || /\.(jpe?g|png|webp|bmp|gif|avif)$/i.test(file.name);
 }
 
+function splitOnlineLinkLines(raw: string): string[] {
+  return raw
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+}
+
 async function decodeImage(file: File): Promise<HTMLImageElement> {
   const url = URL.createObjectURL(file);
   try {
@@ -398,95 +405,133 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
     return () => window.clearInterval(timer);
   }, [onlineLoading]);
 
-  async function parseAndAddOnlineVideo() {
-    const inputText = linkInput.trim();
-    if (!inputText) {
-      setMessage('请先粘贴视频链接或完整分享文字');
+  async function parseSingleOnlineLink(
+    inputText: string,
+    index: number,
+    total: number
+  ): Promise<{ sourceId: string; url: string; fileName: string }> {
+    const prefix = total > 1 ? `第 ${index + 1}/${total} 条 · ` : '';
+    setOnlineProgress({ stage: 'parsing', percent: 4, message: `${prefix}正在识别平台并解析视频地址…` });
+
+    const parsed = await resolveCpExtract(inputText);
+    const candidates = collectOnlineVideoCandidates(parsed);
+    if (candidates.length === 0) throw new Error('没有解析到可用视频');
+    setOnlineProgress({ stage: 'downloading', percent: 25, message: `${prefix}链接解析成功，正在下载视频…` });
+
+    const response = await fetch('/api/clips/import-url-stream', {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        downloadUrl: candidates[0]?.url,
+        downloadUrlCandidates: candidates,
+        videoUrls: parsed.videoUrls || [],
+        title: parsed.title || `${parsed.authorName || '在线'}视频`,
+        sourceUrl: parsed.sourceUrl || inputText,
+        platform: parsed.platform || '',
+      }),
+    });
+    if (!response.ok) {
+      const errData = await response.json().catch(() => ({}));
+      throw new Error(errData?.error || '在线视频载入失败');
+    }
+    if (!response.body) throw new Error('浏览器无法读取载入进度，请刷新后重试');
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let imported: any = null;
+
+    const handleEvent = (event: any) => {
+      if (event?.type === 'error') throw new Error(String(event.message || '在线视频载入失败'));
+      if (event?.type === 'done' && event.source) {
+        imported = event.source;
+        setOnlineProgress({ stage: 'loading', percent: 100, message: `${prefix}视频已加入队列` });
+        return;
+      }
+      if (event?.type !== 'progress') return;
+      const progressStage: OnlineLoadStage =
+        event.stage === 'checking' ? 'checking' : event.stage === 'loading' ? 'loading' : 'downloading';
+      setOnlineProgress((current) => ({
+        stage: progressStage,
+        percent: Math.max(
+          current?.percent || 0,
+          Math.max(0, Math.min(99, Number(event.percent) || (progressStage === 'checking' ? 84 : 25)))
+        ),
+        message: `${prefix}${String(event.message || '正在载入视频…')}`,
+      }));
+    };
+
+    while (true) {
+      const { done, value } = await reader.read();
+      buffer += decoder.decode(value || new Uint8Array(), { stream: !done });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() || '';
+      for (const line of lines) if (line.trim()) handleEvent(JSON.parse(line));
+      if (done) break;
+    }
+    if (buffer.trim()) handleEvent(JSON.parse(buffer));
+    if (!imported?.sourceId) throw new Error('视频载入未完成');
+
+    const fileName = String(imported.fileName || parsed.title || `在线视频_${index + 1}.mp4`);
+    return {
+      sourceId: String(imported.sourceId),
+      url: String(imported.url || `/uploads/${imported.sourceId}_clip_source`),
+      fileName,
+    };
+  }
+
+  async function parseAndAddOnlineVideos() {
+    const entries = splitOnlineLinkLines(linkInput);
+    if (entries.length === 0) {
+      setMessage('请先粘贴视频链接或分享文字（支持多条，每行一条）');
       return;
     }
     setOnlineLoading(true);
     setOnlineElapsedSeconds(0);
-    setOnlineProgress({ stage: 'parsing', percent: 4, message: '正在识别平台并解析视频地址…' });
     setMessage('');
 
+    let succeeded = 0;
+    const failedLines: string[] = [];
+    const failedReasons: string[] = [];
+
     try {
-      const parsed = await resolveCpExtract(inputText);
-      const candidates = collectOnlineVideoCandidates(parsed);
-      if (candidates.length === 0) throw new Error('没有解析到可用视频，请改用本地上传');
-      setOnlineProgress({ stage: 'downloading', percent: 25, message: '链接解析成功，正在下载视频…' });
-
-      const response = await fetch('/api/clips/import-url-stream', {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          downloadUrl: candidates[0]?.url,
-          downloadUrlCandidates: candidates,
-          videoUrls: parsed.videoUrls || [],
-          title: parsed.title || `${parsed.authorName || '在线'}视频`,
-          sourceUrl: parsed.sourceUrl || inputText,
-          platform: parsed.platform || '',
-        }),
-      });
-      if (!response.ok) {
-        const errData = await response.json().catch(() => ({}));
-        throw new Error(errData?.error || '在线视频载入失败');
-      }
-      if (!response.body) throw new Error('浏览器无法读取载入进度，请刷新后重试');
-
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
-      let imported: any = null;
-
-      const handleEvent = (event: any) => {
-        if (event?.type === 'error') throw new Error(String(event.message || '在线视频载入失败'));
-        if (event?.type === 'done' && event.source) {
-          imported = event.source;
-          setOnlineProgress({ stage: 'loading', percent: 100, message: '视频已载入队列' });
-          return;
+      for (let i = 0; i < entries.length; i++) {
+        const line = entries[i];
+        try {
+          const imported = await parseSingleOnlineLink(line, i, entries.length);
+          succeeded += 1;
+          setRows((old) => [
+            ...old,
+            {
+              key: crypto.randomUUID(),
+              fileName: imported.fileName,
+              sourceType: 'online',
+              sourceId: imported.sourceId,
+              sourceUrl: imported.url,
+              stage: '待处理',
+              detail: '在线视频已载入，等待处理',
+            },
+          ]);
+        } catch (err) {
+          failedLines.push(line);
+          failedReasons.push(`第 ${i + 1} 条：${err instanceof Error ? err.message : '解析失败'}`);
         }
-        if (event?.type !== 'progress') return;
-        const progressStage: OnlineLoadStage =
-          event.stage === 'checking' ? 'checking' : event.stage === 'loading' ? 'loading' : 'downloading';
-        setOnlineProgress((current) => ({
-          stage: progressStage,
-          percent: Math.max(
-            current?.percent || 0,
-            Math.max(0, Math.min(99, Number(event.percent) || (progressStage === 'checking' ? 84 : 25)))
-          ),
-          message: String(event.message || '正在载入视频…'),
-        }));
-      };
-
-      while (true) {
-        const { done, value } = await reader.read();
-        buffer += decoder.decode(value || new Uint8Array(), { stream: !done });
-        const lines = buffer.split('\n');
-        buffer = lines.pop() || '';
-        for (const line of lines) if (line.trim()) handleEvent(JSON.parse(line));
-        if (done) break;
       }
-      if (buffer.trim()) handleEvent(JSON.parse(buffer));
-      if (!imported?.sourceId) throw new Error('视频载入未完成，请重试或改用本地上传');
 
-      const fileName = String(imported.fileName || parsed.title || '在线视频.mp4');
-      setRows((old) => [
-        ...old,
-        {
-          key: crypto.randomUUID(),
-          fileName,
-          sourceType: 'online',
-          sourceId: String(imported.sourceId),
-          sourceUrl: String(imported.url || `/uploads/${imported.sourceId}_clip_source`),
-          stage: '待处理',
-          detail: '在线视频已载入，等待处理',
-        },
-      ]);
-      setLinkInput('');
-      setMessage(`已解析并加入队列：「${fileName}」，点击“开始批量处理”即可分析。`);
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : '视频链接解析失败，请重试或改用本地上传');
+      if (failedLines.length === 0) {
+        setLinkInput('');
+        setMessage(
+          entries.length === 1
+            ? '已解析并加入 1 条在线视频，点击“开始批量处理”即可处理。'
+            : `已批量解析并加入 ${succeeded} 条在线视频，点击“开始批量处理”即可统一处理。`
+        );
+      } else {
+        setLinkInput(failedLines.join('\n'));
+        setMessage(
+          `成功加入 ${succeeded}/${entries.length} 条；${failedLines.length} 条失败已保留在输入框（${failedReasons.slice(0, 2).join('；')}${failedReasons.length > 2 ? '…' : ''}）`
+        );
+      }
     } finally {
       setOnlineLoading(false);
     }
@@ -913,30 +958,44 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
               </div>
             ) : (
               <div className="p-4">
-                <div className="flex flex-col gap-2.5 sm:flex-row">
-                  <input
-                    type="text"
-                    value={linkInput}
-                    disabled={busy || onlineLoading}
-                    onChange={(event) => setLinkInput(event.target.value)}
-                    onKeyDown={(event) => {
-                      if (event.key === 'Enter' && linkInput.trim() && !busy && !onlineLoading) {
-                        void parseAndAddOnlineVideo();
-                      }
-                    }}
-                    placeholder="粘贴抖音、快手或微信视频号链接 / 分享文案，例如：https://v.douyin.com/…"
-                    className="h-10 min-w-0 flex-1 rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-medium text-slate-900 outline-none transition focus:border-cyan-500 focus:ring-4 focus:ring-cyan-100 disabled:opacity-60"
-                  />
-                  <button
-                    type="button"
-                    disabled={busy || onlineLoading || !linkInput.trim()}
-                    onClick={() => void parseAndAddOnlineVideo()}
-                    className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-cyan-600 to-sky-600 px-4 text-xs font-semibold text-white transition hover:from-cyan-700 hover:to-sky-700 disabled:cursor-not-allowed disabled:opacity-40"
-                  >
-                    {onlineLoading ? <LoaderCircle className="size-3.5 animate-spin" /> : <WandSparkles className="size-3.5" />}
-                    {onlineLoading ? '解析载入中…' : '解析并加入队列'}
-                  </button>
-                </div>
+                {(() => {
+                  const linkCount = splitOnlineLinkLines(linkInput).length;
+                  return (
+                    <>
+                      <textarea
+                        rows={3}
+                        value={linkInput}
+                        disabled={busy || onlineLoading}
+                        onChange={(event) => setLinkInput(event.target.value)}
+                        onKeyDown={(event) => {
+                          if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && linkCount > 0 && !busy && !onlineLoading) {
+                            void parseAndAddOnlineVideos();
+                          }
+                        }}
+                        placeholder={'支持批量粘贴多条链接，每行一条（支持抖音、快手、微信视频号链接或分享文案）\n例如：\nhttps://v.douyin.com/xxxx1/\nhttps://v.douyin.com/xxxx2/'}
+                        className="min-h-[84px] w-full resize-y rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs font-medium leading-5 text-slate-900 outline-none transition focus:border-cyan-500 focus:ring-4 focus:ring-cyan-100 disabled:opacity-60"
+                      />
+                      <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs text-slate-400">
+                          {linkCount > 0 ? `已识别 ${linkCount} 条链接 · 将逐条解析并加入下方队列` : '每行粘贴一条链接，可一次性批量解析加入队列'}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={busy || onlineLoading || linkCount === 0}
+                          onClick={() => void parseAndAddOnlineVideos()}
+                          className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-cyan-600 to-sky-600 px-4 text-xs font-semibold text-white transition hover:from-cyan-700 hover:to-sky-700 disabled:cursor-not-allowed disabled:opacity-40"
+                        >
+                          {onlineLoading ? <LoaderCircle className="size-3.5 animate-spin" /> : <WandSparkles className="size-3.5" />}
+                          {onlineLoading
+                            ? '批量解析载入中…'
+                            : linkCount > 1
+                              ? `批量解析并加入队列（${linkCount} 条）`
+                              : '解析并加入队列'}
+                        </button>
+                      </div>
+                    </>
+                  );
+                })()}
 
                 {onlineLoading && onlineProgress && (
                   <div
