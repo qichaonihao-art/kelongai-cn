@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  AlertCircle,
   AudioLines,
   CheckCircle2,
   Download,
@@ -17,6 +18,7 @@ import {
   Users,
   Volume2,
   WandSparkles,
+  X,
 } from 'lucide-react';
 import HomeBackButton from '@/src/components/HomeBackButton';
 import ModuleQuickNav, { type ModuleId } from '@/src/components/ModuleQuickNav';
@@ -692,8 +694,14 @@ export default function VoiceTransferPage({
     if (fileInputRef.current) fileInputRef.current.value = '';
   }
 
+  const rangeStartPercent = source && source.durationSeconds > 0 ? Math.min(100, (roundedStart / source.durationSeconds) * 100) : 0;
+  const rangeWidthPercent =
+    source && source.durationSeconds > 0
+      ? Math.max(2, Math.min(100 - rangeStartPercent, ((roundedEnd - roundedStart) / source.durationSeconds) * 100))
+      : 100;
+
   return (
-    <div className="flex min-h-screen flex-col bg-[#f7f8fa] text-slate-900">
+    <div className="flex min-h-screen flex-col bg-[#f7f8fc] bg-[radial-gradient(ellipse_75%_40%_at_50%_-10%,rgba(124,58,237,0.09),transparent)] text-slate-900">
       <input
         ref={fileInputRef}
         type="file"
@@ -705,7 +713,8 @@ export default function VoiceTransferPage({
         }}
       />
 
-      <header className="sticky top-0 z-30 flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-black/[0.06] bg-white/85 px-4 py-2 backdrop-blur-md md:px-6">
+      {/* 顶部导航栏 */}
+      <header className="sticky top-0 z-30 flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-white/90 px-4 py-2 backdrop-blur-md md:px-6">
         <div className="flex min-w-0 flex-wrap items-center gap-3">
           <HomeBackButton onClick={onBack} />
           <ModuleQuickNav current="creative" onNavigate={onNavigate} />
@@ -718,14 +727,22 @@ export default function VoiceTransferPage({
             onSwitchCopyTransfer={onSwitchToCopyTransfer}
           />
         </div>
-        <div className="hidden items-center gap-2 rounded-full bg-rose-50 px-3 py-1 text-xs font-medium text-rose-700 sm:flex">
+
+        {/* 右侧精简状态胶囊 */}
+        <div className="hidden items-center gap-2 rounded-full border border-violet-200/70 bg-violet-50/60 px-3 py-1 text-xs font-medium text-violet-900/80 sm:flex">
           <span
             className={cn(
               'size-1.5 rounded-full',
-              isBusy ? 'animate-pulse bg-rose-500' : result ? 'bg-emerald-500' : 'bg-rose-400'
+              isBusy
+                ? 'animate-pulse bg-violet-500 motion-reduce:animate-none'
+                : result
+                  ? 'bg-emerald-500'
+                  : source
+                    ? 'bg-violet-500'
+                    : 'bg-violet-300'
             )}
           />
-          <span>
+          <span className="tabular-nums">
             {onlineLoading
               ? '正在载入素材'
               : uploadProgress !== null
@@ -736,52 +753,101 @@ export default function VoiceTransferPage({
                     ? '正在生成 MP3'
                     : result
                       ? 'MP3 已就绪'
-                      : '等待素材'}
+                      : source
+                        ? '原声已就绪'
+                        : '等待素材'}
           </span>
         </div>
       </header>
 
-      <main className="mx-auto w-full max-w-[74rem] flex-1 space-y-5 px-4 pb-16 pt-6 md:px-6">
+      <main className="mx-auto w-full max-w-5xl flex-1 space-y-5 px-4 pb-20 pt-6 md:px-6">
         {/* 极简页头 */}
-        <div className="flex flex-wrap items-center justify-between gap-3 px-1">
-          <div className="flex items-center gap-3">
-            <span className="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-rose-500/[0.1] text-rose-600">
-              <AudioLines className="size-5" strokeWidth={2} />
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div className="flex items-center gap-3.5">
+            <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-violet-600 to-indigo-600 text-white shadow-[0_6px_16px_-4px_rgba(124,58,237,0.45)]">
+              <AudioLines className="size-5" strokeWidth={1.8} />
             </span>
             <div>
-              <h1 className="text-xl font-semibold tracking-[-0.025em] text-slate-900">音色转移</h1>
-              <p className="text-xs text-slate-500">提取原音色，输入文案生成 MP3</p>
+              <h1 className="text-lg font-semibold tracking-tight text-slate-900">音色转移</h1>
+              <p className="text-xs text-slate-500">提取原视频或音频中的人声特征，用同一音色朗读新文案</p>
             </div>
+          </div>
+
+          {/* 精简步骤状态 */}
+          <div className="hidden items-center gap-2 rounded-full border border-slate-200/70 bg-white/80 px-3 py-1 text-xs text-slate-400 md:flex">
+            <span className={cn('font-medium', source ? 'text-emerald-700' : 'text-violet-700')}>1. 导入原声</span>
+            <span className="text-slate-300">→</span>
+            <span
+              className={cn(
+                'font-medium',
+                vocalMatchesCurrentSelection && !needsSpeakerConfirmation
+                  ? 'text-emerald-700'
+                  : source
+                    ? 'text-violet-700'
+                    : 'text-slate-400'
+              )}
+            >
+              2. 提取音色
+            </span>
+            <span className="text-slate-300">→</span>
+            <span className={cn('font-medium', result ? 'text-emerald-700' : 'text-slate-400')}>3. 生成 MP3</span>
           </div>
         </div>
 
+        {/* 全局反馈提示（可关闭） */}
         {(error || notice) && (
           <div
+            role={error ? 'alert' : 'status'}
+            aria-live="polite"
             className={cn(
-              'rounded-2xl border px-4 py-3 text-sm font-medium',
+              'flex items-start justify-between gap-3 rounded-xl border px-4 py-3 text-xs font-medium transition-colors',
               error
-                ? 'border-red-200/80 bg-red-50/80 text-red-700'
-                : 'border-amber-200/80 bg-amber-50/80 text-amber-900'
+                ? 'border-rose-200 bg-rose-50/80 text-rose-800'
+                : 'border-indigo-200/80 bg-indigo-50/60 text-indigo-900'
             )}
           >
-            {error || notice}
+            <div className="flex items-start gap-2">
+              {error ? (
+                <AlertCircle className="mt-0.5 size-4 shrink-0 text-rose-600" />
+              ) : (
+                <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-indigo-600" />
+              )}
+              <span className="leading-5">{error || notice}</span>
+            </div>
+            <button
+              type="button"
+              aria-label="关闭提示"
+              onClick={() => {
+                setError('');
+                setNotice('');
+              }}
+              className="cursor-pointer rounded-md p-0.5 text-slate-400 transition-colors hover:bg-black/5 hover:text-slate-700"
+            >
+              <X className="size-3.5" />
+            </button>
           </div>
         )}
 
+        {/* 主工作区：左原声提取 · 右文案合成 */}
         <div className="grid grid-cols-1 items-stretch gap-5 lg:grid-cols-2">
-          {/* 左栏：原声素材 */}
-          <section className="flex flex-col rounded-[22px] border border-black/[0.06] bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_10px_28px_-14px_rgba(15,23,42,0.08)] sm:p-6">
+          {/* 左栏：Step 1 原声素材 */}
+          <section className="flex flex-col rounded-2xl border border-slate-200/80 bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_8px_24px_-12px_rgba(124,58,237,0.08)] sm:p-6">
             <div className="mb-4 flex items-center justify-between gap-2">
-              <div>
-                <h2 className="text-[15px] font-semibold tracking-[-0.015em] text-slate-900">原声素材</h2>
-                <p className="mt-0.5 text-xs text-slate-500">支持在线视频链接解析或本地音视频上传</p>
+              <div className="flex items-center gap-2.5">
+                <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-violet-50 text-[11px] font-bold text-violet-700 ring-1 ring-violet-200/70 tabular-nums">
+                  1
+                </span>
+                <div>
+                  <h2 className="text-sm font-semibold text-slate-900">原声素材</h2>
+                  <p className="text-xs text-slate-500">解析短视频链接或上传本地音视频</p>
+                </div>
               </div>
               {source && (
                 <button
                   type="button"
                   disabled={isBusy}
                   onClick={handleResetSource}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200/80 bg-rose-50/60 px-3 py-1.5 text-xs font-medium text-rose-700 transition-colors hover:bg-rose-100/70 disabled:opacity-50"
+                  className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-600 transition-colors hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500/30 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <Trash2 className="size-3.5" />
                   更换素材
@@ -791,30 +857,34 @@ export default function VoiceTransferPage({
 
             {!source ? (
               <div className="flex flex-1 flex-col">
-                {/* 极简分段切换 */}
-                <div className="grid grid-cols-2 gap-1 rounded-xl bg-slate-100/90 p-1">
+                {/* 统一分段切换 */}
+                <div className="grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1" role="tablist" aria-label="原声来源">
                   <button
                     type="button"
+                    role="tab"
+                    aria-selected={sourceMode === 'link'}
                     disabled={onlineLoading || uploadProgress !== null}
                     onClick={() => setSourceMode('link')}
                     className={cn(
-                      'flex h-9 items-center justify-center gap-1.5 rounded-lg text-xs font-semibold transition-colors',
+                      'flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-lg text-xs font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 disabled:cursor-not-allowed disabled:opacity-50',
                       sourceMode === 'link'
-                        ? 'bg-white text-rose-600 shadow-[0_1px_2px_rgba(15,23,42,0.08)] ring-1 ring-rose-100'
+                        ? 'bg-white text-slate-900 shadow-2xs'
                         : 'text-slate-500 hover:text-slate-800'
                     )}
                   >
                     <Link2 className="size-3.5" />
-                    链接解析
+                    在线链接
                   </button>
                   <button
                     type="button"
+                    role="tab"
+                    aria-selected={sourceMode === 'upload'}
                     disabled={onlineLoading || uploadProgress !== null}
                     onClick={() => setSourceMode('upload')}
                     className={cn(
-                      'flex h-9 items-center justify-center gap-1.5 rounded-lg text-xs font-semibold transition-colors',
+                      'flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-lg text-xs font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 disabled:cursor-not-allowed disabled:opacity-50',
                       sourceMode === 'upload'
-                        ? 'bg-white text-rose-600 shadow-[0_1px_2px_rgba(15,23,42,0.08)] ring-1 ring-rose-100'
+                        ? 'bg-white text-slate-900 shadow-2xs'
                         : 'text-slate-500 hover:text-slate-800'
                     )}
                   >
@@ -830,41 +900,48 @@ export default function VoiceTransferPage({
                       disabled={onlineLoading}
                       onChange={(event) => setLinkInput(event.target.value)}
                       onKeyDown={(event) => {
-                        if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+                        if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && linkInput.trim() && !onlineLoading) {
                           void parseAndLoadOnlineVideo();
                         }
                       }}
                       rows={5}
-                      placeholder="粘贴抖音、快手或视频号链接 / 分享文案…"
-                      className="min-h-[156px] w-full flex-1 resize-none rounded-2xl border border-slate-200/90 bg-[#f8f9fb] px-4 py-3.5 text-sm leading-6 text-slate-900 outline-none transition-colors placeholder:text-slate-400 focus:border-rose-400 focus:bg-white focus:ring-4 focus:ring-rose-500/10 disabled:opacity-60"
+                      placeholder="粘贴抖音、快手或微信视频号链接 / 分享文案…"
+                      className="min-h-[160px] w-full flex-1 resize-none rounded-xl border border-slate-200 bg-slate-50/40 px-3.5 py-3 text-sm leading-6 text-slate-900 outline-none transition-colors placeholder:text-slate-400 hover:border-slate-300 focus-visible:border-indigo-500 focus-visible:bg-white focus-visible:ring-2 focus-visible:ring-indigo-500/20 disabled:cursor-not-allowed disabled:opacity-60"
                     />
-                    <button
-                      type="button"
-                      disabled={onlineLoading || !linkInput.trim()}
-                      onClick={() => void parseAndLoadOnlineVideo()}
-                      className="mt-3 flex h-11 w-full shrink-0 items-center justify-center gap-2 rounded-xl bg-rose-600 text-sm font-medium text-white shadow-[0_8px_20px_-8px_rgba(225,29,72,0.55)] transition-colors hover:bg-rose-700 disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none"
-                    >
-                      {onlineLoading ? <LoaderCircle className="size-4 animate-spin" /> : <WandSparkles className="size-4" />}
-                      {onlineLoading ? '正在解析并载入…' : '解析链接并载入'}
-                    </button>
+                    <div className="mt-3 flex items-center justify-between gap-3">
+                      <span className="text-xs text-slate-400">按 ⌘/Ctrl + Enter 快速解析</span>
+                      <button
+                        type="button"
+                        disabled={onlineLoading || !linkInput.trim()}
+                        onClick={() => void parseAndLoadOnlineVideo()}
+                        className="inline-flex h-10 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 px-5 text-xs font-semibold text-white shadow-[0_6px_16px_-6px_rgba(124,58,237,0.55)] transition-all hover:from-violet-500 hover:to-indigo-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500/40 disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none"
+                      >
+                        {onlineLoading ? (
+                          <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" />
+                        ) : (
+                          <WandSparkles className="size-4" />
+                        )}
+                        {onlineLoading ? '正在解析并载入…' : '解析并载入'}
+                      </button>
+                    </div>
 
                     {onlineLoading && onlineProgress && (
                       <div
-                        className="relative mt-4 overflow-hidden rounded-2xl border border-rose-200/80 bg-rose-50/50 p-4"
+                        className="relative mt-4 overflow-hidden rounded-xl border border-indigo-200/80 bg-indigo-50/40 p-3.5"
                         role="status"
                         aria-live="polite"
                       >
-                        <div className="copy-transfer-scan pointer-events-none absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-rose-300/25 to-transparent" />
+                        <div className="copy-transfer-scan pointer-events-none absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-indigo-200/30 to-transparent" />
                         <div className="relative flex items-center justify-between gap-3">
                           <div className="flex min-w-0 items-center gap-2">
-                            <LoaderCircle className="size-4 shrink-0 animate-spin text-rose-600 motion-reduce:animate-none" />
-                            <div className="truncate text-xs font-semibold text-slate-800">{onlineProgress.message}</div>
+                            <LoaderCircle className="size-3.5 shrink-0 animate-spin text-indigo-600 motion-reduce:animate-none" />
+                            <div className="truncate text-xs font-medium text-slate-800">{onlineProgress.message}</div>
                           </div>
-                          <div className="shrink-0 font-mono text-xs font-semibold text-rose-700 tabular-nums">
+                          <div className="shrink-0 font-mono text-xs font-semibold text-indigo-700 tabular-nums">
                             {Math.round(onlineProgress.percent)}% · {onlineElapsedSeconds}s
                           </div>
                         </div>
-                        <div className="relative mt-3 grid grid-cols-4 gap-1.5">
+                        <div className="relative mt-2.5 grid grid-cols-4 gap-1.5">
                           {([
                             ['parsing', '解析链接'],
                             ['downloading', '下载视频'],
@@ -878,25 +955,26 @@ export default function VoiceTransferPage({
                               <div
                                 key={stageKey}
                                 className={cn(
-                                  'rounded-lg border px-1.5 py-1 text-center text-[11px] font-medium',
+                                  'rounded-lg border px-1.5 py-1 text-center text-[11px] font-medium transition-colors',
                                   done
                                     ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
                                     : active
-                                      ? 'border-rose-200 bg-white text-rose-700 shadow-2xs'
-                                      : 'border-transparent bg-transparent text-slate-400'
+                                      ? 'border-indigo-300 bg-white text-indigo-700 shadow-2xs'
+                                      : 'border-slate-200/70 bg-white/60 text-slate-400'
                                 )}
                               >
-                                {done ? '✓ ' : active ? '● ' : ''}
                                 {label}
                               </div>
                             );
                           })}
                         </div>
-                        <div className="relative mt-2.5 h-1.5 overflow-hidden rounded-full bg-rose-100">
+                        <div className="relative mt-2.5 h-1.5 overflow-hidden rounded-full bg-violet-100">
                           <div
-                            className="h-full rounded-full bg-gradient-to-r from-rose-500 to-rose-400 transition-[width] duration-500"
-                            style={{ width: `${onlineProgress.percent}%` }}
-                          />
+                            className="relative h-full overflow-hidden rounded-full bg-gradient-to-r from-violet-600 via-indigo-500 to-cyan-500 transition-[width] duration-500"
+                            style={{ width: `${Math.max(4, onlineProgress.percent)}%` }}
+                          >
+                            <div className="ai-progress-shimmer absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-white/45 to-transparent" />
+                          </div>
                         </div>
                       </div>
                     )}
@@ -917,7 +995,7 @@ export default function VoiceTransferPage({
                       }}
                       onDragOver={(event) => {
                         event.preventDefault();
-                        setDraggingFile(true);
+                        if (!isBusy) setDraggingFile(true);
                       }}
                       onDragLeave={() => setDraggingFile(false)}
                       onDrop={(event) => {
@@ -927,31 +1005,39 @@ export default function VoiceTransferPage({
                         if (file && !isBusy) handleUploadFile(file);
                       }}
                       className={cn(
-                        'flex min-h-[212px] flex-1 cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed p-6 text-center transition-colors',
+                        'group flex min-h-[212px] flex-1 cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed p-6 text-center transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500/40',
                         draggingFile
-                          ? 'border-rose-400 bg-rose-50/70'
-                          : 'border-rose-200/90 bg-rose-50/25 hover:border-rose-300 hover:bg-rose-50/50'
+                          ? 'border-violet-500 bg-violet-50/70 shadow-inner'
+                          : 'border-violet-200/90 bg-gradient-to-b from-violet-50/35 to-white hover:border-violet-400 hover:from-violet-50/60',
+                        isBusy && 'cursor-not-allowed opacity-60'
                       )}
                     >
                       {uploadProgress !== null ? (
                         <div className="w-full max-w-xs space-y-3">
-                          <LoaderCircle className="mx-auto size-7 animate-spin text-rose-600 motion-reduce:animate-none" />
-                          <div className="text-sm font-semibold text-slate-800">正在上传并解析… {uploadProgress}%</div>
-                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-rose-100">
+                          <LoaderCircle className="mx-auto size-6 animate-spin text-indigo-600 motion-reduce:animate-none" />
+                          <div className="text-sm font-semibold text-slate-800 tabular-nums">正在上传并解析… {uploadProgress}%</div>
+                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
                             <div
-                              className="h-full rounded-full bg-rose-500 transition-[width] duration-300"
+                              className="h-full rounded-full bg-indigo-600 transition-[width] duration-300"
                               style={{ width: `${uploadProgress}%` }}
                             />
                           </div>
                         </div>
                       ) : (
                         <>
-                          <div className="flex size-11 items-center justify-center rounded-2xl bg-rose-500/[0.1] text-rose-600">
-                            <Upload className="size-5" strokeWidth={2} />
-                          </div>
-                          <div className="mt-3.5 text-sm font-semibold text-slate-900">点击或拖拽上传本地视频 / 音频</div>
-                          <p className="mt-1 max-w-xs text-xs leading-5 text-slate-500">
-                            支持 MP4、MOV、MP3、WAV、M4A，最大 500MB；长素材默认截取前 15 秒
+                          <span
+                            className={cn(
+                              'flex size-10 items-center justify-center rounded-xl border bg-white text-slate-600 shadow-2xs transition-colors',
+                              draggingFile
+                                ? 'border-indigo-300 text-indigo-600'
+                                : 'border-slate-200 group-hover:border-indigo-200 group-hover:text-indigo-600'
+                            )}
+                          >
+                            <Upload className="size-4" />
+                          </span>
+                          <p className="mt-3 text-sm font-medium text-slate-800">点击选择文件，或将视频/音频拖拽到此处</p>
+                          <p className="mt-1 max-w-xs text-xs leading-5 text-slate-400">
+                            支持 MP4、MOV、MP3、WAV、M4A（最大 500MB），长素材默认截取前 15 秒
                           </p>
                         </>
                       )}
@@ -962,27 +1048,27 @@ export default function VoiceTransferPage({
             ) : (
               <div className="space-y-4">
                 {/* 文件信息条 */}
-                <div className="flex items-center gap-3 rounded-2xl border border-rose-100 bg-rose-50/35 px-3.5 py-2.5">
-                  <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-white text-rose-600 shadow-2xs ring-1 ring-rose-100">
+                <div className="flex items-center gap-3 rounded-xl border border-slate-200/80 bg-slate-50/70 px-3.5 py-2.5">
+                  <div className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-slate-200/80 bg-white text-slate-600">
                     {source.hasVideo ? <Film className="size-4" /> : <FileAudio className="size-4" />}
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">
                       <span className="truncate text-sm font-semibold text-slate-900">{source.fileName}</span>
                       {source.sourceType === 'online' && (
-                        <span className="shrink-0 rounded-md bg-rose-100/80 px-1.5 py-0.5 text-[10px] font-medium text-rose-700">
-                          在线解析
+                        <span className="shrink-0 rounded-full bg-slate-200/70 px-2 py-0.5 text-[10px] font-medium text-slate-700">
+                          在线链接
                         </span>
                       )}
                     </div>
-                    <div className="text-xs text-slate-500">
+                    <div className="text-xs text-slate-500 tabular-nums">
                       {formatSeconds(source.durationSeconds)} · {formatFileSize(source.size)}
                     </div>
                   </div>
                 </div>
 
                 {/* 原素材播放器 */}
-                <div className="overflow-hidden rounded-2xl border border-black/[0.08] bg-slate-950">
+                <div className="overflow-hidden rounded-xl border border-slate-200/80 bg-slate-950">
                   {source.hasVideo ? (
                     <video
                       ref={(node) => {
@@ -1014,21 +1100,22 @@ export default function VoiceTransferPage({
                   )}
                 </div>
 
-                {/* 截取区间控制 */}
-                <div className="rounded-2xl border border-black/[0.06] bg-[#f8f9fb] p-4">
+                {/* 截取区间控制 + 可视化选区条 */}
+                <div className="rounded-xl border border-slate-200/80 bg-slate-50/60 p-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800">
-                      <Scissors className="size-3.5 text-rose-600" />
-                      截取人声片段（建议 10～15 秒）
+                      <Scissors className="size-3.5 text-indigo-600" />
+                      截取人声片段
+                      <span className="font-normal text-slate-400">（建议 10～15 秒）</span>
                     </div>
                     <button
                       type="button"
                       onClick={toggleRangePreview}
                       className={cn(
-                        'inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors',
+                        'inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/30',
                         previewingRange
-                          ? 'border-rose-600 bg-rose-600 text-white'
-                          : 'border-rose-200 bg-white text-rose-700 hover:bg-rose-50'
+                          ? 'border-indigo-600 bg-indigo-600 text-white'
+                          : 'border-slate-200 bg-white text-slate-700 hover:border-indigo-300 hover:text-indigo-700'
                       )}
                     >
                       {previewingRange ? <Square className="size-3 fill-current" /> : <Play className="size-3 fill-current" />}
@@ -1036,11 +1123,21 @@ export default function VoiceTransferPage({
                     </button>
                   </div>
 
+                  {/* 可视化时间轴选区条 */}
+                  <div className="mt-3">
+                    <div className="relative h-2 w-full overflow-hidden rounded-full bg-slate-200/80">
+                      <div
+                        className="absolute inset-y-0 rounded-full bg-gradient-to-r from-violet-600 to-indigo-500 transition-all duration-150"
+                        style={{ left: `${rangeStartPercent}%`, width: `${rangeWidthPercent}%` }}
+                      />
+                    </div>
+                  </div>
+
                   <div className="mt-3 grid grid-cols-2 gap-4">
                     <label className="block">
                       <div className="mb-1 flex items-center justify-between text-[11px] font-medium text-slate-500">
                         <span>开始时间</span>
-                        <span className="font-mono text-rose-700">{formatSeconds(roundedStart)}</span>
+                        <span className="font-mono font-semibold text-indigo-700 tabular-nums">{formatSeconds(roundedStart)}</span>
                       </div>
                       <input
                         type="range"
@@ -1050,14 +1147,14 @@ export default function VoiceTransferPage({
                         value={roundedStart}
                         disabled={isBusy || source.durationSeconds <= MIN_SLICE_SECONDS}
                         onChange={(event) => handleStartChange(Number(event.target.value))}
-                        className="w-full accent-rose-600"
+                        className="w-full cursor-pointer accent-indigo-600 disabled:cursor-not-allowed"
                       />
                     </label>
 
                     <label className="block">
                       <div className="mb-1 flex items-center justify-between text-[11px] font-medium text-slate-500">
                         <span>结束时间</span>
-                        <span className="font-mono text-rose-700">{formatSeconds(roundedEnd)}</span>
+                        <span className="font-mono font-semibold text-indigo-700 tabular-nums">{formatSeconds(roundedEnd)}</span>
                       </div>
                       <input
                         type="range"
@@ -1067,23 +1164,23 @@ export default function VoiceTransferPage({
                         value={roundedEnd}
                         disabled={isBusy || source.durationSeconds <= MIN_SLICE_SECONDS}
                         onChange={(event) => handleEndChange(Number(event.target.value))}
-                        className="w-full accent-rose-600"
+                        className="w-full cursor-pointer accent-indigo-600 disabled:cursor-not-allowed"
                       />
                     </label>
                   </div>
 
-                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-black/[0.05] pt-3 text-[11px] text-slate-500">
-                    <span>
-                      已选 <strong className="font-mono text-rose-700">{selectedDuration.toFixed(1)} 秒</strong>（1～30 秒）
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/70 pt-3 text-[11px] text-slate-500">
+                    <span className="tabular-nums">
+                      已选 <strong className="font-mono text-slate-900">{selectedDuration.toFixed(1)} 秒</strong>（范围 1～30 秒）
                     </span>
-                    <div className="inline-flex items-center rounded-lg bg-slate-200/60 p-0.5">
+                    <div className="inline-flex items-center rounded-lg bg-slate-200/70 p-0.5">
                       <button
                         type="button"
                         disabled={isBusy}
                         onClick={() => setScene('Narrate')}
                         className={cn(
-                          'rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors',
-                          scene === 'Narrate' ? 'bg-white text-rose-600 shadow-2xs' : 'text-slate-500 hover:text-slate-800'
+                          'cursor-pointer rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors disabled:cursor-not-allowed',
+                          scene === 'Narrate' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-500 hover:text-slate-800'
                         )}
                       >
                         口播（去音乐+音效）
@@ -1093,8 +1190,8 @@ export default function VoiceTransferPage({
                         disabled={isBusy}
                         onClick={() => setScene('Audio')}
                         className={cn(
-                          'rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors',
-                          scene === 'Audio' ? 'bg-white text-rose-600 shadow-2xs' : 'text-slate-500 hover:text-slate-800'
+                          'cursor-pointer rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors disabled:cursor-not-allowed',
+                          scene === 'Audio' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-500 hover:text-slate-800'
                         )}
                       >
                         通用（去背景音）
@@ -1106,10 +1203,12 @@ export default function VoiceTransferPage({
                 {/* 分离后的纯净人声 & 多音色试听确认区 */}
                 <div
                   className={cn(
-                    'rounded-2xl border p-4 transition-colors',
+                    'rounded-xl border p-4 transition-colors',
                     needsSpeakerConfirmation
                       ? 'border-amber-300 bg-amber-50/60'
-                      : 'border-rose-100/80 bg-rose-50/25'
+                      : vocalMatchesCurrentSelection
+                        ? 'border-emerald-200/80 bg-emerald-50/35'
+                        : 'border-slate-200/80 bg-slate-50/40'
                   )}
                 >
                   <div className="flex items-center justify-between gap-2">
@@ -1117,18 +1216,22 @@ export default function VoiceTransferPage({
                       {hasMultipleSpeakers ? (
                         <Users className="size-4 text-amber-600" />
                       ) : (
-                        <Volume2 className="size-4 text-emerald-600" />
+                        <Volume2 className={cn('size-4', vocalMatchesCurrentSelection ? 'text-emerald-600' : 'text-slate-500')} />
                       )}
-                      {hasMultipleSpeakers ? `检测到 ${activeSpeakers.length} 种音色 · 请试听并选择` : '分离后的纯净人声'}
+                      {hasMultipleSpeakers ? `检测到 ${activeSpeakers.length} 种音色 · 请试听并选择` : '纯净人声提取'}
                     </div>
                     <button
                       type="button"
                       disabled={isBusy}
                       onClick={() => void handleSeparateOnly()}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-white px-2.5 py-1 text-xs font-medium text-rose-700 transition-colors hover:bg-rose-50 disabled:opacity-50"
+                      className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 transition-colors hover:border-indigo-300 hover:text-indigo-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/30 disabled:cursor-not-allowed disabled:opacity-50"
                     >
-                      {stage === 'separating' ? <LoaderCircle className="size-3.5 animate-spin" /> : <RefreshCw className="size-3.5" />}
-                      {stage === 'separating' ? '分离中…' : vocalMatchesCurrentSelection ? '重新分离' : '提取并检测音色'}
+                      {stage === 'separating' ? (
+                        <LoaderCircle className="size-3.5 animate-spin motion-reduce:animate-none" />
+                      ) : (
+                        <RefreshCw className="size-3.5" />
+                      )}
+                      {stage === 'separating' ? '分离中…' : vocalMatchesCurrentSelection ? '重新提取' : '提前提取音色'}
                     </button>
                   </div>
 
@@ -1138,13 +1241,16 @@ export default function VoiceTransferPage({
                         <p className="text-xs leading-5 text-slate-600">
                           这段素材包含多位说话人，请试听并选中你要复刻的一位：
                         </p>
-                        <div className="space-y-2">
+                        <div className="space-y-2" role="radiogroup" aria-label="选择目标说话人音色">
                           {activeSpeakers.map((sp) => {
                             const isSelected = selectedSpeaker?.vocalId === sp.vocalId;
                             const isConfirmed = confirmedSpeaker?.vocalId === sp.vocalId;
                             return (
                               <div
                                 key={sp.vocalId}
+                                role="radio"
+                                aria-checked={isSelected}
+                                tabIndex={0}
                                 onClick={() => {
                                   if (!isBusy) {
                                     setSelectedSpeakerVocalId(sp.vocalId);
@@ -1153,23 +1259,32 @@ export default function VoiceTransferPage({
                                     }
                                   }
                                 }}
+                                onKeyDown={(event) => {
+                                  if ((event.key === 'Enter' || event.key === ' ') && !isBusy) {
+                                    event.preventDefault();
+                                    setSelectedSpeakerVocalId(sp.vocalId);
+                                    if (confirmedSpeakerVocalId && confirmedSpeakerVocalId !== sp.vocalId) {
+                                      setConfirmedSpeakerVocalId('');
+                                    }
+                                  }
+                                }}
                                 className={cn(
-                                  'cursor-pointer rounded-xl border bg-white p-3 transition-colors',
-                                  isSelected ? 'border-rose-500 ring-1 ring-rose-500' : 'border-black/[0.08] hover:border-rose-200'
+                                  'cursor-pointer rounded-xl border bg-white p-3 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40',
+                                  isSelected ? 'border-indigo-500 ring-1 ring-indigo-500/30' : 'border-slate-200 hover:border-slate-300'
                                 )}
                               >
                                 <div className="flex items-center justify-between gap-2">
                                   <div className="flex items-center gap-2">
                                     <span
                                       className={cn(
-                                        'size-4 shrink-0 rounded-full border-2',
+                                        'size-4 shrink-0 rounded-full border-2 transition-colors',
                                         isSelected
-                                          ? 'border-rose-600 bg-rose-600 shadow-[inset_0_0_0_3px_white]'
+                                          ? 'border-indigo-600 bg-indigo-600 shadow-[inset_0_0_0_3px_white]'
                                           : 'border-slate-300'
                                       )}
                                     />
                                     <span className="text-xs font-semibold text-slate-900">{sp.label}</span>
-                                    <span className="text-[11px] text-slate-400">有效语音 {sp.durationSeconds.toFixed(1)} 秒</span>
+                                    <span className="text-[11px] text-slate-400 tabular-nums">有效语音 {sp.durationSeconds.toFixed(1)} 秒</span>
                                   </div>
                                   {isConfirmed && (
                                     <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
@@ -1195,7 +1310,7 @@ export default function VoiceTransferPage({
                             type="button"
                             disabled={isBusy}
                             onClick={() => void handleConfirmSpeaker(pendingGenerateAfterConfirm || Boolean(text.trim()))}
-                            className="flex h-10 w-full items-center justify-center gap-1.5 rounded-xl bg-rose-600 px-4 text-xs font-medium text-white transition-colors hover:bg-rose-700 disabled:opacity-50"
+                            className="flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-indigo-600 px-4 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-indigo-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 disabled:cursor-not-allowed disabled:opacity-50"
                           >
                             <CheckCircle2 className="size-4" />
                             {text.trim() ? `确认使用「${selectedSpeaker.label}」并生成 MP3` : `确认使用「${selectedSpeaker.label}」`}
@@ -1203,8 +1318,8 @@ export default function VoiceTransferPage({
                         )}
                       </div>
                     ) : (
-                      <div className="mt-3 space-y-2">
-                        <div className="flex items-center gap-1.5 text-xs font-medium text-emerald-700">
+                      <div className="mt-2.5 space-y-2">
+                        <div className="flex items-center gap-1.5 text-xs font-medium text-emerald-700 tabular-nums">
                           <CheckCircle2 className="size-3.5" />
                           纯人声已就绪（单说话人 · {vocal.durationSeconds.toFixed(1)} 秒）
                         </div>
@@ -1213,7 +1328,7 @@ export default function VoiceTransferPage({
                     )
                   ) : (
                     <p className="mt-2 text-xs leading-5 text-slate-500">
-                      可提前提取并检测音色，也可直接在右侧输入文案后一键生成。
+                      可点击右上角提前试听提取效果，或直接在右侧输入文案后一键完成提取与配音。
                     </p>
                   )}
                 </div>
@@ -1221,21 +1336,26 @@ export default function VoiceTransferPage({
             )}
           </section>
 
-          {/* 右栏：目标文案与输出 */}
-          <section className="flex flex-col rounded-[22px] border border-black/[0.06] bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_10px_28px_-14px_rgba(15,23,42,0.08)] sm:p-6">
+          {/* 右栏：Step 2 目标文案与输出 */}
+          <section className="flex flex-col rounded-2xl border border-slate-200/80 bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_8px_24px_-12px_rgba(124,58,237,0.08)] sm:p-6">
             <div className="mb-4 flex items-center justify-between gap-2">
-              <div>
-                <h2 className="text-[15px] font-semibold tracking-[-0.015em] text-slate-900">目标文案与音频</h2>
-                <p className="mt-0.5 text-xs text-slate-500">使用确认后的音色朗读下方文案，生成 MP3</p>
+              <div className="flex items-center gap-2.5">
+                <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-violet-50 text-[11px] font-bold text-violet-700 ring-1 ring-violet-200/70 tabular-nums">
+                  2
+                </span>
+                <div>
+                  <h2 className="text-sm font-semibold text-slate-900">目标文案与音频</h2>
+                  <p className="text-xs text-slate-500">输入要朗读的文案，生成后修改文案将自动复用当前音色</p>
+                </div>
               </div>
               {text.trim() && (
                 <button
                   type="button"
                   disabled={isBusy}
                   onClick={() => setText('')}
-                  className="text-xs font-medium text-slate-400 transition-colors hover:text-rose-600 disabled:opacity-50"
+                  className="cursor-pointer rounded-lg px-2 py-1 text-xs font-medium text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700 disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  清空文案
+                  清空
                 </button>
               )}
             </div>
@@ -1244,10 +1364,15 @@ export default function VoiceTransferPage({
               <textarea
                 value={text}
                 onChange={(event) => setText(event.target.value.slice(0, MAX_TEXT_LENGTH))}
+                onKeyDown={(event) => {
+                  if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && !isBusy && source && text.trim() && !needsSpeakerConfirmation) {
+                    void handleGenerateMp3();
+                  }
+                }}
                 disabled={isBusy}
                 rows={8}
-                placeholder="在这里输入你想让这个音色朗读的新文案…&#10;&#10;提示：标点符号可帮助控制停顿和语气；生成后修改文案再次生成会自动复用当前音色。"
-                className="min-h-[228px] w-full flex-1 resize-y rounded-2xl border border-slate-200/90 bg-[#f8f9fb] p-4 text-sm leading-7 text-slate-900 outline-none transition-colors placeholder:text-slate-400 focus:border-rose-400 focus:bg-white focus:ring-4 focus:ring-rose-500/10 disabled:opacity-60"
+                placeholder="在这里输入你想让该音色朗读的新文案…&#10;&#10;提示：合理使用逗号、句号可控制语速停顿；再次修改文案生成无需重新克隆音色。"
+                className="min-h-[228px] w-full flex-1 resize-y rounded-xl border border-slate-200 bg-slate-50/40 p-4 text-sm leading-7 text-slate-900 outline-none transition-colors placeholder:text-slate-400 hover:border-slate-300 focus-visible:border-indigo-500 focus-visible:bg-white focus-visible:ring-2 focus-visible:ring-indigo-500/20 disabled:cursor-not-allowed disabled:opacity-60"
               />
 
               <div className="mt-2 flex items-center justify-between text-xs text-slate-400">
@@ -1258,58 +1383,72 @@ export default function VoiceTransferPage({
               </div>
 
               {needsSpeakerConfirmation && stage === 'idle' && (
-                <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50/80 px-4 py-3 text-xs font-medium leading-5 text-amber-900">
-                  左侧已识别出 {activeSpeakers.length} 种音色，请先试听并确认目标说话人。
+                <div className="mt-4 flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50/80 px-3.5 py-2.5 text-xs font-medium text-amber-900">
+                  <Users className="size-4 shrink-0 text-amber-600" />
+                  <span>左侧检测到 {activeSpeakers.length} 种音色，请先试听并确认目标说话人。</span>
                 </div>
               )}
 
               {stage !== 'idle' && (
-                <div className="relative mt-4 overflow-hidden rounded-2xl border border-rose-200/80 bg-rose-50/50 p-4" role="status" aria-live="polite">
-                  <div className="copy-transfer-scan pointer-events-none absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-rose-300/25 to-transparent" />
+                <div
+                  className="relative mt-4 overflow-hidden rounded-xl border border-violet-200/90 bg-gradient-to-br from-violet-50/60 via-white to-indigo-50/50 p-4 shadow-[0_4px_16px_-8px_rgba(124,58,237,0.22)]"
+                  role="status"
+                  aria-live="polite"
+                >
+                  <div className="copy-transfer-scan pointer-events-none absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-violet-200/35 to-transparent" />
                   <div className="relative flex items-center justify-between gap-2 text-xs font-semibold text-slate-900">
-                    <span className="flex items-center gap-2">
-                      <LoaderCircle className="size-4 animate-spin text-rose-600 motion-reduce:animate-none" />
-                      {stage === 'separating'
-                        ? '第 1/2 步 · 分离背景音并检测音色'
-                        : `第 2/2 步 · 克隆${confirmedSpeaker ? `「${confirmedSpeaker.label}」` : '音色'}并生成 MP3`}
+                    <span className="flex items-center gap-2.5">
+                      <span className="flex size-8 shrink-0 items-end justify-center gap-[2.5px] rounded-lg bg-gradient-to-br from-violet-50 to-indigo-50 pb-2 ring-1 ring-violet-200/70">
+                        <span className="ai-wave-bar h-3 w-[2.5px] rounded-full bg-violet-500" />
+                        <span className="ai-wave-bar h-3.5 w-[2.5px] rounded-full bg-indigo-500" />
+                        <span className="ai-wave-bar h-2.5 w-[2.5px] rounded-full bg-violet-500" />
+                        <span className="ai-wave-bar h-3.5 w-[2.5px] rounded-full bg-cyan-500" />
+                      </span>
+                      <span>
+                        {stage === 'separating'
+                          ? '第 1/2 步 · 分离背景音并检测音色'
+                          : `第 2/2 步 · 克隆${confirmedSpeaker ? `「${confirmedSpeaker.label}」` : '音色'}并生成 MP3`}
+                      </span>
                     </span>
-                    <span className="rounded-full bg-white/90 px-2 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-rose-700 ring-1 ring-rose-100">
+                    <span className="rounded-full bg-white px-2.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-violet-700 ring-1 ring-violet-200/70">
                       {Math.floor(Math.max(0, stageNow - stageStartedAt) / 60000)}分
                       {String(Math.floor(Math.max(0, stageNow - stageStartedAt) / 1000) % 60).padStart(2, '0')}秒
                     </span>
                   </div>
-                  <p className="relative mt-1.5 text-xs text-slate-500">
+                  <p className="relative mt-2 text-xs text-slate-500">
                     {stage === 'separating'
                       ? `${separationProgress.stage} · ${separationProgress.percent}%（检测到多种音色时会暂停供你试听）`
                       : '首次生成可能需要等待音色部署；再次生成会复用当前音色。'}
                   </p>
-                  <div className="relative mt-3 h-1.5 overflow-hidden rounded-full bg-rose-100">
+                  <div className="relative mt-3 h-2 overflow-hidden rounded-full bg-violet-100/80">
                     <div
-                      className="h-full rounded-full bg-gradient-to-r from-rose-500 to-amber-400 transition-[width] duration-700"
-                      style={{ width: stage === 'separating' ? `${separationProgress.percent}%` : '85%' }}
-                    />
+                      className="relative h-full overflow-hidden rounded-full bg-gradient-to-r from-violet-600 via-indigo-500 to-cyan-500 transition-[width] duration-700"
+                      style={{ width: stage === 'separating' ? `${Math.max(6, separationProgress.percent)}%` : '85%' }}
+                    >
+                      <div className="ai-progress-shimmer absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-white/45 to-transparent" />
+                    </div>
                   </div>
                   <div className="relative mt-3 grid grid-cols-2 gap-2 text-center text-[11px] font-medium">
                     <span
                       className={cn(
                         'flex items-center justify-center gap-1.5 rounded-lg border px-2 py-1.5',
                         stage === 'separating'
-                          ? 'border-rose-200 bg-white text-rose-700 shadow-2xs'
+                          ? 'border-violet-300 bg-white text-violet-700 shadow-2xs'
                           : 'border-emerald-200 bg-emerald-50 text-emerald-700'
                       )}
                     >
-                      {stage === 'separating' && <span className="size-1.5 animate-pulse rounded-full bg-rose-500" />}
+                      {stage === 'separating' && <span className="size-1.5 animate-pulse rounded-full bg-violet-500 motion-reduce:animate-none" />}
                       {stage === 'synthesizing' ? '✓ ' : ''}人声分离
                     </span>
                     <span
                       className={cn(
                         'flex items-center justify-center gap-1.5 rounded-lg border px-2 py-1.5',
                         stage === 'synthesizing'
-                          ? 'border-rose-200 bg-white text-rose-700 shadow-2xs'
-                          : 'border-transparent bg-white/60 text-slate-400'
+                          ? 'border-violet-300 bg-white text-violet-700 shadow-2xs'
+                          : 'border-slate-200/70 bg-white/60 text-slate-400'
                       )}
                     >
-                      {stage === 'synthesizing' && <span className="size-1.5 animate-pulse rounded-full bg-rose-500" />}
+                      {stage === 'synthesizing' && <span className="size-1.5 animate-pulse rounded-full bg-violet-500 motion-reduce:animate-none" />}
                       音色克隆与导出
                     </span>
                   </div>
@@ -1320,9 +1459,13 @@ export default function VoiceTransferPage({
                 type="button"
                 disabled={isBusy || !source || !text.trim() || needsSpeakerConfirmation}
                 onClick={() => void handleGenerateMp3()}
-                className="mt-4 flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-rose-600 px-5 text-sm font-medium text-white shadow-[0_8px_20px_-8px_rgba(225,29,72,0.55)] transition-colors hover:bg-rose-700 disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none"
+                className="mt-4 flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 px-5 text-sm font-semibold text-white shadow-[0_6px_16px_-6px_rgba(124,58,237,0.55)] transition-all hover:from-violet-500 hover:to-indigo-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500/40 disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none"
               >
-                {stage !== 'idle' ? <LoaderCircle className="size-4 animate-spin" /> : <Sparkles className="size-4" />}
+                {stage !== 'idle' ? (
+                  <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" />
+                ) : (
+                  <Sparkles className="size-4" />
+                )}
                 {stage === 'separating'
                   ? '正在分离 BGM 并检测音色…'
                   : stage === 'synthesizing'
@@ -1335,12 +1478,12 @@ export default function VoiceTransferPage({
               </button>
 
               {result && (
-                <div className="mt-4 rounded-2xl border border-emerald-200/80 bg-emerald-50/50 p-4">
+                <div className="mt-4 rounded-xl border border-emerald-200/80 bg-emerald-50/45 p-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2">
                       <CheckCircle2 className="size-4 text-emerald-600" />
                       <span className="text-sm font-semibold text-slate-900">MP3 生成完成</span>
-                      <span className="rounded-md bg-rose-50 px-2 py-0.5 text-[11px] font-medium text-rose-700">
+                      <span className="rounded-md bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 ring-1 ring-slate-200/70">
                         {result.speakerLabel}
                       </span>
                       {result.reusedVoice && (
@@ -1349,7 +1492,7 @@ export default function VoiceTransferPage({
                         </span>
                       )}
                     </div>
-                    <span className="text-xs text-slate-500">
+                    <span className="text-xs text-slate-500 tabular-nums">
                       {result.durationSeconds > 0 ? `${result.durationSeconds.toFixed(1)} 秒 · ` : ''}
                       {formatFileSize(result.size)}
                     </span>
@@ -1362,7 +1505,7 @@ export default function VoiceTransferPage({
                     <a
                       href={result.audioUrl}
                       download={result.fileName}
-                      className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-medium text-white transition-colors hover:bg-emerald-700"
+                      className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 text-xs font-semibold text-white transition-colors hover:bg-emerald-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40"
                     >
                       <Download className="size-3.5" />
                       下载 MP3

@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type DragEvent } from 'react';
 import {
+  AlertCircle,
   ArrowRight,
   Check,
   CheckCircle2,
@@ -13,10 +14,12 @@ import {
   Pencil,
   Plus,
   RefreshCw,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   Upload,
   WandSparkles,
+  X,
 } from 'lucide-react';
 import HomeBackButton from '@/src/components/HomeBackButton';
 import ModuleQuickNav, { type ModuleId } from '@/src/components/ModuleQuickNav';
@@ -282,35 +285,35 @@ function PaintingPicker({
   }
 
   return (
-    <div className="flex min-w-0 items-center gap-3 rounded-xl border border-amber-200/70 bg-white p-2.5">
+    <div className="flex min-w-0 items-center gap-3 rounded-xl border border-slate-200/90 bg-white p-3 transition-colors hover:border-slate-300">
       {preview ? (
-        <img src={preview} alt={`${label}预览`} className="size-11 shrink-0 rounded-lg object-cover ring-1 ring-black/[0.06]" />
+        <img src={preview} alt={`${label}预览`} className="size-11 shrink-0 rounded-lg object-cover ring-1 ring-slate-900/5" />
       ) : (
-        <span className="flex size-11 shrink-0 items-center justify-center rounded-lg bg-amber-500/[0.09] text-amber-600">
-          {compressing ? <LoaderCircle className="size-4 animate-spin" /> : <ImagePlus className="size-4" />}
+        <span className="flex size-11 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-500">
+          {compressing ? <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" /> : <ImagePlus className="size-4" />}
         </span>
       )}
       <div className="min-w-0 flex-1">
-        <p className="text-xs font-semibold text-slate-800">{label}</p>
-        <p className="mt-0.5 truncate text-xs text-slate-400">
+        <p className="text-xs font-semibold text-slate-900">{label}</p>
+        <p className="mt-0.5 truncate text-xs text-slate-500">
           {compressing ? '图片超过 10MB，正在自动压缩…' : file ? `${file.name} (${formatFileSize(file.size)})` : '未选择（大于 10MB 自动压缩）'}
         </p>
         {note && <p className="mt-0.5 text-[11px] font-medium text-emerald-700">{note}</p>}
-        {pickError && <p className="mt-0.5 text-[11px] font-medium text-red-600">{pickError}</p>}
+        {pickError && <p className="mt-0.5 text-[11px] font-medium text-rose-600">{pickError}</p>}
       </div>
       {!readOnly && file && (
         <button
           type="button"
           disabled={disabled || compressing}
           onClick={() => void handleFileSelect(null)}
-          className="text-xs text-slate-400 transition-colors hover:text-red-600 disabled:opacity-40"
+          className="cursor-pointer rounded-lg px-2 py-1 text-xs font-medium text-slate-400 transition-colors hover:bg-rose-50 hover:text-rose-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 disabled:cursor-not-allowed disabled:opacity-40"
         >
           移除
         </button>
       )}
       {!readOnly && (
-        <label className="cursor-pointer rounded-lg border border-amber-200 bg-amber-50/70 px-2.5 py-1.5 text-xs font-medium text-amber-800 transition-colors hover:bg-amber-100/80">
-          选择
+        <label className="cursor-pointer rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:border-indigo-300 hover:bg-indigo-50/60 hover:text-indigo-700">
+          {file ? '更换' : '选择'}
           <input
             hidden
             type="file"
@@ -324,22 +327,6 @@ function PaintingPicker({
         </label>
       )}
     </div>
-  );
-}
-
-function MiniThumb({ file, label }: { file: File; label: string }) {
-  const [url, setUrl] = useState('');
-  useEffect(() => {
-    const objectUrl = URL.createObjectURL(file);
-    setUrl(objectUrl);
-    return () => URL.revokeObjectURL(objectUrl);
-  }, [file]);
-  if (!url) return null;
-  return (
-    <span className="inline-flex items-center gap-1.5 rounded-lg border border-amber-200/80 bg-white px-2 py-1 text-[11px] font-medium text-amber-900">
-      <img src={url} alt={label} className="size-5 rounded object-cover ring-1 ring-black/10" />
-      {label}
-    </span>
   );
 }
 
@@ -420,6 +407,8 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
 
   const [rows, setRows] = useState<Row[]>([]);
   const [expandedRows, setExpandedRows] = useState<Record<string, boolean>>({});
+  const [onlyChangedByRow, setOnlyChangedByRow] = useState<Record<string, boolean>>({});
+  const [isDragging, setIsDragging] = useState(false);
   const [busy, setBusy] = useState(false);
   const [now, setNow] = useState(Date.now());
   const [message, setMessage] = useState('');
@@ -524,13 +513,10 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
           if (migratedCount > 0 && !cancelled) {
             setMessage(`已将本机原有的 ${migratedCount} 个旧模板自动同步到团队模板库`);
           }
-        } else {
-          setEditorOpen(true);
         }
       } catch {
         if (!cancelled) {
           setTemplatesLoaded(true);
-          setEditorOpen(true);
         }
       }
     })();
@@ -833,26 +819,75 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
     finally { setBusy(false); }
   }
 
-  const sourceFieldInput =
-    'w-full rounded-xl border border-slate-200/90 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none transition-colors placeholder:text-slate-400 focus:border-slate-400 focus:ring-4 focus:ring-slate-200/60 disabled:opacity-60';
-  const targetFieldInput =
-    'w-full rounded-xl border border-amber-200/90 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none transition-colors placeholder:text-slate-400 focus:border-amber-500 focus:ring-4 focus:ring-amber-500/15 disabled:opacity-60';
-  const input =
-    'w-full rounded-xl border border-slate-200/90 bg-[#f8f9fb] px-3.5 py-2.5 text-sm text-slate-900 outline-none transition-colors placeholder:text-slate-400 focus:border-amber-400 focus:bg-white focus:ring-4 focus:ring-amber-500/10 disabled:opacity-60';
+  const fieldInputClass =
+    'w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none transition-colors placeholder:text-slate-400 hover:border-slate-300 focus-visible:border-indigo-500 focus-visible:ring-2 focus-visible:ring-indigo-500/20 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:opacity-60';
+  const targetFieldInputClass =
+    'w-full rounded-xl border border-indigo-200/80 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none transition-colors placeholder:text-slate-400 hover:border-indigo-300 focus-visible:border-indigo-500 focus-visible:ring-2 focus-visible:ring-indigo-500/20 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:opacity-60';
+
   const activeRows = rows.filter((row) => ['上传中', '分析中', '生成中'].includes(row.stage));
   const activeRow = activeRows[0];
   const doneCount = rows.filter((row) => row.stage === '已完成').length;
   const reviewCount = rows.filter((row) => row.stage === '待确认').length;
+  const readyToRenderCount = rows.filter((row) => row.approved && row.planId && row.stage !== '已完成').length;
   const failedCount = rows.filter((row) => row.stage === '失败').length;
+  const canStartBatch = rows.some(
+    (row) =>
+      row.stage === '待处理' ||
+      (row.stage === '失败' && Boolean(row.planId)) ||
+      (!requireConfirm && (row.stage === '待确认' || row.stage === '待生成') && Boolean(row.planId))
+  );
+  const profileReady = Boolean(
+    profile.source.name.trim() && profile.source.usage.trim() && profile.target.name.trim() && profile.target.usage.trim()
+  );
+
+  function addLocalFiles(fileList: FileList | File[]) {
+    const files = Array.from(fileList).filter(
+      (file) => file.type.startsWith('audio/') || file.type.startsWith('video/') || /\.(mp3|wav|m4a|mp4|mov)$/i.test(file.name)
+    );
+    if (files.length === 0) {
+      setMessage('请选择 MP4、MOV、MP3、WAV 或 M4A 格式的音视频文件');
+      return;
+    }
+    setRows((old) => [
+      ...old,
+      ...files.map((file) => ({
+        key: crypto.randomUUID(),
+        file,
+        fileName: file.name,
+        sourceType: 'local' as const,
+        stage: '待处理' as const,
+      })),
+    ]);
+    setMessage('');
+  }
+
+  function handleDragOver(event: DragEvent<HTMLLabelElement>) {
+    event.preventDefault();
+    if (!busy && !onlineLoading) setIsDragging(true);
+  }
+
+  function handleDragLeave(event: DragEvent<HTMLLabelElement>) {
+    event.preventDefault();
+    setIsDragging(false);
+  }
+
+  function handleDrop(event: DragEvent<HTMLLabelElement>) {
+    event.preventDefault();
+    setIsDragging(false);
+    if (busy || onlineLoading) return;
+    if (event.dataTransfer.files?.length) {
+      addLocalFiles(event.dataTransfer.files);
+    }
+  }
 
   async function saveTemplate() {
     if (templateSaving || busy || onlineLoading) return;
-    if (!profile.source.name.trim() || !profile.source.usage.trim() || !profile.target.name.trim() || !profile.target.usage.trim()) {
-      setMessage('先填写两边的产品名称与使用方式');
+    if (!profileReady) {
+      setMessage('请先填写原产品与目标产品的名称和使用方式（带 * 为必填项）');
       return;
     }
     if (paintingChanged && !batchImages.target) {
-      setMessage('勾选了“画心内容有变化”时，请先上传目标产品画心图片');
+      setMessage('开启“画心内容有变化”时，请先上传目标产品画心图片');
       return;
     }
     setTemplateSaving(true);
@@ -940,7 +975,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
         setPaintingChanged(false);
         setBatchImages({ source: null, target: null });
         try { localStorage.removeItem('copy-transfer-active-template-id'); } catch {}
-        setEditorOpen(true);
+        setEditorOpen(false);
         setMessage(`已删除模板「${removedLabel}」`);
       }
     } catch (error) {
@@ -950,9 +985,12 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
     }
   }
 
+  const isErrorMessage = /失败|请先|缺少|遇到问题|无法|过大/.test(message);
+
   return (
-    <div className="flex min-h-screen flex-col bg-[#f7f8fa] text-slate-900">
-      <header className="sticky top-0 z-30 flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-black/[0.06] bg-white/85 px-4 py-2 backdrop-blur-md md:px-6">
+    <div className="flex min-h-screen flex-col bg-[#f7f8fc] bg-[radial-gradient(ellipse_75%_40%_at_50%_-10%,rgba(99,102,241,0.09),transparent)] text-slate-900">
+      {/* 顶部导航栏 */}
+      <header className="sticky top-0 z-30 flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-white/90 px-4 py-2 backdrop-blur-md md:px-6">
         <div className="flex min-w-0 flex-wrap items-center gap-3">
           <HomeBackButton onClick={onBack} />
           <ModuleQuickNav current="creative" onNavigate={onNavigate} />
@@ -965,159 +1003,182 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
             onSwitchCopyTransfer={() => {}}
           />
         </div>
-        <div className="hidden items-center gap-2.5 rounded-full bg-amber-50 px-3 py-1 text-xs font-medium text-amber-800 sm:flex">
-          {activeRow && (
-            <span className="flex items-center gap-1.5 font-semibold text-amber-700">
-              <span className="size-1.5 animate-pulse rounded-full bg-amber-500" />
+
+        {/* 右侧精简状态胶囊 */}
+        <div className="hidden items-center gap-2 rounded-full border border-indigo-200/70 bg-indigo-50/60 px-3 py-1 text-xs font-medium text-indigo-900/80 sm:flex">
+          {activeRow ? (
+            <span className="flex items-center gap-1.5 font-semibold text-indigo-600">
+              <span className="size-1.5 animate-pulse rounded-full bg-indigo-500 motion-reduce:animate-none" />
               {activeRow.stage}
             </span>
+          ) : (
+            <span className="size-1.5 rounded-full bg-indigo-400" />
           )}
           <span className="tabular-nums">已完成 {doneCount}/{rows.length}</span>
-          {reviewCount > 0 && <span className="font-semibold text-orange-700">待确认 {reviewCount}</span>}
-          {failedCount > 0 && <span className="font-semibold text-red-600">失败 {failedCount}</span>}
+          {reviewCount > 0 && <span className="font-semibold text-amber-600 tabular-nums">· 待确认 {reviewCount}</span>}
+          {failedCount > 0 && <span className="font-semibold text-rose-600 tabular-nums">· 失败 {failedCount}</span>}
         </div>
       </header>
 
-      <main className="mx-auto w-full max-w-[74rem] flex-1 space-y-5 px-4 pb-20 pt-6 md:px-6">
+      <main className="mx-auto w-full max-w-5xl flex-1 space-y-5 px-4 pb-20 pt-6 md:px-6">
         {/* 极简页头 */}
-        <div className="flex flex-wrap items-center justify-between gap-3 px-1">
-          <div className="flex items-center gap-3">
-            <span className="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-amber-500/[0.12] text-amber-600">
-              <FileAudio className="size-5" strokeWidth={2} />
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div className="flex items-center gap-3.5">
+            <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-600 to-violet-600 text-white shadow-[0_6px_16px_-4px_rgba(99,102,241,0.45)]">
+              <FileAudio className="size-5" strokeWidth={1.8} />
             </span>
             <div>
-              <h1 className="text-xl font-semibold tracking-[-0.025em] text-slate-900">文案转移</h1>
-              <p className="text-xs text-slate-500">对照产品信息，局部改文案并生成 MP3</p>
+              <h1 className="text-lg font-semibold tracking-tight text-slate-900">文案转移</h1>
+              <p className="text-xs text-slate-500">按产品对照模板改写口播文案，并保持原人声节奏合成 MP3</p>
             </div>
           </div>
+          <p className="text-xs text-slate-400">单条最长 3 分钟 · 临时音轨保留约 2 小时</p>
         </div>
 
-        {/* 当前使用模板显眼横幅 + 可折叠配置区 */}
-        <section className="overflow-hidden rounded-[22px] border border-amber-200/90 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04),0_10px_28px_-14px_rgba(15,23,42,0.08)]">
-          {/* 顶部常驻：当前模板显眼展示条 */}
-          <div className="bg-gradient-to-r from-amber-50/90 via-white to-amber-50/40 p-4 sm:px-6 sm:py-5">
-            <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+        {/* 全局反馈提示（可关闭） */}
+        {!activeRow && message && (
+          <div
+            role={isErrorMessage ? 'alert' : 'status'}
+            aria-live="polite"
+            className={cn(
+              'flex items-start justify-between gap-3 rounded-xl border px-4 py-3 text-xs font-medium transition-colors',
+              isErrorMessage
+                ? 'border-rose-200 bg-rose-50/80 text-rose-800'
+                : 'border-indigo-200/80 bg-indigo-50/60 text-indigo-900'
+            )}
+          >
+            <div className="flex items-start gap-2">
+              {isErrorMessage ? (
+                <AlertCircle className="mt-0.5 size-4 shrink-0 text-rose-600" />
+              ) : (
+                <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-indigo-600" />
+              )}
+              <span className="leading-5">{message}</span>
+            </div>
+            <button
+              type="button"
+              aria-label="关闭提示"
+              onClick={() => setMessage('')}
+              className="cursor-pointer rounded-md p-0.5 text-slate-400 transition-colors hover:bg-black/5 hover:text-slate-700"
+            >
+              <X className="size-3.5" />
+            </button>
+          </div>
+        )}
+
+        {/* Step 1: 转换模板配置 */}
+        <section className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04),0_8px_24px_-12px_rgba(79,70,229,0.08)]">
+          <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5">
+            <div className="flex min-w-0 flex-1 items-center gap-3">
+              <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-indigo-50 text-[11px] font-bold text-indigo-700 ring-1 ring-indigo-200/70 tabular-nums">
+                1
+              </span>
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-600 px-2.5 py-0.5 text-[11px] font-bold tracking-wide text-white shadow-2xs">
-                    当前模板
-                  </span>
-                  <span className="inline-flex items-center rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 ring-1 ring-emerald-200/80">
-                    团队同步
-                  </span>
+                  <span className="text-xs font-medium text-slate-500">产品模板</span>
                   {!templatesLoaded ? (
-                    <span className="text-sm font-medium text-slate-400">正在加载团队模板…</span>
-                  ) : activeTemplateLabel ? (
-                    <h2 className="truncate text-base font-bold tracking-[-0.02em] text-slate-950 sm:text-lg">
-                      {activeTemplateLabel}
-                    </h2>
-                  ) : profile.source.name.trim() && profile.target.name.trim() ? (
-                    <h2 className="truncate text-base font-bold tracking-[-0.02em] text-amber-900 sm:text-lg">
-                      {profile.source.name.trim()} → {profile.target.name.trim()}
-                      <span className="ml-2 text-xs font-medium text-amber-600">（未保存）</span>
-                    </h2>
+                    <span className="text-sm text-slate-400">加载中…</span>
                   ) : (
-                    <h2 className="text-base font-bold text-slate-500 sm:text-lg">
-                      尚未选择模板，请先新建或选择一个模板
+                    <h2 className="truncate text-sm font-semibold text-slate-900">
+                      {activeTemplateLabel ||
+                        (profile.source.name.trim() && profile.target.name.trim()
+                          ? `${profile.source.name.trim()} → ${profile.target.name.trim()}（未保存）`
+                          : '尚未配置模板')}
                     </h2>
                   )}
-                </div>
-
-                {/* 模板摘要 + 画心缩略图一眼确认 */}
-                <div className="mt-2.5 flex flex-wrap items-center gap-2 text-xs text-slate-600">
-                  {profile.source.usage.trim() || profile.target.usage.trim() ? (
-                    <span className="inline-flex items-center gap-1 rounded-lg bg-slate-100/90 px-2.5 py-1 font-medium text-slate-700">
-                      {profile.source.usage.trim() || '原用法'} → {profile.target.usage.trim() || '目标用法'}
-                    </span>
-                  ) : null}
-
-                  {paintingChanged ? (
-                    <>
-                      {batchImages.source && <MiniThumb file={batchImages.source} label="原画心" />}
-                      {batchImages.target ? (
-                        <MiniThumb file={batchImages.target} label="目标画心" />
-                      ) : (
-                        <span className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-[11px] font-semibold text-red-700">
-                          待上传目标画心
-                        </span>
+                  {(activeTemplateLabel || profile.source.name.trim()) && (
+                    <span
+                      className={cn(
+                        'inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[11px] font-medium',
+                        paintingChanged
+                          ? batchImages.target
+                            ? 'bg-indigo-50 text-indigo-700'
+                            : 'bg-rose-50 text-rose-700'
+                          : 'bg-slate-100 text-slate-600'
                       )}
-                    </>
-                  ) : (
-                    <span className="inline-flex items-center rounded-lg bg-slate-100/80 px-2.5 py-1 text-[11px] font-medium text-slate-500">
-                      画面相同（不传图）
+                    >
+                      {paintingChanged ? (batchImages.target ? '画心不同 · 已配图' : '画心不同 · 待传目标图') : '画面相同'}
                     </span>
                   )}
                 </div>
               </div>
+            </div>
 
-              {/* 右侧模板切换与操作按钮 */}
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
-                {templates.length > 0 && (
-                  <select
-                    aria-label="切换已保存模板"
-                    className="h-9 max-w-[230px] rounded-xl border border-amber-300/90 bg-white px-3 text-xs font-semibold text-slate-800 outline-none transition-colors focus:border-amber-500 focus:ring-4 focus:ring-amber-500/15 disabled:opacity-50"
-                    value={activeTemplateId}
-                    disabled={busy || onlineLoading || templateSaving}
-                    onChange={(e) => {
-                      if (e.target.value) void applySavedTemplate(e.target.value);
-                    }}
-                  >
-                    {!activeTemplateId && <option value="">切换团队模板…</option>}
-                    {templates.map((item) => (
-                      <option key={item.id} value={item.id}>
-                        {item.hasImages ? `${item.label}（含画心图）` : item.label}
-                      </option>
-                    ))}
-                  </select>
+            <div className="flex shrink-0 flex-wrap items-center gap-2">
+              {templates.length > 0 && (
+                <select
+                  aria-label="切换已保存模板"
+                  className="h-9 max-w-[210px] cursor-pointer rounded-xl border border-slate-200 bg-slate-50/70 px-3 text-xs font-medium text-slate-700 outline-none transition-colors hover:border-slate-300 hover:bg-white focus-visible:border-indigo-500 focus-visible:ring-2 focus-visible:ring-indigo-500/20 disabled:cursor-not-allowed disabled:opacity-50"
+                  value={activeTemplateId}
+                  disabled={busy || onlineLoading || templateSaving}
+                  onChange={(e) => {
+                    if (e.target.value) void applySavedTemplate(e.target.value);
+                  }}
+                >
+                  {!activeTemplateId && <option value="">选择已有模板…</option>}
+                  {templates.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.label}
+                    </option>
+                  ))}
+                </select>
+              )}
+
+              <button
+                type="button"
+                disabled={busy || onlineLoading}
+                onClick={() => setEditorOpen((open) => !open)}
+                aria-expanded={editorOpen}
+                className={cn(
+                  'inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/30 disabled:cursor-not-allowed disabled:opacity-50',
+                  editorOpen
+                    ? 'border-indigo-200 bg-indigo-50/70 text-indigo-700'
+                    : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50'
                 )}
+              >
+                {editorOpen ? <ChevronUp className="size-3.5" /> : <Pencil className="size-3.5" />}
+                {editorOpen ? '收起配置' : '编辑模板'}
+              </button>
 
-                <button
-                  type="button"
-                  disabled={busy || onlineLoading}
-                  onClick={() => setEditorOpen((open) => !open)}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 transition-colors hover:border-amber-300 hover:bg-amber-50/70 hover:text-amber-800 disabled:opacity-50"
-                >
-                  {editorOpen ? <ChevronUp className="size-3.5" /> : <Pencil className="size-3.5" />}
-                  {editorOpen ? '收起配置' : '编辑模板'}
-                </button>
-
-                <button
-                  type="button"
-                  disabled={busy || onlineLoading}
-                  onClick={startNewTemplate}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-amber-600 px-3.5 text-xs font-semibold text-white shadow-[0_6px_16px_-8px_rgba(217,119,6,0.65)] transition-colors hover:bg-amber-700 disabled:opacity-50"
-                >
-                  <Plus className="size-3.5" />
-                  新建模板
-                </button>
-              </div>
+              <button
+                type="button"
+                disabled={busy || onlineLoading}
+                onClick={startNewTemplate}
+                className="inline-flex h-9 cursor-pointer items-center gap-1 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-3.5 text-xs font-medium text-white shadow-[0_4px_12px_-4px_rgba(79,70,229,0.5)] transition-all hover:from-indigo-500 hover:to-violet-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <Plus className="size-3.5" />
+                新建
+              </button>
             </div>
           </div>
 
-          {/* 折叠展开区：产品信息对照 + 画心内容配置 */}
+          {/* 展开区：产品对照 + 画心配置 */}
           {editorOpen && (
-            <div className="border-t border-amber-100 bg-white p-5 sm:p-6">
+            <div className="border-t border-slate-100 bg-slate-50/40 p-5 sm:p-6">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h3 className="text-sm font-semibold text-slate-900">
-                    {activeTemplateLabel ? `编辑模板：${activeTemplateLabel}` : '新建模板配置'}
+                    {activeTemplateLabel ? `编辑模板：${activeTemplateLabel}` : '新建产品对照模板'}
                   </h3>
-                  <p className="mt-0.5 text-xs text-slate-500">原产品与目标产品逐项对应；保存后自动折叠，下次直接选择使用</p>
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    逐项填写原产品与目标产品信息（带 * 必填）；保存后全团队共享并自动收起
+                  </p>
                 </div>
               </div>
 
               <div className="mt-4 grid items-stretch gap-4 lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
-                {/* 左侧独立面板：原产品 */}
-                <div className="overflow-hidden rounded-2xl border border-slate-200/90 bg-slate-50/75">
-                  <div className="bg-slate-800 px-5 py-3 text-center">
-                    <h4 className="text-sm font-bold tracking-wide text-white">原产品</h4>
+                {/* 原产品 */}
+                <div className="overflow-hidden rounded-xl border border-slate-200/90 border-t-2 border-t-slate-700 bg-white">
+                  <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
+                    <h4 className="text-xs font-semibold tracking-wide text-slate-800">原产品（视频中提到的）</h4>
+                    <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-500">源</span>
                   </div>
-                  <div className="space-y-3 p-4 sm:p-5">
+                  <div className="space-y-3 p-4">
                     {fields.map(({ key, label, sourceHint }) => (
                       <label key={key} className="block">
-                        <span className="mb-1 block text-xs font-semibold text-slate-600">{label}</span>
+                        <span className="mb-1 block text-xs font-medium text-slate-600">{label}</span>
                         <input
-                          className={sourceFieldInput}
+                          className={fieldInputClass}
                           aria-label={`原产品${label}`}
                           value={profile.source[key]}
                           placeholder={sourceHint}
@@ -1131,22 +1192,23 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
 
                 {/* 中间流向指示 */}
                 <div className="hidden items-center justify-center lg:flex">
-                  <span className="flex size-9 items-center justify-center rounded-full border border-amber-200 bg-amber-50 text-amber-600 shadow-2xs">
-                    <ArrowRight className="size-4" strokeWidth={2.2} />
+                  <span className="flex size-8 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-500 shadow-2xs">
+                    <ArrowRight className="size-4" strokeWidth={2} />
                   </span>
                 </div>
 
-                {/* 右侧独立面板：目标产品 */}
-                <div className="overflow-hidden rounded-2xl border border-amber-200/90 bg-amber-50/45">
-                  <div className="bg-amber-600 px-5 py-3 text-center">
-                    <h4 className="text-sm font-bold tracking-wide text-white">目标产品</h4>
+                {/* 目标产品 */}
+                <div className="overflow-hidden rounded-xl border border-indigo-200/80 border-t-2 border-t-indigo-600 bg-white">
+                  <div className="flex items-center justify-between border-b border-indigo-100/70 bg-indigo-50/30 px-4 py-3">
+                    <h4 className="text-xs font-semibold tracking-wide text-indigo-950">目标产品（要转换成的）</h4>
+                    <span className="rounded-md bg-indigo-100/80 px-2 py-0.5 text-[11px] font-medium text-indigo-700">目标</span>
                   </div>
-                  <div className="space-y-3 p-4 sm:p-5">
+                  <div className="space-y-3 p-4">
                     {fields.map(({ key, label, targetHint }) => (
                       <label key={key} className="block">
-                        <span className="mb-1 block text-xs font-semibold text-amber-900/80">{label}</span>
+                        <span className="mb-1 block text-xs font-medium text-slate-700">{label}</span>
                         <input
-                          className={targetFieldInput}
+                          className={targetFieldInputClass}
                           aria-label={`目标产品${label}`}
                           value={profile.target[key]}
                           placeholder={targetHint}
@@ -1159,61 +1221,80 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
                 </div>
               </div>
 
-              <label className="mt-4 block text-xs font-semibold text-slate-600">
-                额外调整要求 <span className="font-normal text-slate-400">（可选）</span>
+              <label className="mt-4 block">
+                <span className="mb-1.5 block text-xs font-medium text-slate-700">
+                  额外调整要求 <span className="font-normal text-slate-400">（可选）</span>
+                </span>
                 <textarea
-                  className={`${input} mt-1.5 min-h-[68px] resize-y`}
+                  className={`${fieldInputClass} min-h-[68px] resize-y`}
                   value={profile.instructions}
-                  placeholder="例如：保留曾国藩的故事和寓意，只调整产品表述"
+                  placeholder="例如：保留曾国藩的故事和寓意，只调整产品形态与摆放场景表述"
                   disabled={busy}
                   onChange={(e) => setProfile((value) => ({ ...value, instructions: e.target.value }))}
                 />
               </label>
 
-              {/* 画心内容配置（一并保存在模板内） */}
-              <div className="mt-5 rounded-2xl border border-slate-200/80 bg-[#f8f9fb] p-4">
+              {/* 画心内容配置 */}
+              <div className="mt-4 rounded-xl border border-slate-200/80 bg-white p-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <h4 className="text-xs font-semibold text-slate-900">画心内容（将随模板一并保存）</h4>
-                    <p className="mt-0.5 text-xs text-slate-500">默认画面相同；只有画心内容不同，才需要上传 1 张或 2 张图片（超过 10MB 自动压缩）</p>
+                    <h4 className="text-xs font-semibold text-slate-900">画心内容配置（随模板一并保存）</h4>
+                    <p className="mt-0.5 text-xs text-slate-500">
+                      默认画面相同；仅当画心内容不同时开启并上传图片（超过 10MB 自动压缩）
+                    </p>
                   </div>
-                  <label
-                    className={`flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors ${
-                      paintingChanged
-                        ? 'border-amber-200 bg-amber-50 text-amber-800'
-                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
-                    }`}
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={paintingChanged}
+                    disabled={busy}
+                    onClick={() => setPaintingChanged((v) => !v)}
+                    className="inline-flex cursor-pointer items-center gap-2.5 rounded-lg px-1 py-0.5 text-xs font-medium text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 disabled:cursor-not-allowed disabled:opacity-50"
                   >
-                    <input
-                      type="checkbox"
-                      checked={paintingChanged}
-                      disabled={busy}
-                      onChange={(event) => setPaintingChanged(event.target.checked)}
-                      className="size-3.5 accent-amber-600"
-                    />
+                    <span
+                      className={cn(
+                        'relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors duration-200',
+                        paintingChanged ? 'bg-indigo-600' : 'bg-slate-200'
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          'inline-block size-3.5 rounded-full bg-white shadow-xs transition-transform duration-200',
+                          paintingChanged ? 'translate-x-[18px]' : 'translate-x-[3px]'
+                        )}
+                      />
+                    </span>
                     画心内容有变化
-                  </label>
+                  </button>
                 </div>
+
                 {paintingChanged && (
-                  <div className="mt-3 rounded-xl border border-amber-200/70 bg-amber-50/40 p-3.5">
-                    <p className="mb-2.5 text-xs text-amber-900/80">以下图片默认用于本模板；原画心选传，目标画心必传，大图会自动压缩至 10MB 以内。</p>
-                    <div className="grid gap-3 md:grid-cols-2">
-                      <PaintingPicker label="原产品画心（选填）" file={batchImages.source} disabled={busy} onChange={(source) => setBatchImages((images) => ({ ...images, source }))} />
-                      <PaintingPicker label="目标产品画心（必填）" file={batchImages.target} disabled={busy} onChange={(target) => setBatchImages((images) => ({ ...images, target }))} />
-                    </div>
+                  <div className="mt-3.5 grid gap-3 border-t border-slate-100 pt-3.5 md:grid-cols-2">
+                    <PaintingPicker
+                      label="原产品画心（选填）"
+                      file={batchImages.source}
+                      disabled={busy}
+                      onChange={(source) => setBatchImages((images) => ({ ...images, source }))}
+                    />
+                    <PaintingPicker
+                      label="目标产品画心（必填）"
+                      file={batchImages.target}
+                      disabled={busy}
+                      onChange={(target) => setBatchImages((images) => ({ ...images, target }))}
+                    />
                   </div>
                 )}
               </div>
 
               {/* 编辑器底部操作栏 */}
-              <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
+              <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-slate-200/80 pt-4">
                 <div>
                   {activeTemplateLabel && (
                     <button
                       type="button"
-                      disabled={busy || onlineLoading}
+                      disabled={busy || onlineLoading || templateSaving}
                       onClick={() => void deleteActiveTemplate()}
-                      className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-red-200 bg-red-50/70 px-3 text-xs font-medium text-red-600 transition-colors hover:bg-red-100/80 disabled:opacity-40"
+                      className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl px-3 text-xs font-medium text-rose-600 transition-colors hover:bg-rose-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500/30 disabled:cursor-not-allowed disabled:opacity-40"
                     >
                       <Trash2 className="size-3.5" />
                       删除当前模板
@@ -1225,17 +1306,17 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
                     type="button"
                     disabled={busy || onlineLoading}
                     onClick={() => setEditorOpen(false)}
-                    className="h-9 rounded-xl border border-slate-200 bg-white px-4 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-50 disabled:opacity-40"
+                    className="h-9 cursor-pointer rounded-xl border border-slate-200 bg-white px-4 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/30 disabled:cursor-not-allowed disabled:opacity-40"
                   >
-                    收起
+                    取消
                   </button>
                   <button
                     type="button"
                     disabled={busy || onlineLoading || templateSaving}
                     onClick={() => void saveTemplate()}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-amber-600 px-5 text-xs font-semibold text-white shadow-[0_6px_16px_-8px_rgba(217,119,6,0.65)] transition-colors hover:bg-amber-700 disabled:opacity-40"
+                    className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl bg-indigo-600 px-5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-indigo-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 disabled:cursor-not-allowed disabled:opacity-40"
                   >
-                    {templateSaving ? <LoaderCircle className="size-3.5 animate-spin" /> : <Check className="size-3.5" />}
+                    {templateSaving ? <LoaderCircle className="size-3.5 animate-spin motion-reduce:animate-none" /> : <Check className="size-3.5" />}
                     {templateSaving ? '正在同步保存…' : '保存模板并使用'}
                   </button>
                 </div>
@@ -1244,115 +1325,100 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
           )}
         </section>
 
-        {/* 上传与处理 */}
-        <section className="rounded-[22px] border border-black/[0.06] bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_10px_28px_-14px_rgba(15,23,42,0.08)] sm:p-6">
+        {/* Step 2: 导入音视频素材 */}
+        <section className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_8px_24px_-12px_rgba(79,70,229,0.08)] sm:p-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="text-[15px] font-semibold tracking-[-0.015em] text-slate-900">上传与处理</h2>
-              <p className="mt-0.5 text-xs text-slate-500">
-                {requireConfirm
-                  ? '支持本地上传或在线解析；当前已开启人工确认，分析完成后会停下供你核对文案'
-                  : '支持本地上传或在线解析；已关闭人工确认，分析完成后将全自动生成 MP3'}
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-3">
-              <label
-                className={cn(
-                  'flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors',
-                  requireConfirm
-                    ? 'border-amber-200 bg-amber-50 text-amber-800'
-                    : 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                )}
-              >
-                <input
-                  type="checkbox"
-                  checked={requireConfirm}
-                  disabled={busy || onlineLoading}
-                  onChange={(event) => {
-                    const checked = event.target.checked;
-                    setRequireConfirm(checked);
-                    try {
-                      localStorage.setItem('copy-transfer-require-confirm', String(checked));
-                    } catch {}
-                  }}
-                  className="size-3.5 accent-amber-600"
-                />
-                {requireConfirm ? '生成前需确认文案' : '全自动生成（跳过确认）'}
-              </label>
-              <span className="text-xs text-slate-400 tabular-nums">
-                {rows.length} 条素材 · {doneCount} 条完成
-                {reviewCount > 0 && <span className="font-medium text-orange-600"> · {reviewCount} 条待确认</span>}
-                {failedCount > 0 && <span className="font-semibold text-red-600"> · {failedCount} 条失败</span>}
+            <div className="flex items-center gap-3">
+              <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-indigo-50 text-[11px] font-bold text-indigo-700 ring-1 ring-indigo-200/70 tabular-nums">
+                2
               </span>
+              <div>
+                <h2 className="text-sm font-semibold text-slate-900">导入素材</h2>
+                <p className="text-xs text-slate-500">支持本地拖拽多选上传，或批量粘贴短视频链接解析</p>
+              </div>
             </div>
-          </div>
 
-          {/* 来源切换：本地上传 / 在线链接解析 */}
-          <div className="mt-4 overflow-hidden rounded-2xl border border-slate-200/90 bg-slate-50/50">
-            <div className="grid grid-cols-2 border-b border-slate-200/80 bg-gradient-to-r from-slate-100 via-white to-slate-100 p-1">
+            {/* 统一克制的分段切换 */}
+            <div className="inline-flex rounded-xl bg-slate-100/90 p-1 ring-1 ring-slate-200/60" role="tablist" aria-label="素材来源">
               <button
                 type="button"
+                role="tab"
+                aria-selected={sourceMode === 'upload'}
                 disabled={busy || onlineLoading}
                 onClick={() => setSourceMode('upload')}
                 className={cn(
-                  'flex h-9 items-center justify-center gap-1.5 rounded-xl border text-xs font-semibold transition',
+                  'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-3.5 text-xs font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 disabled:cursor-not-allowed disabled:opacity-50',
                   sourceMode === 'upload'
-                    ? 'border-amber-200 bg-white text-amber-800 shadow-2xs'
-                    : 'border-transparent text-slate-500 hover:bg-white/60 hover:text-slate-800'
+                    ? 'bg-white text-indigo-700 shadow-2xs ring-1 ring-indigo-100'
+                    : 'text-slate-500 hover:text-slate-800'
                 )}
               >
                 <Upload className="size-3.5" />
-                本地上传音视频
+                本地上传
               </button>
               <button
                 type="button"
+                role="tab"
+                aria-selected={sourceMode === 'link'}
                 disabled={busy || onlineLoading}
                 onClick={() => setSourceMode('link')}
                 className={cn(
-                  'flex h-9 items-center justify-center gap-1.5 rounded-xl border text-xs font-semibold transition',
+                  'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-3.5 text-xs font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 disabled:cursor-not-allowed disabled:opacity-50',
                   sourceMode === 'link'
-                    ? 'border-cyan-200 bg-white text-cyan-700 shadow-2xs'
-                    : 'border-transparent text-slate-500 hover:bg-white/60 hover:text-slate-800'
+                    ? 'bg-white text-indigo-700 shadow-2xs ring-1 ring-indigo-100'
+                    : 'text-slate-500 hover:text-slate-800'
                 )}
               >
                 <Link2 className="size-3.5" />
-                在线链接解析
+                在线链接
               </button>
             </div>
+          </div>
 
+          <div className="mt-4">
             {sourceMode === 'upload' ? (
-              <div className="flex flex-wrap items-center gap-2.5 p-4">
-                <label className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-xl border border-dashed border-amber-300 bg-amber-50/60 px-4 text-xs font-semibold text-amber-800 transition-colors hover:border-amber-400 hover:bg-amber-100/70">
-                  <Upload className="size-3.5" />
-                  添加本地音视频
-                  <input
-                    hidden
-                    type="file"
-                    multiple
-                    accept="audio/*,video/*,.mp3,.wav,.m4a,.mp4,.mov"
-                    disabled={busy || onlineLoading}
-                    onChange={(e) => {
-                      const files = Array.from(e.target.files || []).filter(
-                        (file) => file.type.startsWith('audio/') || file.type.startsWith('video/') || /\.(mp3|wav|m4a|mp4|mov)$/i.test(file.name)
-                      );
-                      setRows((old) => [
-                        ...old,
-                        ...files.map((file) => ({
-                          key: crypto.randomUUID(),
-                          file,
-                          fileName: file.name,
-                          sourceType: 'local' as const,
-                          stage: '待处理' as const,
-                        })),
-                      ]);
-                      e.target.value = '';
-                    }}
-                  />
-                </label>
-                <span className="text-xs text-slate-400">支持多选 MP4、MOV、MP3、WAV、M4A</span>
-              </div>
+              <label
+                onDragOver={handleDragOver}
+                onDragLeave={handleDragLeave}
+                onDrop={handleDrop}
+                className={cn(
+                  'group flex cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed px-6 py-7 text-center transition-all',
+                  isDragging
+                    ? 'border-indigo-500 bg-indigo-50/70 shadow-inner'
+                    : 'border-indigo-200/90 bg-gradient-to-b from-indigo-50/35 to-white hover:border-indigo-400 hover:from-indigo-50/60',
+                  (busy || onlineLoading) && 'cursor-not-allowed opacity-60'
+                )}
+              >
+                <span
+                  className={cn(
+                    'flex size-10 items-center justify-center rounded-xl border bg-white text-indigo-600 shadow-2xs transition-all',
+                    isDragging
+                      ? 'border-indigo-300 bg-indigo-50 text-indigo-700'
+                      : 'border-indigo-100 group-hover:border-indigo-200 group-hover:bg-indigo-50/70'
+                  )}
+                >
+                  <Upload className="size-4" />
+                </span>
+                <p className="mt-3 text-sm font-medium text-slate-800">
+                  点击选择文件，或将音视频拖拽到此处
+                </p>
+                <p className="mt-1 text-xs text-slate-400">
+                  支持多选 · MP4、MOV、MP3、WAV、M4A
+                </p>
+                <input
+                  hidden
+                  type="file"
+                  multiple
+                  accept="audio/*,video/*,.mp3,.wav,.m4a,.mp4,.mov"
+                  disabled={busy || onlineLoading}
+                  onChange={(e) => {
+                    if (e.target.files?.length) addLocalFiles(e.target.files);
+                    e.target.value = '';
+                  }}
+                />
+              </label>
             ) : (
-              <div className="p-4">
+              <div>
                 {(() => {
                   const linkCount = splitOnlineLinkLines(linkInput).length;
                   return (
@@ -1367,24 +1433,30 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
                             void parseAndAddOnlineVideos();
                           }
                         }}
-                        placeholder={'支持批量粘贴多条链接，每行一条（支持抖音、快手、微信视频号链接或分享文案）\n例如：\nhttps://v.douyin.com/xxxx1/\nhttps://v.douyin.com/xxxx2/'}
-                        className="min-h-[84px] w-full resize-y rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs font-medium leading-5 text-slate-900 outline-none transition focus:border-cyan-500 focus:ring-4 focus:ring-cyan-100 disabled:opacity-60"
+                        placeholder={'每行粘贴一条链接或分享文案（支持抖音、快手、微信视频号）\n例如：https://v.douyin.com/xxxx/'}
+                        className="min-h-[92px] w-full resize-y rounded-xl border border-slate-200 bg-slate-50/40 px-3.5 py-2.5 text-xs leading-5 text-slate-900 outline-none transition-colors placeholder:text-slate-400 hover:border-slate-300 focus-visible:border-indigo-500 focus-visible:bg-white focus-visible:ring-2 focus-visible:ring-indigo-500/20 disabled:cursor-not-allowed disabled:opacity-60"
                       />
-                      <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
-                        <span className="text-xs text-slate-400">
-                          {linkCount > 0 ? `已识别 ${linkCount} 条链接 · 将逐条解析并加入下方队列` : '每行粘贴一条链接，可一次性批量解析加入队列'}
+                      <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs text-slate-500 tabular-nums">
+                          {linkCount > 0
+                            ? `已识别 ${linkCount} 条链接 · 按 ⌘/Ctrl + Enter 快速解析`
+                            : '支持一次性粘贴多条链接，逐条解析并加入下方队列'}
                         </span>
                         <button
                           type="button"
                           disabled={busy || onlineLoading || linkCount === 0}
                           onClick={() => void parseAndAddOnlineVideos()}
-                          className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-cyan-600 to-sky-600 px-4 text-xs font-semibold text-white transition hover:from-cyan-700 hover:to-sky-700 disabled:cursor-not-allowed disabled:opacity-40"
+                          className="inline-flex h-9 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-indigo-600 px-4 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-indigo-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 disabled:cursor-not-allowed disabled:opacity-40"
                         >
-                          {onlineLoading ? <LoaderCircle className="size-3.5 animate-spin" /> : <WandSparkles className="size-3.5" />}
+                          {onlineLoading ? (
+                            <LoaderCircle className="size-3.5 animate-spin motion-reduce:animate-none" />
+                          ) : (
+                            <WandSparkles className="size-3.5" />
+                          )}
                           {onlineLoading
-                            ? '批量解析载入中…'
+                            ? '解析载入中…'
                             : linkCount > 1
-                              ? `批量解析并加入队列（${linkCount} 条）`
+                              ? `批量解析加入队列 (${linkCount})`
                               : '解析并加入队列'}
                         </button>
                       </div>
@@ -1394,20 +1466,20 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
 
                 {onlineLoading && onlineProgress && (
                   <div
-                    className="mt-3 rounded-xl border border-cyan-200/80 bg-gradient-to-br from-cyan-50 via-white to-sky-50 p-3 text-slate-700"
+                    className="mt-3.5 rounded-xl border border-indigo-200/80 bg-indigo-50/40 p-3.5"
                     role="status"
                     aria-live="polite"
                   >
                     <div className="flex items-center justify-between gap-3">
                       <div className="flex min-w-0 items-center gap-2">
-                        <LoaderCircle className="size-3.5 shrink-0 animate-spin text-cyan-600" />
-                        <span className="truncate text-xs font-semibold text-slate-800">{onlineProgress.message}</span>
+                        <LoaderCircle className="size-3.5 shrink-0 animate-spin text-indigo-600 motion-reduce:animate-none" />
+                        <span className="truncate text-xs font-medium text-slate-800">{onlineProgress.message}</span>
                       </div>
-                      <span className="shrink-0 font-mono text-xs font-bold text-cyan-700">
+                      <span className="shrink-0 font-mono text-xs font-semibold tabular-nums text-indigo-700">
                         {Math.round(onlineProgress.percent)}% · {onlineElapsedSeconds}s
                       </span>
                     </div>
-                    <div className="mt-2 grid grid-cols-4 gap-1.5">
+                    <div className="mt-2.5 grid grid-cols-4 gap-1.5">
                       {([
                         ['parsing', '解析链接'],
                         ['downloading', '下载视频'],
@@ -1421,353 +1493,525 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
                           <div
                             key={stageKey}
                             className={cn(
-                              'rounded-lg border px-1.5 py-1 text-center text-[10px] font-semibold',
+                              'rounded-lg border px-2 py-1 text-center text-[11px] font-medium transition-colors',
                               done
                                 ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
                                 : active
-                                  ? 'border-cyan-300 bg-cyan-100/80 text-cyan-800'
-                                  : 'border-slate-200 bg-white/80 text-slate-400'
+                                  ? 'border-indigo-300 bg-white text-indigo-700 shadow-2xs'
+                                  : 'border-slate-200/70 bg-white/60 text-slate-400'
                             )}
                           >
-                            {done ? '✓ ' : active ? '● ' : ''}
                             {label}
                           </div>
                         );
                       })}
                     </div>
-                    <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-cyan-100/80">
+                    <div className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-indigo-100">
                       <div
-                        className="h-full rounded-full bg-gradient-to-r from-cyan-500 to-sky-500 transition-[width] duration-500"
-                        style={{ width: `${onlineProgress.percent}%` }}
-                      />
+                        className="relative h-full overflow-hidden rounded-full bg-gradient-to-r from-indigo-600 via-violet-500 to-cyan-500 transition-[width] duration-500"
+                        style={{ width: `${Math.max(4, onlineProgress.percent)}%` }}
+                      >
+                        <div className="ai-progress-shimmer absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-white/45 to-transparent" />
+                      </div>
                     </div>
                   </div>
                 )}
               </div>
             )}
           </div>
-
-          <div className="mt-4 flex flex-wrap items-center gap-2.5">
-            <button
-              type="button"
-              disabled={
-                busy ||
-                onlineLoading ||
-                !rows.some(
-                  (row) =>
-                    row.stage === '待处理' ||
-                    (row.stage === '失败' && Boolean(row.planId)) ||
-                    (!requireConfirm && (row.stage === '待确认' || row.stage === '待生成') && Boolean(row.planId))
-                )
-              }
-              onClick={analyzeAll}
-              className="h-10 rounded-xl bg-amber-600 px-5 text-xs font-medium text-white shadow-[0_8px_20px_-8px_rgba(217,119,6,0.5)] transition-colors hover:bg-amber-700 disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none"
-            >
-              开始批量处理
-            </button>
-
-            <button
-              type="button"
-              disabled={busy || onlineLoading || !rows.some((row) => row.approved && row.planId && row.stage !== '已完成')}
-              onClick={renderAll}
-              className="h-10 rounded-xl border border-slate-200 bg-white px-4 text-xs font-medium text-slate-700 transition-colors hover:border-amber-200 hover:bg-amber-50/50 hover:text-amber-800 disabled:opacity-40"
-            >
-              生成已确认的 MP3
-            </button>
-
-            <button
-              type="button"
-              disabled={busy || onlineLoading || !rows.some((row) => row.result)}
-              onClick={downloadAll}
-              className="h-10 rounded-xl border border-emerald-200 bg-emerald-50/80 px-4 text-xs font-medium text-emerald-700 transition-colors hover:bg-emerald-100/80 disabled:opacity-40"
-            >
-              打包已完成音频
-            </button>
-
-            {archive && (
-              <a
-                className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-emerald-600 px-4 text-xs font-medium text-white transition-colors hover:bg-emerald-700"
-                href={archive.archiveUrl}
-                download={archive.fileName}
-              >
-                <Download className="size-3.5" />
-                下载 MP3 合集
-              </a>
-            )}
-          </div>
-
-          {activeRows.map((row) => (
-            <div key={row.key} role="status" aria-live="polite" className="relative mt-4 overflow-hidden rounded-2xl border border-amber-200/80 bg-amber-50/55 p-4">
-              <div className="copy-transfer-scan pointer-events-none absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-amber-300/30 to-transparent" />
-              <div className="relative flex items-center justify-between gap-3">
-                <div className="flex min-w-0 items-center gap-2.5">
-                  <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-white text-amber-600 shadow-2xs ring-1 ring-amber-200/70">
-                    <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" />
-                  </span>
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="size-1.5 animate-pulse rounded-full bg-amber-500" />
-                      <span className="truncate text-xs font-semibold text-slate-900">
-                        {row.stage} · {row.fileName}
-                      </span>
-                    </div>
-                    <p className="mt-0.5 text-xs text-slate-500">
-                      {row.detail || '正在准备'} · 已用时 {Math.floor(Math.max(0, now - (row.startedAt || now)) / 60000)}分
-                      {String(Math.floor(Math.max(0, now - (row.startedAt || now)) / 1000) % 60).padStart(2, '0')}秒
-                    </p>
-                  </div>
-                </div>
-                <span className="font-mono text-lg font-bold tabular-nums text-amber-700">{row.progress ?? 0}%</span>
-              </div>
-              <div className="relative mt-3 h-2 overflow-hidden rounded-full bg-amber-100">
-                <div
-                  className="h-full rounded-full bg-gradient-to-r from-amber-500 to-orange-400 transition-[width] duration-700"
-                  style={{ width: `${row.progress ?? 0}%` }}
-                />
-              </div>
-            </div>
-          ))}
-
-          {!activeRow && message && (
-            <p className="mt-4 rounded-xl border border-amber-200/70 bg-amber-50/60 px-4 py-2.5 text-xs font-medium text-amber-900">{message}</p>
-          )}
-
-          <p className="mt-4 text-xs text-slate-400">
-            单条最长 3 分钟；临时音轨保留约 2 小时，页面关闭会停止后续排队任务。
-          </p>
         </section>
 
-        {/* 素材队列与文案核对 */}
-        {rows.length > 0 && (
-          <div className="space-y-4">
-            <h2 className="px-1 text-[15px] font-semibold tracking-[-0.015em] text-slate-900">素材队列与文案核对</h2>
-            {rows.map((row) => {
-              const isRowActive = ['上传中', '分析中', '生成中'].includes(row.stage);
-              const previewUrl = row.sourceUrl || (row.sourceId ? `/uploads/${row.sourceId}_vt_source` : '');
-              return (
-                <article
-                  key={row.key}
-                  className={`overflow-hidden rounded-[22px] border bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_10px_28px_-14px_rgba(15,23,42,0.08)] transition-colors sm:p-6 ${
-                    isRowActive ? 'border-amber-300' : 'border-black/[0.06]'
-                  }`}
+        {/* Step 3: 队列与批量处理 */}
+        <section className="rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04),0_8px_24px_-12px_rgba(79,70,229,0.08)]">
+          {/* 队列顶栏：统计 + 人工确认开关 + 批量主操作 */}
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4 sm:px-6">
+            <div className="flex flex-wrap items-center gap-3">
+              <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-indigo-50 text-[11px] font-bold text-indigo-700 ring-1 ring-indigo-200/70 tabular-nums">
+                3
+              </span>
+              <div>
+                <div className="flex items-center gap-2">
+                  <h2 className="text-sm font-semibold text-slate-900">处理队列与文案核对</h2>
+                  <span className="rounded-full bg-indigo-50/80 px-2 py-0.5 text-[11px] font-medium text-indigo-700 tabular-nums">
+                    {rows.length} 条
+                  </span>
+                </div>
+                <p className="mt-0.5 text-xs text-slate-500 tabular-nums">
+                  {rows.length === 0
+                    ? '添加素材后，可在此一键批量处理、逐句核对并导出 MP3'
+                    : `已完成 ${doneCount} 条${reviewCount > 0 ? ` · 待确认 ${reviewCount} 条` : ''}${failedCount > 0 ? ` · 失败 ${failedCount} 条` : ''}`}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              {/* 人工确认开关 */}
+              <button
+                type="button"
+                role="switch"
+                aria-checked={requireConfirm}
+                disabled={busy || onlineLoading}
+                onClick={() => {
+                  const next = !requireConfirm;
+                  setRequireConfirm(next);
+                  try {
+                    localStorage.setItem('copy-transfer-require-confirm', String(next));
+                  } catch {}
+                }}
+                title={requireConfirm ? '分析完成后暂停，等待你核对文案再生成 MP3' : '分析完成后自动合成 MP3'}
+                className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-xl border border-slate-200 bg-slate-50/70 px-3 text-xs font-medium text-slate-700 transition-colors hover:border-indigo-200 hover:bg-indigo-50/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/30 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <span
+                  className={cn(
+                    'relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors duration-200',
+                    requireConfirm ? 'bg-indigo-600' : 'bg-slate-300'
+                  )}
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-3">
+                  <span
+                    className={cn(
+                      'inline-block size-3 rounded-full bg-white shadow-2xs transition-transform duration-200',
+                      requireConfirm ? 'translate-x-[14px]' : 'translate-x-[2px]'
+                    )}
+                  />
+                </span>
+                <span>{requireConfirm ? '生成前确认文案' : '全自动生成'}</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={busy || onlineLoading || !canStartBatch}
+                onClick={analyzeAll}
+                className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-4 text-xs font-semibold text-white shadow-[0_6px_16px_-6px_rgba(79,70,229,0.55)] transition-all hover:from-indigo-500 hover:to-violet-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none"
+              >
+                {busy ? <LoaderCircle className="size-3.5 animate-spin motion-reduce:animate-none" /> : <Sparkles className="size-3.5" />}
+                开始批量处理
+              </button>
+
+              {readyToRenderCount > 0 && (
+                <button
+                  type="button"
+                  disabled={busy || onlineLoading}
+                  onClick={renderAll}
+                  className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50/70 px-3.5 text-xs font-semibold text-indigo-700 transition-colors hover:bg-indigo-100/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/30 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  生成已确认 ({readyToRenderCount})
+                </button>
+              )}
+
+              {doneCount > 0 && (
+                <button
+                  type="button"
+                  disabled={busy || onlineLoading}
+                  onClick={downloadAll}
+                  className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50/80 px-3.5 text-xs font-semibold text-emerald-700 transition-colors hover:bg-emerald-100/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/30 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <Download className="size-3.5" />
+                  打包已完成 ({doneCount})
+                </button>
+              )}
+
+              {archive && (
+                <a
+                  className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 text-xs font-semibold text-white transition-colors hover:bg-emerald-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40"
+                  href={archive.archiveUrl}
+                  download={archive.fileName}
+                >
+                  <Download className="size-3.5" />
+                  下载合集
+                </a>
+              )}
+            </div>
+          </div>
+
+          {/* 正在执行的实时进度条 */}
+          {activeRows.length > 0 && (
+            <div className="space-y-2.5 border-b border-indigo-100/80 bg-gradient-to-r from-indigo-50/45 via-violet-50/35 to-cyan-50/35 px-5 py-4 sm:px-6">
+              {activeRows.map((row) => (
+                <div
+                  key={row.key}
+                  role="status"
+                  aria-live="polite"
+                  className="relative overflow-hidden rounded-xl border border-indigo-200/80 bg-white/95 p-4 shadow-[0_4px_16px_-8px_rgba(79,70,229,0.2)]"
+                >
+                  <div className="copy-transfer-scan pointer-events-none absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-indigo-200/35 to-transparent" />
+                  <div className="relative flex items-center justify-between gap-3">
                     <div className="flex min-w-0 items-center gap-3">
-                      <span
-                        className={`flex size-10 shrink-0 items-center justify-center rounded-xl ${
-                          row.stage === '已完成' ? 'bg-emerald-50 text-emerald-600' : 'bg-amber-50 text-amber-700'
-                        }`}
-                      >
-                        {row.stage === '已完成' ? <CheckCircle2 className="size-4" /> : <FileAudio className="size-4" />}
+                      <span className="flex size-9 shrink-0 items-end justify-center gap-[2.5px] rounded-xl bg-gradient-to-br from-indigo-50 to-violet-50 pb-2.5 ring-1 ring-indigo-200/60">
+                        <span className="ai-wave-bar h-3.5 w-[2.5px] rounded-full bg-indigo-500" />
+                        <span className="ai-wave-bar h-4 w-[2.5px] rounded-full bg-violet-500" />
+                        <span className="ai-wave-bar h-3 w-[2.5px] rounded-full bg-indigo-500" />
+                        <span className="ai-wave-bar h-4 w-[2.5px] rounded-full bg-cyan-500" />
                       </span>
                       <div className="min-w-0">
                         <div className="flex items-center gap-2">
-                          <h3 className="truncate text-sm font-semibold text-slate-900">{row.fileName}</h3>
-                          {row.sourceType === 'online' && (
-                            <span className="shrink-0 rounded-full bg-cyan-100 px-2 py-0.5 text-[10px] font-semibold text-cyan-700">
-                              在线解析
-                            </span>
-                          )}
-                          {row.approved && row.stage === '待生成' && (
-                            <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
-                              <Check className="size-3" />
-                              已确认
-                            </span>
-                          )}
+                          <span className="inline-flex items-center rounded-md bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700">
+                            {row.stage}
+                          </span>
+                          <p className="truncate text-xs font-semibold text-slate-900">{row.fileName}</p>
                         </div>
-                        <p
-                          className={`mt-0.5 text-xs ${
-                            row.stage === '失败' ? 'text-red-600' : row.stage === '待确认' ? 'text-amber-700' : 'text-slate-500'
-                          }`}
-                        >
-                          {row.stage}
-                          {row.detail ? ` · ${row.detail}` : ''}
+                        <p className="mt-1 text-xs text-slate-500 tabular-nums">
+                          {row.detail || '正在准备'} · 已用时 {Math.floor(Math.max(0, now - (row.startedAt || now)) / 60000)}分
+                          {String(Math.floor(Math.max(0, now - (row.startedAt || now)) / 1000) % 60).padStart(2, '0')}秒
                         </p>
                       </div>
                     </div>
-                    <div className="flex items-center gap-2">
-                      {row.stage === '失败' && !row.planId && (
-                        <button
-                          type="button"
-                          disabled={busy || onlineLoading}
-                          onClick={() => void retryAnalyzeOne(row)}
-                          className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-3.5 py-2 text-xs font-semibold text-white shadow-[0_6px_16px_-8px_rgba(217,119,6,0.65)] transition-colors hover:bg-amber-700 disabled:cursor-not-allowed disabled:opacity-40"
-                        >
-                          <RefreshCw className="size-3.5" />
-                          重新处理这条
-                        </button>
-                      )}
-                      {row.result && (
-                        <a
-                          className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-medium text-white transition-colors hover:bg-emerald-700"
-                          href={row.result.audioUrl}
-                          download={row.result.fileName}
-                        >
-                          <Download className="size-3.5" />
-                          下载 MP3
-                        </a>
-                      )}
-                      {!busy && !onlineLoading && (row.stage === '待处理' || (row.stage === '失败' && !row.planId)) && (
-                        <button
-                          type="button"
-                          className="text-xs font-medium text-slate-400 transition-colors hover:text-red-600"
-                          onClick={() => setRows((old) => old.filter((item) => item.key !== row.key))}
-                        >
-                          移除
-                        </button>
-                      )}
+                    <span className="font-mono text-base font-bold tabular-nums text-indigo-600">{row.progress ?? 0}%</span>
+                  </div>
+                  <div className="relative mt-3 h-2 overflow-hidden rounded-full bg-indigo-100/80">
+                    <div
+                      className="relative h-full overflow-hidden rounded-full bg-gradient-to-r from-indigo-600 via-violet-500 to-cyan-500 transition-[width] duration-700"
+                      style={{ width: `${Math.max(4, row.progress ?? 0)}%` }}
+                    >
+                      <div className="ai-progress-shimmer absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-white/45 to-transparent" />
                     </div>
                   </div>
+                </div>
+              ))}
+            </div>
+          )}
 
-                  {(row.stage === '待处理' || (row.stage === '失败' && !row.planId)) && (
-                    <div className="mt-4 rounded-2xl border border-amber-100 bg-amber-50/35 p-3.5">
-                      <label className="text-xs font-medium text-slate-600">
-                        这条素材的画心
-                        <select
-                          value={row.imageMode || 'batch'}
-                          disabled={busy}
-                          className="ml-2 rounded-lg border border-amber-200 bg-white px-2.5 py-1 text-xs text-slate-700 outline-none"
-                          onChange={(event) => patch(row.key, { imageMode: event.target.value as Row['imageMode'] })}
+          {/* 队列内容 */}
+          {rows.length === 0 ? (
+            <div className="flex flex-col items-center justify-center px-6 py-12 text-center">
+              <span className="flex size-11 items-center justify-center rounded-2xl bg-slate-100 text-slate-400">
+                <FileAudio className="size-5" strokeWidth={1.6} />
+              </span>
+              <p className="mt-3 text-sm font-medium text-slate-700">当前队列为空</p>
+              <p className="mt-1 text-xs text-slate-400">
+                在上方导入本地音视频或解析在线链接后，素材将显示在这里
+              </p>
+            </div>
+          ) : (
+            <div className="divide-y divide-slate-100">
+              {rows.map((row) => {
+                const isRowActive = ['上传中', '分析中', '生成中'].includes(row.stage);
+                const previewUrl = row.sourceUrl || (row.sourceId ? `/uploads/${row.sourceId}_vt_source` : '');
+                const stageBadgeClass =
+                  row.stage === '已完成'
+                    ? 'bg-emerald-50 text-emerald-700 ring-emerald-200/70'
+                    : row.stage === '失败'
+                      ? 'bg-rose-50 text-rose-700 ring-rose-200/70'
+                      : row.stage === '待确认'
+                        ? 'bg-amber-50 text-amber-700 ring-amber-200/70'
+                        : isRowActive
+                          ? 'bg-indigo-50 text-indigo-700 ring-indigo-200/70'
+                          : 'bg-slate-100 text-slate-600 ring-slate-200/70';
+
+                return (
+                  <article
+                    key={row.key}
+                    className={cn(
+                      'p-5 transition-colors sm:px-6',
+                      isRowActive ? 'bg-indigo-50/15' : 'bg-white'
+                    )}
+                  >
+                    {/* 单条顶栏 */}
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex min-w-0 items-center gap-3">
+                        <span
+                          className={cn(
+                            'flex size-9 shrink-0 items-center justify-center rounded-xl',
+                            row.stage === '已完成'
+                              ? 'bg-emerald-50 text-emerald-600'
+                              : row.stage === '失败'
+                                ? 'bg-rose-50 text-rose-600'
+                                : isRowActive
+                                  ? 'bg-indigo-50 text-indigo-600'
+                                  : 'bg-slate-100 text-slate-500'
+                          )}
                         >
-                          <option value="batch">{paintingChanged ? '沿用本批次图片' : '画面相同（默认）'}</option>
-                          <option value="same">画面相同，不传图</option>
-                          <option value="custom">单独上传图片</option>
-                        </select>
-                      </label>
-                      {row.imageMode === 'custom' && (
-                        <div className="mt-3 grid gap-3 md:grid-cols-2">
-                          <PaintingPicker
-                            label="原画心（选填）"
-                            file={row.images?.source || null}
-                            disabled={busy}
-                            onChange={(source) => patch(row.key, { images: { source, target: row.images?.target || null } })}
-                          />
-                          <PaintingPicker
-                            label="目标画心（必填）"
-                            file={row.images?.target || null}
-                            disabled={busy}
-                            onChange={(target) => patch(row.key, { images: { source: row.images?.source || null, target } })}
-                          />
+                          {row.stage === '已完成' ? (
+                            <CheckCircle2 className="size-4" />
+                          ) : isRowActive ? (
+                            <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" />
+                          ) : row.stage === '失败' ? (
+                            <AlertCircle className="size-4" />
+                          ) : (
+                            <FileAudio className="size-4" />
+                          )}
+                        </span>
+
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h3 className="truncate text-sm font-semibold text-slate-900">{row.fileName}</h3>
+                            <span className={cn('inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset', stageBadgeClass)}>
+                              {row.stage}
+                            </span>
+                            {row.sourceType === 'online' && (
+                              <span className="shrink-0 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
+                                在线链接
+                              </span>
+                            )}
+                            {row.approved && row.stage === '待生成' && (
+                              <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
+                                <Check className="size-3" />
+                                已确认
+                              </span>
+                            )}
+                          </div>
+                          {row.detail && (
+                            <p className={cn('mt-0.5 text-xs', row.stage === '失败' ? 'text-rose-600' : 'text-slate-500')}>
+                              {row.detail}
+                            </p>
+                          )}
                         </div>
-                      )}
-                    </div>
-                  )}
+                      </div>
 
-                  {isRowActive && (
-                    <div className="mt-4 h-1.5 overflow-hidden rounded-full bg-amber-100">
-                      <div className="h-full rounded-full bg-amber-500 transition-[width] duration-700" style={{ width: `${row.progress ?? 0}%` }} />
-                    </div>
-                  )}
-
-                  {row.error && <p className="mt-3 text-xs font-medium text-red-600">{row.error}</p>}
-
-                  {row.result && (
-                    <div className="mt-3 rounded-xl border border-emerald-200/80 bg-emerald-50/50 p-3">
-                      <div className="mb-1.5 text-xs font-semibold text-emerald-800">生成的 MP3 试听</div>
-                      <audio className="h-9 w-full" controls src={row.result.audioUrl} />
-                    </div>
-                  )}
-
-                  {previewUrl && (
-                    <label className="mt-3 block text-xs text-slate-500">
-                      原素材试听
-                      <audio className="mt-1 h-8 w-full max-w-sm" controls src={previewUrl} />
-                    </label>
-                  )}
-
-                  {row.speakers && row.speakers.length > 1 && (
-                    <div className="mt-3 flex flex-wrap gap-3">
-                      {row.speakers.map((speaker) => (
-                        <label key={speaker.vocalUrl} className="text-xs text-slate-600">
-                          {speaker.label} · {speaker.durationSeconds.toFixed(1)} 秒
-                          <audio className="mt-1 h-8 w-52" controls src={speaker.vocalUrl} />
-                        </label>
-                      ))}
-                    </div>
-                  )}
-
-                  {row.reviewImages && (
-                    <div className="mt-4 grid gap-3 md:grid-cols-2">
-                      {row.reviewImages.source && <PaintingPicker label="本条原画心" file={row.reviewImages.source} disabled readOnly onChange={() => {}} />}
-                      <PaintingPicker label="本条目标画心" file={row.reviewImages.target} disabled readOnly onChange={() => {}} />
-                    </div>
-                  )}
-
-                  {row.sentences && (() => {
-                    const isExpanded = Boolean(expandedRows[row.key]);
-                    const changedSentenceCount = row.sentences.filter(
-                      (sentence, idx) => sentence.changes.length > 0 || row.revisions?.[idx] !== sentence.original
-                    ).length;
-                    return (
-                      <div className="mt-4">
-                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200/80 bg-[#f8f9fb] px-3.5 py-2.5">
+                      <div className="flex shrink-0 items-center gap-2">
+                        {row.stage === '失败' && !row.planId && (
                           <button
                             type="button"
-                            onClick={() => setExpandedRows((prev) => ({ ...prev, [row.key]: !prev[row.key] }))}
-                            className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 transition-colors hover:text-amber-700"
+                            disabled={busy || onlineLoading}
+                            onClick={() => void retryAnalyzeOne(row)}
+                            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-slate-900 px-3 text-xs font-medium text-white transition-colors hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900/30 disabled:cursor-not-allowed disabled:opacity-40"
                           >
-                            {isExpanded ? <ChevronUp className="size-4 text-slate-500" /> : <ChevronDown className="size-4 text-slate-500" />}
-                            {isExpanded ? '收起文案修改记录' : '展开文案修改记录'}
-                            <span className="font-normal text-slate-400">
-                              （共 {row.sentences.length} 句 · 改动 {changedSentenceCount} 句）
-                            </span>
+                            <RefreshCw className="size-3.5" />
+                            重新处理
                           </button>
+                        )}
+                        {row.result && (
+                          <a
+                            className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-emerald-600 px-3 text-xs font-medium text-white transition-colors hover:bg-emerald-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40"
+                            href={row.result.audioUrl}
+                            download={row.result.fileName}
+                          >
+                            <Download className="size-3.5" />
+                            下载 MP3
+                          </a>
+                        )}
+                        {!busy && !onlineLoading && (row.stage === '待处理' || (row.stage === '失败' && !row.planId)) && (
+                          <button
+                            type="button"
+                            className="cursor-pointer rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-400 transition-colors hover:bg-rose-50 hover:text-rose-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500/30"
+                            onClick={() => setRows((old) => old.filter((item) => item.key !== row.key))}
+                          >
+                            移除
+                          </button>
+                        )}
+                      </div>
+                    </div>
 
-                          {row.stage !== '已完成' && (
-                            <div className="flex flex-wrap items-center gap-2">
+                    {/* 单条画心覆盖设置（轻量内联） */}
+                    {(row.stage === '待处理' || (row.stage === '失败' && !row.planId)) && (
+                      <div className="mt-3 rounded-xl border border-slate-200/70 bg-slate-50/60 px-3.5 py-2.5">
+                        <div className="flex flex-wrap items-center gap-2.5">
+                          <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600">
+                            <SlidersHorizontal className="size-3.5 text-slate-400" />
+                            画心设置
+                          </span>
+                          <select
+                            aria-label={`${row.fileName} 的画心设置`}
+                            value={row.imageMode || 'batch'}
+                            disabled={busy}
+                            className="h-7 cursor-pointer rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-700 outline-none transition-colors hover:border-slate-300 focus-visible:border-indigo-500 focus-visible:ring-2 focus-visible:ring-indigo-500/20"
+                            onChange={(event) => patch(row.key, { imageMode: event.target.value as Row['imageMode'] })}
+                          >
+                            <option value="batch">{paintingChanged ? '沿用当前模板画心' : '画面相同（默认）'}</option>
+                            <option value="same">画面相同，不传图</option>
+                            <option value="custom">为此条单独上传画心</option>
+                          </select>
+                        </div>
+                        {row.imageMode === 'custom' && (
+                          <div className="mt-3 grid gap-3 md:grid-cols-2">
+                            <PaintingPicker
+                              label="原画心（选填）"
+                              file={row.images?.source || null}
+                              disabled={busy}
+                              onChange={(source) => patch(row.key, { images: { source, target: row.images?.target || null } })}
+                            />
+                            <PaintingPicker
+                              label="目标画心（必填）"
+                              file={row.images?.target || null}
+                              disabled={busy}
+                              onChange={(target) => patch(row.key, { images: { source: row.images?.source || null, target } })}
+                            />
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* 单条进度条 */}
+                    {isRowActive && (
+                      <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-indigo-100/80">
+                        <div
+                          className="relative h-full overflow-hidden rounded-full bg-gradient-to-r from-indigo-600 via-violet-500 to-cyan-500 transition-[width] duration-700"
+                          style={{ width: `${Math.max(4, row.progress ?? 0)}%` }}
+                        >
+                          <div className="ai-progress-shimmer absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-white/45 to-transparent" />
+                        </div>
+                      </div>
+                    )}
+
+                    {/* 错误详情 */}
+                    {row.error && (
+                      <p className="mt-3 rounded-lg border border-rose-200/80 bg-rose-50/70 px-3 py-2 text-xs font-medium text-rose-700">
+                        {row.error}
+                      </p>
+                    )}
+
+                    {/* 试听区：原素材与生成结果并排呈现 */}
+                    {(row.result || previewUrl) && (
+                      <div className={cn('mt-3.5 grid gap-3', row.result && previewUrl ? 'md:grid-cols-2' : 'grid-cols-1')}>
+                        {row.result && (
+                          <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/40 p-3">
+                            <div className="mb-1.5 text-xs font-semibold text-emerald-800">生成的 MP3 试听</div>
+                            <audio className="h-8 w-full" controls src={row.result.audioUrl} />
+                          </div>
+                        )}
+                        {previewUrl && (
+                          <div className="rounded-xl border border-slate-200/80 bg-slate-50/60 p-3">
+                            <div className="mb-1.5 text-xs font-medium text-slate-600">原素材试听</div>
+                            <audio className="h-8 w-full" controls src={previewUrl} />
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* 多说话人分轨试听 */}
+                    {row.speakers && row.speakers.length > 1 && (
+                      <div className="mt-3 flex flex-wrap gap-3">
+                        {row.speakers.map((speaker) => (
+                          <div key={speaker.vocalUrl} className="rounded-xl border border-slate-200/80 bg-slate-50/50 px-3 py-2 text-xs text-slate-600">
+                            <div className="mb-1 font-medium tabular-nums">
+                              {speaker.label} · {speaker.durationSeconds.toFixed(1)} 秒
+                            </div>
+                            <audio className="h-8 w-52" controls src={speaker.vocalUrl} />
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* 本条使用的画心缩略图 */}
+                    {row.reviewImages && (
+                      <div className="mt-3.5 grid gap-3 md:grid-cols-2">
+                        {row.reviewImages.source && <PaintingPicker label="本条原画心" file={row.reviewImages.source} disabled readOnly onChange={() => {}} />}
+                        <PaintingPicker label="本条目标画心" file={row.reviewImages.target} disabled readOnly onChange={() => {}} />
+                      </div>
+                    )}
+
+                    {/* 文案修改记录与核对 */}
+                    {row.sentences && (() => {
+                      const isExpanded = Boolean(expandedRows[row.key]);
+                      const onlyChanged = Boolean(onlyChangedByRow[row.key]);
+                      const changedSentenceCount = row.sentences.filter(
+                        (sentence, idx) => sentence.changes.length > 0 || row.revisions?.[idx] !== sentence.original
+                      ).length;
+                      const indexedSentences = row.sentences.map((sentence, index) => ({
+                        sentence,
+                        index,
+                        changed: sentence.changes.length > 0 || row.revisions?.[index] !== sentence.original,
+                      }));
+                      const visibleSentences = onlyChanged ? indexedSentences.filter((item) => item.changed) : indexedSentences;
+
+                      return (
+                        <div className="mt-4">
+                          <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-slate-200/80 bg-slate-50/70 px-3.5 py-2.5">
+                            <div className="flex flex-wrap items-center gap-3">
                               <button
                                 type="button"
-                                disabled={busy || onlineLoading}
-                                className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-3.5 py-2 text-xs font-semibold text-white shadow-[0_6px_16px_-8px_rgba(217,119,6,0.65)] transition-colors hover:bg-amber-700 disabled:cursor-not-allowed disabled:opacity-40"
-                                onClick={() => void confirmAndRenderOne(row)}
+                                onClick={() => setExpandedRows((prev) => ({ ...prev, [row.key]: !prev[row.key] }))}
+                                className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-semibold text-slate-800 transition-colors hover:text-indigo-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/30"
                               >
-                                {row.stage === '生成中' ? (
-                                  <LoaderCircle className="size-3.5 animate-spin" />
-                                ) : (
-                                  <Sparkles className="size-3.5" />
-                                )}
-                                {row.stage === '生成中'
-                                  ? '正在生成 MP3…'
-                                  : row.stage === '失败' && row.planId
-                                    ? '重新生成这条 MP3'
-                                    : row.approved && row.stage === '待生成'
-                                      ? '立即生成这条 MP3'
-                                      : '确认文案并生成 MP3'}
+                                {isExpanded ? <ChevronUp className="size-4 text-slate-500" /> : <ChevronDown className="size-4 text-slate-500" />}
+                                {isExpanded ? '收起文案核对' : '展开文案核对'}
+                                <span className="font-normal text-slate-500 tabular-nums">
+                                  共 {row.sentences.length} 句 · 改动 {changedSentenceCount} 句
+                                </span>
                               </button>
 
-                              {!row.approved && row.stage === '待确认' && (
+                              {isExpanded && changedSentenceCount > 0 && changedSentenceCount < row.sentences.length && (
                                 <button
                                   type="button"
-                                  disabled={busy || onlineLoading}
-                                  className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-600 transition-colors hover:border-emerald-200 hover:bg-emerald-50/50 hover:text-emerald-700 disabled:opacity-40"
-                                  onClick={() => markRowApproved(row)}
+                                  onClick={() => setOnlyChangedByRow((prev) => ({ ...prev, [row.key]: !prev[row.key] }))}
+                                  className={cn(
+                                    'cursor-pointer rounded-lg border px-2 py-0.5 text-[11px] font-medium transition-colors',
+                                    onlyChanged
+                                      ? 'border-indigo-200 bg-indigo-50 text-indigo-700'
+                                      : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300'
+                                  )}
                                 >
-                                  <Check className="size-3.5" />
-                                  仅标记已确认
+                                  {onlyChanged ? '仅看改动句 ✓' : '只看改动句'}
                                 </button>
                               )}
                             </div>
-                          )}
-                        </div>
 
-                        {isExpanded && (
-                          <div className="mt-3 space-y-3">
-                            {row.sentences.map((sentence, index) => {
-                              const changed = sentence.changes.length > 0 || row.revisions?.[index] !== sentence.original;
-                              return (
+                            {row.stage !== '已完成' && (
+                              <div className="flex flex-wrap items-center gap-2">
+                                {!row.approved && row.stage === '待确认' && (
+                                  <button
+                                    type="button"
+                                    disabled={busy || onlineLoading}
+                                    className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-600 transition-colors hover:border-emerald-300 hover:text-emerald-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/30 disabled:cursor-not-allowed disabled:opacity-40"
+                                    onClick={() => markRowApproved(row)}
+                                  >
+                                    <Check className="size-3.5" />
+                                    仅标记已确认
+                                  </button>
+                                )}
+
+                                <button
+                                  type="button"
+                                  disabled={busy || onlineLoading}
+                                  className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 text-xs font-semibold text-white shadow-2xs transition-colors hover:bg-indigo-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 disabled:cursor-not-allowed disabled:opacity-40"
+                                  onClick={() => void confirmAndRenderOne(row)}
+                                >
+                                  {row.stage === '生成中' ? (
+                                    <LoaderCircle className="size-3.5 animate-spin motion-reduce:animate-none" />
+                                  ) : (
+                                    <Sparkles className="size-3.5" />
+                                  )}
+                                  {row.stage === '生成中'
+                                    ? '正在生成 MP3…'
+                                    : row.stage === '失败' && row.planId
+                                      ? '重新生成 MP3'
+                                      : row.approved && row.stage === '待生成'
+                                        ? '立即生成 MP3'
+                                        : '确认并生成 MP3'}
+                                </button>
+                              </div>
+                            )}
+                          </div>
+
+                          {isExpanded && (
+                            <div className="mt-3 space-y-2.5">
+                              {visibleSentences.map(({ sentence, index, changed }) => (
                                 <div
                                   key={index}
-                                  className={`rounded-2xl border p-4 text-sm ${
-                                    changed ? 'border-amber-200/80 bg-amber-50/45' : 'border-black/[0.05] bg-[#f8f9fb]'
-                                  }`}
+                                  className={cn(
+                                    'rounded-xl border p-3.5 transition-colors',
+                                    changed
+                                      ? 'border-indigo-200/80 bg-indigo-50/25'
+                                      : 'border-slate-200/70 bg-slate-50/40'
+                                  )}
                                 >
-                                  <p className="text-xs text-slate-500">
-                                    {sentence.start.toFixed(1)}–{sentence.end.toFixed(1)} 秒 · 说话人 {sentence.speakerId}
-                                    {sentence.needsReview ? ' · 需检查长度' : ''}
+                                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 tabular-nums">
+                                    <div className="flex items-center gap-2">
+                                      <span className="font-mono font-medium text-slate-600">
+                                        {sentence.start.toFixed(1)}–{sentence.end.toFixed(1)}s
+                                      </span>
+                                      <span>·</span>
+                                      <span>说话人 {sentence.speakerId}</span>
+                                      {changed && (
+                                        <span className="rounded bg-indigo-100/80 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700">
+                                          已改写
+                                        </span>
+                                      )}
+                                      {sentence.needsReview && (
+                                        <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                                          需检查时长
+                                        </span>
+                                      )}
+                                    </div>
+                                    <span className="text-slate-400">#{index + 1}</span>
+                                  </div>
+
+                                  <p className="mt-1.5 text-xs leading-5 text-slate-500">
+                                    <span className="mr-1.5 font-medium text-slate-400">原文</span>
+                                    {sentence.original}
                                   </p>
-                                  <p className="mt-1.5 text-xs leading-5 text-slate-500">原文：{sentence.original}</p>
+
                                   <input
-                                    className="mt-2 w-full rounded-xl border border-amber-200/80 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none transition-colors focus:border-amber-400 focus:ring-4 focus:ring-amber-500/10 disabled:opacity-60"
+                                    className="mt-2 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 outline-none transition-colors hover:border-slate-300 focus-visible:border-indigo-500 focus-visible:ring-2 focus-visible:ring-indigo-500/20 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:opacity-60"
                                     aria-label={`第 ${index + 1} 句新文案`}
                                     value={row.revisions?.[index] || ''}
                                     disabled={busy || row.stage === '已完成'}
@@ -1777,24 +2021,34 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
                                       patch(row.key, { revisions, approved: false, stage: '待确认', detail: '文案已修改，请重新确认' });
                                     }}
                                   />
+
                                   {sentence.changes.length > 0 && (
-                                    <p className="mt-1.5 text-xs text-amber-800">
-                                      修改：{sentence.changes.map((change) => `${change.from} → ${change.to}`).join('；')}
-                                    </p>
+                                    <div className="mt-2 flex flex-wrap gap-1.5">
+                                      {sentence.changes.map((change, cIdx) => (
+                                        <span
+                                          key={cIdx}
+                                          className="inline-flex items-center gap-1 rounded-md bg-white px-2 py-0.5 text-[11px] text-slate-700 ring-1 ring-indigo-200/70"
+                                        >
+                                          <span className="text-slate-400 line-through">{change.from}</span>
+                                          <ArrowRight className="size-3 text-indigo-500" />
+                                          <span className="font-medium text-indigo-700">{change.to}</span>
+                                        </span>
+                                      ))}
+                                    </div>
                                   )}
                                 </div>
-                              );
-                            })}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })()}
-                </article>
-              );
-            })}
-          </div>
-        )}
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </section>
       </main>
     </div>
   );
