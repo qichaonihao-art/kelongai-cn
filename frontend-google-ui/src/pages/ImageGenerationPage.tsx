@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   ChevronDown,
   Clock,
+  FolderOpen,
   ImagePlus,
   Plus,
   PanelLeft,
@@ -33,6 +34,14 @@ import {
   getImageTaskResultBlob,
 } from "@/src/lib/image";
 import { saveUploadHistory } from "@/src/lib/uploadHistory";
+import {
+  clearSavedImageDirectory,
+  formatResolutionFolderName,
+  loadSavedImageDirectory,
+  pickImageSaveDirectory,
+  saveImageBlobToResolutionFolder,
+  supportsLocalDirectorySave,
+} from "@/src/lib/imageLocalSave";
 
 interface ImageGenerationPageProps {
   onBack: () => void;
@@ -93,11 +102,16 @@ const EXAMPLE_PROMPTS = [
 ];
 
 const STATUS_META: Record<string, { label: string; color: string; icon: typeof Loader2 }> = {
-  submitted: { label: '排队中', color: 'text-slate-400', icon: Clock },
+  submitted: { label: '已提交', color: 'text-slate-400', icon: Clock },
   processing: { label: '生成中', color: 'text-indigo-600', icon: Loader2 },
   completed: { label: '已完成', color: 'text-emerald-600', icon: CheckCircle2 },
   failed: { label: '失败', color: 'text-rose-600', icon: AlertCircle },
 };
+
+function getTaskStatusMeta(status: string) {
+  if (STATUS_META[status]) return STATUS_META[status];
+  return STATUS_META.processing;
+}
 
 function getRatioPreviewDims(ratio: string): { w: number; h: number } {
   const [rw, rh] = ratio.split(':').map(Number);
@@ -117,10 +131,12 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
   const [configStatus, setConfigStatus] = useState<{ reachable: boolean; gptImageApiKey: boolean } | null>(null);
   const [referenceImages, setReferenceImages] = useState<string[]>([]);
   const [isProcessingImages, setIsProcessingImages] = useState(false);
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
-  const [showSidebar, setShowSidebar] = useState(true);
+  const [previewItem, setPreviewItem] = useState<{ url: string; task?: ImageTask; index?: number } | null>(null);
+  const [showSidebar, setShowSidebar] = useState(false);
   const [ratioMenuOpen, setRatioMenuOpen] = useState(false);
   const [isDraggingRefImage, setIsDraggingRefImage] = useState(false);
+  const [saveDirHandle, setSaveDirHandle] = useState<FileSystemDirectoryHandle | null>(null);
+  const [toastMessage, setToastMessage] = useState('');
   const [pushingImageKey, setPushingImageKey] = useState<string | null>(null);
   const [pushedImageKeys, setPushedImageKeys] = useState<Set<string>>(() => new Set());
   const pollingRefs = useRef<Map<number, number>>(new Map());
@@ -148,13 +164,29 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
   }, [ratioMenuOpen]);
 
   useEffect(() => {
-    if (!previewUrl) return;
+    if (!previewItem) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setPreviewUrl(null);
+      if (event.key === 'Escape') setPreviewItem(null);
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [previewUrl]);
+  }, [previewItem]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void loadSavedImageDirectory().then((handle) => {
+      if (!cancelled && handle) setSaveDirHandle(handle);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!toastMessage) return;
+    const timer = window.setTimeout(() => setToastMessage(''), 3200);
+    return () => window.clearTimeout(timer);
+  }, [toastMessage]);
 
   useEffect(() => {
     let cancelled = false;
@@ -464,19 +496,72 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
     }
   }
 
-  async function handleDownload(url: string) {
+  async function handlePickSaveDirectory() {
+    if (!supportsLocalDirectorySave()) {
+      setError('当前浏览器不支持直接写入本地文件夹，请使用 Chrome 或 Edge 浏览器');
+      return;
+    }
     try {
-      const response = await fetch(url);
-      const blob = await response.blob();
+      const handle = await pickImageSaveDirectory();
+      if (handle) {
+        setSaveDirHandle(handle);
+        setToastMessage(`已设置保存目录「${handle.name}」，下载时将自动按分辨率分文件夹`);
+      }
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      setError(err instanceof Error ? err.message : '选择保存目录失败');
+    }
+  }
+
+  async function handleClearSaveDirectory(e: MouseEvent<HTMLButtonElement>) {
+    e.stopPropagation();
+    await clearSavedImageDirectory();
+    setSaveDirHandle(null);
+    setToastMessage('已取消固定保存目录，恢复默认浏览器下载');
+  }
+
+  async function handleDownload(url: string, task?: ImageTask, resultIndex?: number) {
+    setError('');
+    try {
+      let blob: Blob;
+      if (task && typeof resultIndex === 'number' && task.id > 0) {
+        try {
+          blob = await getImageTaskResultBlob(task.id, resultIndex);
+        } catch {
+          const response = await fetch(url);
+          blob = await response.blob();
+        }
+      } else {
+        const response = await fetch(url);
+        blob = await response.blob();
+      }
+
+      const mimeType = blob.type.startsWith('image/') ? blob.type : 'image/png';
+      const ext = mimeType === 'image/jpeg' ? 'jpg' : mimeType === 'image/webp' ? 'webp' : 'png';
+      const resLabel = formatResolutionFolderName(task?.resolution);
+      const fileName = task
+        ? `GPT-Image-${task.id}-${(resultIndex ?? 0) + 1}-${resLabel}-${Date.now()}.${ext}`
+        : `generated-${resLabel}-${Date.now()}.${ext}`;
+
+      if (saveDirHandle && supportsLocalDirectorySave()) {
+        const saved = await saveImageBlobToResolutionFolder(saveDirHandle, task?.resolution, fileName, blob);
+        setToastMessage(`已保存到 ${saved.folderPath}/${saved.fileName}`);
+        return;
+      }
+
       const blobUrl = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = blobUrl;
-      a.download = `generated-${Date.now()}.png`;
+      a.download = fileName;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(blobUrl);
-    } catch {
+    } catch (err) {
+      if (err instanceof Error && /权限/.test(err.message)) {
+        setError(err.message);
+        return;
+      }
       // fallback: open in new tab
       window.open(url, '_blank');
     }
@@ -561,9 +646,10 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
         ) : (
           <div className="space-y-1">
             {tasks.map((task) => {
-              const meta = STATUS_META[task.status] || STATUS_META.submitted;
+              const meta = getTaskStatusMeta(task.status);
               const StatusIcon = meta.icon;
               const thumb = task.result_urls?.[0];
+              const isSpinning = task.status !== 'completed' && task.status !== 'failed' && task.status !== 'submitted';
               return (
                 <div
                   key={task.id}
@@ -591,7 +677,7 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
                     />
                   ) : (
                     <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-400">
-                      <StatusIcon className={cn('size-3.5', meta.color, task.status === 'processing' && 'animate-spin motion-reduce:animate-none')} />
+                      <StatusIcon className={cn('size-3.5', meta.color, isSpinning && 'animate-spin motion-reduce:animate-none')} />
                     </span>
                   )}
                   <div className="min-w-0 flex-1">
@@ -645,9 +731,11 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
   );
 
   function renderTaskMessage(task: ImageTask) {
-    const meta = STATUS_META[task.status] || STATUS_META.submitted;
+    const meta = getTaskStatusMeta(task.status);
     const StatusIcon = meta.icon;
-    const isWorking = task.status === 'processing' || task.status === 'submitted';
+    const isFailed = task.status === 'failed';
+    const isCompleted = task.status === 'completed' && task.result_urls.length > 0;
+    const isSpinning = !isCompleted && !isFailed && task.status !== 'submitted';
 
     return (
       <div key={task.id} id={`task-${task.id}`} className="flex flex-col gap-5 py-5">
@@ -664,7 +752,7 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
                       src={img}
                       alt=""
                       className="size-14 cursor-zoom-in rounded-lg border border-white/20 object-cover transition-transform hover:scale-105"
-                      onClick={() => setPreviewUrl(img)}
+                      onClick={() => setPreviewItem({ url: img })}
                     />
                   ))}
                 </div>
@@ -712,13 +800,13 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
                     : 'Image 2'}
               </span>
               <span className={cn('inline-flex items-center gap-1 rounded-full bg-white px-2 py-0.5 text-[11px] font-medium ring-1 ring-slate-200/80', meta.color)}>
-                <StatusIcon className={cn('size-3', task.status === 'processing' && 'animate-spin motion-reduce:animate-none')} />
+                <StatusIcon className={cn('size-3', isSpinning && 'animate-spin motion-reduce:animate-none')} />
                 {meta.label}
               </span>
             </div>
 
             {/* Result Content */}
-            {task.status === 'completed' && task.result_urls.length > 0 ? (
+            {isCompleted ? (
               <div className="space-y-2.5">
                 <div
                   className={cn(
@@ -745,7 +833,7 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
                           alt={`生成结果 ${idx + 1}`}
                           className="h-full w-full cursor-zoom-in object-cover transition-transform duration-300 group-hover:scale-[1.02]"
                           loading="lazy"
-                          onClick={() => setPreviewUrl(url)}
+                          onClick={() => setPreviewItem({ url, task, index: idx })}
                         />
                         <div className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-slate-950/60 via-slate-950/20 to-transparent opacity-0 transition-opacity duration-200 group-hover:opacity-100" />
                         <div className="absolute bottom-2.5 right-2.5 z-10 flex items-center gap-1.5">
@@ -753,10 +841,10 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
-                              void handleDownload(url);
+                              void handleDownload(url, task, idx);
                             }}
                             className="flex size-8 cursor-pointer items-center justify-center rounded-lg bg-white/95 text-slate-700 opacity-0 shadow-md backdrop-blur-sm transition-all hover:bg-white hover:text-indigo-600 group-hover:opacity-100 focus-visible:opacity-100"
-                            title="下载图片"
+                            title={saveDirHandle ? `保存到 ${saveDirHandle.name}/${formatResolutionFolderName(task.resolution)}` : '下载图片'}
                           >
                             <Download className="size-3.5" />
                           </button>
@@ -797,7 +885,12 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
                   {task.completed_at && <span>· 完成于 {formatTime(task.completed_at)}</span>}
                 </div>
               </div>
-            ) : isWorking ? (
+            ) : isFailed ? (
+              <div className="inline-flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50/85 px-4 py-3 text-xs font-medium text-rose-700">
+                <AlertCircle className="mt-0.5 size-4 shrink-0 text-rose-600" />
+                <span>{task.error_message || '生成失败'}</span>
+              </div>
+            ) : (
               <div
                 role="status"
                 aria-busy="true"
@@ -813,7 +906,7 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
                   </span>
                   <div className="min-w-0">
                     <p className="text-xs font-semibold text-slate-900">
-                      {task.status === 'processing' ? '正在绘制图像…' : '已提交队列，等待开始…'}
+                      {task.status === 'submitted' ? '已提交，准备生成…' : '正在绘制图像…'}
                     </p>
                     <p className="mt-0.5 text-[11px] text-slate-500 tabular-nums">
                       {task.size} · {task.resolution.toUpperCase()} · 约需 30–60 秒
@@ -823,16 +916,11 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
                 <div className="relative mt-3 h-1.5 overflow-hidden rounded-full bg-indigo-100/80">
                   <div
                     className="relative h-full overflow-hidden rounded-full bg-gradient-to-r from-indigo-600 via-violet-500 to-cyan-500"
-                    style={{ width: task.status === 'processing' ? '68%' : '22%' }}
+                    style={{ width: task.status === 'submitted' ? '22%' : '68%' }}
                   >
                     <div className="ai-progress-shimmer absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-white/45 to-transparent" />
                   </div>
                 </div>
-              </div>
-            ) : (
-              <div className="inline-flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50/85 px-4 py-3 text-xs font-medium text-rose-700">
-                <AlertCircle className="mt-0.5 size-4 shrink-0 text-rose-600" />
-                <span>{task.error_message || '生成失败'}</span>
               </div>
             )}
           </div>
@@ -844,8 +932,8 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
   const activeRatioDims = getRatioPreviewDims(size);
 
   const inputArea = (
-    <div className="shrink-0 border-t border-slate-200/80 bg-white/90 px-4 py-3 backdrop-blur-md">
-      <div className="mx-auto max-w-3xl">
+    <div className="shrink-0 border-t border-slate-200/80 bg-white/90 px-4 py-3.5 backdrop-blur-md">
+      <div className="mx-auto max-w-4xl">
         {error && (
           <div
             role="alert"
@@ -1004,8 +1092,8 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
               }
             }}
             placeholder="描述你想生成的画面…（支持拖拽参考图）"
-            rows={2}
-            className="min-h-[52px] max-h-32 flex-1 resize-none overflow-y-auto bg-transparent px-3 py-2 text-sm leading-6 text-slate-800 outline-none placeholder:text-slate-400"
+            rows={4}
+            className="min-h-[104px] max-h-56 flex-1 resize-y overflow-y-auto bg-transparent px-3.5 py-2.5 text-[15px] leading-relaxed text-slate-800 outline-none placeholder:text-slate-400"
           />
           <div className="flex items-center gap-1.5 pb-1 pr-0.5">
             <button
@@ -1047,6 +1135,18 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
 
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-[#f7f8fc] text-slate-900">
+      {/* 轻量悬浮 Toast */}
+      {toastMessage && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="ai-toast-in pointer-events-none fixed left-1/2 top-16 z-50 flex max-w-[min(92vw,480px)] -translate-x-1/2 items-center gap-2 rounded-full border border-white/10 bg-slate-900/92 px-4 py-2 text-xs font-medium text-white shadow-[0_12px_32px_-8px_rgba(15,23,42,0.4)] backdrop-blur-md"
+        >
+          <CheckCircle2 className="size-3.5 shrink-0 text-emerald-400" />
+          <span className="truncate">{toastMessage}</span>
+        </div>
+      )}
+
       {/* Top Header */}
       <header className="flex h-14 shrink-0 items-center justify-between border-b border-slate-200/80 bg-white/90 px-4 backdrop-blur-md md:px-6">
         <div className="flex items-center gap-2.5">
@@ -1064,6 +1164,42 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
           >
             <PanelLeft className="size-4" />
           </button>
+
+          {supportsLocalDirectorySave() && (
+            <div className="group flex items-center">
+              <button
+                type="button"
+                onClick={() => void handlePickSaveDirectory()}
+                title={saveDirHandle ? `下载时自动按分辨率归类到 ${saveDirHandle.name}/1K、2K、4K（点击更换目录）` : '选择本地目录，下载时自动按分辨率创建 1K/2K/4K 文件夹'}
+                className={cn(
+                  'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors',
+                  saveDirHandle
+                    ? 'border-emerald-200/90 bg-emerald-50/70 text-emerald-800 hover:bg-emerald-100/70'
+                    : 'border-slate-200 bg-white text-slate-600 hover:border-indigo-200 hover:bg-indigo-50/50 hover:text-indigo-700'
+                )}
+              >
+                {saveDirHandle ? (
+                  <span className="ai-lamp-glow size-1.5 shrink-0 rounded-full bg-emerald-500" />
+                ) : (
+                  <FolderOpen className="size-3.5 text-slate-400" />
+                )}
+                <span className="max-w-[140px] truncate">
+                  {saveDirHandle ? `目录：${saveDirHandle.name}` : '设置保存目录'}
+                </span>
+              </button>
+              {saveDirHandle && (
+                <button
+                  type="button"
+                  aria-label="取消固定保存目录"
+                  title="取消固定保存目录"
+                  onClick={handleClearSaveDirectory}
+                  className="ml-1 flex size-6 cursor-pointer items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-rose-50 hover:text-rose-600"
+                >
+                  <X className="size-3" />
+                </button>
+              )}
+            </div>
+          )}
         </div>
 
         <div className="flex items-center gap-2">
@@ -1102,7 +1238,7 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
         <main className="flex flex-1 flex-col overflow-hidden bg-[#f7f8fc] bg-[radial-gradient(ellipse_75%_40%_at_50%_-10%,rgba(99,102,241,0.08),transparent)]">
           {/* Scrollable Area */}
           <div ref={scrollRef} className="flex-1 overflow-y-auto">
-            <div className="mx-auto max-w-3xl px-4 pb-6">
+            <div className="mx-auto max-w-4xl px-4 pb-6">
               {tasks.length === 0 ? (
                 welcomeScreen
               ) : (
@@ -1120,19 +1256,19 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
 
       {/* Image Preview Lightbox */}
       <AnimatePresence>
-        {previewUrl && (
+        {previewItem && (
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/88 p-4 backdrop-blur-sm"
-            onClick={() => setPreviewUrl(null)}
+            onClick={() => setPreviewItem(null)}
           >
             <motion.img
               initial={{ scale: 0.94 }}
               animate={{ scale: 1 }}
               exit={{ scale: 0.94 }}
-              src={previewUrl}
+              src={previewItem.url}
               alt="预览"
               className="max-h-[90vh] max-w-[90vw] rounded-2xl object-contain shadow-2xl"
               onClick={(e) => e.stopPropagation()}
@@ -1143,7 +1279,7 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
                 aria-label="下载图片"
                 onClick={(e) => {
                   e.stopPropagation();
-                  void handleDownload(previewUrl);
+                  void handleDownload(previewItem.url, previewItem.task, previewItem.index);
                 }}
                 className="flex size-10 cursor-pointer items-center justify-center rounded-full bg-white/12 text-white backdrop-blur-md transition-colors hover:bg-white/25"
               >
@@ -1152,7 +1288,7 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
               <button
                 type="button"
                 aria-label="关闭预览"
-                onClick={() => setPreviewUrl(null)}
+                onClick={() => setPreviewItem(null)}
                 className="flex size-10 cursor-pointer items-center justify-center rounded-full bg-white/12 text-white backdrop-blur-md transition-colors hover:bg-white/25"
               >
                 <X className="size-4.5" />
