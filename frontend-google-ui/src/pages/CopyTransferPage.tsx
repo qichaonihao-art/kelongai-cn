@@ -1,4 +1,4 @@
-import { useEffect, useState, type DragEvent } from 'react';
+import { useEffect, useRef, useState, type DragEvent } from 'react';
 import {
   AlertCircle,
   ArrowRight,
@@ -394,6 +394,8 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
   const [templatesLoaded, setTemplatesLoaded] = useState(false);
   const [templateSaving, setTemplateSaving] = useState(false);
   const [activeTemplateId, setActiveTemplateId] = useState<string>('');
+  const [templateMenuOpen, setTemplateMenuOpen] = useState<boolean>(false);
+  const templateMenuRef = useRef<HTMLDivElement>(null);
   const [editorOpen, setEditorOpen] = useState<boolean>(false);
   const [profile, setProfile] = useState<Profile>(() => {
     try { return normalizeProfile(JSON.parse(localStorage.getItem('copy-transfer-profile') || '{}')); }
@@ -424,6 +426,24 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
     }
   });
   const patch = (key: string, update: Partial<Row>) => setRows((current) => current.map((row) => row.key === key ? { ...row, ...update } : row));
+
+  useEffect(() => {
+    if (!templateMenuOpen) return;
+    function handleOutsideClick(event: MouseEvent) {
+      if (templateMenuRef.current && !templateMenuRef.current.contains(event.target as Node)) {
+        setTemplateMenuOpen(false);
+      }
+    }
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') setTemplateMenuOpen(false);
+    }
+    document.addEventListener('mousedown', handleOutsideClick);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleOutsideClick);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [templateMenuOpen]);
 
   const activeTemplate = templates.find((t) => t.id === activeTemplateId) || null;
   const activeTemplateLabel = activeTemplate?.label || '';
@@ -987,6 +1007,13 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
 
   const isErrorMessage = /失败|请先|缺少|遇到问题|无法|过大/.test(message);
 
+  // 普通状态提示 3 秒后自动消失，避免常驻顶栏遮挡或撑开页面
+  useEffect(() => {
+    if (!message || isErrorMessage) return;
+    const timer = window.setTimeout(() => setMessage(''), 3000);
+    return () => window.clearTimeout(timer);
+  }, [message, isErrorMessage]);
+
   return (
     <div className="flex min-h-screen flex-col bg-[#f7f8fc] bg-[radial-gradient(ellipse_75%_40%_at_50%_-10%,rgba(99,102,241,0.09),transparent)] text-slate-900">
       {/* 顶部导航栏 */}
@@ -1035,24 +1062,27 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
           <p className="text-xs text-slate-400">单条最长 3 分钟 · 临时音轨保留约 2 小时</p>
         </div>
 
-        {/* 全局反馈提示（可关闭） */}
-        {!activeRow && message && (
+        {/* 轻量悬浮 Toast（普通成功/切换提示，不撑开页面，3秒自动消失） */}
+        {!activeRow && message && !isErrorMessage && (
           <div
-            role={isErrorMessage ? 'alert' : 'status'}
+            role="status"
             aria-live="polite"
-            className={cn(
-              'flex items-start justify-between gap-3 rounded-xl border px-4 py-3 text-xs font-medium transition-colors',
-              isErrorMessage
-                ? 'border-rose-200 bg-rose-50/80 text-rose-800'
-                : 'border-indigo-200/80 bg-indigo-50/60 text-indigo-900'
-            )}
+            className="ai-toast-in pointer-events-none fixed left-1/2 top-16 z-50 flex max-w-[min(92vw,440px)] -translate-x-1/2 items-center gap-2 rounded-full border border-white/10 bg-slate-900/92 px-4 py-2 text-xs font-medium text-white shadow-[0_12px_32px_-8px_rgba(15,23,42,0.4)] backdrop-blur-md"
+          >
+            <CheckCircle2 className="size-3.5 shrink-0 text-emerald-400" />
+            <span className="truncate">{message}</span>
+          </div>
+        )}
+
+        {/* 错误提示保留内联展示，便于排查并手动关闭 */}
+        {!activeRow && message && isErrorMessage && (
+          <div
+            role="alert"
+            aria-live="polite"
+            className="flex items-start justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50/85 px-4 py-3 text-xs font-medium text-rose-800"
           >
             <div className="flex items-start gap-2">
-              {isErrorMessage ? (
-                <AlertCircle className="mt-0.5 size-4 shrink-0 text-rose-600" />
-              ) : (
-                <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-indigo-600" />
-              )}
+              <AlertCircle className="mt-0.5 size-4 shrink-0 text-rose-600" />
               <span className="leading-5">{message}</span>
             </div>
             <button
@@ -1067,7 +1097,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
         )}
 
         {/* Step 1: 转换模板配置 */}
-        <section className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04),0_8px_24px_-12px_rgba(79,70,229,0.08)]">
+        <section className="rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04),0_8px_24px_-12px_rgba(79,70,229,0.08)]">
           <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5">
             <div className="flex min-w-0 flex-1 items-center gap-3">
               <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-indigo-50 text-[11px] font-bold text-indigo-700 ring-1 ring-indigo-200/70 tabular-nums">
@@ -1075,26 +1105,180 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
               </span>
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-xs font-medium text-slate-500">产品模板</span>
+                  <span className="shrink-0 text-xs font-medium text-slate-500">产品模板</span>
                   {!templatesLoaded ? (
-                    <span className="text-sm text-slate-400">加载中…</span>
-                  ) : (
-                    <h2 className="truncate text-sm font-semibold text-slate-900">
-                      {activeTemplateLabel ||
-                        (profile.source.name.trim() && profile.target.name.trim()
-                          ? `${profile.source.name.trim()} → ${profile.target.name.trim()}（未保存）`
-                          : '尚未配置模板')}
-                    </h2>
-                  )}
+                    <span className="text-xs text-slate-400">加载中…</span>
+                  ) : (() => {
+                    const fallbackParts = activeTemplateLabel ? activeTemplateLabel.split(/\s*→\s*/) : [];
+                    const sourceName = (activeTemplate?.profile?.source?.name || profile.source.name || fallbackParts[0] || '').trim();
+                    const targetName = (activeTemplate?.profile?.target?.name || profile.target.name || fallbackParts[1] || '').trim();
+                    const hasTemplatePair = Boolean(sourceName || targetName);
+                    const isSaved = Boolean(activeTemplateLabel);
+                    const canSwitch = templates.length > 0 && !busy && !onlineLoading && !templateSaving;
+
+                    return (
+                      <div ref={templateMenuRef} className="relative min-w-0 max-w-full">
+                        <button
+                          type="button"
+                          disabled={!canSwitch}
+                          aria-haspopup="listbox"
+                          aria-expanded={templateMenuOpen}
+                          aria-label="切换或查看当前产品模板"
+                          onClick={() => {
+                            if (canSwitch) setTemplateMenuOpen((open) => !open);
+                          }}
+                          className={cn(
+                            'group inline-flex min-w-0 max-w-full items-center gap-2 rounded-xl border px-3 py-1.5 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40',
+                            hasTemplatePair
+                              ? 'border-indigo-200/75 bg-gradient-to-r from-slate-50 via-white to-indigo-50/80 shadow-[0_2px_10px_-4px_rgba(79,70,229,0.18)]'
+                              : 'border-dashed border-slate-200 bg-slate-50/70',
+                            canSwitch
+                              ? 'cursor-pointer hover:border-indigo-300 hover:shadow-[0_4px_14px_-4px_rgba(79,70,229,0.28)]'
+                              : 'cursor-default opacity-80',
+                            templateMenuOpen && 'border-indigo-400 ring-2 ring-indigo-500/20'
+                          )}
+                        >
+                          {hasTemplatePair ? (
+                            <>
+                              {/* 原产品 */}
+                              <span title={sourceName} className="max-w-[160px] truncate text-xs font-medium text-slate-500">
+                                {sourceName}
+                              </span>
+
+                              {/* 三连递进流光箭头 */}
+                              <span className="inline-flex shrink-0 items-center -space-x-1 text-indigo-500" aria-hidden="true">
+                                <svg className="ai-chev-1 size-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                                  <path d="m9 18 6-6-6-6" />
+                                </svg>
+                                <svg className="ai-chev-2 size-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                                  <path d="m9 18 6-6-6-6" />
+                                </svg>
+                                <svg className="ai-chev-3 size-3.5 text-violet-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                                  <path d="m9 18 6-6-6-6" />
+                                </svg>
+                              </span>
+
+                              {/* 目标产品 + 呼吸点亮灯 */}
+                              <span title={targetName} className="inline-flex min-w-0 max-w-[185px] items-center gap-1.5 text-xs font-semibold text-indigo-950">
+                                <span
+                                  className={cn(
+                                    'size-2 shrink-0 rounded-full',
+                                    isSaved ? 'ai-lamp-glow bg-emerald-500' : 'bg-amber-400 shadow-[0_0_6px_rgba(251,191,36,0.75)]'
+                                  )}
+                                  aria-hidden="true"
+                                />
+                                <span className="truncate">{targetName}</span>
+                                {!isSaved && (
+                                  <span className="shrink-0 rounded bg-amber-100/90 px-1 py-0.5 text-[10px] font-medium text-amber-800">
+                                    未保存
+                                  </span>
+                                )}
+                              </span>
+                            </>
+                          ) : (
+                            <span className="inline-flex items-center gap-1.5 text-xs text-slate-400">
+                              <span className="size-1.5 rounded-full bg-slate-300" />
+                              {templates.length > 0 ? '点击选择产品模板' : '尚未配置模板'}
+                            </span>
+                          )}
+
+                          {templates.length > 0 && (
+                            <ChevronDown
+                              className={cn(
+                                'ml-0.5 size-3.5 shrink-0 text-slate-400 transition-transform duration-200 group-hover:text-indigo-600',
+                                templateMenuOpen && 'rotate-180 text-indigo-600'
+                              )}
+                              aria-hidden="true"
+                            />
+                          )}
+                        </button>
+
+                        {/* 合并后的下拉选择面板 */}
+                        {templateMenuOpen && templates.length > 0 && (
+                          <div
+                            role="listbox"
+                            aria-label="已保存的产品模板"
+                            className="absolute left-0 top-full z-40 mt-2 w-[min(90vw,380px)] overflow-hidden rounded-xl border border-slate-200/90 bg-white py-1.5 shadow-[0_14px_36px_-10px_rgba(15,23,42,0.18)] ring-1 ring-slate-900/5"
+                          >
+                            <div className="flex items-center justify-between border-b border-slate-100 px-3 py-1.5 text-[11px] font-medium text-slate-400">
+                              <span>切换团队模板（共 {templates.length} 个）</span>
+                              <span>点击即生效</span>
+                            </div>
+                            <div className="max-h-64 overflow-y-auto py-1">
+                              {templates.map((item) => {
+                                const isCurrent = item.id === activeTemplateId;
+                                const itemParts = item.label.split(/\s*→\s*/);
+                                const itemSource = (item.profile?.source?.name || itemParts[0] || '').trim();
+                                const itemTarget = (item.profile?.target?.name || itemParts[1] || '').trim();
+                                return (
+                                  <button
+                                    key={item.id}
+                                    type="button"
+                                    role="option"
+                                    aria-selected={isCurrent}
+                                    onClick={() => {
+                                      setTemplateMenuOpen(false);
+                                      void applySavedTemplate(item.id);
+                                    }}
+                                    className={cn(
+                                      'flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-2 text-left text-xs transition-colors focus-visible:bg-indigo-50 focus-visible:outline-none',
+                                      isCurrent
+                                        ? 'bg-indigo-50/75 text-indigo-950'
+                                        : 'text-slate-700 hover:bg-slate-50'
+                                    )}
+                                  >
+                                    <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                                      <span
+                                        className={cn(
+                                          'size-1.5 shrink-0 rounded-full',
+                                          isCurrent ? 'bg-emerald-500 shadow-[0_0_6px_rgba(16,185,129,0.7)]' : 'bg-slate-300'
+                                        )}
+                                      />
+                                      <span className="max-w-[125px] truncate text-slate-500">{itemSource}</span>
+                                      <ArrowRight className="size-3 shrink-0 text-indigo-400" aria-hidden="true" />
+                                      <span className={cn('truncate', isCurrent ? 'font-semibold text-indigo-950' : 'font-medium text-slate-900')}>
+                                        {itemTarget}
+                                      </span>
+                                    </div>
+                                    <div className="flex shrink-0 items-center gap-1.5">
+                                      {item.paintingChanged && (
+                                        <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-medium text-indigo-600">
+                                          含画心
+                                        </span>
+                                      )}
+                                      {isCurrent && <Check className="size-3.5 text-indigo-600" />}
+                                    </div>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                            <div className="border-t border-slate-100 px-2 pt-1">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setTemplateMenuOpen(false);
+                                  startNewTemplate();
+                                }}
+                                className="flex w-full cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium text-indigo-600 transition-colors hover:bg-indigo-50"
+                              >
+                                <Plus className="size-3.5" />
+                                新建产品模板
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
                   {(activeTemplateLabel || profile.source.name.trim()) && (
                     <span
                       className={cn(
                         'inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[11px] font-medium',
                         paintingChanged
                           ? batchImages.target
-                            ? 'bg-indigo-50 text-indigo-700'
-                            : 'bg-rose-50 text-rose-700'
-                          : 'bg-slate-100 text-slate-600'
+                            ? 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200/60'
+                            : 'bg-rose-50 text-rose-700 ring-1 ring-rose-200/60'
+                          : 'bg-slate-100/90 text-slate-500'
                       )}
                     >
                       {paintingChanged ? (batchImages.target ? '画心不同 · 已配图' : '画心不同 · 待传目标图') : '画面相同'}
@@ -1105,25 +1289,6 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
             </div>
 
             <div className="flex shrink-0 flex-wrap items-center gap-2">
-              {templates.length > 0 && (
-                <select
-                  aria-label="切换已保存模板"
-                  className="h-9 max-w-[210px] cursor-pointer rounded-xl border border-slate-200 bg-slate-50/70 px-3 text-xs font-medium text-slate-700 outline-none transition-colors hover:border-slate-300 hover:bg-white focus-visible:border-indigo-500 focus-visible:ring-2 focus-visible:ring-indigo-500/20 disabled:cursor-not-allowed disabled:opacity-50"
-                  value={activeTemplateId}
-                  disabled={busy || onlineLoading || templateSaving}
-                  onChange={(e) => {
-                    if (e.target.value) void applySavedTemplate(e.target.value);
-                  }}
-                >
-                  {!activeTemplateId && <option value="">选择已有模板…</option>}
-                  {templates.map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {item.label}
-                    </option>
-                  ))}
-                </select>
-              )}
-
               <button
                 type="button"
                 disabled={busy || onlineLoading}
@@ -1154,7 +1319,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
 
           {/* 展开区：产品对照 + 画心配置 */}
           {editorOpen && (
-            <div className="border-t border-slate-100 bg-slate-50/40 p-5 sm:p-6">
+            <div className="rounded-b-2xl border-t border-slate-100 bg-slate-50/40 p-5 sm:p-6">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h3 className="text-sm font-semibold text-slate-900">

@@ -35,12 +35,27 @@
   }
 }
 
+@keyframes ai-lamp-breathe {
+  0%, 100% {
+    box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.2), 0 0 7px rgba(16, 185, 129, 0.65);
+    opacity: 0.92;
+  }
+  50% {
+    box-shadow: 0 0 0 4px rgba(16, 185, 129, 0.12), 0 0 11px rgba(16, 185, 129, 0.9);
+    opacity: 1;
+  }
+}
+
 .copy-transfer-scan {
   animation: copy-transfer-scan 2.8s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 
 .ai-progress-shimmer {
   animation: ai-progress-shimmer 1.8s ease-in-out infinite;
+}
+
+.ai-lamp-glow {
+  animation: ai-lamp-breathe 2.4s ease-in-out infinite;
 }
 
 .ai-wave-bar {
@@ -60,10 +75,53 @@
   animation-delay: 0.48s;
 }
 
+@keyframes ai-toast-enter {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -8px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+
+.ai-toast-in {
+  animation: ai-toast-enter 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes ai-chevron-wave {
+  0%, 100% {
+    opacity: 0.22;
+    transform: translateX(0);
+  }
+  45% {
+    opacity: 1;
+    transform: translateX(1.5px);
+  }
+}
+
+.ai-chev-1 {
+  animation: ai-chevron-wave 1.5s ease-in-out infinite 0s;
+}
+
+.ai-chev-2 {
+  animation: ai-chevron-wave 1.5s ease-in-out infinite 0.22s;
+}
+
+.ai-chev-3 {
+  animation: ai-chevron-wave 1.5s ease-in-out infinite 0.44s;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .copy-transfer-scan,
   .ai-progress-shimmer,
-  .ai-wave-bar {
+  .ai-lamp-glow,
+  .ai-wave-bar,
+  .ai-toast-in,
+  .ai-chev-1,
+  .ai-chev-2,
+  .ai-chev-3 {
     animation: none;
   }
 }

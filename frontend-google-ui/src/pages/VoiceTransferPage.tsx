@@ -223,6 +223,12 @@ export default function VoiceTransferPage({
     };
   }, []);
 
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(''), 3500);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
+
   const isBusy = onlineLoading || uploadProgress !== null || stage !== 'idle';
   const roundedStart = Math.round(startSeconds * 10) / 10;
   const roundedEnd = Math.round(endSeconds * 10) / 10;
@@ -794,33 +800,33 @@ export default function VoiceTransferPage({
           </div>
         </div>
 
-        {/* 全局反馈提示（可关闭） */}
-        {(error || notice) && (
+        {/* 轻量悬浮 Toast（普通通知，不撑开页面，自动消失） */}
+        {notice && !error && (
           <div
-            role={error ? 'alert' : 'status'}
+            role="status"
             aria-live="polite"
-            className={cn(
-              'flex items-start justify-between gap-3 rounded-xl border px-4 py-3 text-xs font-medium transition-colors',
-              error
-                ? 'border-rose-200 bg-rose-50/80 text-rose-800'
-                : 'border-indigo-200/80 bg-indigo-50/60 text-indigo-900'
-            )}
+            className="ai-toast-in pointer-events-none fixed left-1/2 top-16 z-50 flex max-w-[min(92vw,440px)] -translate-x-1/2 items-center gap-2 rounded-full border border-white/10 bg-slate-900/92 px-4 py-2 text-xs font-medium text-white shadow-[0_12px_32px_-8px_rgba(15,23,42,0.4)] backdrop-blur-md"
+          >
+            <CheckCircle2 className="size-3.5 shrink-0 text-emerald-400" />
+            <span className="truncate">{notice}</span>
+          </div>
+        )}
+
+        {/* 错误提示保留内联展示 */}
+        {error && (
+          <div
+            role="alert"
+            aria-live="polite"
+            className="flex items-start justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50/85 px-4 py-3 text-xs font-medium text-rose-800"
           >
             <div className="flex items-start gap-2">
-              {error ? (
-                <AlertCircle className="mt-0.5 size-4 shrink-0 text-rose-600" />
-              ) : (
-                <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-indigo-600" />
-              )}
-              <span className="leading-5">{error || notice}</span>
+              <AlertCircle className="mt-0.5 size-4 shrink-0 text-rose-600" />
+              <span className="leading-5">{error}</span>
             </div>
             <button
               type="button"
               aria-label="关闭提示"
-              onClick={() => {
-                setError('');
-                setNotice('');
-              }}
+              onClick={() => setError('')}
               className="cursor-pointer rounded-md p-0.5 text-slate-400 transition-colors hover:bg-black/5 hover:text-slate-700"
             >
               <X className="size-3.5" />
