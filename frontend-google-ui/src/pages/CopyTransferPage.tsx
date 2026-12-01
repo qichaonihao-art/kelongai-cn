@@ -10,8 +10,11 @@ import {
   ImagePlus,
   Link2,
   LoaderCircle,
+  Pencil,
+  Plus,
   RefreshCw,
   Sparkles,
+  Trash2,
   Upload,
   WandSparkles,
 } from 'lucide-react';
@@ -69,10 +72,16 @@ interface Row {
 
 type PaintingImages = { source: File | null; target: File | null };
 interface SavedTemplate {
+  id: string;
   label: string;
   profile: Profile;
-  paintingChanged?: boolean;
-  hasImages?: boolean;
+  paintingChanged: boolean;
+  sourceImageUrl?: string;
+  sourceImageName?: string;
+  targetImageUrl?: string;
+  targetImageName?: string;
+  hasImages: boolean;
+  updatedAt?: string;
 }
 type SourceInputMode = 'upload' | 'link';
 type OnlineLoadStage = 'parsing' | 'downloading' | 'checking' | 'loading';
@@ -84,78 +93,14 @@ interface OnlineLoadProgress {
 
 const MAX_IMAGE_PICK_BYTES = 10 * 1024 * 1024;
 const MAX_IMAGE_PAYLOAD_BYTES = 1.8 * 1024 * 1024;
-const TEMPLATE_IMAGE_DB_NAME = 'kelongai-copy-transfer-db';
-const TEMPLATE_IMAGE_STORE = 'template-images';
 
-function openTemplateImageDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    const request = indexedDB.open(TEMPLATE_IMAGE_DB_NAME, 1);
-    request.onupgradeneeded = () => {
-      const db = request.result;
-      if (!db.objectStoreNames.contains(TEMPLATE_IMAGE_STORE)) {
-        db.createObjectStore(TEMPLATE_IMAGE_STORE);
-      }
-    };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error || new Error('无法打开本地图片缓存'));
-  });
-}
-
-async function saveTemplateImagesToDb(label: string, images: PaintingImages): Promise<void> {
-  if (typeof indexedDB === 'undefined') return;
-  const db = await openTemplateImageDb();
-  try {
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(TEMPLATE_IMAGE_STORE, 'readwrite');
-      const store = tx.objectStore(TEMPLATE_IMAGE_STORE);
-      if (!images.source && !images.target) {
-        store.delete(label);
-      } else {
-        store.put(
-          {
-            source: images.source || null,
-            sourceName: images.source?.name || '',
-            target: images.target || null,
-            targetName: images.target?.name || '',
-            updatedAt: Date.now(),
-          },
-          label
-        );
-      }
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error || new Error('保存画心图片失败'));
-    });
-  } finally {
-    db.close();
-  }
-}
-
-async function loadTemplateImagesFromDb(label: string): Promise<PaintingImages | null> {
-  if (typeof indexedDB === 'undefined') return null;
-  const db = await openTemplateImageDb();
-  try {
-    const record = await new Promise<any>((resolve, reject) => {
-      const tx = db.transaction(TEMPLATE_IMAGE_STORE, 'readonly');
-      const req = tx.objectStore(TEMPLATE_IMAGE_STORE).get(label);
-      req.onsuccess = () => resolve(req.result || null);
-      req.onerror = () => reject(req.error || new Error('读取画心图片失败'));
-    });
-    if (!record) return null;
-    const toFile = (blob: any, name: string, fallbackName: string): File | null => {
-      if (!blob) return null;
-      if (blob instanceof File) return blob;
-      if (blob instanceof Blob) {
-        return new File([blob], name || fallbackName, { type: blob.type || 'image/jpeg', lastModified: Date.now() });
-      }
-      return null;
-    };
-    return {
-      source: toFile(record.source, String(record.sourceName || ''), '原画心.jpg'),
-      target: toFile(record.target, String(record.targetName || ''), '目标画心.jpg'),
-    };
-  } finally {
-    db.close();
-  }
+async function fetchTemplateImageAsFile(url: string, fileName: string, fallbackName: string): Promise<File | null> {
+  if (!url) return null;
+  const response = await fetch(url, { credentials: 'include' });
+  if (!response.ok) return null;
+  const blob = await response.blob();
+  if (!blob.size) return null;
+  return new File([blob], fileName || fallbackName, { type: blob.type || 'image/jpeg', lastModified: Date.now() });
 }
 
 function formatFileSize(bytes: number): string {
@@ -382,6 +327,22 @@ function PaintingPicker({
   );
 }
 
+function MiniThumb({ file, label }: { file: File; label: string }) {
+  const [url, setUrl] = useState('');
+  useEffect(() => {
+    const objectUrl = URL.createObjectURL(file);
+    setUrl(objectUrl);
+    return () => URL.revokeObjectURL(objectUrl);
+  }, [file]);
+  if (!url) return null;
+  return (
+    <span className="inline-flex items-center gap-1.5 rounded-lg border border-amber-200/80 bg-white px-2 py-1 text-[11px] font-medium text-amber-900">
+      <img src={url} alt={label} className="size-5 rounded object-cover ring-1 ring-black/10" />
+      {label}
+    </span>
+  );
+}
+
 const fields: { key: ProductField; label: string; sourceHint: string; targetHint: string }[] = [
   { key: 'name', label: '产品名称 / 形态 *', sourceHint: '曾国藩无纺布挂画', targetHint: '曾国藩铝合金边框摆台' },
   { key: 'usage', label: '使用 / 安装方式 *', sourceHint: '挂在墙上', targetHint: '摆放在桌面上' },
@@ -442,21 +403,11 @@ function uploadFile(file: File, onProgress: (percent: number) => void): Promise<
 }
 
 export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, onSwitchToClip, onSwitchToCopy, onSwitchToVoiceTransfer }: Props) {
-  const [templates, setTemplates] = useState<SavedTemplate[]>(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem('copy-transfer-templates') || '[]');
-      return Array.isArray(saved)
-        ? saved.map((item) => ({
-            label: String(item.label || ''),
-            profile: normalizeProfile(item.profile),
-            paintingChanged: Boolean(item.paintingChanged),
-            hasImages: Boolean(item.hasImages),
-          }))
-        : [];
-    } catch {
-      return [];
-    }
-  });
+  const [templates, setTemplates] = useState<SavedTemplate[]>([]);
+  const [templatesLoaded, setTemplatesLoaded] = useState(false);
+  const [templateSaving, setTemplateSaving] = useState(false);
+  const [activeTemplateId, setActiveTemplateId] = useState<string>('');
+  const [editorOpen, setEditorOpen] = useState<boolean>(false);
   const [profile, setProfile] = useState<Profile>(() => {
     try { return normalizeProfile(JSON.parse(localStorage.getItem('copy-transfer-profile') || '{}')); }
     catch { return emptyProfile(); }
@@ -473,7 +424,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
   const [now, setNow] = useState(Date.now());
   const [message, setMessage] = useState('');
   const [archive, setArchive] = useState<{ archiveUrl: string; fileName: string } | null>(null);
-  const [paintingChanged, setPaintingChanged] = useState(false);
+  const [paintingChanged, setPaintingChanged] = useState<boolean>(false);
   const [batchImages, setBatchImages] = useState<PaintingImages>({ source: null, target: null });
   const [requireConfirm, setRequireConfirm] = useState<boolean>(() => {
     try {
@@ -484,6 +435,109 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
     }
   });
   const patch = (key: string, update: Partial<Row>) => setRows((current) => current.map((row) => row.key === key ? { ...row, ...update } : row));
+
+  const activeTemplate = templates.find((t) => t.id === activeTemplateId) || null;
+  const activeTemplateLabel = activeTemplate?.label || '';
+
+  async function hydrateTemplate(item: SavedTemplate, { announce = false } = {}) {
+    setActiveTemplateId(item.id);
+    setProfile(normalizeProfile(item.profile));
+    const shouldUsePainting = Boolean(item.paintingChanged);
+    setPaintingChanged(shouldUsePainting);
+    setEditorOpen(false);
+    try {
+      localStorage.setItem('copy-transfer-active-template-id', item.id);
+      localStorage.setItem('copy-transfer-profile', JSON.stringify(item.profile));
+    } catch {}
+
+    if (shouldUsePainting && (item.sourceImageUrl || item.targetImageUrl)) {
+      const [sourceFile, targetFile] = await Promise.all([
+        item.sourceImageUrl ? fetchTemplateImageAsFile(item.sourceImageUrl, item.sourceImageName || '', '原画心.jpg').catch(() => null) : Promise.resolve(null),
+        item.targetImageUrl ? fetchTemplateImageAsFile(item.targetImageUrl, item.targetImageName || '', '目标画心.jpg').catch(() => null) : Promise.resolve(null),
+      ]);
+      setBatchImages({ source: sourceFile, target: targetFile });
+      if (announce) {
+        setMessage(
+          sourceFile || targetFile
+            ? `已切换模板「${item.label}」（已自动加载保存的画心图片）`
+            : `已切换模板「${item.label}」`
+        );
+      }
+    } else {
+      setBatchImages({ source: null, target: null });
+      if (announce) setMessage(`已切换模板「${item.label}」`);
+    }
+  }
+
+  // Load team-shared templates from server on mount, and silently migrate any legacy local templates once.
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const data = await parseResponse(await fetch('/api/copy-transfer/templates', { credentials: 'include' }));
+        if (cancelled) return;
+        let list: SavedTemplate[] = Array.isArray(data.templates) ? data.templates : [];
+
+        // One-time silent migration from legacy browser localStorage templates to the team server.
+        let migratedCount = 0;
+        try {
+          const alreadyMigrated = localStorage.getItem('copy-transfer-templates-migrated-v1') === '1';
+          const legacyRaw = !alreadyMigrated ? localStorage.getItem('copy-transfer-templates') : null;
+          if (!alreadyMigrated && legacyRaw) {
+            const legacyItems = JSON.parse(legacyRaw);
+            if (Array.isArray(legacyItems) && legacyItems.length > 0) {
+              const existingLabels = new Set(list.map((item) => item.label));
+              for (const rawItem of legacyItems) {
+                const p = normalizeProfile(rawItem?.profile);
+                if (!p.source.name.trim() || !p.source.usage.trim() || !p.target.name.trim() || !p.target.usage.trim()) continue;
+                const label = `${p.source.name.trim()} → ${p.target.name.trim()}`;
+                if (existingLabels.has(label)) continue;
+                try {
+                  const res = await parseResponse(
+                    await fetch('/api/copy-transfer/templates', {
+                      method: 'POST',
+                      credentials: 'include',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ profile: p, paintingChanged: false }),
+                    })
+                  );
+                  if (Array.isArray(res.templates)) list = res.templates;
+                  existingLabels.add(label);
+                  migratedCount += 1;
+                } catch {}
+              }
+            }
+            localStorage.setItem('copy-transfer-templates-migrated-v1', '1');
+          } else if (!alreadyMigrated) {
+            localStorage.setItem('copy-transfer-templates-migrated-v1', '1');
+          }
+        } catch {}
+
+        if (cancelled) return;
+        setTemplates(list);
+        setTemplatesLoaded(true);
+        if (list.length > 0) {
+          let preferredId = '';
+          try { preferredId = localStorage.getItem('copy-transfer-active-template-id') || ''; } catch {}
+          const initial = list.find((item) => item.id === preferredId) || list[list.length - 1];
+          await hydrateTemplate(initial, { announce: false });
+          if (migratedCount > 0 && !cancelled) {
+            setMessage(`已将本机原有的 ${migratedCount} 个旧模板自动同步到团队模板库`);
+          }
+        } else {
+          setEditorOpen(true);
+        }
+      } catch {
+        if (!cancelled) {
+          setTemplatesLoaded(true);
+          setEditorOpen(true);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     if (!busy) return;
@@ -785,40 +839,107 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
   const failedCount = rows.filter((row) => row.stage === '失败').length;
 
   async function saveTemplate() {
-    if (!profile.source.name.trim() || !profile.source.usage.trim() || !profile.target.name.trim() || !profile.target.usage.trim()) { setMessage('先填写两边的产品名称与使用方式'); return; }
-    const label = `${profile.source.name} → ${profile.target.name}`;
-    const hasImages = Boolean(paintingChanged && (batchImages.source || batchImages.target));
-    const entry: SavedTemplate = { label, profile, paintingChanged, hasImages };
-    const next = [...templates.filter((item) => item.label !== label), entry].slice(-30);
-    setTemplates(next);
-    localStorage.setItem('copy-transfer-templates', JSON.stringify(next));
-    localStorage.setItem('copy-transfer-profile', JSON.stringify(profile));
+    if (templateSaving || busy || onlineLoading) return;
+    if (!profile.source.name.trim() || !profile.source.usage.trim() || !profile.target.name.trim() || !profile.target.usage.trim()) {
+      setMessage('先填写两边的产品名称与使用方式');
+      return;
+    }
+    if (paintingChanged && !batchImages.target) {
+      setMessage('勾选了“画心内容有变化”时，请先上传目标产品画心图片');
+      return;
+    }
+    setTemplateSaving(true);
     try {
-      await saveTemplateImagesToDb(label, paintingChanged ? batchImages : { source: null, target: null });
-      setMessage(hasImages ? `已保存「${label}」（含画心图片）` : `已保存「${label}」`);
-    } catch {
-      setMessage(`已保存「${label}」（画心图片缓存失败，请稍后重试）`);
+      const painting = paintingChanged
+        ? {
+            target: batchImages.target ? await imageDataUrl(batchImages.target) : null,
+            source: batchImages.source ? await imageDataUrl(batchImages.source) : null,
+          }
+        : undefined;
+      const data = await parseResponse(
+        await fetch('/api/copy-transfer/templates', {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            id: activeTemplateId || undefined,
+            profile,
+            paintingChanged,
+            painting,
+            sourceImageName: batchImages.source?.name || '',
+            targetImageName: batchImages.target?.name || '',
+          }),
+        })
+      );
+      const nextList: SavedTemplate[] = Array.isArray(data.templates) ? data.templates : templates;
+      const saved: SavedTemplate | undefined = data.template;
+      setTemplates(nextList);
+      if (saved) {
+        setActiveTemplateId(saved.id);
+        setEditorOpen(false);
+        try {
+          localStorage.setItem('copy-transfer-active-template-id', saved.id);
+          localStorage.setItem('copy-transfer-profile', JSON.stringify(saved.profile));
+        } catch {}
+        setMessage(
+          saved.hasImages
+            ? `已同步保存模板「${saved.label}」（含画心图片，全团队可见）`
+            : `已同步保存模板「${saved.label}」（全团队可见）`
+        );
+      }
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : '保存模板失败，请重试');
+    } finally {
+      setTemplateSaving(false);
     }
   }
 
-  async function applySavedTemplate(label: string) {
-    const item = templates.find((t) => t.label === label);
+  async function applySavedTemplate(id: string) {
+    const item = templates.find((t) => t.id === id);
     if (!item) return;
-    setProfile(item.profile);
-    const shouldUsePainting = Boolean(item.paintingChanged);
-    setPaintingChanged(shouldUsePainting);
-    if (shouldUsePainting) {
-      try {
-        const savedImages = await loadTemplateImagesFromDb(item.label);
-        setBatchImages(savedImages || { source: null, target: null });
-        if (savedImages?.target || savedImages?.source) {
-          setMessage(`已加载「${item.label}」及保存的画心图片`);
-        }
-      } catch {
+    await hydrateTemplate(item, { announce: true });
+  }
+
+  function startNewTemplate() {
+    if (busy || onlineLoading || templateSaving) return;
+    setActiveTemplateId('');
+    setProfile(emptyProfile());
+    setPaintingChanged(false);
+    setBatchImages({ source: null, target: null });
+    setEditorOpen(true);
+    setMessage('请填写新模板的产品对照信息与画心设置，点击“保存模板并使用”即可同步给团队。');
+  }
+
+  async function deleteActiveTemplate() {
+    if (busy || onlineLoading || templateSaving || !activeTemplateId) return;
+    const removedLabel = activeTemplateLabel;
+    setTemplateSaving(true);
+    try {
+      const data = await parseResponse(
+        await fetch(`/api/copy-transfer/templates/${encodeURIComponent(activeTemplateId)}`, {
+          method: 'DELETE',
+          credentials: 'include',
+        })
+      );
+      const next: SavedTemplate[] = Array.isArray(data.templates) ? data.templates : [];
+      setTemplates(next);
+      if (next.length > 0) {
+        const fallback = next[next.length - 1];
+        await hydrateTemplate(fallback, { announce: false });
+        setMessage(`已删除模板「${removedLabel}」，已自动切换至「${fallback.label}」`);
+      } else {
+        setActiveTemplateId('');
+        setProfile(emptyProfile());
+        setPaintingChanged(false);
         setBatchImages({ source: null, target: null });
+        try { localStorage.removeItem('copy-transfer-active-template-id'); } catch {}
+        setEditorOpen(true);
+        setMessage(`已删除模板「${removedLabel}」`);
       }
-    } else {
-      setBatchImages({ source: null, target: null });
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : '删除模板失败');
+    } finally {
+      setTemplateSaving(false);
     }
   }
 
@@ -864,137 +985,253 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
           </div>
         </div>
 
-        {/* 产品信息对照 */}
-        <section className="rounded-[22px] border border-black/[0.06] bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_10px_28px_-14px_rgba(15,23,42,0.08)] sm:p-6">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <h2 className="text-[15px] font-semibold tracking-[-0.015em] text-slate-900">产品信息对照</h2>
-              <p className="mt-0.5 text-xs text-slate-500">原产品与目标产品逐项对应；原产品填写了某项，目标产品也要填写</p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              {templates.length > 0 && (
-                <select
-                  className="h-9 max-w-[220px] rounded-xl border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 outline-none transition-colors focus:border-amber-400"
-                  defaultValue=""
-                  disabled={busy}
-                  onChange={(e) => {
-                    if (e.target.value) void applySavedTemplate(e.target.value);
-                  }}
+        {/* 当前使用模板显眼横幅 + 可折叠配置区 */}
+        <section className="overflow-hidden rounded-[22px] border border-amber-200/90 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04),0_10px_28px_-14px_rgba(15,23,42,0.08)]">
+          {/* 顶部常驻：当前模板显眼展示条 */}
+          <div className="bg-gradient-to-r from-amber-50/90 via-white to-amber-50/40 p-4 sm:px-6 sm:py-5">
+            <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-600 px-2.5 py-0.5 text-[11px] font-bold tracking-wide text-white shadow-2xs">
+                    当前模板
+                  </span>
+                  <span className="inline-flex items-center rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 ring-1 ring-emerald-200/80">
+                    团队同步
+                  </span>
+                  {!templatesLoaded ? (
+                    <span className="text-sm font-medium text-slate-400">正在加载团队模板…</span>
+                  ) : activeTemplateLabel ? (
+                    <h2 className="truncate text-base font-bold tracking-[-0.02em] text-slate-950 sm:text-lg">
+                      {activeTemplateLabel}
+                    </h2>
+                  ) : profile.source.name.trim() && profile.target.name.trim() ? (
+                    <h2 className="truncate text-base font-bold tracking-[-0.02em] text-amber-900 sm:text-lg">
+                      {profile.source.name.trim()} → {profile.target.name.trim()}
+                      <span className="ml-2 text-xs font-medium text-amber-600">（未保存）</span>
+                    </h2>
+                  ) : (
+                    <h2 className="text-base font-bold text-slate-500 sm:text-lg">
+                      尚未选择模板，请先新建或选择一个模板
+                    </h2>
+                  )}
+                </div>
+
+                {/* 模板摘要 + 画心缩略图一眼确认 */}
+                <div className="mt-2.5 flex flex-wrap items-center gap-2 text-xs text-slate-600">
+                  {profile.source.usage.trim() || profile.target.usage.trim() ? (
+                    <span className="inline-flex items-center gap-1 rounded-lg bg-slate-100/90 px-2.5 py-1 font-medium text-slate-700">
+                      {profile.source.usage.trim() || '原用法'} → {profile.target.usage.trim() || '目标用法'}
+                    </span>
+                  ) : null}
+
+                  {paintingChanged ? (
+                    <>
+                      {batchImages.source && <MiniThumb file={batchImages.source} label="原画心" />}
+                      {batchImages.target ? (
+                        <MiniThumb file={batchImages.target} label="目标画心" />
+                      ) : (
+                        <span className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-[11px] font-semibold text-red-700">
+                          待上传目标画心
+                        </span>
+                      )}
+                    </>
+                  ) : (
+                    <span className="inline-flex items-center rounded-lg bg-slate-100/80 px-2.5 py-1 text-[11px] font-medium text-slate-500">
+                      画面相同（不传图）
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {/* 右侧模板切换与操作按钮 */}
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {templates.length > 0 && (
+                  <select
+                    aria-label="切换已保存模板"
+                    className="h-9 max-w-[230px] rounded-xl border border-amber-300/90 bg-white px-3 text-xs font-semibold text-slate-800 outline-none transition-colors focus:border-amber-500 focus:ring-4 focus:ring-amber-500/15 disabled:opacity-50"
+                    value={activeTemplateId}
+                    disabled={busy || onlineLoading || templateSaving}
+                    onChange={(e) => {
+                      if (e.target.value) void applySavedTemplate(e.target.value);
+                    }}
+                  >
+                    {!activeTemplateId && <option value="">切换团队模板…</option>}
+                    {templates.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.hasImages ? `${item.label}（含画心图）` : item.label}
+                      </option>
+                    ))}
+                  </select>
+                )}
+
+                <button
+                  type="button"
+                  disabled={busy || onlineLoading}
+                  onClick={() => setEditorOpen((open) => !open)}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 transition-colors hover:border-amber-300 hover:bg-amber-50/70 hover:text-amber-800 disabled:opacity-50"
                 >
-                  <option value="">选择已保存方案</option>
-                  {templates.map((item) => (
-                    <option key={item.label} value={item.label}>
-                      {item.hasImages ? `${item.label}（含画心图）` : item.label}
-                    </option>
-                  ))}
-                </select>
-              )}
-              <button
-                type="button"
-                disabled={busy}
-                onClick={saveTemplate}
-                className="h-9 rounded-xl border border-amber-200 bg-amber-50/80 px-3.5 text-xs font-medium text-amber-800 transition-colors hover:bg-amber-100/80 disabled:opacity-50"
-              >
-                保存方案
-              </button>
+                  {editorOpen ? <ChevronUp className="size-3.5" /> : <Pencil className="size-3.5" />}
+                  {editorOpen ? '收起配置' : '编辑模板'}
+                </button>
+
+                <button
+                  type="button"
+                  disabled={busy || onlineLoading}
+                  onClick={startNewTemplate}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-amber-600 px-3.5 text-xs font-semibold text-white shadow-[0_6px_16px_-8px_rgba(217,119,6,0.65)] transition-colors hover:bg-amber-700 disabled:opacity-50"
+                >
+                  <Plus className="size-3.5" />
+                  新建模板
+                </button>
+              </div>
             </div>
           </div>
 
-          <div className="mt-5 grid items-stretch gap-4 lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
-            {/* 左侧独立面板：原产品 */}
-            <div className="overflow-hidden rounded-2xl border border-slate-200/90 bg-slate-50/75">
-              <div className="bg-slate-800 px-5 py-3.5 text-center">
-                <h3 className="text-base font-bold tracking-wide text-white">原产品</h3>
+          {/* 折叠展开区：产品信息对照 + 画心内容配置 */}
+          {editorOpen && (
+            <div className="border-t border-amber-100 bg-white p-5 sm:p-6">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-semibold text-slate-900">
+                    {activeTemplateLabel ? `编辑模板：${activeTemplateLabel}` : '新建模板配置'}
+                  </h3>
+                  <p className="mt-0.5 text-xs text-slate-500">原产品与目标产品逐项对应；保存后自动折叠，下次直接选择使用</p>
+                </div>
               </div>
-              <div className="space-y-3 p-4 sm:p-5">
-                {fields.map(({ key, label, sourceHint }) => (
-                  <label key={key} className="block">
-                    <span className="mb-1 block text-xs font-semibold text-slate-600">{label}</span>
+
+              <div className="mt-4 grid items-stretch gap-4 lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
+                {/* 左侧独立面板：原产品 */}
+                <div className="overflow-hidden rounded-2xl border border-slate-200/90 bg-slate-50/75">
+                  <div className="bg-slate-800 px-5 py-3 text-center">
+                    <h4 className="text-sm font-bold tracking-wide text-white">原产品</h4>
+                  </div>
+                  <div className="space-y-3 p-4 sm:p-5">
+                    {fields.map(({ key, label, sourceHint }) => (
+                      <label key={key} className="block">
+                        <span className="mb-1 block text-xs font-semibold text-slate-600">{label}</span>
+                        <input
+                          className={sourceFieldInput}
+                          aria-label={`原产品${label}`}
+                          value={profile.source[key]}
+                          placeholder={sourceHint}
+                          disabled={busy}
+                          onChange={(e) => setProfile((value) => ({ ...value, source: { ...value.source, [key]: e.target.value } }))}
+                        />
+                      </label>
+                    ))}
+                  </div>
+                </div>
+
+                {/* 中间流向指示 */}
+                <div className="hidden items-center justify-center lg:flex">
+                  <span className="flex size-9 items-center justify-center rounded-full border border-amber-200 bg-amber-50 text-amber-600 shadow-2xs">
+                    <ArrowRight className="size-4" strokeWidth={2.2} />
+                  </span>
+                </div>
+
+                {/* 右侧独立面板：目标产品 */}
+                <div className="overflow-hidden rounded-2xl border border-amber-200/90 bg-amber-50/45">
+                  <div className="bg-amber-600 px-5 py-3 text-center">
+                    <h4 className="text-sm font-bold tracking-wide text-white">目标产品</h4>
+                  </div>
+                  <div className="space-y-3 p-4 sm:p-5">
+                    {fields.map(({ key, label, targetHint }) => (
+                      <label key={key} className="block">
+                        <span className="mb-1 block text-xs font-semibold text-amber-900/80">{label}</span>
+                        <input
+                          className={targetFieldInput}
+                          aria-label={`目标产品${label}`}
+                          value={profile.target[key]}
+                          placeholder={targetHint}
+                          disabled={busy}
+                          onChange={(e) => setProfile((value) => ({ ...value, target: { ...value.target, [key]: e.target.value } }))}
+                        />
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <label className="mt-4 block text-xs font-semibold text-slate-600">
+                额外调整要求 <span className="font-normal text-slate-400">（可选）</span>
+                <textarea
+                  className={`${input} mt-1.5 min-h-[68px] resize-y`}
+                  value={profile.instructions}
+                  placeholder="例如：保留曾国藩的故事和寓意，只调整产品表述"
+                  disabled={busy}
+                  onChange={(e) => setProfile((value) => ({ ...value, instructions: e.target.value }))}
+                />
+              </label>
+
+              {/* 画心内容配置（一并保存在模板内） */}
+              <div className="mt-5 rounded-2xl border border-slate-200/80 bg-[#f8f9fb] p-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h4 className="text-xs font-semibold text-slate-900">画心内容（将随模板一并保存）</h4>
+                    <p className="mt-0.5 text-xs text-slate-500">默认画面相同；只有画心内容不同，才需要上传 1 张或 2 张图片（超过 10MB 自动压缩）</p>
+                  </div>
+                  <label
+                    className={`flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors ${
+                      paintingChanged
+                        ? 'border-amber-200 bg-amber-50 text-amber-800'
+                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
                     <input
-                      className={sourceFieldInput}
-                      aria-label={`原产品${label}`}
-                      value={profile.source[key]}
-                      placeholder={sourceHint}
+                      type="checkbox"
+                      checked={paintingChanged}
                       disabled={busy}
-                      onChange={(e) => setProfile((value) => ({ ...value, source: { ...value.source, [key]: e.target.value } }))}
+                      onChange={(event) => setPaintingChanged(event.target.checked)}
+                      className="size-3.5 accent-amber-600"
                     />
+                    画心内容有变化
                   </label>
-                ))}
+                </div>
+                {paintingChanged && (
+                  <div className="mt-3 rounded-xl border border-amber-200/70 bg-amber-50/40 p-3.5">
+                    <p className="mb-2.5 text-xs text-amber-900/80">以下图片默认用于本模板；原画心选传，目标画心必传，大图会自动压缩至 10MB 以内。</p>
+                    <div className="grid gap-3 md:grid-cols-2">
+                      <PaintingPicker label="原产品画心（选填）" file={batchImages.source} disabled={busy} onChange={(source) => setBatchImages((images) => ({ ...images, source }))} />
+                      <PaintingPicker label="目标产品画心（必填）" file={batchImages.target} disabled={busy} onChange={(target) => setBatchImages((images) => ({ ...images, target }))} />
+                    </div>
+                  </div>
+                )}
               </div>
-            </div>
 
-            {/* 中间流向指示 */}
-            <div className="hidden items-center justify-center lg:flex">
-              <span className="flex size-9 items-center justify-center rounded-full border border-amber-200 bg-amber-50 text-amber-600 shadow-2xs">
-                <ArrowRight className="size-4" strokeWidth={2.2} />
-              </span>
-            </div>
-
-            {/* 右侧独立面板：目标产品 */}
-            <div className="overflow-hidden rounded-2xl border border-amber-200/90 bg-amber-50/45">
-              <div className="bg-amber-600 px-5 py-3.5 text-center">
-                <h3 className="text-base font-bold tracking-wide text-white">目标产品</h3>
-              </div>
-              <div className="space-y-3 p-4 sm:p-5">
-                {fields.map(({ key, label, targetHint }) => (
-                  <label key={key} className="block">
-                    <span className="mb-1 block text-xs font-semibold text-amber-900/80">{label}</span>
-                    <input
-                      className={targetFieldInput}
-                      aria-label={`目标产品${label}`}
-                      value={profile.target[key]}
-                      placeholder={targetHint}
-                      disabled={busy}
-                      onChange={(e) => setProfile((value) => ({ ...value, target: { ...value.target, [key]: e.target.value } }))}
-                    />
-                  </label>
-                ))}
-              </div>
-            </div>
-          </div>
-
-          <label className="mt-5 block text-xs font-semibold text-slate-600">
-            额外调整要求 <span className="font-normal text-slate-400">（可选）</span>
-            <textarea
-              className={`${input} mt-1.5 min-h-[72px] resize-y`}
-              value={profile.instructions}
-              placeholder="例如：保留曾国藩的故事和寓意，只调整产品表述"
-              disabled={busy}
-              onChange={(e) => setProfile((value) => ({ ...value, instructions: e.target.value }))}
-            />
-          </label>
-        </section>
-
-        {/* 画心内容 */}
-        <section className="rounded-[22px] border border-black/[0.06] bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_10px_28px_-14px_rgba(15,23,42,0.08)] sm:p-6">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="text-[15px] font-semibold tracking-[-0.015em] text-slate-900">画心内容</h2>
-              <p className="mt-0.5 text-xs text-slate-500">默认画面相同；只有画心内容不同，才需要提供图片供模型对照（超过 10MB 自动压缩）</p>
-            </div>
-            <label
-              className={`flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors ${
-                paintingChanged
-                  ? 'border-amber-200 bg-amber-50 text-amber-800'
-                  : 'border-slate-200 bg-[#f8f9fb] text-slate-700 hover:bg-slate-100'
-              }`}
-            >
-              <input
-                type="checkbox"
-                checked={paintingChanged}
-                disabled={busy}
-                onChange={(event) => setPaintingChanged(event.target.checked)}
-                className="size-3.5 accent-amber-600"
-              />
-              画心内容有变化
-            </label>
-          </div>
-          {paintingChanged && (
-            <div className="mt-4 rounded-2xl border border-amber-200/70 bg-amber-50/40 p-4">
-              <p className="mb-3 text-xs text-amber-900/80">以下图片默认用于本批次；不同画心的素材可在下方队列中单独覆盖。原画心选传，目标画心必传，大图会自动压缩至 10MB 以内。</p>
-              <div className="grid gap-3 md:grid-cols-2">
-                <PaintingPicker label="原产品画心（选填）" file={batchImages.source} disabled={busy} onChange={(source) => setBatchImages((images) => ({ ...images, source }))} />
-                <PaintingPicker label="目标产品画心（必填）" file={batchImages.target} disabled={busy} onChange={(target) => setBatchImages((images) => ({ ...images, target }))} />
+              {/* 编辑器底部操作栏 */}
+              <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
+                <div>
+                  {activeTemplateLabel && (
+                    <button
+                      type="button"
+                      disabled={busy || onlineLoading}
+                      onClick={() => void deleteActiveTemplate()}
+                      className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-red-200 bg-red-50/70 px-3 text-xs font-medium text-red-600 transition-colors hover:bg-red-100/80 disabled:opacity-40"
+                    >
+                      <Trash2 className="size-3.5" />
+                      删除当前模板
+                    </button>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={busy || onlineLoading}
+                    onClick={() => setEditorOpen(false)}
+                    className="h-9 rounded-xl border border-slate-200 bg-white px-4 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-50 disabled:opacity-40"
+                  >
+                    收起
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy || onlineLoading || templateSaving}
+                    onClick={() => void saveTemplate()}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-amber-600 px-5 text-xs font-semibold text-white shadow-[0_6px_16px_-8px_rgba(217,119,6,0.65)] transition-colors hover:bg-amber-700 disabled:opacity-40"
+                  >
+                    {templateSaving ? <LoaderCircle className="size-3.5 animate-spin" /> : <Check className="size-3.5" />}
+                    {templateSaving ? '正在同步保存…' : '保存模板并使用'}
+                  </button>
+                </div>
               </div>
             </div>
           )}

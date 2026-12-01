@@ -5,6 +5,7 @@ import { ALIYUN_VOICE_MODEL, LEGACY_ALIYUN_VOICE_MODEL, canReuseAliyunShotVoice,
 import { createPersonReplacementService } from './person-replacement.mjs';
 import { createVoiceTransferService } from './voice-transfer.mjs';
 import { createCopyTransferService } from './copy-transfer.mjs';
+import { createCopyTransferTemplateStore } from './copy-transfer-templates.mjs';
 import { replacementProductFromPrompt, validateReplacementPrompt, replacementStructureRule } from './product-replacement.mjs';
 import { createServer } from 'node:http';
 import { execFile, spawn } from 'node:child_process';
@@ -21587,6 +21588,7 @@ function enqueueVoiceSeparation(body) {
   setTimeout(() => voiceSeparationJobs.delete(id), 2 * 60 * 60 * 1000).unref?.();
   return { jobId: id, status: job.status };
 }
+const copyTransferTemplateStore = createCopyTransferTemplateStore({ runtimeStateDir: RUNTIME_STATE_DIR });
 let copyTransferQueue = Promise.resolve();
 
 function enqueueCopyTransferJob(task) {
@@ -21643,6 +21645,27 @@ async function handleCopyTransferRoute(req, res, url) {
         markCopyTransferMedia(result.archiveUrl);
         return result;
       }));
+    } else if (req.method === 'GET' && url.pathname === '/api/copy-transfer/templates') {
+      sendJson(res, 200, await copyTransferTemplateStore.list());
+    } else if (req.method === 'POST' && url.pathname === '/api/copy-transfer/templates') {
+      const body = await readRequestBody(req);
+      sendJson(res, 200, await copyTransferTemplateStore.save(body));
+    } else if (req.method === 'DELETE' && url.pathname.startsWith('/api/copy-transfer/templates/')) {
+      const id = decodeURIComponent(url.pathname.slice('/api/copy-transfer/templates/'.length).split('/')[0] || '');
+      sendJson(res, 200, await copyTransferTemplateStore.remove(id));
+    } else if (req.method === 'GET' && url.pathname.startsWith('/api/copy-transfer/templates/')) {
+      const parts = url.pathname.slice('/api/copy-transfer/templates/'.length).split('/').filter(Boolean);
+      if (parts.length === 3 && parts[1] === 'image') {
+        const image = await copyTransferTemplateStore.getImage(decodeURIComponent(parts[0]), parts[2]);
+        res.writeHead(200, {
+          'Content-Type': image.mimeType,
+          'Content-Length': image.bytes.length,
+          'Cache-Control': 'private, max-age=3600',
+        });
+        res.end(image.bytes);
+      } else {
+        sendJson(res, 404, { error: '文案转移接口不存在' });
+      }
     } else if (req.method === 'GET' && url.pathname.startsWith('/api/copy-transfer/job/')) {
       const id = url.pathname.slice('/api/copy-transfer/job/'.length);
       const job = copyTransferJobs.get(id);
