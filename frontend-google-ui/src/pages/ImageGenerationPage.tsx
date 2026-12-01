@@ -523,6 +523,25 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
   async function handleDownload(url: string, task?: ImageTask, resultIndex?: number) {
     setError('');
     try {
+      let activeDirHandle = saveDirHandle;
+      const canUseDirPicker = supportsLocalDirectorySave();
+
+      // 首次下载未设置目录时，自动弹出目录选择框（选一次后永久记住，后续直接按分辨率写入）
+      if (!activeDirHandle && canUseDirPicker) {
+        try {
+          activeDirHandle = await pickImageSaveDirectory();
+          if (activeDirHandle) {
+            setSaveDirHandle(activeDirHandle);
+          }
+        } catch (pickErr) {
+          if (pickErr instanceof DOMException && pickErr.name === 'AbortError') {
+            return;
+          }
+          // 若目录选择失败，继续走普通下载兜底
+          activeDirHandle = null;
+        }
+      }
+
       let blob: Blob;
       if (task && typeof resultIndex === 'number' && task.id > 0) {
         try {
@@ -543,8 +562,8 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
         ? `GPT-Image-${task.id}-${(resultIndex ?? 0) + 1}-${resLabel}-${Date.now()}.${ext}`
         : `generated-${resLabel}-${Date.now()}.${ext}`;
 
-      if (saveDirHandle && supportsLocalDirectorySave()) {
-        const saved = await saveImageBlobToResolutionFolder(saveDirHandle, task?.resolution, fileName, blob);
+      if (activeDirHandle && canUseDirPicker) {
+        const saved = await saveImageBlobToResolutionFolder(activeDirHandle, task?.resolution, fileName, blob);
         setToastMessage(`已保存到 ${saved.folderPath}/${saved.fileName}`);
         return;
       }
@@ -557,6 +576,10 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(blobUrl);
+
+      if (!canUseDirPicker) {
+        setToastMessage('当前浏览器或非 HTTPS 环境不支持自动建文件夹，已直接下载');
+      }
     } catch (err) {
       if (err instanceof Error && /权限/.test(err.message)) {
         setError(err.message);
