@@ -1,8 +1,22 @@
 import { useEffect, useState } from 'react';
-import { ArrowRight, CheckCircle2, Download, FileAudio, ImagePlus, LoaderCircle, Upload } from 'lucide-react';
+import {
+  ArrowRight,
+  Check,
+  CheckCircle2,
+  Download,
+  FileAudio,
+  ImagePlus,
+  Link2,
+  LoaderCircle,
+  Sparkles,
+  Upload,
+  WandSparkles,
+} from 'lucide-react';
 import HomeBackButton from '@/src/components/HomeBackButton';
 import ModuleQuickNav, { type ModuleId } from '@/src/components/ModuleQuickNav';
 import CreativeSubNav from '@/src/components/CreativeSubNav';
+import { resolveCpExtract, type DouyinDownloadCandidate, type DouyinResolveResult } from '@/src/lib/douyin';
+import { cn } from '@/src/lib/utils';
 import './copy-transfer.css';
 
 interface Props {
@@ -28,9 +42,12 @@ interface Sentence {
 }
 interface Row {
   key: string;
-  file: File;
+  file?: File;
+  fileName: string;
+  sourceType?: 'local' | 'online';
   stage: '待处理' | '上传中' | '分析中' | '待确认' | '待生成' | '生成中' | '已完成' | '失败';
   sourceId?: string;
+  sourceUrl?: string;
   planId?: string;
   sentences?: Sentence[];
   speakers?: { speakerId: string | number; label: string; vocalUrl: string; durationSeconds: number }[];
@@ -48,17 +65,119 @@ interface Row {
 }
 
 type PaintingImages = { source: File | null; target: File | null };
+type SourceInputMode = 'upload' | 'link';
+type OnlineLoadStage = 'parsing' | 'downloading' | 'checking' | 'loading';
+interface OnlineLoadProgress {
+  stage: OnlineLoadStage;
+  percent: number;
+  message: string;
+}
 
-async function imageDataUrl(file: File): Promise<string> {
-  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > 10 * 1024 * 1024) {
-    throw new Error('画心图片请使用 10 MB 以内的 JPG、PNG 或 WebP');
-  }
+const MAX_IMAGE_PICK_BYTES = 10 * 1024 * 1024;
+const MAX_IMAGE_PAYLOAD_BYTES = 1.8 * 1024 * 1024;
+
+function formatFileSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function collectOnlineVideoCandidates(result: DouyinResolveResult) {
+  const seen = new Set<string>();
+  const candidates: DouyinDownloadCandidate[] = [];
+  const add = (value: string | DouyinDownloadCandidate | undefined, source = 'copy-transfer') => {
+    const url = typeof value === 'string' ? value : value?.url;
+    if (!url || seen.has(url)) return;
+    seen.add(url);
+    candidates.push(typeof value === 'string' ? { url, source } : value);
+  };
+  add(result.downloadUrl, 'downloadUrl');
+  for (const candidate of result.downloadUrlCandidates || []) add(candidate);
+  for (const candidate of result.videoUrlCandidates || []) add(candidate);
+  add(result.previewUrl, 'previewUrl');
+  for (const url of result.videoUrls || []) add(url, 'videoUrls');
+  return candidates;
+}
+
+function isSupportedImageFile(file: File): boolean {
+  return file.type.startsWith('image/') || /\.(jpe?g|png|webp|bmp|gif|avif)$/i.test(file.name);
+}
+
+async function decodeImage(file: File): Promise<HTMLImageElement> {
   const url = URL.createObjectURL(file);
   try {
     const image = new Image();
     image.src = url;
     await image.decode();
-    const scale = Math.min(1, 1200 / Math.max(image.naturalWidth, image.naturalHeight));
+    return image;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+async function canvasToBlob(canvas: HTMLCanvasElement, quality: number): Promise<Blob> {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob(
+      (blob) => (blob ? resolve(blob) : reject(new Error('图片压缩失败，请重新选择'))),
+      'image/jpeg',
+      quality
+    );
+  });
+}
+
+async function compressPaintingFileIfNeeded(file: File): Promise<{ file: File; compressedNote?: string }> {
+  if (!isSupportedImageFile(file)) {
+    throw new Error('请选择 JPG、PNG、WebP 等常见格式的图片');
+  }
+  const needsCompress = file.size > MAX_IMAGE_PICK_BYTES || !['image/jpeg', 'image/png', 'image/webp'].includes(file.type);
+  if (!needsCompress) return { file };
+
+  const image = await decodeImage(file);
+  const attempts: [number, number][] = [
+    [2400, 0.88],
+    [1920, 0.82],
+    [1440, 0.76],
+    [1200, 0.7],
+  ];
+  let bestBlob: Blob | null = null;
+  for (const [maxEdge, quality] of attempts) {
+    const scale = Math.min(1, maxEdge / Math.max(image.naturalWidth, image.naturalHeight));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('图片压缩失败，请重新选择');
+    context.fillStyle = '#fff';
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    const blob = await canvasToBlob(canvas, quality);
+    bestBlob = blob;
+    if (blob.size <= MAX_IMAGE_PICK_BYTES) break;
+  }
+  if (!bestBlob || bestBlob.size > MAX_IMAGE_PICK_BYTES) {
+    throw new Error('图片过大，自动压缩后仍超过 10 MB，请换一张分辨率更低的图片');
+  }
+  const baseName = file.name.replace(/\.[^.]+$/, '') || 'painting';
+  const compressedFile = new File([bestBlob], `${baseName}.jpg`, { type: 'image/jpeg', lastModified: Date.now() });
+  return {
+    file: compressedFile,
+    compressedNote: `已自动压缩 ${formatFileSize(file.size)} → ${formatFileSize(compressedFile.size)}`,
+  };
+}
+
+async function imageDataUrl(file: File): Promise<string> {
+  if (!isSupportedImageFile(file)) {
+    throw new Error('画心图片请使用 JPG、PNG 或 WebP 格式');
+  }
+  const image = await decodeImage(file);
+  const attempts: [number, number][] = [
+    [1200, 0.82],
+    [1024, 0.72],
+    [800, 0.62],
+    [640, 0.55],
+  ];
+  for (const [maxEdge, quality] of attempts) {
+    const scale = Math.min(1, maxEdge / Math.max(image.naturalWidth, image.naturalHeight));
     const canvas = document.createElement('canvas');
     canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
     canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
@@ -67,33 +186,91 @@ async function imageDataUrl(file: File): Promise<string> {
     context.fillStyle = '#fff';
     context.fillRect(0, 0, canvas.width, canvas.height);
     context.drawImage(image, 0, 0, canvas.width, canvas.height);
-    return canvas.toDataURL('image/jpeg', 0.82);
-  } finally { URL.revokeObjectURL(url); }
+    const dataUrl = canvas.toDataURL('image/jpeg', quality);
+    const base64Length = dataUrl.length - dataUrl.indexOf(',') - 1;
+    const approxBytes = Math.ceil((base64Length * 3) / 4);
+    if (approxBytes <= MAX_IMAGE_PAYLOAD_BYTES) return dataUrl;
+  }
+  throw new Error('画心图片压缩后仍过大，请换一张图片重试');
 }
 
-function PaintingPicker({ label, file, onChange, disabled, readOnly = false }: { label: string; file: File | null; onChange: (file: File | null) => void; disabled: boolean; readOnly?: boolean }) {
+function PaintingPicker({
+  label,
+  file,
+  onChange,
+  disabled,
+  readOnly = false,
+}: {
+  label: string;
+  file: File | null;
+  onChange: (file: File | null) => void;
+  disabled: boolean;
+  readOnly?: boolean;
+}) {
   const [preview, setPreview] = useState('');
+  const [compressing, setCompressing] = useState(false);
+  const [note, setNote] = useState('');
+  const [pickError, setPickError] = useState('');
+
   useEffect(() => {
-    if (!file) { setPreview(''); return; }
+    if (!file) {
+      setPreview('');
+      setNote('');
+      setPickError('');
+      return;
+    }
     const url = URL.createObjectURL(file);
     setPreview(url);
     return () => URL.revokeObjectURL(url);
   }, [file]);
+
+  async function handleFileSelect(selected: File | null) {
+    setPickError('');
+    setNote('');
+    if (!selected) {
+      onChange(null);
+      return;
+    }
+    if (selected.size > MAX_IMAGE_PICK_BYTES || !['image/jpeg', 'image/png', 'image/webp'].includes(selected.type)) {
+      setCompressing(true);
+      try {
+        const result = await compressPaintingFileIfNeeded(selected);
+        setNote(result.compressedNote || '');
+        onChange(result.file);
+      } catch (err) {
+        setPickError(err instanceof Error ? err.message : '图片压缩失败，请重试');
+      } finally {
+        setCompressing(false);
+      }
+      return;
+    }
+    onChange(selected);
+  }
+
   return (
     <div className="flex min-w-0 items-center gap-3 rounded-xl border border-amber-200/70 bg-white p-2.5">
       {preview ? (
         <img src={preview} alt={`${label}预览`} className="size-11 shrink-0 rounded-lg object-cover ring-1 ring-black/[0.06]" />
       ) : (
         <span className="flex size-11 shrink-0 items-center justify-center rounded-lg bg-amber-500/[0.09] text-amber-600">
-          <ImagePlus className="size-4" />
+          {compressing ? <LoaderCircle className="size-4 animate-spin" /> : <ImagePlus className="size-4" />}
         </span>
       )}
       <div className="min-w-0 flex-1">
         <p className="text-xs font-semibold text-slate-800">{label}</p>
-        <p className="mt-0.5 truncate text-xs text-slate-400">{file?.name || '未选择'}</p>
+        <p className="mt-0.5 truncate text-xs text-slate-400">
+          {compressing ? '图片超过 10MB，正在自动压缩…' : file ? `${file.name} (${formatFileSize(file.size)})` : '未选择（大于 10MB 自动压缩）'}
+        </p>
+        {note && <p className="mt-0.5 text-[11px] font-medium text-emerald-700">{note}</p>}
+        {pickError && <p className="mt-0.5 text-[11px] font-medium text-red-600">{pickError}</p>}
       </div>
       {!readOnly && file && (
-        <button type="button" disabled={disabled} onClick={() => onChange(null)} className="text-xs text-slate-400 transition-colors hover:text-red-600 disabled:opacity-40">
+        <button
+          type="button"
+          disabled={disabled || compressing}
+          onClick={() => void handleFileSelect(null)}
+          className="text-xs text-slate-400 transition-colors hover:text-red-600 disabled:opacity-40"
+        >
           移除
         </button>
       )}
@@ -103,10 +280,10 @@ function PaintingPicker({ label, file, onChange, disabled, readOnly = false }: {
           <input
             hidden
             type="file"
-            accept="image/jpeg,image/png,image/webp"
-            disabled={disabled}
+            accept="image/*,.jpg,.jpeg,.png,.webp"
+            disabled={disabled || compressing}
             onChange={(event) => {
-              onChange(event.target.files?.[0] || null);
+              void handleFileSelect(event.target.files?.[0] || null);
               event.target.value = '';
             }}
           />
@@ -155,7 +332,7 @@ async function waitForJob(jobId: string, onUpdate: (stage: string, percent: numb
   }
 }
 
-function uploadFile(file: File, onProgress: (percent: number) => void): Promise<{ sourceId: string }> {
+function uploadFile(file: File, onProgress: (percent: number) => void): Promise<{ sourceId: string; url?: string }> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('PUT', '/api/copy-transfer/source');
@@ -184,6 +361,12 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
     try { return normalizeProfile(JSON.parse(localStorage.getItem('copy-transfer-profile') || '{}')); }
     catch { return emptyProfile(); }
   });
+  const [sourceMode, setSourceMode] = useState<SourceInputMode>('upload');
+  const [linkInput, setLinkInput] = useState('');
+  const [onlineLoading, setOnlineLoading] = useState(false);
+  const [onlineProgress, setOnlineProgress] = useState<OnlineLoadProgress | null>(null);
+  const [onlineElapsedSeconds, setOnlineElapsedSeconds] = useState(0);
+
   const [rows, setRows] = useState<Row[]>([]);
   const [busy, setBusy] = useState(false);
   const [now, setNow] = useState(Date.now());
@@ -191,14 +374,125 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
   const [archive, setArchive] = useState<{ archiveUrl: string; fileName: string } | null>(null);
   const [paintingChanged, setPaintingChanged] = useState(false);
   const [batchImages, setBatchImages] = useState<PaintingImages>({ source: null, target: null });
+  const [requireConfirm, setRequireConfirm] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('copy-transfer-require-confirm');
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
   const patch = (key: string, update: Partial<Row>) => setRows((current) => current.map((row) => row.key === key ? { ...row, ...update } : row));
+
   useEffect(() => {
     if (!busy) return;
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, [busy]);
 
-  async function analyzeOne(row: Row, currentProfile: Profile) {
+  useEffect(() => {
+    if (!onlineLoading) return;
+    const timer = window.setInterval(() => {
+      setOnlineElapsedSeconds((prev) => prev + 1);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [onlineLoading]);
+
+  async function parseAndAddOnlineVideo() {
+    const inputText = linkInput.trim();
+    if (!inputText) {
+      setMessage('请先粘贴视频链接或完整分享文字');
+      return;
+    }
+    setOnlineLoading(true);
+    setOnlineElapsedSeconds(0);
+    setOnlineProgress({ stage: 'parsing', percent: 4, message: '正在识别平台并解析视频地址…' });
+    setMessage('');
+
+    try {
+      const parsed = await resolveCpExtract(inputText);
+      const candidates = collectOnlineVideoCandidates(parsed);
+      if (candidates.length === 0) throw new Error('没有解析到可用视频，请改用本地上传');
+      setOnlineProgress({ stage: 'downloading', percent: 25, message: '链接解析成功，正在下载视频…' });
+
+      const response = await fetch('/api/clips/import-url-stream', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          downloadUrl: candidates[0]?.url,
+          downloadUrlCandidates: candidates,
+          videoUrls: parsed.videoUrls || [],
+          title: parsed.title || `${parsed.authorName || '在线'}视频`,
+          sourceUrl: parsed.sourceUrl || inputText,
+          platform: parsed.platform || '',
+        }),
+      });
+      if (!response.ok) {
+        const errData = await response.json().catch(() => ({}));
+        throw new Error(errData?.error || '在线视频载入失败');
+      }
+      if (!response.body) throw new Error('浏览器无法读取载入进度，请刷新后重试');
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let imported: any = null;
+
+      const handleEvent = (event: any) => {
+        if (event?.type === 'error') throw new Error(String(event.message || '在线视频载入失败'));
+        if (event?.type === 'done' && event.source) {
+          imported = event.source;
+          setOnlineProgress({ stage: 'loading', percent: 100, message: '视频已载入队列' });
+          return;
+        }
+        if (event?.type !== 'progress') return;
+        const progressStage: OnlineLoadStage =
+          event.stage === 'checking' ? 'checking' : event.stage === 'loading' ? 'loading' : 'downloading';
+        setOnlineProgress((current) => ({
+          stage: progressStage,
+          percent: Math.max(
+            current?.percent || 0,
+            Math.max(0, Math.min(99, Number(event.percent) || (progressStage === 'checking' ? 84 : 25)))
+          ),
+          message: String(event.message || '正在载入视频…'),
+        }));
+      };
+
+      while (true) {
+        const { done, value } = await reader.read();
+        buffer += decoder.decode(value || new Uint8Array(), { stream: !done });
+        const lines = buffer.split('\n');
+        buffer = lines.pop() || '';
+        for (const line of lines) if (line.trim()) handleEvent(JSON.parse(line));
+        if (done) break;
+      }
+      if (buffer.trim()) handleEvent(JSON.parse(buffer));
+      if (!imported?.sourceId) throw new Error('视频载入未完成，请重试或改用本地上传');
+
+      const fileName = String(imported.fileName || parsed.title || '在线视频.mp4');
+      setRows((old) => [
+        ...old,
+        {
+          key: crypto.randomUUID(),
+          fileName,
+          sourceType: 'online',
+          sourceId: String(imported.sourceId),
+          sourceUrl: String(imported.url || `/uploads/${imported.sourceId}_clip_source`),
+          stage: '待处理',
+          detail: '在线视频已载入，等待处理',
+        },
+      ]);
+      setLinkInput('');
+      setMessage(`已解析并加入队列：「${fileName}」，点击“开始批量处理”即可分析。`);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : '视频链接解析失败，请重试或改用本地上传');
+    } finally {
+      setOnlineLoading(false);
+    }
+  }
+
+  async function analyzeOne(row: Row, currentProfile: Profile, shouldRequireConfirm: boolean) {
     try {
       const images = row.imageMode === 'same' ? null : row.imageMode === 'custom' ? row.images : paintingChanged ? batchImages : null;
       if (row.imageMode === 'custom' && !images?.target) throw new Error('请上传这条素材的目标画心图片');
@@ -208,61 +502,91 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
         ...(images.source ? { source: await imageDataUrl(images.source) } : {}),
       } : undefined;
       let sourceId = row.sourceId;
+      let sourceUrl = row.sourceUrl;
       if (!sourceId) {
+        if (!row.file) throw new Error('缺少本地素材文件，请重新添加');
         patch(row.key, { stage: '上传中', detail: '上传本地素材', progress: 0, startedAt: Date.now(), error: '' });
         const source = await uploadFile(row.file, (percent) => patch(row.key, { detail: percent === 100 ? '上传完成，服务端正在校验音轨' : `上传本地素材 · ${percent}%`, progress: percent }));
         sourceId = source.sourceId;
-        patch(row.key, { sourceId });
+        sourceUrl = source.url || `/uploads/${source.sourceId}_vt_source`;
+        patch(row.key, { sourceId, sourceUrl });
       }
-      patch(row.key, { stage: '分析中', detail: '进入分析队列', progress: 0, startedAt: Date.now() });
+      patch(row.key, { stage: '分析中', detail: '进入分析队列', progress: 0, startedAt: Date.now(), error: '' });
       const task = await parseResponse(await fetch('/api/copy-transfer/analyze', {
         method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ sourceId, profile: currentProfile, painting }),
       }));
       const plan = await waitForJob(task.jobId, (detail, progress) => patch(row.key, { detail, progress }));
+      const pauseForReview = shouldRequireConfirm;
       const reviewedRow: Row = {
-        ...row, sourceId, planId: plan.planId, sentences: plan.sentences, speakers: plan.speakers,
-        revisions: plan.sentences.map((s: Sentence) => s.revised), needsReview: plan.needsReview,
-        approved: !plan.needsReview, stage: plan.needsReview ? '待确认' : '待生成', detail: plan.needsReview ? '等待试听并核对文案' : '文案分析完成', progress: 100,
+        ...row, sourceId, sourceUrl, planId: plan.planId, sentences: plan.sentences, speakers: plan.speakers,
+        revisions: plan.sentences.map((s: Sentence) => s.revised), needsReview: pauseForReview,
+        approved: !pauseForReview, stage: pauseForReview ? '待确认' : '待生成', detail: pauseForReview ? '等待试听并核对文案' : '文案分析完成，自动生成 MP3', progress: 100,
       };
       patch(row.key, {
         planId: plan.planId, sentences: plan.sentences, speakers: plan.speakers, revisions: plan.sentences.map((s: Sentence) => s.revised), reviewImages: images?.target ? images : undefined,
-        needsReview: plan.needsReview, stage: plan.needsReview ? '待确认' : '待生成', approved: !plan.needsReview, detail: plan.needsReview ? '等待试听并核对文案' : '文案分析完成', progress: 100,
+        needsReview: pauseForReview, stage: pauseForReview ? '待确认' : '待生成', approved: !pauseForReview, detail: pauseForReview ? '等待试听并核对文案' : '文案分析完成，自动生成 MP3', progress: 100,
       });
-      if (!plan.needsReview) await renderOne(reviewedRow);
+      if (!pauseForReview) await renderOne(reviewedRow);
     } catch (error) {
       patch(row.key, { stage: '失败', detail: '处理遇到问题', error: error instanceof Error ? error.message : '分析失败' });
     }
   }
 
   async function analyzeAll() {
-    if (busy || !profile.source.name.trim() || !profile.source.usage.trim() || !profile.target.name.trim() || !profile.target.usage.trim()) { setMessage('请先填写原产品和目标产品的名称、使用方式'); return; }
+    if (busy || onlineLoading || !profile.source.name.trim() || !profile.source.usage.trim() || !profile.target.name.trim() || !profile.target.usage.trim()) { setMessage('请先填写原产品和目标产品的名称、使用方式'); return; }
     if (paintingChanged && !batchImages.target && rows.some((row) => (row.stage === '待处理' || row.stage === '失败') && (!row.imageMode || row.imageMode === 'batch'))) { setMessage('画面不同时，请先上传本批次的目标画心，或为每条素材单独设置'); return; }
     setBusy(true);
-    setMessage('正在逐条分析，普通条目自动生成；复杂素材需要你确认。请保持页面打开。');
+    setMessage(
+      requireConfirm
+        ? '正在逐条分析，分析完成后会停下供你核对并确认文案。请保持页面打开。'
+        : '正在全自动处理：分析完成后将自动生成 MP3，无需手动确认。请保持页面打开。'
+    );
     try {
       // One at a time, including upload and ASR, to protect the shared server.
-      for (const row of rows.filter((item) => item.stage === '待处理' || item.stage === '失败')) await analyzeOne(row, profile);
+      for (const row of rows.filter((item) => item.stage === '待处理' || item.stage === '失败')) await analyzeOne(row, profile, requireConfirm);
     } finally { setBusy(false); }
   }
 
   async function renderOne(row: Row) {
     if (!row.planId || !row.revisions) return;
-    patch(row.key, { stage: '生成中', detail: '准备阿里云配音', progress: 0, startedAt: Date.now(), error: '' });
+    patch(row.key, { approved: true, stage: '生成中', detail: '准备阿里云配音', progress: 0, startedAt: Date.now(), error: '' });
     try {
       const task = await parseResponse(await fetch('/api/copy-transfer/render', {
         method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ planId: row.planId, revisions: row.revisions }),
       }));
       const result = await waitForJob(task.jobId, (detail, progress) => patch(row.key, { detail, progress }));
-      patch(row.key, { result, stage: '已完成', detail: 'MP3 已就绪', progress: 100 });
+      patch(row.key, { result, approved: true, stage: '已完成', detail: 'MP3 已就绪', progress: 100 });
     } catch (error) {
       patch(row.key, { stage: '失败', detail: '音频生成遇到问题', error: error instanceof Error ? error.message : '生成失败' });
     }
   }
 
+  async function confirmAndRenderOne(row: Row) {
+    if (busy || onlineLoading || !row.planId || !row.revisions) return;
+    setBusy(true);
+    setMessage(`已确认「${row.fileName}」的文案，正在生成 MP3…`);
+    try {
+      await renderOne({ ...row, approved: true });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function markRowApproved(row: Row) {
+    if (busy || onlineLoading) return;
+    patch(row.key, {
+      approved: true,
+      stage: '待生成',
+      detail: '已确认文案，点击“生成已确认的 MP3”或下方按钮即可生成',
+      error: '',
+    });
+    setMessage(`已确认「${row.fileName}」的文案，可点击上方“生成已确认的 MP3”批量生成，或直接点击该条的“立即生成 MP3”。`);
+  }
+
   async function renderAll() {
-    if (busy) return;
+    if (busy || onlineLoading) return;
     setBusy(true);
     setMessage('正在按顺序生成音频。请保持页面打开。');
     try {
@@ -271,7 +595,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
   }
 
   async function downloadAll() {
-    if (busy) return;
+    if (busy || onlineLoading) return;
     setBusy(true);
     setMessage('正在打包已完成的 MP3…');
     try {
@@ -295,6 +619,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
   const activeRow = rows.find((row) => ['上传中', '分析中', '生成中'].includes(row.stage));
   const doneCount = rows.filter((row) => row.stage === '已完成').length;
   const reviewCount = rows.filter((row) => row.stage === '待确认').length;
+
   function saveTemplate() {
     if (!profile.source.name.trim() || !profile.source.usage.trim() || !profile.target.name.trim() || !profile.target.usage.trim()) { setMessage('先填写两边的产品名称与使用方式'); return; }
     const label = `${profile.source.name} → ${profile.target.name}`;
@@ -453,7 +778,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-[15px] font-semibold tracking-[-0.015em] text-slate-900">画心内容</h2>
-              <p className="mt-0.5 text-xs text-slate-500">默认画面相同；只有画心内容不同，才需要提供图片供模型对照</p>
+              <p className="mt-0.5 text-xs text-slate-500">默认画面相同；只有画心内容不同，才需要提供图片供模型对照（超过 10MB 自动压缩）</p>
             </div>
             <label
               className={`flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors ${
@@ -474,7 +799,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
           </div>
           {paintingChanged && (
             <div className="mt-4 rounded-2xl border border-amber-200/70 bg-amber-50/40 p-4">
-              <p className="mb-3 text-xs text-amber-900/80">以下图片默认用于本批次；不同画心的素材可在下方队列中单独覆盖。原画心选传，目标画心必传。</p>
+              <p className="mb-3 text-xs text-amber-900/80">以下图片默认用于本批次；不同画心的素材可在下方队列中单独覆盖。原画心选传，目标画心必传，大图会自动压缩至 10MB 以内。</p>
               <div className="grid gap-3 md:grid-cols-2">
                 <PaintingPicker label="原产品画心（选填）" file={batchImages.source} disabled={busy} onChange={(source) => setBatchImages((images) => ({ ...images, source }))} />
                 <PaintingPicker label="目标产品画心（必填）" file={batchImages.target} disabled={busy} onChange={(target) => setBatchImages((images) => ({ ...images, target }))} />
@@ -485,37 +810,193 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
 
         {/* 上传与处理 */}
         <section className="rounded-[22px] border border-black/[0.06] bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_10px_28px_-14px_rgba(15,23,42,0.08)] sm:p-6">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-[15px] font-semibold tracking-[-0.015em] text-slate-900">上传与处理</h2>
-              <p className="mt-0.5 text-xs text-slate-500">选择本地音视频；普通条目自动生成，复杂素材会停下供你核对</p>
+              <p className="mt-0.5 text-xs text-slate-500">
+                {requireConfirm
+                  ? '支持本地上传或在线解析；当前已开启人工确认，分析完成后会停下供你核对文案'
+                  : '支持本地上传或在线解析；已关闭人工确认，分析完成后将全自动生成 MP3'}
+              </p>
             </div>
-            <span className="text-xs text-slate-400 tabular-nums">{rows.length} 条素材 · {doneCount} 条完成</span>
+            <div className="flex flex-wrap items-center gap-3">
+              <label
+                className={cn(
+                  'flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors',
+                  requireConfirm
+                    ? 'border-amber-200 bg-amber-50 text-amber-800'
+                    : 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                )}
+              >
+                <input
+                  type="checkbox"
+                  checked={requireConfirm}
+                  disabled={busy || onlineLoading}
+                  onChange={(event) => {
+                    const checked = event.target.checked;
+                    setRequireConfirm(checked);
+                    try {
+                      localStorage.setItem('copy-transfer-require-confirm', String(checked));
+                    } catch {}
+                  }}
+                  className="size-3.5 accent-amber-600"
+                />
+                {requireConfirm ? '生成前需确认文案' : '全自动生成（跳过确认）'}
+              </label>
+              <span className="text-xs text-slate-400 tabular-nums">{rows.length} 条素材 · {doneCount} 条完成</span>
+            </div>
+          </div>
+
+          {/* 来源切换：本地上传 / 在线链接解析 */}
+          <div className="mt-4 overflow-hidden rounded-2xl border border-slate-200/90 bg-slate-50/50">
+            <div className="grid grid-cols-2 border-b border-slate-200/80 bg-gradient-to-r from-slate-100 via-white to-slate-100 p-1">
+              <button
+                type="button"
+                disabled={busy || onlineLoading}
+                onClick={() => setSourceMode('upload')}
+                className={cn(
+                  'flex h-9 items-center justify-center gap-1.5 rounded-xl border text-xs font-semibold transition',
+                  sourceMode === 'upload'
+                    ? 'border-amber-200 bg-white text-amber-800 shadow-2xs'
+                    : 'border-transparent text-slate-500 hover:bg-white/60 hover:text-slate-800'
+                )}
+              >
+                <Upload className="size-3.5" />
+                本地上传音视频
+              </button>
+              <button
+                type="button"
+                disabled={busy || onlineLoading}
+                onClick={() => setSourceMode('link')}
+                className={cn(
+                  'flex h-9 items-center justify-center gap-1.5 rounded-xl border text-xs font-semibold transition',
+                  sourceMode === 'link'
+                    ? 'border-cyan-200 bg-white text-cyan-700 shadow-2xs'
+                    : 'border-transparent text-slate-500 hover:bg-white/60 hover:text-slate-800'
+                )}
+              >
+                <Link2 className="size-3.5" />
+                在线链接解析
+              </button>
+            </div>
+
+            {sourceMode === 'upload' ? (
+              <div className="flex flex-wrap items-center gap-2.5 p-4">
+                <label className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-xl border border-dashed border-amber-300 bg-amber-50/60 px-4 text-xs font-semibold text-amber-800 transition-colors hover:border-amber-400 hover:bg-amber-100/70">
+                  <Upload className="size-3.5" />
+                  添加本地音视频
+                  <input
+                    hidden
+                    type="file"
+                    multiple
+                    accept="audio/*,video/*,.mp3,.wav,.m4a,.mp4,.mov"
+                    disabled={busy || onlineLoading}
+                    onChange={(e) => {
+                      const files = Array.from(e.target.files || []).filter(
+                        (file) => file.type.startsWith('audio/') || file.type.startsWith('video/') || /\.(mp3|wav|m4a|mp4|mov)$/i.test(file.name)
+                      );
+                      setRows((old) => [
+                        ...old,
+                        ...files.map((file) => ({
+                          key: crypto.randomUUID(),
+                          file,
+                          fileName: file.name,
+                          sourceType: 'local' as const,
+                          stage: '待处理' as const,
+                        })),
+                      ]);
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
+                <span className="text-xs text-slate-400">支持多选 MP4、MOV、MP3、WAV、M4A</span>
+              </div>
+            ) : (
+              <div className="p-4">
+                <div className="flex flex-col gap-2.5 sm:flex-row">
+                  <input
+                    type="text"
+                    value={linkInput}
+                    disabled={busy || onlineLoading}
+                    onChange={(event) => setLinkInput(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' && linkInput.trim() && !busy && !onlineLoading) {
+                        void parseAndAddOnlineVideo();
+                      }
+                    }}
+                    placeholder="粘贴抖音、快手或微信视频号链接 / 分享文案，例如：https://v.douyin.com/…"
+                    className="h-10 min-w-0 flex-1 rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-medium text-slate-900 outline-none transition focus:border-cyan-500 focus:ring-4 focus:ring-cyan-100 disabled:opacity-60"
+                  />
+                  <button
+                    type="button"
+                    disabled={busy || onlineLoading || !linkInput.trim()}
+                    onClick={() => void parseAndAddOnlineVideo()}
+                    className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-cyan-600 to-sky-600 px-4 text-xs font-semibold text-white transition hover:from-cyan-700 hover:to-sky-700 disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    {onlineLoading ? <LoaderCircle className="size-3.5 animate-spin" /> : <WandSparkles className="size-3.5" />}
+                    {onlineLoading ? '解析载入中…' : '解析并加入队列'}
+                  </button>
+                </div>
+
+                {onlineLoading && onlineProgress && (
+                  <div
+                    className="mt-3 rounded-xl border border-cyan-200/80 bg-gradient-to-br from-cyan-50 via-white to-sky-50 p-3 text-slate-700"
+                    role="status"
+                    aria-live="polite"
+                  >
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <LoaderCircle className="size-3.5 shrink-0 animate-spin text-cyan-600" />
+                        <span className="truncate text-xs font-semibold text-slate-800">{onlineProgress.message}</span>
+                      </div>
+                      <span className="shrink-0 font-mono text-xs font-bold text-cyan-700">
+                        {Math.round(onlineProgress.percent)}% · {onlineElapsedSeconds}s
+                      </span>
+                    </div>
+                    <div className="mt-2 grid grid-cols-4 gap-1.5">
+                      {([
+                        ['parsing', '解析链接'],
+                        ['downloading', '下载视频'],
+                        ['checking', '校验素材'],
+                        ['loading', '加入队列'],
+                      ] as const).map(([stageKey, label], index, stages) => {
+                        const activeIndex = stages.findIndex(([value]) => value === onlineProgress.stage);
+                        const done = index < activeIndex;
+                        const active = stageKey === onlineProgress.stage;
+                        return (
+                          <div
+                            key={stageKey}
+                            className={cn(
+                              'rounded-lg border px-1.5 py-1 text-center text-[10px] font-semibold',
+                              done
+                                ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                                : active
+                                  ? 'border-cyan-300 bg-cyan-100/80 text-cyan-800'
+                                  : 'border-slate-200 bg-white/80 text-slate-400'
+                            )}
+                          >
+                            {done ? '✓ ' : active ? '● ' : ''}
+                            {label}
+                          </div>
+                        );
+                      })}
+                    </div>
+                    <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-cyan-100/80">
+                      <div
+                        className="h-full rounded-full bg-gradient-to-r from-cyan-500 to-sky-500 transition-[width] duration-500"
+                        style={{ width: `${onlineProgress.percent}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           <div className="mt-4 flex flex-wrap items-center gap-2.5">
-            <label className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-xl border border-dashed border-amber-300 bg-amber-50/60 px-4 text-xs font-semibold text-amber-800 transition-colors hover:border-amber-400 hover:bg-amber-100/70">
-              <Upload className="size-3.5" />
-              添加本地音视频
-              <input
-                hidden
-                type="file"
-                multiple
-                accept="audio/*,video/*,.mp3,.wav,.m4a,.mp4,.mov"
-                disabled={busy}
-                onChange={(e) => {
-                  const files = Array.from(e.target.files || []).filter(
-                    (file) => file.type.startsWith('audio/') || file.type.startsWith('video/') || /\.(mp3|wav|m4a|mp4|mov)$/i.test(file.name)
-                  );
-                  setRows((old) => [...old, ...files.map((file) => ({ key: crypto.randomUUID(), file, stage: '待处理' as const }))]);
-                  e.target.value = '';
-                }}
-              />
-            </label>
-
             <button
               type="button"
-              disabled={busy || !rows.some((row) => row.stage === '待处理' || row.stage === '失败')}
+              disabled={busy || onlineLoading || !rows.some((row) => row.stage === '待处理' || row.stage === '失败')}
               onClick={analyzeAll}
               className="h-10 rounded-xl bg-amber-600 px-5 text-xs font-medium text-white shadow-[0_8px_20px_-8px_rgba(217,119,6,0.5)] transition-colors hover:bg-amber-700 disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none"
             >
@@ -524,7 +1005,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
 
             <button
               type="button"
-              disabled={busy || !rows.some((row) => row.approved && row.planId && row.stage !== '已完成')}
+              disabled={busy || onlineLoading || !rows.some((row) => row.approved && row.planId && row.stage !== '已完成')}
               onClick={renderAll}
               className="h-10 rounded-xl border border-slate-200 bg-white px-4 text-xs font-medium text-slate-700 transition-colors hover:border-amber-200 hover:bg-amber-50/50 hover:text-amber-800 disabled:opacity-40"
             >
@@ -533,7 +1014,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
 
             <button
               type="button"
-              disabled={busy || !rows.some((row) => row.result)}
+              disabled={busy || onlineLoading || !rows.some((row) => row.result)}
               onClick={downloadAll}
               className="h-10 rounded-xl border border-emerald-200 bg-emerald-50/80 px-4 text-xs font-medium text-emerald-700 transition-colors hover:bg-emerald-100/80 disabled:opacity-40"
             >
@@ -564,7 +1045,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
                     <div className="flex items-center gap-2">
                       <span className="size-1.5 animate-pulse rounded-full bg-amber-500" />
                       <span className="truncate text-xs font-semibold text-slate-900">
-                        {activeRow.stage} · {activeRow.file.name}
+                        {activeRow.stage} · {activeRow.fileName}
                       </span>
                     </div>
                     <p className="mt-0.5 text-xs text-slate-500">
@@ -599,6 +1080,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
             <h2 className="px-1 text-[15px] font-semibold tracking-[-0.015em] text-slate-900">素材队列与文案核对</h2>
             {rows.map((row) => {
               const isRowActive = ['上传中', '分析中', '生成中'].includes(row.stage);
+              const previewUrl = row.sourceUrl || (row.sourceId ? `/uploads/${row.sourceId}_vt_source` : '');
               return (
                 <article
                   key={row.key}
@@ -616,7 +1098,20 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
                         {row.stage === '已完成' ? <CheckCircle2 className="size-4" /> : <FileAudio className="size-4" />}
                       </span>
                       <div className="min-w-0">
-                        <h3 className="truncate text-sm font-semibold text-slate-900">{row.file.name}</h3>
+                        <div className="flex items-center gap-2">
+                          <h3 className="truncate text-sm font-semibold text-slate-900">{row.fileName}</h3>
+                          {row.sourceType === 'online' && (
+                            <span className="shrink-0 rounded-full bg-cyan-100 px-2 py-0.5 text-[10px] font-semibold text-cyan-700">
+                              在线解析
+                            </span>
+                          )}
+                          {row.approved && row.stage === '待生成' && (
+                            <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
+                              <Check className="size-3" />
+                              已确认
+                            </span>
+                          )}
+                        </div>
                         <p
                           className={`mt-0.5 text-xs ${
                             row.stage === '失败' ? 'text-red-600' : row.stage === '待确认' ? 'text-amber-700' : 'text-slate-500'
@@ -638,7 +1133,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
                           下载 MP3
                         </a>
                       )}
-                      {!busy && row.stage === '待处理' && (
+                      {!busy && !onlineLoading && row.stage === '待处理' && (
                         <button
                           type="button"
                           className="text-xs font-medium text-slate-400 transition-colors hover:text-red-600"
@@ -650,7 +1145,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
                     </div>
                   </div>
 
-                  {(row.stage === '待处理' || row.stage === '失败') && (
+                  {(row.stage === '待处理' || (row.stage === '失败' && !row.planId)) && (
                     <div className="mt-4 rounded-2xl border border-amber-100 bg-amber-50/35 p-3.5">
                       <label className="text-xs font-medium text-slate-600">
                         这条素材的画心
@@ -692,10 +1187,17 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
 
                   {row.error && <p className="mt-3 text-xs font-medium text-red-600">{row.error}</p>}
 
-                  {row.sourceId && (
+                  {row.result && (
+                    <div className="mt-3 rounded-xl border border-emerald-200/80 bg-emerald-50/50 p-3">
+                      <div className="mb-1.5 text-xs font-semibold text-emerald-800">生成的 MP3 试听</div>
+                      <audio className="h-9 w-full" controls src={row.result.audioUrl} />
+                    </div>
+                  )}
+
+                  {previewUrl && (
                     <label className="mt-3 block text-xs text-slate-500">
                       原素材试听
-                      <audio className="mt-1 h-8 w-full max-w-sm" controls src={`/uploads/${row.sourceId}_vt_source`} />
+                      <audio className="mt-1 h-8 w-full max-w-sm" controls src={previewUrl} />
                     </label>
                   )}
 
@@ -741,7 +1243,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
                               onChange={(e) => {
                                 const revisions = [...(row.revisions || [])];
                                 revisions[index] = e.target.value;
-                                patch(row.key, { revisions, approved: false, stage: '待确认' });
+                                patch(row.key, { revisions, approved: false, stage: '待确认', detail: '文案已修改，请重新确认' });
                               }}
                             />
                             {sentence.changes.length > 0 && (
@@ -753,14 +1255,44 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
                         );
                       })}
                       {row.stage !== '已完成' && (
-                        <button
-                          type="button"
-                          disabled={busy}
-                          className="rounded-xl bg-amber-600 px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-amber-700 disabled:opacity-40"
-                          onClick={() => patch(row.key, { approved: true, stage: '待生成', error: '' })}
-                        >
-                          确认这条文案
-                        </button>
+                        <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                          <button
+                            type="button"
+                            disabled={busy || onlineLoading}
+                            className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-4 py-2.5 text-xs font-semibold text-white shadow-[0_6px_16px_-8px_rgba(217,119,6,0.65)] transition-colors hover:bg-amber-700 disabled:cursor-not-allowed disabled:opacity-40"
+                            onClick={() => void confirmAndRenderOne(row)}
+                          >
+                            {row.stage === '生成中' ? (
+                              <LoaderCircle className="size-3.5 animate-spin" />
+                            ) : (
+                              <Sparkles className="size-3.5" />
+                            )}
+                            {row.stage === '生成中'
+                              ? '正在生成 MP3…'
+                              : row.approved && row.stage === '待生成'
+                                ? '立即生成这条 MP3'
+                                : '确认文案并生成 MP3'}
+                          </button>
+
+                          {!row.approved && row.stage !== '生成中' && (
+                            <button
+                              type="button"
+                              disabled={busy || onlineLoading}
+                              className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs font-medium text-slate-600 transition-colors hover:border-emerald-200 hover:bg-emerald-50/50 hover:text-emerald-700 disabled:opacity-40"
+                              onClick={() => markRowApproved(row)}
+                            >
+                              <Check className="size-3.5" />
+                              仅标记已确认（稍后批量生成）
+                            </button>
+                          )}
+
+                          {row.approved && row.stage === '待生成' && (
+                            <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700">
+                              <CheckCircle2 className="size-3.5" />
+                              已确认文案，点击左侧按钮即可生成 MP3
+                            </span>
+                          )}
+                        </div>
                       )}
                     </div>
                   )}
