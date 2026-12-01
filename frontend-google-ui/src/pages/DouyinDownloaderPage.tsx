@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type DragEvent } from "react";
 import {
   ArrowLeft,
   Download,
@@ -25,6 +25,7 @@ import ModuleQuickNav, { type ModuleId } from "@/src/components/ModuleQuickNav";
 import HomeBackButton from "@/src/components/HomeBackButton";
 import SiteFooter from "@/src/components/SiteFooter";
 import { cn } from "@/src/lib/utils";
+import "./copy-transfer.css";
 import {
   downloadDouyinVideoFile,
   directDownloadDouyinVideoFile,
@@ -781,9 +782,10 @@ export default function DouyinDownloaderPage({ onBack, onNavigate }: DouyinDownl
     }
   }
 
-  function handleLocalVideoSelect(event: React.ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0];
-    if (!file) return;
+  const [isDraggingLocal, setIsDraggingLocal] = useState(false);
+  const [copiedHistoryId, setCopiedHistoryId] = useState<string | null>(null);
+
+  function processLocalFile(file: File) {
     const isSupportedAudio = /\.(mp3|wav)$/i.test(file.name)
       && (!file.type || file.type.startsWith('audio/') || file.type === 'application/octet-stream');
     if (!file.type.startsWith('video/') && !isSupportedAudio) {
@@ -794,9 +796,23 @@ export default function DouyinDownloaderPage({ onBack, onNavigate }: DouyinDownl
     setLocalVideoUrl(url);
     setLocalIsAudio(isSupportedAudio);
     void handleExtractLocalTranscript(file);
+  }
+
+  function handleLocalVideoSelect(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    processLocalFile(file);
     if (localVideoInputRef.current) {
       localVideoInputRef.current.value = '';
     }
+  }
+
+  function handleLocalDrop(event: DragEvent<HTMLDivElement>) {
+    event.preventDefault();
+    setIsDraggingLocal(false);
+    if (isLocalTranscriptLoading) return;
+    const file = event.dataTransfer.files?.[0];
+    if (file) processLocalFile(file);
   }
 
   async function handlePolishTranscript() {
@@ -941,33 +957,34 @@ export default function DouyinDownloaderPage({ onBack, onNavigate }: DouyinDownl
 
   function renderTranscriptCard() {
     const isOnline = activeMode === 'link';
+    const charCount = (displayTranscript || transcriptResult?.transcript || '').replace(/\s/g, '').length;
     return (
-      <div className="glass-card overflow-hidden rounded-3xl border-white/80 shadow-glass h-full flex flex-col">
-        <div className="flex items-center justify-between gap-3 border-b border-slate-100/80 bg-white/35 px-6 py-4">
+      <div className="flex h-full flex-col overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04),0_8px_24px_-12px_rgba(79,70,229,0.08)]">
+        <div className="flex items-center justify-between gap-3 border-b border-slate-100 px-5 py-4 sm:px-6">
           <div className="flex items-center gap-3">
-            <div className="inline-flex size-10 items-center justify-center rounded-2xl bg-gradient-to-br from-amber-500 to-orange-500 text-white shadow-md shadow-amber-500/20">
+            <span
+              className={cn(
+                'flex size-9 shrink-0 items-center justify-center rounded-xl text-white shadow-xs',
+                isOnline
+                  ? 'bg-gradient-to-br from-indigo-600 to-violet-600 shadow-indigo-500/30'
+                  : 'bg-gradient-to-br from-emerald-600 to-teal-600 shadow-emerald-500/30'
+              )}
+            >
               <AudioLines className="size-4" />
-            </div>
-            <div>
-              <div className="text-xs font-black text-slate-500 uppercase tracking-wider">
-                {isOnline ? '在线视频文案' : '本地音视频文案'}
-              </div>
-              <p className="mt-0.5 text-[11px] font-medium text-slate-400">
-                {isOnline ? '粘贴链接一键提取逐字稿' : '本地上传视频提取逐字稿'}
-              </p>
-            </div>
+            </span>
+            <h2 className="text-sm font-semibold text-slate-900">
+              {isOnline ? '在线视频文案' : '本地音视频文案'}
+            </h2>
           </div>
           {isOnline && onlineVideoDurationLabel && (
-            <div className="shrink-0 rounded-full border border-slate-200/80 bg-white/80 px-3 py-1.5 text-[11px] font-black text-slate-600 shadow-sm">
-              <span className="inline-flex items-center gap-1.5">
-                <Clock className="size-3" />
-                <span>视频时长</span>
-                <span className="text-indigo-600">{onlineVideoDurationLabel}</span>
-              </span>
-            </div>
+            <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-slate-200/80 bg-slate-50 px-3 py-1 text-xs font-medium text-slate-600 tabular-nums">
+              <Clock className="size-3.5 text-slate-400" />
+              <span className="font-semibold text-indigo-600">{onlineVideoDurationLabel}</span>
+            </span>
           )}
         </div>
-        <div className="p-6 space-y-5 flex-1 overflow-y-auto">
+
+        <div className="flex-1 space-y-4 overflow-y-auto p-5 sm:p-6">
           <AnimatePresence mode="wait">
             {isTranscriptLoading ? (
               <motion.div
@@ -975,65 +992,63 @@ export default function DouyinDownloaderPage({ onBack, onNavigate }: DouyinDownl
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
-                className="space-y-4 rounded-3xl border border-indigo-100 bg-indigo-50/70 px-4 py-4"
+                className="relative space-y-4 overflow-hidden rounded-xl border border-indigo-200/80 bg-gradient-to-br from-indigo-50/55 via-white to-violet-50/45 p-4 shadow-[0_4px_16px_-8px_rgba(79,70,229,0.18)]"
               >
-                <div className="space-y-3">
-                  <div className="flex items-center gap-3 text-sm text-indigo-700 font-semibold">
-                    <Loader2 className="size-4 animate-spin" />
-                    {transcriptLoadingMessage || '正在提取音频并转写文案...'}
+                <div className="copy-transfer-scan pointer-events-none absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-indigo-200/35 to-transparent" />
+                <div className="relative space-y-3">
+                  <div className="flex items-center gap-3">
+                    <span className="flex size-8 shrink-0 items-end justify-center gap-[2.5px] rounded-lg bg-gradient-to-br from-indigo-50 to-violet-50 pb-2 ring-1 ring-indigo-200/60">
+                      <span className="ai-wave-bar h-3 w-[2.5px] rounded-full bg-indigo-500" />
+                      <span className="ai-wave-bar h-3.5 w-[2.5px] rounded-full bg-violet-500" />
+                      <span className="ai-wave-bar h-2.5 w-[2.5px] rounded-full bg-indigo-500" />
+                      <span className="ai-wave-bar h-3.5 w-[2.5px] rounded-full bg-cyan-500" />
+                    </span>
+                    <span className="text-xs font-semibold text-slate-900">
+                      {transcriptLoadingMessage || '正在提取音频并转写文案…'}
+                    </span>
                   </div>
-                  <div className="flex flex-wrap items-center gap-2">
+
+                  <div className="grid grid-cols-4 gap-1.5">
                     {[
                       { key: 'resolving', label: '解析视频' },
                       { key: 'downloading', label: '下载视频' },
                       { key: 'extracting_audio', label: '提取音频' },
                       { key: 'transcribing', label: 'ASR转写' },
-                    ].map((step, index, arr) => {
+                    ].map((step) => {
                       const stepOrder = ['idle', 'resolving', 'downloading', 'extracting_audio', 'transcribing', 'done', 'error'];
                       const currentIndex = stepOrder.indexOf(extractStep);
                       const stepIndex = stepOrder.indexOf(step.key);
                       const isCompleted = currentIndex > stepIndex;
                       const isActive = extractStep === step.key;
                       return (
-                        <div key={step.key} className="flex items-center gap-2">
-                          <div className={cn(
-                            "flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-bold transition-all",
-                            isCompleted && "bg-emerald-100 text-emerald-700",
-                            isActive && "bg-indigo-500 text-white shadow-sm",
-                            !isCompleted && !isActive && "bg-slate-100 text-slate-400"
-                          )}>
-                            <span className={cn(
-                              "flex size-4 items-center justify-center rounded-full text-[9px] font-black",
-                              isCompleted && "bg-emerald-500 text-white",
-                              isActive && "bg-white text-indigo-600",
-                              !isCompleted && !isActive && "bg-slate-300 text-white"
-                            )}>
-                              {isCompleted ? '✓' : index + 1}
-                            </span>
-                            {step.label}
-                          </div>
-                          {index < arr.length - 1 && (
-                            <div className={cn(
-                              "h-px w-3 shrink-0 hidden sm:block",
-                              isCompleted ? "bg-emerald-300" : "bg-slate-200"
-                            )} />
+                        <div
+                          key={step.key}
+                          className={cn(
+                            'rounded-lg border px-2 py-1 text-center text-[11px] font-medium transition-colors',
+                            isCompleted
+                              ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                              : isActive
+                                ? 'border-indigo-300 bg-white text-indigo-700 shadow-2xs'
+                                : 'border-slate-200/70 bg-white/60 text-slate-400'
                           )}
+                        >
+                          {isCompleted ? '✓ ' : ''}
+                          {step.label}
                         </div>
                       );
                     })}
                   </div>
                 </div>
-                {displayTranscript ? (
-                  <>
-                    <div className="ml-1 inline-flex rounded-full border border-indigo-100 bg-white/70 px-2.5 py-1 text-[10px] font-bold text-indigo-600">
+
+                {displayTranscript && (
+                  <div className="relative space-y-2">
+                    <span className="inline-flex rounded-full bg-indigo-50 px-2.5 py-0.5 text-[11px] font-medium text-indigo-700 tabular-nums">
                       已实时转写 {displayTranscript.replace(/\s/g, '').length} 字
-                    </div>
-                    <div className="max-h-72 overflow-y-auto whitespace-pre-wrap break-words rounded-2xl border border-indigo-100/80 bg-white/80 p-4 text-sm leading-7 text-slate-700 shadow-inner shadow-indigo-100/50">
+                    </span>
+                    <div className="max-h-72 overflow-y-auto whitespace-pre-wrap break-words rounded-xl border border-indigo-100/80 bg-white p-4 text-sm leading-7 text-slate-800">
                       {displayTranscript}
                     </div>
-                  </>
-                ) : (
-                  <p className="text-xs text-indigo-500 ml-1">已启用流式转写，拿到首段内容会立即显示。</p>
+                  </div>
                 )}
               </motion.div>
             ) : isLocalTranscriptLoading ? (
@@ -1042,13 +1057,18 @@ export default function DouyinDownloaderPage({ onBack, onNavigate }: DouyinDownl
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
-                className="space-y-3 rounded-3xl border border-emerald-100 bg-emerald-50/70 px-4 py-4"
+                className="relative overflow-hidden rounded-xl border border-emerald-200/80 bg-gradient-to-br from-emerald-50/55 via-white to-teal-50/45 p-4 shadow-[0_4px_16px_-8px_rgba(16,185,129,0.18)]"
               >
-                <div className="flex items-center gap-3 text-sm text-emerald-700 font-semibold">
-                  <Loader2 className="size-4 animate-spin" />
-                  正在提取本地音视频逐字稿...
+                <div className="copy-transfer-scan pointer-events-none absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-emerald-200/35 to-transparent" />
+                <div className="relative flex items-center gap-3">
+                  <span className="flex size-8 shrink-0 items-end justify-center gap-[2.5px] rounded-lg bg-gradient-to-br from-emerald-50 to-teal-50 pb-2 ring-1 ring-emerald-200/60">
+                    <span className="ai-wave-bar h-3 w-[2.5px] rounded-full bg-emerald-500" />
+                    <span className="ai-wave-bar h-3.5 w-[2.5px] rounded-full bg-teal-500" />
+                    <span className="ai-wave-bar h-2.5 w-[2.5px] rounded-full bg-emerald-500" />
+                    <span className="ai-wave-bar h-3.5 w-[2.5px] rounded-full bg-cyan-500" />
+                  </span>
+                  <span className="text-xs font-semibold text-slate-900">正在提取本地音视频逐字稿…</span>
                 </div>
-                <p className="text-xs text-emerald-500 ml-7">上传完成，正在进行 ASR 语音转写，请稍候。</p>
               </motion.div>
             ) : transcriptResult?.transcriptOk ? (
               <motion.div
@@ -1058,79 +1078,89 @@ export default function DouyinDownloaderPage({ onBack, onNavigate }: DouyinDownl
                 exit={{ opacity: 0 }}
                 className="space-y-4"
               >
-                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                  <div className="flex items-center gap-2">
-                    <div className="flex items-center gap-2 rounded-full border border-emerald-100/80 bg-emerald-50/80 px-3 py-2 text-xs font-bold text-emerald-600">
-                      <CheckCircle2 className="size-3.5" />
-                      提取成功 · 共 {(displayTranscript || transcriptResult?.transcript || '').replace(/\s/g, '').length} 字
-                    </div>
-                    {displayTranscript !== originalTranscript && originalTranscript && (
-                      <span className="text-[10px] font-bold text-indigo-600 bg-indigo-50/80 px-2 py-1 rounded-md border border-indigo-100/80">
-                        已AI校对
-                      </span>
-                    )}
-                  </div>
+                <div className="flex flex-wrap items-center justify-between gap-2.5">
                   <div className="flex flex-wrap items-center gap-2">
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700 ring-1 ring-emerald-200/70 tabular-nums">
+                      <CheckCircle2 className="size-3.5" />
+                      共 {charCount} 字
+                    </span>
                     {Number(transcriptResult.transcriptSegments || 0) > 1 && (
-                      <span className="text-[10px] text-slate-400 font-medium flex items-center gap-1">
-                        <Clock className="size-3" />
+                      <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-medium text-slate-600 tabular-nums">
                         {transcriptResult.transcriptSegments} 段音频
                       </span>
                     )}
                     {displayTranscript !== originalTranscript && originalTranscript && (
-                      <button
-                        onClick={() => setShowDiff((v) => !v)}
-                        className="flex h-8 items-center gap-1.5 rounded-full border border-slate-200/80 bg-white/70 px-3 text-xs font-bold text-slate-500 shadow-sm transition-all hover:bg-white hover:shadow-md"
-                      >
-                        {showDiff ? '显示完整' : '显示修改'}
-                      </button>
-                    )}
-                    {displayTranscript !== originalTranscript && originalTranscript && (
-                      <button
-                        onClick={handleRestoreOriginal}
-                        className="flex h-8 items-center gap-1.5 rounded-full border border-slate-200/80 bg-white/70 px-3 text-xs font-bold text-slate-500 shadow-sm transition-all hover:bg-white hover:shadow-md"
-                      >
-                        <ArrowLeft className="size-3" />
-                        恢复原始
-                      </button>
-                    )}
-                    {isPolishing ? (
-                      <span className="inline-flex h-8 items-center gap-1.5 rounded-full border border-indigo-100/80 bg-indigo-50/80 px-3 text-xs font-bold text-indigo-600">
-                        <Loader2 className="size-3 animate-spin" />
-                        校对中...
+                      <span className="rounded-full bg-indigo-50 px-2.5 py-1 text-[11px] font-medium text-indigo-700 ring-1 ring-indigo-200/70">
+                        已 AI 校对
                       </span>
-                    ) : (
-                      <button
-                        onClick={handlePolishTranscript}
-                        className="flex h-8 items-center gap-1.5 rounded-full border border-indigo-100/80 bg-indigo-50/80 px-3 text-xs font-bold text-indigo-600 shadow-sm transition-all hover:bg-indigo-50 hover:shadow-md"
-                      >
-                        <Sparkles className="size-3" />
-                        AI 校对
-                      </button>
                     )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {displayTranscript !== originalTranscript && originalTranscript && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => setShowDiff((v) => !v)}
+                          className="inline-flex h-8 cursor-pointer items-center rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-50"
+                        >
+                          {showDiff ? '隐藏改动' : '对比改动'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleRestoreOriginal}
+                          className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-50"
+                        >
+                          <ArrowLeft className="size-3" />
+                          恢复原文
+                        </button>
+                      </>
+                    )}
+
                     <button
-                      onClick={handleCopyTranscript}
-                      className="flex h-8 items-center gap-1.5 rounded-full border border-slate-200/80 bg-white/70 px-4 text-xs font-bold text-slate-600 shadow-sm transition-all hover:bg-white hover:shadow-md"
+                      type="button"
+                      disabled={isPolishing}
+                      onClick={handlePolishTranscript}
+                      className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50/70 px-3 text-xs font-semibold text-indigo-700 transition-colors hover:bg-indigo-100/80 disabled:cursor-not-allowed disabled:opacity-60"
                     >
-                      <Copy className="size-3" />
+                      {isPolishing ? (
+                        <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" />
+                      ) : (
+                        <Sparkles className="size-3.5" />
+                      )}
+                      {isPolishing ? '校对中…' : 'AI 校对'}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleCopyTranscript}
+                      className={cn(
+                        'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-3.5 text-xs font-semibold transition-all',
+                        copyStatus === 'done'
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-slate-900 text-white hover:bg-slate-800'
+                      )}
+                    >
+                      {copyStatus === 'done' ? <CheckCircle2 className="size-3.5" /> : <Copy className="size-3.5" />}
                       {copyStatus === 'done' ? '已复制' : '复制文案'}
                     </button>
                   </div>
                 </div>
-                <div className="min-h-[300px] max-h-[600px] overflow-y-auto whitespace-pre-wrap break-words rounded-3xl border border-slate-100 bg-white/70 p-5 text-sm leading-7 text-slate-700 shadow-inner shadow-slate-100/70">
+
+                <div className="min-h-[300px] max-h-[580px] overflow-y-auto whitespace-pre-wrap break-words rounded-xl border border-slate-200/80 bg-slate-50/50 p-5 text-[15px] leading-7 text-slate-800">
                   {showDiff && !isPolishing && displayTranscript !== originalTranscript && originalTranscript ? (
                     <span className="leading-7">
                       {computeTextDiff(originalTranscript, displayTranscript).map((part, idx) => {
                         if (part.type === 'removed') {
                           return (
-                            <span key={idx} className="bg-red-100 text-red-700 line-through decoration-red-400 rounded px-0.5">
+                            <span key={idx} className="rounded bg-rose-100 px-0.5 text-rose-700 line-through decoration-rose-400">
                               {part.text}
                             </span>
                           );
                         }
                         if (part.type === 'added') {
                           return (
-                            <span key={idx} className="bg-emerald-100 text-emerald-700 rounded px-0.5 font-medium">
+                            <span key={idx} className="rounded bg-emerald-100 px-0.5 font-medium text-emerald-700">
                               {part.text}
                             </span>
                           );
@@ -1149,15 +1179,13 @@ export default function DouyinDownloaderPage({ onBack, onNavigate }: DouyinDownl
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
-                className="space-y-4"
+                className="rounded-xl border border-amber-200 bg-amber-50/80 px-4 py-3.5 text-xs text-amber-900"
               >
-                <div className="rounded-3xl border border-amber-100 bg-amber-50/80 px-4 py-3 text-sm text-amber-700">
-                  <div className="flex items-center gap-2 font-semibold">
-                    <AlertCircle className="size-4" />
-                    文案提取失败
-                  </div>
-                  <div className="mt-1.5 text-xs leading-5 opacity-80">{transcriptResult.transcriptError || '请稍后重试。'}</div>
+                <div className="flex items-center gap-2 font-semibold">
+                  <AlertCircle className="size-4 text-amber-600" />
+                  文案提取失败
                 </div>
+                <div className="mt-1 leading-5 text-amber-800/80">{transcriptResult.transcriptError || '请稍后重试。'}</div>
               </motion.div>
             ) : (
               <motion.div
@@ -1165,14 +1193,17 @@ export default function DouyinDownloaderPage({ onBack, onNavigate }: DouyinDownl
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
-                className="rounded-3xl border border-slate-100 bg-white/50 px-4 py-8 text-center text-sm text-slate-400"
+                className="flex min-h-[260px] flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 bg-slate-50/40 px-4 py-10 text-center"
               >
-                粘贴视频链接或上传本地视频、MP3、WAV，一键提取逐字稿文案。
+                <span className="flex size-10 items-center justify-center rounded-xl bg-slate-100 text-slate-400">
+                  <FileText className="size-4.5" strokeWidth={1.6} />
+                </span>
+                <p className="mt-2.5 text-xs font-medium text-slate-500">提取结果将显示在这里</p>
               </motion.div>
             )}
           </AnimatePresence>
           {copyStatus === 'error' && (
-            <div className="text-xs text-red-500">当前没有可复制的文案。</div>
+            <div className="text-xs font-medium text-rose-600">当前没有可复制的文案。</div>
           )}
         </div>
       </div>
@@ -1180,82 +1211,95 @@ export default function DouyinDownloaderPage({ onBack, onNavigate }: DouyinDownl
   }
 
   return (
-    <div className="douyin-page relative isolate min-h-screen overflow-x-hidden bg-[#F3F5F9] flex flex-col text-slate-900">
-      <div className="pointer-events-none absolute inset-0 -z-10">
-        <div className="douyin-orb absolute left-[-120px] top-[-120px] size-80 rounded-full bg-indigo-200/35 blur-3xl" />
-        <div className="douyin-orb absolute right-[-140px] top-40 size-96 rounded-full bg-sky-200/30 blur-3xl" />
-        <div className="douyin-orb absolute bottom-[-180px] left-1/2 size-[420px] -translate-x-1/2 rounded-full bg-amber-100/40 blur-3xl" />
-      </div>
+    <div className="flex min-h-screen flex-col bg-[#f7f8fc] bg-[radial-gradient(ellipse_75%_40%_at_50%_-10%,rgba(99,102,241,0.09),transparent)] text-slate-900">
       {/* Header */}
-      <header className="sticky top-0 z-30 border-b border-white/70 bg-white/90 px-4 shadow-sm">
-        <div className="flex h-16 items-center">
-          <div className="flex min-w-0 items-center gap-8">
-            <HomeBackButton onClick={onBack} />
-            <ModuleQuickNav current="douyin" onNavigate={onNavigate} />
-          </div>
+      <header className="sticky top-0 z-30 flex min-h-14 shrink-0 items-center border-b border-slate-200/80 bg-white/90 px-4 py-2 backdrop-blur-md md:px-6">
+        <div className="flex min-w-0 items-center gap-3">
+          <HomeBackButton onClick={onBack} />
+          <ModuleQuickNav current="douyin" onNavigate={onNavigate} />
         </div>
       </header>
 
-      <main className="relative z-10 flex-1 max-w-6xl mx-auto w-full p-6 flex flex-col justify-center pb-24">
+      <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col justify-center space-y-5 px-4 pb-20 pt-6 md:px-6">
+        {/* 错误提示 */}
+        <AnimatePresence>
+          {error && (
+            <motion.div
+              initial={{ opacity: 0, y: -6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              role="alert"
+              className="flex items-start justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50/85 px-4 py-3 text-xs font-medium text-rose-800"
+            >
+              <div className="flex items-start gap-2">
+                <AlertCircle className="mt-0.5 size-4 shrink-0 text-rose-600" />
+                <span className="leading-5">{error}</span>
+              </div>
+              <button
+                type="button"
+                aria-label="关闭提示"
+                onClick={() => setError('')}
+                className="cursor-pointer rounded p-0.5 text-rose-400 hover:bg-rose-100 hover:text-rose-700"
+              >
+                <X className="size-3.5" />
+              </button>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
         {/* 工作区 */}
-        <AnimatePresence mode="wait" className="flex-1 flex flex-col justify-center">
+        <AnimatePresence mode="wait">
           {activeMode === 'menu' && (
             <motion.div
               key="menu"
-              initial={{ opacity: 0, y: 12 }}
+              initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -12 }}
-              transition={{ duration: 0.3 }}
-              className="grid gap-4 sm:grid-cols-3 self-center w-full"
+              exit={{ opacity: 0, y: -10 }}
+              transition={{ duration: 0.22 }}
+              className="mx-auto grid w-full max-w-4xl gap-4 sm:grid-cols-3"
             >
               {/* 在线视频下载 */}
               <button
+                type="button"
                 onClick={() => window.open('https://copy.aiqichao.xyz', '_blank', 'noopener,noreferrer')}
-                className="group flex flex-col items-center gap-4 rounded-3xl border border-sky-100 bg-gradient-to-br from-white/80 to-sky-50/60 p-7 text-center shadow-glass transition-all hover:shadow-lg hover:-translate-y-1"
+                className="group flex cursor-pointer flex-col items-center gap-4 rounded-2xl border border-slate-200/80 bg-white p-7 text-center shadow-[0_1px_2px_rgba(15,23,42,0.04),0_8px_24px_-12px_rgba(14,165,233,0.14)] transition-all duration-200 hover:-translate-y-0.5 hover:border-sky-300 hover:shadow-[0_12px_28px_-12px_rgba(14,165,233,0.28)]"
               >
-                <div className="inline-flex size-16 items-center justify-center rounded-2xl bg-gradient-to-br from-sky-500 to-cyan-500 text-white shadow-lg shadow-sky-500/20 transition-transform group-hover:scale-105">
-                  <Sparkles className="size-7" />
-                </div>
-                <div>
-                  <p className="text-base font-black text-slate-800">在线视频下载</p>
-                  <p className="mt-1.5 text-xs leading-relaxed text-slate-400">Copy Pilot 2 专业视频文案提取</p>
-                </div>
-                <span className="mt-2 inline-flex items-center gap-1 text-[11px] font-bold text-sky-500">
-                  打开网站 <ArrowLeft className="size-3 rotate-180" />
+                <span className="flex size-14 items-center justify-center rounded-2xl bg-gradient-to-br from-sky-500 to-cyan-500 text-white shadow-[0_6px_16px_-4px_rgba(14,165,233,0.45)] transition-transform group-hover:scale-105">
+                  <Sparkles className="size-6" />
+                </span>
+                <p className="text-base font-semibold text-slate-900">在线视频下载</p>
+                <span className="inline-flex items-center gap-1 text-xs font-medium text-sky-600">
+                  打开网站 <ArrowLeft className="size-3.5 rotate-180 transition-transform group-hover:translate-x-0.5" />
                 </span>
               </button>
 
               {/* 在线文案提取 */}
               <button
+                type="button"
                 onClick={() => setActiveMode('link')}
-                className="group flex flex-col items-center gap-4 rounded-3xl border border-indigo-100 bg-gradient-to-br from-white/80 to-indigo-50/60 p-7 text-center shadow-glass transition-all hover:shadow-lg hover:-translate-y-1"
+                className="group flex cursor-pointer flex-col items-center gap-4 rounded-2xl border border-slate-200/80 bg-white p-7 text-center shadow-[0_1px_2px_rgba(15,23,42,0.04),0_8px_24px_-12px_rgba(99,102,241,0.14)] transition-all duration-200 hover:-translate-y-0.5 hover:border-indigo-300 hover:shadow-[0_12px_28px_-12px_rgba(99,102,241,0.28)]"
               >
-                <div className="inline-flex size-16 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-500 to-violet-500 text-white shadow-lg shadow-indigo-500/20 transition-transform group-hover:scale-105">
-                  <Link2 className="size-7" />
-                </div>
-                <div>
-                  <p className="text-base font-black text-slate-800">在线文案提取</p>
-                  <p className="mt-1.5 text-xs leading-relaxed text-slate-400">粘贴链接一键提取视频逐字稿</p>
-                </div>
-                <span className="mt-2 inline-flex items-center gap-1 text-[11px] font-bold text-indigo-500">
-                  开始使用 <ArrowLeft className="size-3 rotate-180" />
+                <span className="flex size-14 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-600 to-violet-600 text-white shadow-[0_6px_16px_-4px_rgba(99,102,241,0.45)] transition-transform group-hover:scale-105">
+                  <Link2 className="size-6" />
+                </span>
+                <p className="text-base font-semibold text-slate-900">在线文案提取</p>
+                <span className="inline-flex items-center gap-1 text-xs font-medium text-indigo-600">
+                  开始使用 <ArrowLeft className="size-3.5 rotate-180 transition-transform group-hover:translate-x-0.5" />
                 </span>
               </button>
 
               {/* 本地文案提取 */}
               <button
+                type="button"
                 onClick={() => setActiveMode('local')}
-                className="group flex flex-col items-center gap-4 rounded-3xl border border-emerald-100 bg-gradient-to-br from-white/80 to-emerald-50/60 p-7 text-center shadow-glass transition-all hover:shadow-lg hover:-translate-y-1"
+                className="group flex cursor-pointer flex-col items-center gap-4 rounded-2xl border border-slate-200/80 bg-white p-7 text-center shadow-[0_1px_2px_rgba(15,23,42,0.04),0_8px_24px_-12px_rgba(16,185,129,0.14)] transition-all duration-200 hover:-translate-y-0.5 hover:border-emerald-300 hover:shadow-[0_12px_28px_-12px_rgba(16,185,129,0.28)]"
               >
-                <div className="inline-flex size-16 items-center justify-center rounded-2xl bg-gradient-to-br from-emerald-500 to-teal-500 text-white shadow-lg shadow-emerald-500/20 transition-transform group-hover:scale-105">
-                  <Upload className="size-7" />
-                </div>
-                <div>
-                  <p className="text-base font-black text-slate-800">本地文案提取</p>
-                  <p className="mt-1.5 text-xs leading-relaxed text-slate-400">上传本地视频、MP3 或 WAV，提取逐字稿文案</p>
-                </div>
-                <span className="mt-2 inline-flex items-center gap-1 text-[11px] font-bold text-emerald-500">
-                  开始使用 <ArrowLeft className="size-3 rotate-180" />
+                <span className="flex size-14 items-center justify-center rounded-2xl bg-gradient-to-br from-emerald-500 to-teal-500 text-white shadow-[0_6px_16px_-4px_rgba(16,185,129,0.45)] transition-transform group-hover:scale-105">
+                  <Upload className="size-6" />
+                </span>
+                <p className="text-base font-semibold text-slate-900">本地文案提取</p>
+                <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-600">
+                  开始使用 <ArrowLeft className="size-3.5 rotate-180 transition-transform group-hover:translate-x-0.5" />
                 </span>
               </button>
             </motion.div>
@@ -1264,64 +1308,92 @@ export default function DouyinDownloaderPage({ onBack, onNavigate }: DouyinDownl
           {activeMode === 'local' && (
             <motion.div
               key="local"
-              initial={{ opacity: 0, y: 12 }}
+              initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -12 }}
-              transition={{ duration: 0.3 }}
-              className="grid gap-6 lg:grid-cols-[360px_1fr] w-full items-start"
+              exit={{ opacity: 0, y: -10 }}
+              transition={{ duration: 0.22 }}
+              className="grid w-full items-start gap-5 lg:grid-cols-[370px_1fr]"
             >
-              {/* 左侧：上传区 */}
-              <div className="glass-card rounded-3xl border-white/80 shadow-glass overflow-hidden">
-                {/* 返回栏 */}
-                <div className="flex items-center gap-2 border-b border-slate-100/80 bg-white/35 px-4 py-3">
+              {/* 左侧：本地上传区 */}
+              <div className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04),0_8px_24px_-12px_rgba(16,185,129,0.08)]">
+                {/* 顶栏：返回 + 一键切换在线/本地 */}
+                <div className="flex items-center justify-between gap-2 border-b border-slate-100 px-4 py-3">
                   <button
+                    type="button"
                     onClick={() => setActiveMode('menu')}
-                    className="flex h-9 items-center gap-2 rounded-xl bg-white/70 px-3 text-xs font-bold text-slate-600 shadow-sm transition-all hover:bg-white hover:shadow-md"
+                    className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-50"
                   >
                     <ArrowLeft className="size-3.5" />
                     返回
                   </button>
-                  <span className="text-xs font-bold text-slate-400">本地文案提取</span>
+                  <div className="inline-flex rounded-lg bg-slate-100/90 p-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setActiveMode('link')}
+                      className="cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium text-slate-500 transition-colors hover:text-slate-800"
+                    >
+                      在线提取
+                    </button>
+                    <button
+                      type="button"
+                      className="cursor-default rounded-md bg-white px-2.5 py-1 text-xs font-semibold text-emerald-700 shadow-2xs"
+                    >
+                      本地提取
+                    </button>
+                  </div>
                 </div>
 
-                {/* ASR 引擎选择 */}
-                <div className="px-6 pt-3 pb-0">
-                  <div className="flex justify-end">
-                    <div className="flex items-center gap-1.5">
+                {/* ASR 引擎选择 + 上传区 */}
+                <div className="space-y-4 p-5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-slate-500">识别引擎</span>
+                    <div className="inline-flex rounded-lg bg-slate-100/90 p-0.5">
                       <button
+                        type="button"
                         onClick={() => setAsrEngine('qwen')}
-                        className={`h-7 rounded-lg px-3 text-[10px] font-bold transition-all ${
+                        className={cn(
+                          'cursor-pointer rounded-md px-2.5 py-1 text-[11px] font-medium transition-all',
                           asrEngine === 'qwen'
-                            ? 'bg-white text-blue-600 shadow-sm'
-                            : 'text-slate-400 hover:text-slate-600'
-                        }`}
+                            ? 'bg-white text-indigo-700 shadow-2xs'
+                            : 'text-slate-500 hover:text-slate-800'
+                        )}
                       >
                         千问 ASR
                       </button>
                       <button
+                        type="button"
                         onClick={() => setAsrEngine('siliconflow')}
-                        className={`h-7 rounded-lg px-3 text-[10px] font-bold transition-all ${
+                        className={cn(
+                          'cursor-pointer rounded-md px-2.5 py-1 text-[11px] font-medium transition-all',
                           asrEngine === 'siliconflow'
-                            ? 'bg-white text-slate-700 shadow-sm'
-                            : 'text-slate-400 hover:text-slate-600'
-                        }`}
+                            ? 'bg-white text-emerald-700 shadow-2xs'
+                            : 'text-slate-500 hover:text-slate-800'
+                        )}
                       >
                         SenseVoice（免费）
                       </button>
                     </div>
                   </div>
-                </div>
 
-                {/* 内容区 */}
-                <div className="px-6 pb-6 pt-3 space-y-5">
-                  <div className="rounded-3xl border border-dashed border-emerald-200 bg-gradient-to-br from-white/70 to-emerald-50/60 p-7 text-center space-y-3">
-                    <div className="inline-flex size-14 items-center justify-center rounded-2xl bg-white text-emerald-500 shadow-sm">
-                      <Upload className="size-6" />
-                    </div>
-                    <div>
-                      <p className="text-sm font-black text-slate-800">上传本地音视频提取逐字稿</p>
-                      <p className="mt-1 text-xs text-slate-400">支持 MP4、MOV 等常见视频及 MP3、WAV 音频</p>
-                    </div>
+                  <div
+                    onDragOver={(event) => {
+                      event.preventDefault();
+                      if (!isLocalTranscriptLoading) setIsDraggingLocal(true);
+                    }}
+                    onDragLeave={() => setIsDraggingLocal(false)}
+                    onDrop={handleLocalDrop}
+                    className={cn(
+                      'flex flex-col items-center justify-center rounded-xl border border-dashed p-6 text-center transition-all',
+                      isDraggingLocal
+                        ? 'border-emerald-500 bg-emerald-50/70 shadow-inner'
+                        : 'border-emerald-200/90 bg-gradient-to-b from-emerald-50/35 to-white hover:border-emerald-400'
+                    )}
+                  >
+                    <span className="flex size-11 items-center justify-center rounded-xl border border-emerald-100 bg-white text-emerald-600 shadow-2xs">
+                      <Upload className="size-5" />
+                    </span>
+                    <p className="mt-3 text-sm font-medium text-slate-800">点击或拖拽上传视频 / 音频</p>
+                    <p className="mt-1 text-xs text-slate-400">MP4 / MOV / MP3 / WAV</p>
                     <input
                       ref={localVideoInputRef}
                       type="file"
@@ -1333,17 +1405,17 @@ export default function DouyinDownloaderPage({ onBack, onNavigate }: DouyinDownl
                       type="button"
                       disabled={isLocalTranscriptLoading}
                       onClick={() => localVideoInputRef.current?.click()}
-                      className="mx-auto flex h-11 items-center justify-center gap-2 rounded-2xl bg-emerald-600 px-6 text-sm font-bold text-white shadow-lg shadow-emerald-600/20 transition-all hover:bg-emerald-700 active:scale-[0.98] disabled:opacity-50"
+                      className="mt-4 inline-flex h-10 cursor-pointer items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 px-5 text-xs font-semibold text-white shadow-[0_6px_16px_-6px_rgba(16,185,129,0.5)] transition-all hover:from-emerald-500 hover:to-teal-500 disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       {isLocalTranscriptLoading ? (
                         <>
-                          <Loader2 className="size-4 animate-spin" />
-                          提取逐字稿中...
+                          <Loader2 className="size-4 animate-spin motion-reduce:animate-none" />
+                          提取中…
                         </>
                       ) : (
                         <>
                           <Upload className="size-4" />
-                          选择视频或音频
+                          选择文件
                         </>
                       )}
                     </button>
@@ -1355,7 +1427,7 @@ export default function DouyinDownloaderPage({ onBack, onNavigate }: DouyinDownl
                     <video
                       src={localVideoUrl}
                       controls
-                      className="w-full max-h-44 rounded-3xl bg-slate-900 object-contain shadow-lg shadow-slate-900/10"
+                      className="max-h-44 w-full rounded-xl bg-slate-950 object-contain"
                       playsInline
                     />
                   ))}
@@ -1363,18 +1435,15 @@ export default function DouyinDownloaderPage({ onBack, onNavigate }: DouyinDownl
                   <button
                     type="button"
                     onClick={() => setShowTranscriptHistory(true)}
-                    className="flex w-full items-center justify-between rounded-2xl border border-slate-200/80 bg-white/70 px-4 py-3 text-left shadow-sm transition-all hover:bg-white hover:shadow-md"
+                    className="flex w-full cursor-pointer items-center justify-between rounded-xl border border-slate-200/80 bg-slate-50/70 px-3.5 py-2.5 text-left transition-colors hover:border-emerald-200 hover:bg-emerald-50/40"
                   >
-                    <span className="flex items-center gap-2">
-                      <span className="flex size-8 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600">
+                    <span className="flex items-center gap-2.5">
+                      <span className="flex size-8 items-center justify-center rounded-lg bg-emerald-50 text-emerald-600">
                         <FileText className="size-4" />
                       </span>
-                      <span>
-                        <span className="block text-xs font-black text-slate-700">提取历史</span>
-                        <span className="block text-[11px] font-semibold text-slate-400">查看近 20 条音视频逐字稿</span>
-                      </span>
+                      <span className="text-xs font-semibold text-slate-800">提取历史</span>
                     </span>
-                    <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-black text-slate-500">
+                    <span className="rounded-full bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-600 ring-1 ring-slate-200/70 tabular-nums">
                       {transcriptHistory.length}
                     </span>
                   </button>
@@ -1389,56 +1458,79 @@ export default function DouyinDownloaderPage({ onBack, onNavigate }: DouyinDownl
           {activeMode === 'link' && (
             <motion.div
               key="link"
-              initial={{ opacity: 0, y: 12 }}
+              initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -12 }}
-              transition={{ duration: 0.3 }}
-              className="grid gap-6 lg:grid-cols-[360px_1fr] w-full items-start"
+              exit={{ opacity: 0, y: -10 }}
+              transition={{ duration: 0.22 }}
+              className="grid w-full items-start gap-5 lg:grid-cols-[370px_1fr]"
             >
-              {/* 左侧：输入区 */}
-              <div className="glass-card rounded-3xl border-white/80 shadow-glass overflow-hidden">
-                {/* 返回栏 */}
-                <div className="flex items-center gap-2 border-b border-slate-100/80 bg-white/35 px-4 py-3">
+              {/* 左侧：在线链接输入区 */}
+              <div className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04),0_8px_24px_-12px_rgba(79,70,229,0.08)]">
+                {/* 顶栏：返回 + 一键切换在线/本地 */}
+                <div className="flex items-center justify-between gap-2 border-b border-slate-100 px-4 py-3">
                   <button
+                    type="button"
                     onClick={() => setActiveMode('menu')}
-                    className="flex h-9 items-center gap-2 rounded-xl bg-white/70 px-3 text-xs font-bold text-slate-600 shadow-sm transition-all hover:bg-white hover:shadow-md"
+                    className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-50"
                   >
                     <ArrowLeft className="size-3.5" />
                     返回
                   </button>
-                  <span className="text-xs font-bold text-slate-400">在线文案提取</span>
+                  <div className="inline-flex rounded-lg bg-slate-100/90 p-0.5">
+                    <button
+                      type="button"
+                      className="cursor-default rounded-md bg-white px-2.5 py-1 text-xs font-semibold text-indigo-700 shadow-2xs"
+                    >
+                      在线提取
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveMode('local')}
+                      className="cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium text-slate-500 transition-colors hover:text-slate-800"
+                    >
+                      本地提取
+                    </button>
+                  </div>
                 </div>
 
                 {/* 内容区 */}
-                <div className="px-6 pb-6 pt-3 space-y-5">
-                  <div className="relative rounded-2xl border border-indigo-200 bg-white/75 shadow-inner shadow-indigo-100/60 transition-all focus-within:ring-2 focus-within:ring-indigo-200/70">
+                <div className="space-y-4 p-5">
+                  <div className="relative rounded-xl border border-slate-200 bg-slate-50/40 transition-all focus-within:border-indigo-500 focus-within:bg-white focus-within:ring-2 focus-within:ring-indigo-500/20">
                     <textarea
                       value={input}
                       onChange={(event) => setInput(event.target.value)}
-                      placeholder="粘贴视频链接..."
-                      className="h-16 w-full resize-none rounded-2xl border-0 bg-transparent p-3 pr-10 text-sm font-medium leading-6 text-slate-700 outline-none placeholder:text-slate-300"
+                      onKeyDown={(event) => {
+                        if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && input.trim() && !isResolving && !isTranscriptLoading) {
+                          void handleOneClickExtract();
+                        }
+                      }}
+                      placeholder="粘贴抖音、快手或视频号链接…"
+                      rows={3}
+                      className="min-h-[88px] w-full resize-none rounded-xl border-0 bg-transparent p-3.5 pr-9 text-sm leading-6 text-slate-800 outline-none placeholder:text-slate-400"
                     />
                     {input && (
                       <button
+                        type="button"
                         onClick={() => setInput('')}
-                        className="absolute right-3 top-3 flex size-6 items-center justify-center rounded-full bg-slate-100 text-slate-400 transition-colors hover:bg-slate-200 hover:text-slate-600"
+                        className="absolute right-2.5 top-2.5 flex size-6 cursor-pointer items-center justify-center rounded-full bg-slate-100 text-slate-400 transition-colors hover:bg-slate-200 hover:text-slate-600"
                         title="清空输入"
                       >
-                        <Trash2 className="size-3 text-slate-400" />
+                        <X className="size-3.5" />
                       </button>
                     )}
                   </div>
 
-                  <div className="flex items-center gap-3">
+                  <div className="flex items-center gap-2.5">
                     <button
+                      type="button"
                       disabled={isResolving || isTranscriptLoading}
                       onClick={handleOneClickExtract}
-                      className="flex h-11 flex-1 items-center justify-center gap-2 rounded-2xl bg-slate-950 text-sm font-bold text-white shadow-lg shadow-slate-900/20 transition-all hover:bg-slate-800 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60"
+                      className="flex h-10 flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 text-xs font-semibold text-white shadow-[0_6px_16px_-6px_rgba(79,70,229,0.55)] transition-all hover:from-indigo-500 hover:to-violet-500 disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       {isResolving || isTranscriptLoading ? (
                         <>
-                          <Loader2 className="size-4 animate-spin" />
-                          {extractStep === 'resolving' ? '正在解析...' : '正在提取文案...'}
+                          <Loader2 className="size-4 animate-spin motion-reduce:animate-none" />
+                          {extractStep === 'resolving' ? '正在解析…' : '正在提取文案…'}
                         </>
                       ) : (
                         <>
@@ -1449,28 +1541,27 @@ export default function DouyinDownloaderPage({ onBack, onNavigate }: DouyinDownl
                     </button>
 
                     <button
+                      type="button"
                       onClick={resetAll}
                       disabled={isResolving || isTranscriptLoading}
-                      className="h-11 rounded-2xl border border-slate-200/80 bg-white/70 px-5 text-sm font-bold text-slate-600 shadow-sm transition-all hover:bg-white hover:shadow-md disabled:opacity-50"
+                      className="h-10 cursor-pointer rounded-xl border border-slate-200 bg-white px-4 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       清空
                     </button>
                   </div>
+
                   <button
                     type="button"
                     onClick={() => setShowTranscriptHistory(true)}
-                    className="flex w-full items-center justify-between rounded-2xl border border-slate-200/80 bg-white/70 px-4 py-3 text-left shadow-sm transition-all hover:bg-white hover:shadow-md"
+                    className="flex w-full cursor-pointer items-center justify-between rounded-xl border border-slate-200/80 bg-slate-50/70 px-3.5 py-2.5 text-left transition-colors hover:border-indigo-200 hover:bg-indigo-50/40"
                   >
-                    <span className="flex items-center gap-2">
-                      <span className="flex size-8 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600">
+                    <span className="flex items-center gap-2.5">
+                      <span className="flex size-8 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600">
                         <FileText className="size-4" />
                       </span>
-                      <span>
-                        <span className="block text-xs font-black text-slate-700">提取历史</span>
-                        <span className="block text-[11px] font-semibold text-slate-400">查看近 20 条视频逐字稿</span>
-                      </span>
+                      <span className="text-xs font-semibold text-slate-800">提取历史</span>
                     </span>
-                    <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-black text-slate-500">
+                    <span className="rounded-full bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-600 ring-1 ring-slate-200/70 tabular-nums">
                       {transcriptHistory.length}
                     </span>
                   </button>
@@ -1483,41 +1574,43 @@ export default function DouyinDownloaderPage({ onBack, onNavigate }: DouyinDownl
           )}
         </AnimatePresence>
 
+        {/* 提取历史弹窗 */}
         {showTranscriptHistory && (
           <div
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 p-4 backdrop-blur-xs"
             onClick={() => setShowTranscriptHistory(false)}
           >
             <div
-              className="flex max-h-[82vh] w-full max-w-3xl flex-col rounded-3xl border border-slate-200 bg-white shadow-2xl"
+              className="flex max-h-[82vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-2xl"
               onClick={(event) => event.stopPropagation()}
             >
               <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
-                <div className="flex items-center gap-3">
-                  <div className="flex size-9 items-center justify-center rounded-2xl bg-indigo-50 text-indigo-600">
+                <div className="flex items-center gap-2.5">
+                  <span className="flex size-8 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600">
                     <FileText className="size-4" />
-                  </div>
-                  <div>
-                    <h3 className="text-sm font-black text-slate-800">近 20 条提取历史</h3>
-                    <p className="mt-0.5 text-[11px] font-semibold text-slate-400">点击任意记录查看完整逐字稿</p>
-                  </div>
+                  </span>
+                  <h3 className="text-sm font-semibold text-slate-900">近 20 条提取历史</h3>
+                  <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-500 tabular-nums">
+                    {transcriptHistory.length}
+                  </span>
                 </div>
                 <button
                   type="button"
                   onClick={() => setShowTranscriptHistory(false)}
-                  className="flex size-8 items-center justify-center rounded-full text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-600"
+                  className="flex size-8 cursor-pointer items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700"
                   aria-label="关闭历史记录"
                 >
                   <X className="size-4" />
                 </button>
               </div>
+
               <div className="flex-1 overflow-y-auto p-5">
                 {transcriptHistory.length === 0 ? (
-                  <div className="rounded-3xl border border-dashed border-slate-200 bg-slate-50/70 px-4 py-12 text-center text-sm font-semibold text-slate-400">
+                  <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/60 px-4 py-12 text-center text-xs text-slate-400">
                     暂无提取历史
                   </div>
                 ) : (
-                  <div className="space-y-3">
+                  <div className="space-y-2.5">
                     {transcriptHistory.map((item) => {
                       const durationLabel = formatDuration(Number(item.duration || 0));
                       const charCount = item.transcript.replace(/\s/g, '').length;
@@ -1525,19 +1618,21 @@ export default function DouyinDownloaderPage({ onBack, onNavigate }: DouyinDownl
                       return (
                         <div
                           key={item.id}
-                          className="group cursor-pointer rounded-2xl border border-slate-200 bg-white p-4 shadow-sm transition-all hover:border-indigo-200 hover:bg-indigo-50/30 hover:shadow-md"
+                          className="group cursor-pointer rounded-xl border border-slate-200/80 bg-white p-4 transition-all hover:border-indigo-200 hover:bg-indigo-50/25"
                           onClick={() => openTranscriptHistoryItem(item)}
                         >
                           <div className="flex items-start justify-between gap-3">
                             <div className="min-w-0 flex-1">
-                              <div className="truncate text-sm font-black text-slate-800">
+                              <div className="truncate text-sm font-semibold text-slate-900">
                                 {item.title || '未命名视频'}
                               </div>
-                              <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] font-semibold text-slate-400">
-                                <span className={cn(
-                                  'rounded-full px-2 py-0.5 text-[10px] font-black',
-                                  isLocalHistory ? 'bg-emerald-50 text-emerald-600' : 'bg-indigo-50 text-indigo-600'
-                                )}>
+                              <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-slate-400 tabular-nums">
+                                <span
+                                  className={cn(
+                                    'rounded-full px-2 py-0.5 text-[10px] font-medium',
+                                    isLocalHistory ? 'bg-emerald-50 text-emerald-700' : 'bg-indigo-50 text-indigo-700'
+                                  )}
+                                >
                                   {isLocalHistory ? '本地音视频' : '在线视频'}
                                 </span>
                                 {item.authorName && <span>{item.authorName}</span>}
@@ -1557,11 +1652,18 @@ export default function DouyinDownloaderPage({ onBack, onNavigate }: DouyinDownl
                                 onClick={(event) => {
                                   event.stopPropagation();
                                   void navigator.clipboard.writeText(item.transcript);
+                                  setCopiedHistoryId(item.id);
+                                  window.setTimeout(() => setCopiedHistoryId((prev) => (prev === item.id ? null : prev)), 1600);
                                 }}
-                                className="flex size-8 items-center justify-center rounded-full text-slate-300 transition-colors hover:bg-white hover:text-indigo-500"
+                                className={cn(
+                                  'flex size-8 cursor-pointer items-center justify-center rounded-lg transition-colors',
+                                  copiedHistoryId === item.id
+                                    ? 'bg-emerald-50 text-emerald-600'
+                                    : 'text-slate-400 hover:bg-slate-100 hover:text-indigo-600'
+                                )}
                                 title="复制逐字稿"
                               >
-                                <Copy className="size-3.5" />
+                                {copiedHistoryId === item.id ? <CheckCircle2 className="size-3.5" /> : <Copy className="size-3.5" />}
                               </button>
                               <button
                                 type="button"
@@ -1569,14 +1671,14 @@ export default function DouyinDownloaderPage({ onBack, onNavigate }: DouyinDownl
                                   event.stopPropagation();
                                   deleteTranscriptHistoryItem(item.id);
                                 }}
-                                className="flex size-8 items-center justify-center rounded-full text-slate-300 transition-colors hover:bg-red-50 hover:text-red-500"
+                                className="flex size-8 cursor-pointer items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-rose-50 hover:text-rose-600"
                                 title="删除记录"
                               >
                                 <Trash2 className="size-3.5" />
                               </button>
                             </div>
                           </div>
-                          <p className="mt-3 max-h-[4.5rem] overflow-hidden whitespace-pre-wrap text-xs leading-6 text-slate-500">
+                          <p className="mt-2.5 line-clamp-3 whitespace-pre-wrap text-xs leading-6 text-slate-600">
                             {item.transcript}
                           </p>
                         </div>
@@ -1588,22 +1690,6 @@ export default function DouyinDownloaderPage({ onBack, onNavigate }: DouyinDownl
             </div>
           </div>
         )}
-
-        {/* 错误提示 */}
-        <AnimatePresence>
-          {error && (
-            <motion.div
-              initial={{ opacity: 0, y: -8 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -8 }}
-              className="rounded-xl border border-red-100 bg-red-50/80 px-4 py-3 text-xs text-red-600 font-medium flex items-center gap-2"
-            >
-              <AlertCircle className="size-4 shrink-0" />
-              {error}
-            </motion.div>
-          )}
-        </AnimatePresence>
-
       </main>
 
       {/* 视频预览弹窗 */}

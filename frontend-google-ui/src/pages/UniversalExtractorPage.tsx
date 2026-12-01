@@ -1,6 +1,5 @@
 import { useState, useRef, useEffect } from "react";
 import {
-  ArrowLeft,
   Loader2,
   Link2,
   Globe,
@@ -13,10 +12,13 @@ import {
   User,
   AlertCircle,
   Sparkles,
+  X,
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import ModuleQuickNav, { type ModuleId } from "@/src/components/ModuleQuickNav";
-import SiteFooter from "@/src/components/SiteFooter";
+import HomeBackButton from "@/src/components/HomeBackButton";
+import { cn } from "@/src/lib/utils";
+import "./copy-transfer.css";
 
 interface UniversalExtractorPageProps {
   onBack: () => void;
@@ -155,72 +157,36 @@ export default function UniversalExtractorPage({ onBack, onNavigate }: Universal
   }
 
   return (
-    <div className="min-h-screen bg-[#F3F5F9] flex flex-col">
-      <header className="sticky top-0 z-50 glass-card border-b border-white/60 px-4 shadow-sm">
-        <div className="flex h-16 items-center">
-          <div className="flex min-w-0 items-center gap-8">
-          <button
-            onClick={onBack}
-            className="group flex h-9 items-center gap-2.5 rounded-full border border-slate-200/80 bg-white/60 pl-1 pr-4 shadow-sm transition-all duration-300 hover:bg-white hover:shadow-md"
-          >
-            <div className="flex size-7 items-center justify-center rounded-full bg-slate-900 text-white transition-transform group-hover:scale-105">
-              <ArrowLeft className="size-3.5" />
-            </div>
-            <span className="text-xs font-bold text-slate-700">返回</span>
-          </button>
+    <div className="flex min-h-screen flex-col bg-[#f7f8fc] bg-[radial-gradient(ellipse_75%_40%_at_50%_-10%,rgba(99,102,241,0.09),transparent)] text-slate-900">
+      <header className="sticky top-0 z-30 flex min-h-14 shrink-0 items-center border-b border-slate-200/80 bg-white/90 px-4 py-2 backdrop-blur-md md:px-6">
+        <div className="flex min-w-0 items-center gap-3">
+          <HomeBackButton onClick={onBack} />
           <ModuleQuickNav current="douyin" onNavigate={onNavigate} />
-          </div>
         </div>
       </header>
 
-      <main className="flex-1 max-w-3xl mx-auto w-full p-6 space-y-4 pb-24">
-        {/* Title */}
-        <motion.section
-          initial={{ opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.4 }}
-          className="glass-card rounded-3xl border-white/80 p-6 shadow-glass"
-        >
-          <div className="flex items-center gap-4">
-            <div className="inline-flex size-11 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-600 to-violet-600 text-white shadow-lg shadow-indigo-900/20">
-              <Globe className="size-5" />
-            </div>
-            <div>
-              <h1 className="text-xl font-black tracking-tight text-slate-900">全网全平台解析</h1>
-              <p className="text-xs text-slate-500 mt-0.5 font-medium">粘贴任意平台作品链接，一键提取视频、下载地址和逐字稿</p>
-            </div>
-          </div>
-
-          {/* Platform tags */}
-          <div className="mt-4 flex flex-wrap gap-1.5">
-            {PLATFORMS.map((p) => {
-              const isActive = detectedPlatform === p;
-              return (
-                <span
-                  key={p}
-                  className={`rounded-md border px-2 py-0.5 text-[10px] font-bold transition-all duration-300 ${
-                    isActive
-                      ? 'border-indigo-400 bg-indigo-500 text-white shadow-sm shadow-indigo-200'
-                      : 'border-slate-200 bg-white/50 text-slate-400'
-                  }`}
-                >
-                  {p}
-                </span>
-              );
-            })}
-          </div>
-        </motion.section>
-
-        {/* Input */}
-        <motion.div
-          initial={{ opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.4, delay: 0.1 }}
-          className="glass-card rounded-3xl border-white/80 p-5 shadow-glass"
-        >
+      <main className="mx-auto w-full max-w-4xl flex-1 space-y-5 px-4 pb-20 pt-6 md:px-6">
+        {/* 页头 + 平台标签 */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="flex-1 relative">
-              <Link2 className="absolute left-3.5 top-3 size-4 text-slate-400" />
+            <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-600 to-violet-600 text-white shadow-[0_6px_16px_-4px_rgba(99,102,241,0.45)]">
+              <Globe className="size-4.5" strokeWidth={1.8} />
+            </span>
+            <h1 className="text-lg font-semibold tracking-tight text-slate-900">全网视频解析</h1>
+          </div>
+          {detectedPlatform && (
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-indigo-200/80 bg-indigo-50 px-3 py-1 text-xs font-semibold text-indigo-700">
+              <span className="ai-lamp-glow size-1.5 rounded-full bg-emerald-500" />
+              已识别：{detectedPlatform}
+            </span>
+          )}
+        </div>
+
+        {/* 输入卡片 */}
+        <section className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_8px_24px_-12px_rgba(79,70,229,0.08)] sm:p-6">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-start">
+            <div className="relative flex-1">
+              <Link2 className="pointer-events-none absolute left-3.5 top-3 size-4 text-slate-400" />
               <textarea
                 ref={textareaRef}
                 value={url}
@@ -228,31 +194,65 @@ export default function UniversalExtractorPage({ onBack, onNavigate }: Universal
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && !e.shiftKey) {
                     e.preventDefault();
-                    handleExtract();
+                    void handleExtract();
                   }
                 }}
-                placeholder="粘贴作品链接，如抖音、TikTok、小红书、B站、YouTube..."
+                placeholder="粘贴抖音、TikTok、小红书、B站、YouTube 等作品链接…"
                 rows={1}
-                className="w-full min-h-[44px] pl-10 pr-4 py-2.5 rounded-xl border border-slate-200 bg-white/70 text-sm font-medium text-slate-700 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-300 focus:border-indigo-300 transition-all resize-none"
+                className="min-h-[44px] w-full resize-none rounded-xl border border-slate-200 bg-slate-50/40 py-2.5 pl-10 pr-9 text-sm text-slate-800 outline-none transition-colors placeholder:text-slate-400 hover:border-slate-300 focus-visible:border-indigo-500 focus-visible:bg-white focus-visible:ring-2 focus-visible:ring-indigo-500/20"
               />
+              {url && (
+                <button
+                  type="button"
+                  onClick={handleClear}
+                  aria-label="清空输入"
+                  className="absolute right-2.5 top-2.5 flex size-6 cursor-pointer items-center justify-center rounded-full bg-slate-100 text-slate-400 transition-colors hover:bg-slate-200 hover:text-slate-600"
+                >
+                  <X className="size-3.5" />
+                </button>
+              )}
             </div>
-            <button
-              onClick={handleExtract}
-              disabled={loading || !url.trim()}
-              className="flex items-center gap-1.5 h-11 rounded-xl px-5 text-sm font-bold text-white bg-gradient-to-r from-indigo-500 to-violet-500 hover:from-indigo-600 hover:to-violet-600 disabled:opacity-50 disabled:cursor-not-allowed shadow-md shadow-indigo-200 transition-all"
-            >
-              {loading ? <Loader2 className="size-4 animate-spin" /> : <Sparkles className="size-4" />}
-              {loading ? '解析中' : '提取'}
-            </button>
-            <button
-              onClick={handleClear}
-              disabled={loading || (!url && !result && !error)}
-              className="inline-flex h-11 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white/70 px-4 text-sm font-bold text-slate-500 shadow-sm transition-all hover:border-slate-300 hover:bg-white hover:text-slate-700 disabled:cursor-not-allowed disabled:opacity-45"
-              aria-label="清空输入"
-              title="清空输入"
-            >
-              清空
-            </button>
+            <div className="flex shrink-0 items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void handleExtract()}
+                disabled={loading || !url.trim()}
+                className="inline-flex h-11 cursor-pointer items-center gap-1.5 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-5 text-xs font-semibold text-white shadow-[0_6px_16px_-6px_rgba(79,70,229,0.55)] transition-all hover:from-indigo-500 hover:to-violet-500 disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none"
+              >
+                {loading ? <Loader2 className="size-4 animate-spin motion-reduce:animate-none" /> : <Sparkles className="size-4" />}
+                {loading ? '解析中…' : '解析视频'}
+              </button>
+              {(result || error) && (
+                <button
+                  type="button"
+                  onClick={handleClear}
+                  disabled={loading}
+                  className="inline-flex h-11 cursor-pointer items-center justify-center rounded-xl border border-slate-200 bg-white px-4 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  清空
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* 精简支持平台标签 */}
+          <div className="mt-3.5 flex flex-wrap gap-1.5">
+            {PLATFORMS.map((p) => {
+              const isActive = detectedPlatform === p;
+              return (
+                <span
+                  key={p}
+                  className={cn(
+                    'rounded-md border px-2 py-0.5 text-[11px] font-medium transition-all',
+                    isActive
+                      ? 'border-indigo-300 bg-indigo-50 text-indigo-700'
+                      : 'border-slate-200/70 bg-slate-50/70 text-slate-400'
+                  )}
+                >
+                  {p}
+                </span>
+              );
+            })}
           </div>
 
           <AnimatePresence>
@@ -261,93 +261,105 @@ export default function UniversalExtractorPage({ onBack, onNavigate }: Universal
                 initial={{ opacity: 0, height: 0 }}
                 animate={{ opacity: 1, height: 'auto' }}
                 exit={{ opacity: 0, height: 0 }}
-                className="mt-3 flex items-center gap-2 rounded-xl border border-red-100 bg-red-50 px-4 py-2.5 text-xs font-bold text-red-600"
+                role="alert"
+                className="mt-3.5 flex items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50/85 px-4 py-2.5 text-xs font-medium text-rose-700"
               >
-                <AlertCircle className="size-4 shrink-0" />
-                {error}
+                <span className="flex items-center gap-2">
+                  <AlertCircle className="size-4 shrink-0 text-rose-600" />
+                  {error}
+                </span>
+                <button
+                  type="button"
+                  aria-label="关闭提示"
+                  onClick={() => setError('')}
+                  className="cursor-pointer rounded p-0.5 text-rose-400 hover:bg-rose-100 hover:text-rose-700"
+                >
+                  <X className="size-3.5" />
+                </button>
               </motion.div>
             )}
           </AnimatePresence>
-        </motion.div>
+        </section>
 
-        {/* Result */}
+        {/* 解析结果 */}
         <AnimatePresence>
           {result && (
-            <motion.div
-              initial={{ opacity: 0, y: 20 }}
+            <motion.section
+              initial={{ opacity: 0, y: 12 }}
               animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: 20 }}
-              transition={{ duration: 0.4 }}
-              className="glass-card rounded-3xl border-white/80 p-5 shadow-glass space-y-4"
+              exit={{ opacity: 0, y: 12 }}
+              transition={{ duration: 0.25 }}
+              className="space-y-5 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_8px_24px_-12px_rgba(79,70,229,0.08)] sm:p-6"
             >
-              {/* Title */}
-              {title && (
-                <div className="flex items-start gap-2">
-                  <FileText className="size-4 text-indigo-500 mt-0.5 shrink-0" />
-                  <div className="flex-1">
-                    <p className="text-xs font-bold text-slate-400 mb-0.5">标题</p>
-                    <p className="text-sm font-bold text-slate-800 leading-relaxed">{title}</p>
+              {/* 元信息 */}
+              {(title || author || tags.length > 0) && (
+                <div className="space-y-2.5 border-b border-slate-100 pb-4">
+                  {title && (
+                    <div className="flex items-start justify-between gap-3">
+                      <h2 className="text-sm font-semibold leading-6 text-slate-900">{title}</h2>
+                      <button
+                        type="button"
+                        onClick={() => handleCopy(title, 'title')}
+                        className="shrink-0 cursor-pointer rounded-lg border border-slate-200 bg-white p-1.5 text-slate-400 transition-colors hover:border-indigo-200 hover:bg-indigo-50/50 hover:text-indigo-600"
+                        title="复制标题"
+                      >
+                        {copiedField === 'title' ? <CheckCircle2 className="size-3.5 text-emerald-600" /> : <Copy className="size-3.5" />}
+                      </button>
+                    </div>
+                  )}
+                  <div className="flex flex-wrap items-center gap-2">
+                    {author && (
+                      <span className="inline-flex items-center gap-1 text-xs font-medium text-slate-500">
+                        <User className="size-3.5 text-slate-400" />
+                        {author}
+                      </span>
+                    )}
+                    {tags.map((t: string, i: number) => (
+                      <span key={i} className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2.5 py-0.5 text-[11px] font-medium text-indigo-700">
+                        <Tag className="size-3" />
+                        {t}
+                      </span>
+                    ))}
                   </div>
-                  <button
-                    onClick={() => handleCopy(title, 'title')}
-                    className="shrink-0 rounded-lg p-1.5 text-slate-400 hover:text-indigo-500 hover:bg-indigo-50 transition-all"
-                  >
-                    {copiedField === 'title' ? <CheckCircle2 className="size-3.5 text-emerald-500" /> : <Copy className="size-3.5" />}
-                  </button>
                 </div>
               )}
 
-              {/* Author */}
-              {author && (
-                <div className="flex items-center gap-2">
-                  <User className="size-4 text-indigo-500 shrink-0" />
-                  <p className="text-xs font-bold text-slate-500">{author}</p>
-                </div>
-              )}
-
-              {/* Tags */}
-              {tags.length > 0 && (
-                <div className="flex flex-wrap gap-1.5">
-                  <Tag className="size-4 text-indigo-500 shrink-0 mt-0.5" />
-                  {tags.map((t: string, i: number) => (
-                    <span key={i} className="rounded-full border border-indigo-100 bg-indigo-50 px-2.5 py-0.5 text-[10px] font-bold text-indigo-600">
-                      {t}
-                    </span>
-                  ))}
-                </div>
-              )}
-
-              {/* Video */}
+              {/* 视频预览与下载 */}
               {videoUrls.length > 0 && (
-                <div className="space-y-2">
-                  <div className="flex items-center gap-2">
-                    <Play className="size-4 text-indigo-500" />
-                    <p className="text-xs font-bold text-slate-400">视频 ({videoUrls.length}个候选源)</p>
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800">
+                      <Play className="size-3.5 text-indigo-600" />
+                      视频预览
+                      <span className="font-normal text-slate-400 tabular-nums">({videoUrls.length} 个源)</span>
+                    </span>
                   </div>
-                  <video
-                    src={primaryProxyVideoUrl}
-                    controls
-                    className="w-full max-w-lg max-h-80 mx-auto rounded-xl border border-slate-200 bg-slate-900 shadow-sm object-contain"
-                    playsInline
-                    preload="metadata"
-                  />
+                  <div className="overflow-hidden rounded-xl border border-slate-200/80 bg-slate-950">
+                    <video
+                      src={primaryProxyVideoUrl}
+                      controls
+                      className="mx-auto max-h-80 w-full max-w-lg object-contain"
+                      playsInline
+                      preload="metadata"
+                    />
+                  </div>
                   <div className="flex flex-wrap gap-2">
                     <a
                       href={videoUrls[0]}
                       target="_blank"
                       rel="noopener noreferrer"
                       download
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-[11px] font-bold text-emerald-700 hover:border-emerald-300 hover:bg-emerald-100 transition-all"
+                      className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-emerald-700"
                     >
-                      <Download className="size-3" />
+                      <Download className="size-3.5" />
                       高速下载
                     </a>
                     <a
                       href={primaryProxyVideoUrl}
                       download
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-[11px] font-bold text-slate-600 hover:border-indigo-300 hover:text-indigo-600 transition-all"
+                      className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-medium text-slate-700 transition-colors hover:border-indigo-300 hover:text-indigo-700"
                     >
-                      <Download className="size-3" />
+                      <Download className="size-3.5" />
                       代理下载
                     </a>
                     {videoUrls.slice(1).map((vurl, i) => (
@@ -357,104 +369,116 @@ export default function UniversalExtractorPage({ onBack, onNavigate }: Universal
                         target="_blank"
                         rel="noopener noreferrer"
                         download
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-[11px] font-bold text-slate-600 hover:border-indigo-300 hover:text-indigo-600 transition-all"
+                        className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-medium text-slate-600 transition-colors hover:border-indigo-300 hover:text-indigo-700"
                       >
-                        <Download className="size-3" />
-                        {`备用直链 ${i + 2}`}
+                        <Download className="size-3.5" />
+                        {`备用源 ${i + 2}`}
                       </a>
                     ))}
                   </div>
                 </div>
               )}
 
-              {/* Transcript */}
+              {/* 逐字稿提取 */}
               {videoUrls.length > 0 && (
-                <div className="space-y-3 rounded-2xl border border-indigo-100 bg-gradient-to-br from-white/80 to-indigo-50/70 p-4">
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="flex items-start gap-2">
-                      <FileText className="size-4 text-indigo-500 mt-0.5 shrink-0" />
-                      <div>
-                        <p className="text-xs font-bold text-slate-400">提取视频逐字稿</p>
-                        <p className="mt-1 text-xs font-medium text-slate-500">
-                          使用{asrEngine === 'qwen' ? '千问 ASR' : 'SenseVoice（免费）'}，把当前视频音频转成可复制文字。
-                        </p>
-                      </div>
-                    </div>
+                <div className="space-y-3 rounded-xl border border-slate-200/80 bg-slate-50/60 p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
                     <div className="flex items-center gap-2">
-                      <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-0.5">
+                      <FileText className="size-4 text-indigo-600" />
+                      <h3 className="text-xs font-semibold text-slate-900">视频逐字稿</h3>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <div className="inline-flex rounded-lg bg-slate-200/70 p-0.5">
                         <button
+                          type="button"
                           onClick={() => setAsrEngine('qwen')}
-                          className={`h-7 rounded-md px-2.5 text-[10px] font-bold transition-all ${
-                            asrEngine === 'qwen'
-                              ? 'bg-white text-blue-600 shadow-sm'
-                              : 'text-slate-400 hover:text-slate-600'
-                          }`}
+                          className={cn(
+                            'cursor-pointer rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors',
+                            asrEngine === 'qwen' ? 'bg-white text-indigo-700 shadow-2xs' : 'text-slate-500 hover:text-slate-800'
+                          )}
                         >
                           千问 ASR
                         </button>
                         <button
+                          type="button"
                           onClick={() => setAsrEngine('siliconflow')}
-                          className={`h-7 rounded-md px-2.5 text-[10px] font-bold transition-all ${
-                            asrEngine === 'siliconflow'
-                              ? 'bg-white text-slate-700 shadow-sm'
-                              : 'text-slate-400 hover:text-slate-600'
-                          }`}
+                          className={cn(
+                            'cursor-pointer rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors',
+                            asrEngine === 'siliconflow' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-500 hover:text-slate-800'
+                          )}
                         >
                           SenseVoice
                         </button>
                       </div>
                       <button
-                        onClick={handleExtractTranscript}
+                        type="button"
+                        onClick={() => void handleExtractTranscript()}
                         disabled={transcriptLoading}
-                        className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 text-xs font-bold text-white shadow-md shadow-slate-200 transition-all hover:bg-indigo-600 disabled:cursor-not-allowed disabled:opacity-60"
+                        className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-gradient-to-r from-indigo-600 to-violet-600 px-3.5 text-xs font-semibold text-white shadow-xs transition-all hover:from-indigo-500 hover:to-violet-500 disabled:cursor-not-allowed disabled:opacity-50"
                       >
-                        {transcriptLoading ? <Loader2 className="size-3.5 animate-spin" /> : <Sparkles className="size-3.5" />}
-                        {transcriptLoading ? '提取中' : '提取逐字稿'}
+                        {transcriptLoading ? <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" /> : <Sparkles className="size-3.5" />}
+                        {transcriptLoading ? '提取中…' : '提取逐字稿'}
                       </button>
                     </div>
                   </div>
 
                   {transcriptLoading && (
-                    <div className="rounded-xl border border-indigo-100 bg-white/70 px-3.5 py-3 text-xs font-bold text-indigo-600">
-                      正在下载视频、提取音频并调用{asrEngine === 'qwen' ? '千问 ASR' : 'SenseVoice'}，稍等一下就好。
+                    <div className="relative overflow-hidden rounded-xl border border-indigo-200/80 bg-white p-3.5">
+                      <div className="copy-transfer-scan pointer-events-none absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-indigo-200/35 to-transparent" />
+                      <div className="relative flex items-center gap-3">
+                        <span className="flex size-7 shrink-0 items-end justify-center gap-[2px] rounded-lg bg-indigo-50 pb-1.5 ring-1 ring-indigo-200/60">
+                          <span className="ai-wave-bar h-2.5 w-[2px] rounded-full bg-indigo-500" />
+                          <span className="ai-wave-bar h-3 w-[2px] rounded-full bg-violet-500" />
+                          <span className="ai-wave-bar h-2 w-[2px] rounded-full bg-indigo-500" />
+                          <span className="ai-wave-bar h-3 w-[2px] rounded-full bg-cyan-500" />
+                        </span>
+                        <span className="text-xs font-medium text-slate-700">
+                          正在提取音频并转写（{asrEngine === 'qwen' ? '千问 ASR' : 'SenseVoice'}）…
+                        </span>
+                      </div>
                     </div>
                   )}
 
                   {transcriptError && (
-                    <div className="flex items-center gap-2 rounded-xl border border-red-100 bg-red-50 px-3.5 py-3 text-xs font-bold text-red-600">
-                      <AlertCircle className="size-4 shrink-0" />
+                    <div className="flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50/85 px-3.5 py-2.5 text-xs font-medium text-rose-700">
+                      <AlertCircle className="size-4 shrink-0 text-rose-600" />
                       {transcriptError}
                     </div>
                   )}
 
                   {transcriptText && (
-                    <div className="space-y-2">
+                    <div className="space-y-2.5">
                       <div className="flex items-center justify-between">
-                        <span className="text-[11px] font-bold text-emerald-600">
-                          提取成功 · 共 {transcriptText.replace(/\s/g, '').length} 字
+                        <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-700 ring-1 ring-emerald-200/70 tabular-nums">
+                          <CheckCircle2 className="size-3.5" />
+                          共 {transcriptText.replace(/\s/g, '').length} 字
+                          {transcriptSegments > 1 ? ` · ${transcriptSegments} 段` : ''}
                         </span>
                         <button
+                          type="button"
                           onClick={() => handleCopy(transcriptText, 'transcript')}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-bold text-slate-600 hover:border-indigo-300 hover:text-indigo-600 transition-all"
+                          className={cn(
+                            'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-colors',
+                            copiedField === 'transcript'
+                              ? 'bg-emerald-600 text-white'
+                              : 'bg-slate-900 text-white hover:bg-slate-800'
+                          )}
                         >
-                          {copiedField === 'transcript' ? <CheckCircle2 className="size-3.5 text-emerald-500" /> : <Copy className="size-3.5" />}
+                          {copiedField === 'transcript' ? <CheckCircle2 className="size-3.5" /> : <Copy className="size-3.5" />}
                           {copiedField === 'transcript' ? '已复制' : '复制逐字稿'}
                         </button>
                       </div>
-                      <div className="max-h-80 overflow-y-auto whitespace-pre-wrap rounded-xl border border-slate-200 bg-white/70 p-3.5 text-sm leading-relaxed text-slate-700">
+                      <div className="max-h-80 overflow-y-auto whitespace-pre-wrap rounded-xl border border-slate-200/80 bg-white p-4 text-[15px] leading-7 text-slate-800">
                         {transcriptText}
                       </div>
                     </div>
                   )}
                 </div>
               )}
-
-            </motion.div>
+            </motion.section>
           )}
         </AnimatePresence>
       </main>
-
-      <SiteFooter />
     </div>
   );
 }
