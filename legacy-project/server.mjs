@@ -60,6 +60,9 @@ const APIMART_API_BASE_URL = String(process.env.APIMART_API_BASE_URL || 'https:/
 const APIMART_IMAGE_TEXT_MODEL = String(process.env.APIMART_IMAGE_TEXT_MODEL || 'gpt-image-2.5-flare').trim();
 const APIMART_IMAGE_EDIT_MODEL = String(process.env.APIMART_IMAGE_EDIT_MODEL || 'gpt-image-2.5-sunburst').trim();
 const APIMART_IMAGE_FALLBACK_MODEL = String(process.env.APIMART_IMAGE_FALLBACK_MODEL || process.env.APIMART_IMAGE_MODEL || 'gpt-image-2').trim();
+const APIMART_KLING_IMAGE_MODEL = String(process.env.APIMART_KLING_IMAGE_MODEL || 'kling-v4-image').trim();
+const KLING_IMAGE_SIZES = new Set(['auto', '16:9', '9:16', '1:1', '4:3', '3:4', '3:2', '2:3', '21:9']);
+const KLING_IMAGE_RESOLUTIONS = new Set(['2K', '4K', '8K']);
 const APIMART_IMAGE_FETCH_TIMEOUT_MS = 45 * 1000;
 const APIMART_IMAGE_RETRY_DELAYS_MS = [1000];
 const APIMART_CHAT_FETCH_TIMEOUT_MS = 8 * 60 * 1000;
@@ -5884,20 +5887,44 @@ async function fetchApimartJson(pathname, options = {}) {
   throw networkError;
 }
 
+async function uploadApimartReferenceImages(imageUrls, token, { allowGif = false } = {}) {
+  const mimePattern = allowGif
+    ? /^data:(image\/(?:png|jpeg|webp|gif));base64,([\s\S]+)$/i
+    : /^data:(image\/(?:png|jpeg|webp));base64,([\s\S]+)$/i;
+  return Promise.all(imageUrls.map(async (imageUrl, index) => {
+    if (/^https?:\/\//i.test(imageUrl)) return imageUrl;
+    const match = imageUrl.match(mimePattern);
+    if (!match) throw new Error(`第 ${index + 1} 张参考图格式无效，请重新上传`);
+
+    const mimeType = match[1].toLowerCase();
+    const extension = mimeType === 'image/jpeg' ? 'jpg' : mimeType.split('/')[1];
+    const formData = new FormData();
+    formData.append('file', new Blob([Buffer.from(match[2], 'base64')], { type: mimeType }), `reference-${index + 1}.${extension}`);
+    const uploadResult = await fetchApimartJson('/uploads/images', {
+      method: 'POST',
+      headers: { 'Authorization': `Bearer ${token}` },
+      body: formData,
+    });
+    const uploadedUrl = uploadResult.json?.data?.url
+      || uploadResult.json?.data?.image_url
+      || uploadResult.json?.data?.file_url
+      || uploadResult.json?.data?.urls?.[0]
+      || uploadResult.json?.data?.[0]?.url
+      || uploadResult.json?.url;
+    if (!uploadResult.response.ok || !uploadedUrl) {
+      const uploadMessage = uploadResult.json?.error?.message || uploadResult.json?.message || uploadResult.text || '参考图上传失败';
+      throw new Error(uploadMessage);
+    }
+    return String(uploadedUrl);
+  }));
+}
+
 async function handleCreateImageTask(req, res) {
   try {
     const body = await readRequestBody(req);
     const prompt = String(body.prompt || '').trim();
-    const size = String(body.size || '1:1');
-    const generationModes = {
-      quick: { resolution: '1k', quality: 'medium' },
-      standard: { resolution: '2k', quality: 'high' },
-      fine: { resolution: '4k', quality: 'xhigh' },
-    };
-    const legacyResolutionMode = { '1k': 'quick', '2k': 'standard', '4k': 'fine' }[String(body.resolution || '').toLowerCase()];
-    const requestedMode = String(body.generation_mode || legacyResolutionMode || 'quick').toLowerCase();
-    const generationMode = Object.hasOwn(generationModes, requestedMode) ? requestedMode : 'quick';
-    const { resolution, quality } = generationModes[generationMode];
+    const requestedModel = String(body.model || '').trim().toLowerCase();
+    const isKlingModel = requestedModel === 'kling-v4-image' || requestedModel === 'kling' || requestedModel === APIMART_KLING_IMAGE_MODEL.toLowerCase();
 
     if (!prompt) {
       sendJson(res, 400, { error: '提示词不能为空' });
@@ -5909,6 +5936,82 @@ async function handleCreateImageTask(req, res) {
       sendJson(res, 500, { error: '未配置 GPT_IMAGE_API_KEY，请在 .env 中设置' });
       return;
     }
+
+    if (isKlingModel) {
+      const rawSize = String(body.size || 'auto').trim();
+      const klingSize = KLING_IMAGE_SIZES.has(rawSize) ? rawSize : 'auto';
+      const rawResolution = String(body.resolution || '2K').trim().toUpperCase();
+      const klingResolution = KLING_IMAGE_RESOLUTIONS.has(rawResolution) ? rawResolution : '2K';
+      const requestedCount = Number(body.n);
+      const n = Number.isInteger(requestedCount) && requestedCount >= 1 && requestedCount <= 9 ? requestedCount : 1;
+
+      const rawImageUrls = Array.isArray(body.image_urls)
+        ? body.image_urls.map((value) => String(value || '').trim()).filter(Boolean)
+        : [];
+      if (rawImageUrls.length > 10) {
+        sendJson(res, 400, { error: 'Kling V4 Image 最多支持 10 张参考图' });
+        return;
+      }
+
+      const uploadedImageUrls = rawImageUrls.length > 0
+        ? await uploadApimartReferenceImages(rawImageUrls, token, { allowGif: true })
+        : [];
+
+      const apiBody = {
+        model: APIMART_KLING_IMAGE_MODEL,
+        prompt,
+        size: klingSize,
+        resolution: klingResolution,
+        n,
+        ...(uploadedImageUrls.length > 0 ? { image_urls: uploadedImageUrls } : {}),
+      };
+
+      const { response, json, text } = await fetchApimartJson('/images/generations', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`,
+        },
+        body: JSON.stringify(apiBody),
+      });
+
+      if (!response.ok) {
+        const msg = json?.error?.message || json?.message || text || `图片生成 API 错误: HTTP ${response.status}`;
+        sendJson(res, response.status === 400 ? 400 : 500, { error: msg });
+        return;
+      }
+
+      const taskData = json?.data?.[0];
+      if (!taskData || !taskData.task_id) {
+        sendJson(res, 500, { error: '图片生成 API 返回异常，未获取到任务 ID' });
+        return;
+      }
+
+      const task = dbInsertImageTask({
+        prompt,
+        size: klingSize,
+        resolution: klingResolution.toLowerCase(),
+        quality: '',
+        model: APIMART_KLING_IMAGE_MODEL,
+        generationMode: klingResolution.toLowerCase(),
+        externalTaskId: taskData.task_id,
+        referenceImages: rawImageUrls,
+      });
+
+      sendJson(res, 200, { ok: true, task });
+      return;
+    }
+
+    const size = String(body.size || '1:1');
+    const generationModes = {
+      quick: { resolution: '1k', quality: 'medium' },
+      standard: { resolution: '2k', quality: 'high' },
+      fine: { resolution: '4k', quality: 'xhigh' },
+    };
+    const legacyResolutionMode = { '1k': 'quick', '2k': 'standard', '4k': 'fine' }[String(body.resolution || '').toLowerCase()];
+    const requestedMode = String(body.generation_mode || legacyResolutionMode || 'quick').toLowerCase();
+    const generationMode = Object.hasOwn(generationModes, requestedMode) ? requestedMode : 'quick';
+    const { resolution, quality } = generationModes[generationMode];
 
     const originalImageUrls = Array.isArray(body.image_urls)
       ? body.image_urls.map((value) => String(value || '').trim()).filter(Boolean).slice(0, 16)
@@ -5932,32 +6035,7 @@ async function handleCreateImageTask(req, res) {
 
     try {
       if (originalImageUrls.length > 0) {
-        apiBody.image_urls = await Promise.all(originalImageUrls.map(async (imageUrl, index) => {
-          if (/^https?:\/\//i.test(imageUrl)) return imageUrl;
-          const match = imageUrl.match(/^data:(image\/(?:png|jpeg|webp));base64,([\s\S]+)$/i);
-          if (!match) throw new Error(`第 ${index + 1} 张参考图格式无效，请重新上传`);
-
-          const mimeType = match[1].toLowerCase();
-          const extension = mimeType === 'image/jpeg' ? 'jpg' : mimeType.split('/')[1];
-          const formData = new FormData();
-          formData.append('file', new Blob([Buffer.from(match[2], 'base64')], { type: mimeType }), `reference-${index + 1}.${extension}`);
-          const uploadResult = await fetchApimartJson('/uploads/images', {
-            method: 'POST',
-            headers: { 'Authorization': `Bearer ${token}` },
-            body: formData,
-          });
-          const uploadedUrl = uploadResult.json?.data?.url
-            || uploadResult.json?.data?.image_url
-            || uploadResult.json?.data?.file_url
-            || uploadResult.json?.data?.urls?.[0]
-            || uploadResult.json?.data?.[0]?.url
-            || uploadResult.json?.url;
-          if (!uploadResult.response.ok || !uploadedUrl) {
-            const uploadMessage = uploadResult.json?.error?.message || uploadResult.json?.message || uploadResult.text || '参考图上传失败';
-            throw new Error(uploadMessage);
-          }
-          return String(uploadedUrl);
-        }));
+        apiBody.image_urls = await uploadApimartReferenceImages(originalImageUrls, token);
       }
 
       preferredGenerationStarted = true;

@@ -124,13 +124,26 @@ export async function createImageTask(
   size: string,
   generationMode: string,
   imageUrls?: string[],
-  localTaskId?: number
+  localTaskId?: number,
+  options?: {
+    model?: string;
+    resolution?: string;
+    n?: number;
+  }
 ): Promise<ImageTask> {
   const response = await fetch('/api/image/tasks', {
     method: 'POST',
     credentials: 'include',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ prompt, size, generation_mode: generationMode, image_urls: imageUrls }),
+    body: JSON.stringify({
+      prompt,
+      size,
+      generation_mode: generationMode,
+      image_urls: imageUrls,
+      ...(options?.model ? { model: options.model } : {}),
+      ...(options?.resolution ? { resolution: options.resolution } : {}),
+      ...(options?.n !== undefined ? { n: options.n } : {}),
+    }),
   });
   const json = await parseJsonSafely(response);
   if (!response.ok) {

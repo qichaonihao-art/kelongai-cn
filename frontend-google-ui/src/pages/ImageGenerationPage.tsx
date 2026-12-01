@@ -48,7 +48,20 @@ interface ImageGenerationPageProps {
   onNavigate: (page: ModuleId) => void;
 }
 
-const SIZE_OPTIONS = [
+type ImageModelFamily = 'gpt' | 'kling';
+type KlingResolution = '2K' | '4K' | '8K';
+
+const IMAGE_MODELS: Array<{
+  value: ImageModelFamily;
+  label: string;
+  badge: string;
+  description: string;
+}> = [
+  { value: 'gpt', label: 'ChatGPT Image', badge: '1K-4K', description: 'ChatGPT Image 2.5，支持快速预览 / 标准 / 精细 3 档' },
+  { value: 'kling', label: '可灵 Kling V4', badge: '2K-8K', description: 'Kling V4 Image，支持 2K / 4K / 原生 8K PNG' },
+];
+
+const GPT_SIZE_OPTIONS = [
   { value: '1:1', label: '1:1' },
   { value: '3:2', label: '3:2' },
   { value: '2:3', label: '2:3' },
@@ -64,6 +77,28 @@ const SIZE_OPTIONS = [
   { value: '9:21', label: '9:21' },
   { value: '3:1', label: '3:1' },
   { value: '1:3', label: '1:3' },
+];
+
+const KLING_SIZE_OPTIONS = [
+  { value: 'auto', label: '智能' },
+  { value: '1:1', label: '1:1' },
+  { value: '16:9', label: '16:9' },
+  { value: '9:16', label: '9:16' },
+  { value: '4:3', label: '4:3' },
+  { value: '3:4', label: '3:4' },
+  { value: '3:2', label: '3:2' },
+  { value: '2:3', label: '2:3' },
+  { value: '21:9', label: '21:9' },
+];
+
+const KLING_RESOLUTIONS: Array<{
+  value: KlingResolution;
+  label: string;
+  description: string;
+}> = [
+  { value: '2K', label: '2K', description: '2K 高清（默认，输出 PNG）' },
+  { value: '4K', label: '4K', description: '4K 超清（适合印刷展示，输出 PNG）' },
+  { value: '8K', label: '8K', description: '原生 8K 超清（约 80-130MB PNG，耗时约 2-3 分钟）' },
 ];
 
 type GenerationMode = 'quick' | 'standard' | 'fine';
@@ -86,13 +121,18 @@ const MODE_LABELS: Record<string, string> = {
   fine: '精细成品',
 };
 
-const MAX_REFERENCE_IMAGES = 16;
-const MAX_REFERENCE_IMAGE_BYTES = 50 * 1024 * 1024;
+const MAX_REFERENCE_IMAGES_GPT = 16;
+const MAX_REFERENCE_IMAGES_KLING = 10;
+const MAX_REFERENCE_IMAGE_BYTES_GPT = 50 * 1024 * 1024;
+const MAX_REFERENCE_IMAGE_BYTES_KLING = 30 * 1024 * 1024;
 const LARGE_REFERENCE_IMAGE_BYTES = 4 * 1024 * 1024;
 const TARGET_REFERENCE_IMAGE_BYTES = 2.5 * 1024 * 1024;
 const MAX_REFERENCE_IMAGE_EDGE = 2048;
-const REFERENCE_IMAGE_LIMIT_TEXT = '支持 JPG / PNG / WebP，模型单张上限小于 50MB，大图会自动压缩，最多 16 张';
-const SUPPORTED_REFERENCE_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+const KLING_MIN_REFERENCE_EDGE = 300;
+const KLING_MIN_ASPECT_RATIO = 2 / 5;
+const KLING_MAX_ASPECT_RATIO = 5 / 2;
+const SUPPORTED_REFERENCE_IMAGE_TYPES_GPT = new Set(['image/jpeg', 'image/png', 'image/webp']);
+const SUPPORTED_REFERENCE_IMAGE_TYPES_KLING = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp']);
 
 const EXAMPLE_PROMPTS = [
   '一只橘猫坐在窗台上，水彩画风格，温暖的午后阳光',
@@ -103,6 +143,7 @@ const EXAMPLE_PROMPTS = [
 
 const STATUS_META: Record<string, { label: string; color: string; icon: typeof Loader2 }> = {
   submitted: { label: '已提交', color: 'text-slate-400', icon: Clock },
+  pending: { label: '排队中', color: 'text-slate-400', icon: Clock },
   processing: { label: '生成中', color: 'text-indigo-600', icon: Loader2 },
   completed: { label: '已完成', color: 'text-emerald-600', icon: CheckCircle2 },
   failed: { label: '失败', color: 'text-rose-600', icon: AlertCircle },
@@ -111,6 +152,17 @@ const STATUS_META: Record<string, { label: string; color: string; icon: typeof L
 function getTaskStatusMeta(status: string) {
   if (STATUS_META[status]) return STATUS_META[status];
   return STATUS_META.processing;
+}
+
+function getModelDisplayName(model?: string) {
+  if (model?.includes('kling')) return 'Kling V4 Image';
+  if (model?.includes('sunburst')) return 'Image 2.5 Sunburst';
+  if (model?.includes('flare')) return 'Image 2.5 Flare';
+  return 'Image 2';
+}
+
+function formatSizeLabel(size: string) {
+  return size === 'auto' ? '智能比例' : size;
 }
 
 function getRatioPreviewDims(ratio: string): { w: number; h: number } {
@@ -122,8 +174,10 @@ function getRatioPreviewDims(ratio: string): { w: number; h: number } {
 
 export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerationPageProps) {
   const [prompt, setPrompt] = useState('');
+  const [modelFamily, setModelFamily] = useState<ImageModelFamily>('gpt');
   const [size, setSize] = useState('1:1');
   const [generationMode, setGenerationMode] = useState<GenerationMode>(GENERATION_MODES[0].value);
+  const [klingResolution, setKlingResolution] = useState<KlingResolution>('2K');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [tasks, setTasks] = useState<ImageTask[]>([]);
   const [isLoadingTasks, setIsLoadingTasks] = useState(false);
@@ -284,14 +338,43 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
     });
   }
 
-  async function compressReferenceImage(file: File) {
-    if (file.size <= LARGE_REFERENCE_IMAGE_BYTES) {
+  function handleSwitchModelFamily(nextFamily: ImageModelFamily) {
+    if (nextFamily === modelFamily) return;
+    setModelFamily(nextFamily);
+    setRatioMenuOpen(false);
+    const nextSizeOptions = nextFamily === 'kling' ? KLING_SIZE_OPTIONS : GPT_SIZE_OPTIONS;
+    if (!nextSizeOptions.some((opt) => opt.value === size)) {
+      setSize(nextFamily === 'kling' ? 'auto' : '1:1');
+    }
+  }
+
+  async function compressReferenceImage(file: File, options?: { convertWebp?: boolean; validateKlingDims?: boolean }) {
+    const needsDecode = file.size > LARGE_REFERENCE_IMAGE_BYTES
+      || (options?.convertWebp && file.type === 'image/webp')
+      || Boolean(options?.validateKlingDims);
+
+    if (!needsDecode) {
       return readFileAsDataUrl(file);
     }
 
     const objectUrl = URL.createObjectURL(file);
     try {
       const image = await loadImageFromObjectUrl(objectUrl);
+      if (options?.validateKlingDims) {
+        if (image.naturalWidth < KLING_MIN_REFERENCE_EDGE || image.naturalHeight < KLING_MIN_REFERENCE_EDGE) {
+          throw new Error(`${file.name} 尺寸过小（宽和高需均 ≥ 300px）`);
+        }
+        const ratio = image.naturalWidth / image.naturalHeight;
+        if (ratio < KLING_MIN_ASPECT_RATIO || ratio > KLING_MAX_ASPECT_RATIO) {
+          throw new Error(`${file.name} 宽高比超出 2:5–5:2 范围`);
+        }
+      }
+
+      const mustReencode = file.size > LARGE_REFERENCE_IMAGE_BYTES || (options?.convertWebp && file.type === 'image/webp');
+      if (!mustReencode) {
+        return readFileAsDataUrl(file);
+      }
+
       const scale = Math.min(1, MAX_REFERENCE_IMAGE_EDGE / Math.max(image.naturalWidth, image.naturalHeight));
       const width = Math.max(1, Math.round(image.naturalWidth * scale));
       const height = Math.max(1, Math.round(image.naturalHeight * scale));
@@ -324,9 +407,15 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
 
     setError('');
 
-    const remainingSlots = MAX_REFERENCE_IMAGES - referenceImages.length;
+    const isKling = modelFamily === 'kling';
+    const maxCount = isKling ? MAX_REFERENCE_IMAGES_KLING : MAX_REFERENCE_IMAGES_GPT;
+    const maxBytes = isKling ? MAX_REFERENCE_IMAGE_BYTES_KLING : MAX_REFERENCE_IMAGE_BYTES_GPT;
+    const maxMbLabel = isKling ? '30MB' : '50MB';
+    const supportedTypes = isKling ? SUPPORTED_REFERENCE_IMAGE_TYPES_KLING : SUPPORTED_REFERENCE_IMAGE_TYPES_GPT;
+
+    const remainingSlots = maxCount - referenceImages.length;
     if (remainingSlots <= 0) {
-      setError(`参考图最多上传 ${MAX_REFERENCE_IMAGES} 张`);
+      setError(`当前模型参考图最多上传 ${maxCount} 张`);
       return;
     }
 
@@ -334,26 +423,35 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
     const toProcess = selectedFiles
       .slice(0, remainingSlots)
       .filter((file) => {
-        if (!SUPPORTED_REFERENCE_IMAGE_TYPES.has(file.type)) {
+        if (!supportedTypes.has(file.type)) {
           rejectedMessages.push(`${file.name} 格式不支持`);
           return false;
         }
-        if (file.size >= MAX_REFERENCE_IMAGE_BYTES) {
-          rejectedMessages.push(`${file.name} 超过 50MB`);
+        if (file.size >= maxBytes) {
+          rejectedMessages.push(`${file.name} 超过 ${maxMbLabel}`);
           return false;
         }
         return true;
       });
 
     if (selectedFiles.length > remainingSlots) {
-      rejectedMessages.push(`已达到 ${MAX_REFERENCE_IMAGES} 张上限，多余图片未添加`);
+      rejectedMessages.push(`已达到 ${maxCount} 张上限，多余图片未添加`);
     }
 
     setIsProcessingImages(true);
     try {
       const processedImages: string[] = [];
       for (const file of toProcess) {
-        processedImages.push(await compressReferenceImage(file));
+        try {
+          processedImages.push(
+            await compressReferenceImage(file, {
+              convertWebp: isKling,
+              validateKlingDims: isKling,
+            })
+          );
+        } catch (fileErr) {
+          rejectedMessages.push(fileErr instanceof Error ? fileErr.message : `${file.name} 处理失败`);
+        }
       }
       if (processedImages.length > 0) {
         setReferenceImages((prev) => [...prev, ...processedImages]);
@@ -407,13 +505,25 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
     const trimmed = prompt.trim();
     if (!trimmed || isSubmitting || isProcessingImages) return;
 
+    const isKling = modelFamily === 'kling';
+    const currentRefImages = [...referenceImages];
+    if (isKling && currentRefImages.length > MAX_REFERENCE_IMAGES_KLING) {
+      setError(`Kling V4 Image 最多支持 ${MAX_REFERENCE_IMAGES_KLING} 张参考图，请先移除多余图片`);
+      return;
+    }
+
     // Capture current input state before clearing
     const currentPrompt = trimmed;
     const currentSize = size;
     const currentMode = GENERATION_MODES.find((mode) => mode.value === generationMode) || GENERATION_MODES[0];
-    const currentResolution = currentMode.resolution;
-    const currentRefImages = [...referenceImages];
-    const currentModel = currentRefImages.length > 0 ? 'gpt-image-2.5-sunburst' : 'gpt-image-2.5-flare';
+    const currentResolution = isKling ? klingResolution.toLowerCase() : currentMode.resolution;
+    const currentQuality = isKling ? '' : currentMode.quality;
+    const currentModel = isKling
+      ? 'kling-v4-image'
+      : currentRefImages.length > 0
+        ? 'gpt-image-2.5-sunburst'
+        : 'gpt-image-2.5-flare';
+    const currentGenerationMode = isKling ? klingResolution.toLowerCase() : currentMode.value;
 
     // Optimistic task: immediately show in chat
     const optimisticId = -Date.now();
@@ -422,9 +532,9 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
       prompt: currentPrompt,
       size: currentSize,
       resolution: currentResolution,
-      quality: currentMode.quality,
+      quality: currentQuality,
       model: currentModel,
-      generation_mode: currentMode.value,
+      generation_mode: currentGenerationMode,
       status: 'submitted',
       external_task_id: '',
       result_urls: [],
@@ -446,9 +556,12 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
       const task = await createImageTask(
         currentPrompt,
         currentSize,
-        currentMode.value,
+        currentGenerationMode,
         currentRefImages.length > 0 ? currentRefImages : undefined,
-        optimisticId
+        optimisticId,
+        isKling
+          ? { model: 'kling-v4-image', resolution: klingResolution, n: 1 }
+          : undefined
       );
 
       // Replace optimistic task with real task, preserve reference_images if backend returns empty
@@ -558,8 +671,9 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
       const mimeType = blob.type.startsWith('image/') ? blob.type : 'image/png';
       const ext = mimeType === 'image/jpeg' ? 'jpg' : mimeType === 'image/webp' ? 'webp' : 'png';
       const resLabel = formatResolutionFolderName(task?.resolution);
+      const filePrefix = task?.model?.includes('kling') ? 'Kling-V4' : 'GPT-Image';
       const fileName = task
-        ? `GPT-Image-${task.id}-${(resultIndex ?? 0) + 1}-${resLabel}-${Date.now()}.${ext}`
+        ? `${filePrefix}-${task.id}-${(resultIndex ?? 0) + 1}-${resLabel}-${Date.now()}.${ext}`
         : `generated-${resLabel}-${Date.now()}.${ext}`;
 
       if (activeDirHandle && canUseDirPicker) {
@@ -604,9 +718,10 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
         : mimeType === 'image/webp'
           ? 'webp'
           : 'png';
+      const filePrefix = task.model?.includes('kling') ? 'Kling-V4' : 'GPT-Image';
       const file = new File(
         [blob],
-        `GPT-Image-${task.id}-${resultIndex + 1}.${extension}`,
+        `${filePrefix}-${task.id}-${resultIndex + 1}.${extension}`,
         { type: mimeType, lastModified: Date.now() }
       );
       await saveUploadHistory(file, 'image');
@@ -781,11 +896,18 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
                 </div>
               )}
               <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-                <span className="rounded-md bg-white/12 px-2 py-0.5 text-[10px] font-medium tabular-nums">{task.size}</span>
-                <span className="rounded-md bg-white/12 px-2 py-0.5 text-[10px] font-medium">{task.resolution.toUpperCase()}</span>
-                {task.generation_mode && (
+                <span className="rounded-md bg-white/12 px-2 py-0.5 text-[10px] font-medium">
+                  {getModelDisplayName(task.model)}
+                </span>
+                <span className="rounded-md bg-white/12 px-2 py-0.5 text-[10px] font-medium tabular-nums">
+                  {formatSizeLabel(task.size)}
+                </span>
+                <span className="rounded-md bg-white/12 px-2 py-0.5 text-[10px] font-medium">
+                  {task.resolution.toUpperCase()}
+                </span>
+                {task.generation_mode && MODE_LABELS[task.generation_mode] && (
                   <span className="rounded-md bg-white/12 px-2 py-0.5 text-[10px] font-medium">
-                    {MODE_LABELS[task.generation_mode] || task.generation_mode}
+                    {MODE_LABELS[task.generation_mode]}
                   </span>
                 )}
               </div>
@@ -794,8 +916,21 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
               <button
                 type="button"
                 onClick={() => {
+                  const isKlingTask = Boolean(task.model?.includes('kling'));
+                  setModelFamily(isKlingTask ? 'kling' : 'gpt');
                   setPrompt(task.prompt);
-                  if (task.size) setSize(task.size);
+                  if (task.size) {
+                    const allowed = isKlingTask ? KLING_SIZE_OPTIONS : GPT_SIZE_OPTIONS;
+                    setSize(allowed.some((opt) => opt.value === task.size) ? task.size : (isKlingTask ? 'auto' : '1:1'));
+                  }
+                  if (isKlingTask) {
+                    const resUpper = String(task.resolution || '2K').toUpperCase();
+                    if (resUpper === '2K' || resUpper === '4K' || resUpper === '8K') {
+                      setKlingResolution(resUpper);
+                    }
+                  } else if (task.generation_mode === 'quick' || task.generation_mode === 'standard' || task.generation_mode === 'fine') {
+                    setGenerationMode(task.generation_mode);
+                  }
                   textareaRef.current?.focus();
                 }}
                 className="inline-flex cursor-pointer items-center gap-1 text-[11px] font-medium text-slate-400 transition-colors hover:text-indigo-600"
@@ -816,11 +951,7 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
                 <Sparkles className="size-3.5" />
               </span>
               <span className="text-xs font-semibold text-slate-800">
-                {task.model?.includes('sunburst')
-                  ? 'Image 2.5 Sunburst'
-                  : task.model?.includes('flare')
-                    ? 'Image 2.5 Flare'
-                    : 'Image 2'}
+                {getModelDisplayName(task.model)}
               </span>
               <span className={cn('inline-flex items-center gap-1 rounded-full bg-white px-2 py-0.5 text-[11px] font-medium ring-1 ring-slate-200/80', meta.color)}>
                 <StatusIcon className={cn('size-3', isSpinning && 'animate-spin motion-reduce:animate-none')} />
@@ -845,11 +976,12 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
                     const imageKey = `${task.id}-${idx}`;
                     const isPushing = pushingImageKey === imageKey;
                     const isPushed = pushedImageKeys.has(imageKey);
+                    const cardAspectRatio = task.size && task.size.includes(':') ? task.size.replace(':', '/') : '1/1';
                     return (
                       <div
                         key={idx}
                         className="group relative overflow-hidden rounded-2xl border border-slate-200/90 bg-slate-100 shadow-[0_4px_16px_-8px_rgba(15,23,42,0.16)]"
-                        style={{ aspectRatio: task.size.replace(':', '/') }}
+                        style={{ aspectRatio: cardAspectRatio }}
                       >
                         <img
                           src={url}
@@ -902,9 +1034,12 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
                 </div>
                 <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-400 tabular-nums">
                   <span>
-                    {task.size} · {task.resolution.toUpperCase()}
-                    {task.generation_mode ? ` · ${MODE_LABELS[task.generation_mode] || task.generation_mode}` : ''}
+                    {formatSizeLabel(task.size)} · {task.resolution.toUpperCase()}
+                    {task.generation_mode && MODE_LABELS[task.generation_mode] ? ` · ${MODE_LABELS[task.generation_mode]}` : ''}
                   </span>
+                  {task.resolution.toLowerCase() === '8k' && (
+                    <span className="text-indigo-500">· 8K PNG 原图较大，建议点击下载保存</span>
+                  )}
                   {task.completed_at && <span>· 完成于 {formatTime(task.completed_at)}</span>}
                 </div>
               </div>
@@ -932,7 +1067,7 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
                       {task.status === 'submitted' ? '已提交，准备生成…' : '正在绘制图像…'}
                     </p>
                     <p className="mt-0.5 text-[11px] text-slate-500 tabular-nums">
-                      {task.size} · {task.resolution.toUpperCase()} · 约需 30–60 秒
+                      {formatSizeLabel(task.size)} · {task.resolution.toUpperCase()} · {task.resolution.toLowerCase() === '8k' ? '约需 2–3 分钟' : '约需 30–60 秒'}
                     </p>
                   </div>
                 </div>
@@ -952,6 +1087,9 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
     );
   }
 
+  const isKlingModel = modelFamily === 'kling';
+  const activeSizeOptions = isKlingModel ? KLING_SIZE_OPTIONS : GPT_SIZE_OPTIONS;
+  const activeMaxRefImages = isKlingModel ? MAX_REFERENCE_IMAGES_KLING : MAX_REFERENCE_IMAGES_GPT;
   const activeRatioDims = getRatioPreviewDims(size);
 
   const inputArea = (
@@ -975,9 +1113,35 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
           </div>
         )}
 
-        {/* 紧凑参数条：比例弹出选择器 + 分段出图模式 + 已选参考图 */}
+        {/* 紧凑参数条：模型切换 + 比例弹出选择器 + 分段出图模式/分辨率 + 已选参考图 */}
         <div className="mb-2.5 flex flex-wrap items-center gap-2.5">
-          {/* 比例弹出选择器（替代 15 按钮墙） */}
+          {/* 模型切换 */}
+          <div className="inline-flex rounded-xl bg-slate-100/90 p-0.5 ring-1 ring-slate-200/60" role="tablist" aria-label="选择生图模型">
+            {IMAGE_MODELS.map((opt) => {
+              const isSelected = modelFamily === opt.value;
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  role="tab"
+                  aria-selected={isSelected}
+                  onClick={() => handleSwitchModelFamily(opt.value)}
+                  title={opt.description}
+                  className={cn(
+                    'inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg px-2.5 text-xs font-semibold transition-all',
+                    isSelected
+                      ? 'bg-white text-indigo-700 shadow-2xs ring-1 ring-indigo-100'
+                      : 'text-slate-500 hover:text-slate-800'
+                  )}
+                >
+                  <span>{opt.label}</span>
+                  <span className="text-[10px] font-medium opacity-65">{opt.badge}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* 比例弹出选择器 */}
           <div ref={ratioMenuRef} className="relative">
             <button
               type="button"
@@ -996,7 +1160,7 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
                 style={{ width: activeRatioDims.w, height: activeRatioDims.h }}
                 aria-hidden="true"
               />
-              <span className="tabular-nums">{size}</span>
+              <span className="tabular-nums">{formatSizeLabel(size)}</span>
               <ChevronDown className={cn('size-3.5 text-slate-400 transition-transform', ratioMenuOpen && 'rotate-180 text-indigo-600')} />
             </button>
 
@@ -1004,10 +1168,13 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
               <div
                 role="listbox"
                 aria-label="选择画面比例"
-                className="absolute bottom-full left-0 z-40 mb-2 w-72 rounded-xl border border-slate-200/90 bg-white p-2.5 shadow-[0_14px_36px_-10px_rgba(15,23,42,0.18)] ring-1 ring-slate-900/5"
+                className={cn(
+                  'absolute bottom-full left-0 z-40 mb-2 rounded-xl border border-slate-200/90 bg-white p-2.5 shadow-[0_14px_36px_-10px_rgba(15,23,42,0.18)] ring-1 ring-slate-900/5',
+                  isKlingModel ? 'w-60' : 'w-72'
+                )}
               >
-                <div className="grid grid-cols-5 gap-1.5">
-                  {SIZE_OPTIONS.map((opt) => {
+                <div className={cn('grid gap-1.5', isKlingModel ? 'grid-cols-3' : 'grid-cols-5')}>
+                  {activeSizeOptions.map((opt) => {
                     const dims = getRatioPreviewDims(opt.value);
                     const isSelected = size === opt.value;
                     return (
@@ -1040,29 +1207,54 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
             )}
           </div>
 
-          {/* 出图模式分段切换 */}
-          <div className="inline-flex rounded-xl bg-slate-100/90 p-0.5 ring-1 ring-slate-200/60">
-            {GENERATION_MODES.map((opt) => {
-              const isSelected = generationMode === opt.value;
-              return (
-                <button
-                  key={opt.value}
-                  type="button"
-                  onClick={() => setGenerationMode(opt.value)}
-                  title={`${opt.resolution.toUpperCase()} · ${opt.description}`}
-                  className={cn(
-                    'inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg px-2.5 text-xs font-medium transition-all',
-                    isSelected
-                      ? 'bg-white text-indigo-700 shadow-2xs ring-1 ring-indigo-100'
-                      : 'text-slate-500 hover:text-slate-800'
-                  )}
-                >
-                  <span>{opt.label}</span>
-                  <span className="text-[10px] opacity-65">{opt.resolution.toUpperCase()}</span>
-                </button>
-              );
-            })}
-          </div>
+          {/* 出图模式 / 分辨率分段切换 */}
+          {isKlingModel ? (
+            <div className="inline-flex rounded-xl bg-slate-100/90 p-0.5 ring-1 ring-slate-200/60">
+              {KLING_RESOLUTIONS.map((opt) => {
+                const isSelected = klingResolution === opt.value;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => setKlingResolution(opt.value)}
+                    title={opt.description}
+                    className={cn(
+                      'inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg px-2.5 text-xs font-medium transition-all',
+                      isSelected
+                        ? 'bg-white text-indigo-700 shadow-2xs ring-1 ring-indigo-100'
+                        : 'text-slate-500 hover:text-slate-800'
+                    )}
+                  >
+                    <span>{opt.label}</span>
+                    {opt.value === '8K' && <span className="text-[10px] opacity-65">超清</span>}
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="inline-flex rounded-xl bg-slate-100/90 p-0.5 ring-1 ring-slate-200/60">
+              {GENERATION_MODES.map((opt) => {
+                const isSelected = generationMode === opt.value;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => setGenerationMode(opt.value)}
+                    title={`${opt.resolution.toUpperCase()} · ${opt.description}`}
+                    className={cn(
+                      'inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg px-2.5 text-xs font-medium transition-all',
+                      isSelected
+                        ? 'bg-white text-indigo-700 shadow-2xs ring-1 ring-indigo-100'
+                        : 'text-slate-500 hover:text-slate-800'
+                    )}
+                  >
+                    <span>{opt.label}</span>
+                    <span className="text-[10px] opacity-65">{opt.resolution.toUpperCase()}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
           {/* 已选参考图预览 */}
           {referenceImages.length > 0 && (
@@ -1080,7 +1272,7 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
                   </button>
                 </div>
               ))}
-              {referenceImages.length < MAX_REFERENCE_IMAGES && (
+              {referenceImages.length < activeMaxRefImages && (
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
@@ -1114,7 +1306,11 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
                 void handleSubmit();
               }
             }}
-            placeholder="描述你想生成的画面…（支持拖拽参考图）"
+            placeholder={
+              isKlingModel
+                ? '描述你想生成的画面…（可灵 V4 支持最多 10 张参考图，可用 @Image1 引用）'
+                : '描述你想生成的画面…（支持拖拽参考图）'
+            }
             rows={4}
             className="min-h-[104px] max-h-56 flex-1 resize-y overflow-y-auto bg-transparent px-3.5 py-2.5 text-[15px] leading-relaxed text-slate-800 outline-none placeholder:text-slate-400"
           />
@@ -1123,7 +1319,7 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
               type="button"
               onClick={() => fileInputRef.current?.click()}
               className="flex size-9 cursor-pointer items-center justify-center rounded-xl border border-slate-200/80 bg-white text-slate-500 transition-colors hover:border-indigo-300 hover:bg-indigo-50/60 hover:text-indigo-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/30"
-              title="上传参考图（最多 16 张）"
+              title={`上传参考图（最多 ${activeMaxRefImages} 张）`}
             >
               {isProcessingImages ? <Loader2 className="size-4 animate-spin motion-reduce:animate-none" /> : <ImagePlus className="size-4" />}
             </button>
@@ -1148,7 +1344,7 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
       <input
         ref={fileInputRef}
         type="file"
-        accept="image/png,image/jpeg,image/webp"
+        accept={isKlingModel ? 'image/png,image/jpeg,image/gif,image/webp' : 'image/png,image/jpeg,image/webp'}
         multiple
         onChange={handleFileSelect}
         className="hidden"
@@ -1193,7 +1389,7 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
               <button
                 type="button"
                 onClick={() => void handlePickSaveDirectory()}
-                title={saveDirHandle ? `下载时自动按分辨率归类到 ${saveDirHandle.name}/1K、2K、4K（点击更换目录）` : '选择本地目录，下载时自动按分辨率创建 1K/2K/4K 文件夹'}
+                title={saveDirHandle ? `下载时自动按分辨率归类到 ${saveDirHandle.name}/1K、2K、4K、8K（点击更换目录）` : '选择本地目录，下载时自动按分辨率创建 1K/2K/4K/8K 文件夹'}
                 className={cn(
                   'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors',
                   saveDirHandle
