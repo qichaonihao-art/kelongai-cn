@@ -1049,17 +1049,13 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
 
       <main className="mx-auto w-full max-w-5xl flex-1 space-y-5 px-4 pb-20 pt-6 md:px-6">
         {/* 极简页头 */}
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div className="flex items-center gap-3.5">
-            <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-600 to-violet-600 text-white shadow-[0_6px_16px_-4px_rgba(99,102,241,0.45)]">
-              <FileAudio className="size-5" strokeWidth={1.8} />
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-600 to-violet-600 text-white shadow-[0_6px_16px_-4px_rgba(99,102,241,0.45)]">
+              <FileAudio className="size-4.5" strokeWidth={1.8} />
             </span>
-            <div>
-              <h1 className="text-lg font-semibold tracking-tight text-slate-900">文案转移</h1>
-              <p className="text-xs text-slate-500">按产品对照模板改写口播文案，并保持原人声节奏合成 MP3</p>
-            </div>
+            <h1 className="text-lg font-semibold tracking-tight text-slate-900">文案转移</h1>
           </div>
-          <p className="text-xs text-slate-400">单条最长 3 分钟 · 临时音轨保留约 2 小时</p>
         </div>
 
         {/* 轻量悬浮 Toast（普通成功/切换提示，不撑开页面，3秒自动消失） */}
@@ -1321,14 +1317,9 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
           {editorOpen && (
             <div className="rounded-b-2xl border-t border-slate-100 bg-slate-50/40 p-5 sm:p-6">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h3 className="text-sm font-semibold text-slate-900">
-                    {activeTemplateLabel ? `编辑模板：${activeTemplateLabel}` : '新建产品对照模板'}
-                  </h3>
-                  <p className="mt-0.5 text-xs text-slate-500">
-                    逐项填写原产品与目标产品信息（带 * 必填）；保存后全团队共享并自动收起
-                  </p>
-                </div>
+                <h3 className="text-sm font-semibold text-slate-900">
+                  {activeTemplateLabel ? `编辑模板：${activeTemplateLabel}` : '新建产品对照模板'}
+                </h3>
               </div>
 
               <div className="mt-4 grid items-stretch gap-4 lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
@@ -1402,12 +1393,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
               {/* 画心内容配置 */}
               <div className="mt-4 rounded-xl border border-slate-200/80 bg-white p-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <h4 className="text-xs font-semibold text-slate-900">画心内容配置（随模板一并保存）</h4>
-                    <p className="mt-0.5 text-xs text-slate-500">
-                      默认画面相同；仅当画心内容不同时开启并上传图片（超过 10MB 自动压缩）
-                    </p>
-                  </div>
+                  <h4 className="text-xs font-semibold text-slate-900">画心内容配置</h4>
                   <button
                     type="button"
                     role="switch"
@@ -1493,14 +1479,11 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
         {/* Step 2: 导入音视频素材 */}
         <section className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_8px_24px_-12px_rgba(79,70,229,0.08)] sm:p-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-2.5">
               <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-indigo-50 text-[11px] font-bold text-indigo-700 ring-1 ring-indigo-200/70 tabular-nums">
                 2
               </span>
-              <div>
-                <h2 className="text-sm font-semibold text-slate-900">导入素材</h2>
-                <p className="text-xs text-slate-500">支持本地拖拽多选上传，或批量粘贴短视频链接解析</p>
-              </div>
+              <h2 className="text-sm font-semibold text-slate-900">导入素材</h2>
             </div>
 
             {/* 统一克制的分段切换 */}
@@ -1603,9 +1586,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
                       />
                       <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
                         <span className="text-xs text-slate-500 tabular-nums">
-                          {linkCount > 0
-                            ? `已识别 ${linkCount} 条链接 · 按 ⌘/Ctrl + Enter 快速解析`
-                            : '支持一次性粘贴多条链接，逐条解析并加入下方队列'}
+                          {linkCount > 0 ? `已识别 ${linkCount} 条链接` : ''}
                         </span>
                         <button
                           type="button"
@@ -1701,11 +1682,12 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
                     {rows.length} 条
                   </span>
                 </div>
-                <p className="mt-0.5 text-xs text-slate-500 tabular-nums">
-                  {rows.length === 0
-                    ? '添加素材后，可在此一键批量处理、逐句核对并导出 MP3'
-                    : `已完成 ${doneCount} 条${reviewCount > 0 ? ` · 待确认 ${reviewCount} 条` : ''}${failedCount > 0 ? ` · 失败 ${failedCount} 条` : ''}`}
-                </p>
+                {rows.length > 0 && (
+                  <p className="mt-0.5 text-xs text-slate-500 tabular-nums">
+                    已完成 {doneCount} 条{reviewCount > 0 ? ` · 待确认 ${reviewCount} 条` : ''}
+                    {failedCount > 0 ? ` · 失败 ${failedCount} 条` : ''}
+                  </p>
+                )}
               </div>
             </div>
 
@@ -1837,14 +1819,11 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
 
           {/* 队列内容 */}
           {rows.length === 0 ? (
-            <div className="flex flex-col items-center justify-center px-6 py-12 text-center">
-              <span className="flex size-11 items-center justify-center rounded-2xl bg-slate-100 text-slate-400">
-                <FileAudio className="size-5" strokeWidth={1.6} />
+            <div className="flex flex-col items-center justify-center px-6 py-10 text-center">
+              <span className="flex size-10 items-center justify-center rounded-2xl bg-slate-100 text-slate-400">
+                <FileAudio className="size-4.5" strokeWidth={1.6} />
               </span>
-              <p className="mt-3 text-sm font-medium text-slate-700">当前队列为空</p>
-              <p className="mt-1 text-xs text-slate-400">
-                在上方导入本地音视频或解析在线链接后，素材将显示在这里
-              </p>
+              <p className="mt-2.5 text-xs font-medium text-slate-500">当前队列为空</p>
             </div>
           ) : (
             <div className="divide-y divide-slate-100">

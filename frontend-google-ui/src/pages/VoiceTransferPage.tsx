@@ -768,15 +768,12 @@ export default function VoiceTransferPage({
 
       <main className="mx-auto w-full max-w-5xl flex-1 space-y-5 px-4 pb-20 pt-6 md:px-6">
         {/* 极简页头 */}
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div className="flex items-center gap-3.5">
-            <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-violet-600 to-indigo-600 text-white shadow-[0_6px_16px_-4px_rgba(124,58,237,0.45)]">
-              <AudioLines className="size-5" strokeWidth={1.8} />
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-violet-600 to-indigo-600 text-white shadow-[0_6px_16px_-4px_rgba(124,58,237,0.45)]">
+              <AudioLines className="size-4.5" strokeWidth={1.8} />
             </span>
-            <div>
-              <h1 className="text-lg font-semibold tracking-tight text-slate-900">音色转移</h1>
-              <p className="text-xs text-slate-500">提取原视频或音频中的人声特征，用同一音色朗读新文案</p>
-            </div>
+            <h1 className="text-lg font-semibold tracking-tight text-slate-900">音色转移</h1>
           </div>
 
           {/* 精简步骤状态 */}
@@ -843,10 +840,7 @@ export default function VoiceTransferPage({
                 <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-violet-50 text-[11px] font-bold text-violet-700 ring-1 ring-violet-200/70 tabular-nums">
                   1
                 </span>
-                <div>
-                  <h2 className="text-sm font-semibold text-slate-900">原声素材</h2>
-                  <p className="text-xs text-slate-500">解析短视频链接或上传本地音视频</p>
-                </div>
+                <h2 className="text-sm font-semibold text-slate-900">原声素材</h2>
               </div>
               {source && (
                 <button
@@ -914,8 +908,7 @@ export default function VoiceTransferPage({
                       placeholder="粘贴抖音、快手或微信视频号链接 / 分享文案…"
                       className="min-h-[160px] w-full flex-1 resize-none rounded-xl border border-slate-200 bg-slate-50/40 px-3.5 py-3 text-sm leading-6 text-slate-900 outline-none transition-colors placeholder:text-slate-400 hover:border-slate-300 focus-visible:border-indigo-500 focus-visible:bg-white focus-visible:ring-2 focus-visible:ring-indigo-500/20 disabled:cursor-not-allowed disabled:opacity-60"
                     />
-                    <div className="mt-3 flex items-center justify-between gap-3">
-                      <span className="text-xs text-slate-400">按 ⌘/Ctrl + Enter 快速解析</span>
+                    <div className="mt-3 flex items-center justify-end gap-3">
                       <button
                         type="button"
                         disabled={onlineLoading || !linkInput.trim()}
@@ -1041,10 +1034,8 @@ export default function VoiceTransferPage({
                           >
                             <Upload className="size-4" />
                           </span>
-                          <p className="mt-3 text-sm font-medium text-slate-800">点击选择文件，或将视频/音频拖拽到此处</p>
-                          <p className="mt-1 max-w-xs text-xs leading-5 text-slate-400">
-                            支持 MP4、MOV、MP3、WAV、M4A（最大 500MB），长素材默认截取前 15 秒
-                          </p>
+                          <p className="mt-3 text-sm font-medium text-slate-800">点击或拖拽上传视频 / 音频</p>
+                          <p className="mt-1 text-xs text-slate-400">MP4 / MOV / MP3 / WAV / M4A</p>
                         </>
                       )}
                     </div>
@@ -1112,7 +1103,6 @@ export default function VoiceTransferPage({
                     <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800">
                       <Scissors className="size-3.5 text-indigo-600" />
                       截取人声片段
-                      <span className="font-normal text-slate-400">（建议 10～15 秒）</span>
                     </div>
                     <button
                       type="button"
@@ -1244,9 +1234,6 @@ export default function VoiceTransferPage({
                   {vocalMatchesCurrentSelection && vocal ? (
                     hasMultipleSpeakers ? (
                       <div className="mt-3 space-y-2.5">
-                        <p className="text-xs leading-5 text-slate-600">
-                          这段素材包含多位说话人，请试听并选中你要复刻的一位：
-                        </p>
                         <div className="space-y-2" role="radiogroup" aria-label="选择目标说话人音色">
                           {activeSpeakers.map((sp) => {
                             const isSelected = selectedSpeaker?.vocalId === sp.vocalId;
@@ -1327,16 +1314,12 @@ export default function VoiceTransferPage({
                       <div className="mt-2.5 space-y-2">
                         <div className="flex items-center gap-1.5 text-xs font-medium text-emerald-700 tabular-nums">
                           <CheckCircle2 className="size-3.5" />
-                          纯人声已就绪（单说话人 · {vocal.durationSeconds.toFixed(1)} 秒）
+                          纯人声已就绪（{vocal.durationSeconds.toFixed(1)} 秒）
                         </div>
                         <audio controls src={vocal.vocalUrl} className="h-8 w-full" />
                       </div>
                     )
-                  ) : (
-                    <p className="mt-2 text-xs leading-5 text-slate-500">
-                      可点击右上角提前试听提取效果，或直接在右侧输入文案后一键完成提取与配音。
-                    </p>
-                  )}
+                  ) : null}
                 </div>
               </div>
             )}
@@ -1349,10 +1332,7 @@ export default function VoiceTransferPage({
                 <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-violet-50 text-[11px] font-bold text-violet-700 ring-1 ring-violet-200/70 tabular-nums">
                   2
                 </span>
-                <div>
-                  <h2 className="text-sm font-semibold text-slate-900">目标文案与音频</h2>
-                  <p className="text-xs text-slate-500">输入要朗读的文案，生成后修改文案将自动复用当前音色</p>
-                </div>
+                <h2 className="text-sm font-semibold text-slate-900">目标文案与音频</h2>
               </div>
               {text.trim() && (
                 <button
@@ -1381,8 +1361,7 @@ export default function VoiceTransferPage({
                 className="min-h-[228px] w-full flex-1 resize-y rounded-xl border border-slate-200 bg-slate-50/40 p-4 text-sm leading-7 text-slate-900 outline-none transition-colors placeholder:text-slate-400 hover:border-slate-300 focus-visible:border-indigo-500 focus-visible:bg-white focus-visible:ring-2 focus-visible:ring-indigo-500/20 disabled:cursor-not-allowed disabled:opacity-60"
               />
 
-              <div className="mt-2 flex items-center justify-between text-xs text-slate-400">
-                <span>阿里云声音克隆 · qwen-audio-3.1-tts-flash</span>
+              <div className="mt-2 flex items-center justify-end text-xs text-slate-400">
                 <span className="font-mono tabular-nums">
                   {text.length} / {MAX_TEXT_LENGTH}
                 </span>
