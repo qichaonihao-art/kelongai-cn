@@ -10,6 +10,7 @@ import {
   ImagePlus,
   Link2,
   LoaderCircle,
+  RefreshCw,
   Sparkles,
   Upload,
   WandSparkles,
@@ -710,6 +711,21 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
     }
   }
 
+  async function retryAnalyzeOne(row: Row) {
+    if (busy || onlineLoading) return;
+    if (!profile.source.name.trim() || !profile.source.usage.trim() || !profile.target.name.trim() || !profile.target.usage.trim()) {
+      setMessage('请先填写原产品和目标产品的名称、使用方式');
+      return;
+    }
+    setBusy(true);
+    setMessage(`正在重新处理「${row.fileName}」…`);
+    try {
+      await analyzeOne(row, profile, requireConfirm);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function confirmAndRenderOne(row: Row) {
     if (busy || onlineLoading || !row.planId || !row.revisions) return;
     setBusy(true);
@@ -1326,6 +1342,17 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
                       </div>
                     </div>
                     <div className="flex items-center gap-2">
+                      {row.stage === '失败' && !row.planId && (
+                        <button
+                          type="button"
+                          disabled={busy || onlineLoading}
+                          onClick={() => void retryAnalyzeOne(row)}
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-3.5 py-2 text-xs font-semibold text-white shadow-[0_6px_16px_-8px_rgba(217,119,6,0.65)] transition-colors hover:bg-amber-700 disabled:cursor-not-allowed disabled:opacity-40"
+                        >
+                          <RefreshCw className="size-3.5" />
+                          重新处理这条
+                        </button>
+                      )}
                       {row.result && (
                         <a
                           className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-medium text-white transition-colors hover:bg-emerald-700"
@@ -1336,7 +1363,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
                           下载 MP3
                         </a>
                       )}
-                      {!busy && !onlineLoading && row.stage === '待处理' && (
+                      {!busy && !onlineLoading && (row.stage === '待处理' || (row.stage === '失败' && !row.planId)) && (
                         <button
                           type="button"
                           className="text-xs font-medium text-slate-400 transition-colors hover:text-red-600"

@@ -14,7 +14,7 @@ export const VOICE_TRANSFER_MAX_TEXT_LENGTH = 2000;
 export const VOICE_TRANSFER_VALID_SCENES = new Set(['Narrate', 'Audio', 'Drama', 'Music', 'Game']);
 
 const SEPARATE_POLL_INTERVAL_MS = 2000;
-const SEPARATE_POLL_TIMEOUT_MS = 3 * 60 * 1000;
+const SEPARATE_POLL_TIMEOUT_MS = 90 * 1000;
 const VOICE_DEPLOY_POLL_INTERVAL_MS = 2000;
 const VOICE_DEPLOY_MAX_ATTEMPTS = 15;
 const TEMP_VOICE_CACHE_TTL_MS = 2 * 60 * 60 * 1000;
@@ -354,7 +354,7 @@ export function createVoiceTransferService({
         throw transientMediaError(msg);
       }
     }
-    throw fail('人声背景音分离超时，请稍后重试', 504);
+    throw transientMediaError('人声背景音分离超时，请稍后重试', 504);
   }
 
   async function separateVoiceWithMediaKit(sliceWavPath, scene, apiKey, mediaBase, onRetry = () => {}) {
