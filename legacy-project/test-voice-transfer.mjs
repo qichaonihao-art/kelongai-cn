@@ -350,3 +350,46 @@ test('voiceTransferService reuses _clip_source from online import and splits mul
     await rm(tempDir, { recursive: true, force: true });
   }
 });
+
+test('synthesizeMp3 retries transient Aliyun stalled timeout error automatically', async () => {
+  const tempDir = await mkdtemp(path.join(tmpdir(), 'vt-tts-retry-'));
+  try {
+    const vocalId = 'abcdef0123456789abcdef01';
+    await writeFile(path.join(tempDir, `${vocalId}_vt_vocal.wav`), makeFakeWavBuffer(128));
+    let synthAttempts = 0;
+
+    const service = createVoiceTransferService({
+      uploadTempDir: tempDir,
+      exec: async (cmd, args) => {
+        if (cmd === 'ffmpeg') {
+          await writeFile(args[args.length - 1], Buffer.from('ID3-ok'));
+          return { stdout: '', stderr: '' };
+        }
+        return { stdout: JSON.stringify({ format: { duration: '2.5' } }) };
+      },
+      getConfig: () => ({ aliyunApiKey: 'test-aliyun-key' }),
+      aliyunVoiceService: {
+        async create() {
+          return { output: { voice_id: 'voice-retry-test' }, engineModel: ALIYUN_VOICE_MODEL };
+        },
+        async synthesize() {
+          synthAttempts += 1;
+          if (synthAttempts === 1) {
+            throw Object.assign(new Error('[cosyvoice]Request processing stalled: no data timeout after flush'), { statusCode: 502 });
+          }
+          return makeFakeWavBuffer(256);
+        },
+      },
+      ensureTools: async () => {},
+      scheduleCleanup: () => {},
+      voiceDeployPollIntervalMs: 1,
+      sleepImpl: async () => {},
+    });
+
+    const out = await service.synthesizeMp3({ vocalId, text: '测试自动重试句子。' }, {});
+    assert.equal(out.ok, true);
+    assert.equal(synthAttempts, 2);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});

@@ -766,10 +766,13 @@ export function createVoiceTransferService({
         tempVoiceCache.set(vocalFingerprint, cachedVoice);
       }
 
-      // Poll automatically when freshly enrolled voice is still DEPLOYING (409).
+      // Poll automatically when freshly enrolled voice is still DEPLOYING (409),
+      // and retry up to 2 times on transient upstream Aliyun TTS stalls/timeouts.
       let wavBuffer = null;
       let lastError = null;
-      for (let attempt = 0; attempt < voiceDeployMaxAttempts; attempt++) {
+      let transientRetries = 0;
+      const maxTransientRetries = 2;
+      for (let attempt = 0; attempt < voiceDeployMaxAttempts + maxTransientRetries; attempt++) {
         try {
           wavBuffer = await aliyunVoiceService.synthesize({
             apiKey,
@@ -780,9 +783,19 @@ export function createVoiceTransferService({
           break;
         } catch (error) {
           lastError = error;
-          const isDeploying = Number(error?.statusCode) === 409 && /准备中|DEPLOYING/i.test(String(error?.message || ''));
+          const status = Number(error?.statusCode) || 0;
+          const msg = String(error?.message || '');
+          const isDeploying = status === 409 && /准备中|DEPLOYING/i.test(msg);
           if (isDeploying && attempt < voiceDeployMaxAttempts - 1) {
             await sleepImpl(voiceDeployPollIntervalMs);
+            continue;
+          }
+          const isTransientTts =
+            [429, 500, 502, 503, 504].includes(status) ||
+            /stalled|no data timeout|timeout|temporarily unavailable|internal\s*error|service\s*unavailable|ECONNRESET|ETIMEDOUT|fetch failed/i.test(msg);
+          if (isTransientTts && transientRetries < maxTransientRetries) {
+            transientRetries += 1;
+            await sleepImpl(voiceDeployPollIntervalMs * transientRetries);
             continue;
           }
           throw error;

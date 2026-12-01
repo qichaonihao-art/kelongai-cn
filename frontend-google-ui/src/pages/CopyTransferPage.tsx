@@ -3,6 +3,8 @@ import {
   ArrowRight,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Download,
   FileAudio,
   ImagePlus,
@@ -465,6 +467,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
   const [onlineElapsedSeconds, setOnlineElapsedSeconds] = useState(0);
 
   const [rows, setRows] = useState<Row[]>([]);
+  const [expandedRows, setExpandedRows] = useState<Record<string, boolean>>({});
   const [busy, setBusy] = useState(false);
   const [now, setNow] = useState(Date.now());
   const [message, setMessage] = useState('');
@@ -1413,85 +1416,103 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
                     </div>
                   )}
 
-                  {row.sentences && (
-                    <div className="mt-4 space-y-3">
-                      {row.sentences.map((sentence, index) => {
-                        const changed = sentence.changes.length > 0 || row.revisions?.[index] !== sentence.original;
-                        return (
-                          <div
-                            key={index}
-                            className={`rounded-2xl border p-4 text-sm ${
-                              changed ? 'border-amber-200/80 bg-amber-50/45' : 'border-black/[0.05] bg-[#f8f9fb]'
-                            }`}
-                          >
-                            <p className="text-xs text-slate-500">
-                              {sentence.start.toFixed(1)}–{sentence.end.toFixed(1)} 秒 · 说话人 {sentence.speakerId}
-                              {sentence.needsReview ? ' · 需检查长度' : ''}
-                            </p>
-                            <p className="mt-1.5 text-xs leading-5 text-slate-500">原文：{sentence.original}</p>
-                            <input
-                              className="mt-2 w-full rounded-xl border border-amber-200/80 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none transition-colors focus:border-amber-400 focus:ring-4 focus:ring-amber-500/10 disabled:opacity-60"
-                              aria-label={`第 ${index + 1} 句新文案`}
-                              value={row.revisions?.[index] || ''}
-                              disabled={busy || row.stage === '已完成'}
-                              onChange={(e) => {
-                                const revisions = [...(row.revisions || [])];
-                                revisions[index] = e.target.value;
-                                patch(row.key, { revisions, approved: false, stage: '待确认', detail: '文案已修改，请重新确认' });
-                              }}
-                            />
-                            {sentence.changes.length > 0 && (
-                              <p className="mt-1.5 text-xs text-amber-800">
-                                修改：{sentence.changes.map((change) => `${change.from} → ${change.to}`).join('；')}
-                              </p>
-                            )}
-                          </div>
-                        );
-                      })}
-                      {row.stage !== '已完成' && (
-                        <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                  {row.sentences && (() => {
+                    const isExpanded = Boolean(expandedRows[row.key]);
+                    const changedSentenceCount = row.sentences.filter(
+                      (sentence, idx) => sentence.changes.length > 0 || row.revisions?.[idx] !== sentence.original
+                    ).length;
+                    return (
+                      <div className="mt-4">
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200/80 bg-[#f8f9fb] px-3.5 py-2.5">
                           <button
                             type="button"
-                            disabled={busy || onlineLoading}
-                            className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-4 py-2.5 text-xs font-semibold text-white shadow-[0_6px_16px_-8px_rgba(217,119,6,0.65)] transition-colors hover:bg-amber-700 disabled:cursor-not-allowed disabled:opacity-40"
-                            onClick={() => void confirmAndRenderOne(row)}
+                            onClick={() => setExpandedRows((prev) => ({ ...prev, [row.key]: !prev[row.key] }))}
+                            className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 transition-colors hover:text-amber-700"
                           >
-                            {row.stage === '生成中' ? (
-                              <LoaderCircle className="size-3.5 animate-spin" />
-                            ) : (
-                              <Sparkles className="size-3.5" />
-                            )}
-                            {row.stage === '生成中'
-                              ? '正在生成 MP3…'
-                              : row.stage === '失败' && row.planId
-                                ? '重新生成这条 MP3'
-                                : row.approved && row.stage === '待生成'
-                                  ? '立即生成这条 MP3'
-                                  : '确认文案并生成 MP3'}
+                            {isExpanded ? <ChevronUp className="size-4 text-slate-500" /> : <ChevronDown className="size-4 text-slate-500" />}
+                            {isExpanded ? '收起文案修改记录' : '展开文案修改记录'}
+                            <span className="font-normal text-slate-400">
+                              （共 {row.sentences.length} 句 · 改动 {changedSentenceCount} 句）
+                            </span>
                           </button>
 
-                          {!row.approved && row.stage === '待确认' && (
-                            <button
-                              type="button"
-                              disabled={busy || onlineLoading}
-                              className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs font-medium text-slate-600 transition-colors hover:border-emerald-200 hover:bg-emerald-50/50 hover:text-emerald-700 disabled:opacity-40"
-                              onClick={() => markRowApproved(row)}
-                            >
-                              <Check className="size-3.5" />
-                              仅标记已确认（稍后批量生成）
-                            </button>
-                          )}
+                          {row.stage !== '已完成' && (
+                            <div className="flex flex-wrap items-center gap-2">
+                              <button
+                                type="button"
+                                disabled={busy || onlineLoading}
+                                className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-3.5 py-2 text-xs font-semibold text-white shadow-[0_6px_16px_-8px_rgba(217,119,6,0.65)] transition-colors hover:bg-amber-700 disabled:cursor-not-allowed disabled:opacity-40"
+                                onClick={() => void confirmAndRenderOne(row)}
+                              >
+                                {row.stage === '生成中' ? (
+                                  <LoaderCircle className="size-3.5 animate-spin" />
+                                ) : (
+                                  <Sparkles className="size-3.5" />
+                                )}
+                                {row.stage === '生成中'
+                                  ? '正在生成 MP3…'
+                                  : row.stage === '失败' && row.planId
+                                    ? '重新生成这条 MP3'
+                                    : row.approved && row.stage === '待生成'
+                                      ? '立即生成这条 MP3'
+                                      : '确认文案并生成 MP3'}
+                              </button>
 
-                          {row.approved && row.stage === '待生成' && (
-                            <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700">
-                              <CheckCircle2 className="size-3.5" />
-                              已确认文案，点击左侧按钮即可生成 MP3
-                            </span>
+                              {!row.approved && row.stage === '待确认' && (
+                                <button
+                                  type="button"
+                                  disabled={busy || onlineLoading}
+                                  className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-600 transition-colors hover:border-emerald-200 hover:bg-emerald-50/50 hover:text-emerald-700 disabled:opacity-40"
+                                  onClick={() => markRowApproved(row)}
+                                >
+                                  <Check className="size-3.5" />
+                                  仅标记已确认
+                                </button>
+                              )}
+                            </div>
                           )}
                         </div>
-                      )}
-                    </div>
-                  )}
+
+                        {isExpanded && (
+                          <div className="mt-3 space-y-3">
+                            {row.sentences.map((sentence, index) => {
+                              const changed = sentence.changes.length > 0 || row.revisions?.[index] !== sentence.original;
+                              return (
+                                <div
+                                  key={index}
+                                  className={`rounded-2xl border p-4 text-sm ${
+                                    changed ? 'border-amber-200/80 bg-amber-50/45' : 'border-black/[0.05] bg-[#f8f9fb]'
+                                  }`}
+                                >
+                                  <p className="text-xs text-slate-500">
+                                    {sentence.start.toFixed(1)}–{sentence.end.toFixed(1)} 秒 · 说话人 {sentence.speakerId}
+                                    {sentence.needsReview ? ' · 需检查长度' : ''}
+                                  </p>
+                                  <p className="mt-1.5 text-xs leading-5 text-slate-500">原文：{sentence.original}</p>
+                                  <input
+                                    className="mt-2 w-full rounded-xl border border-amber-200/80 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none transition-colors focus:border-amber-400 focus:ring-4 focus:ring-amber-500/10 disabled:opacity-60"
+                                    aria-label={`第 ${index + 1} 句新文案`}
+                                    value={row.revisions?.[index] || ''}
+                                    disabled={busy || row.stage === '已完成'}
+                                    onChange={(e) => {
+                                      const revisions = [...(row.revisions || [])];
+                                      revisions[index] = e.target.value;
+                                      patch(row.key, { revisions, approved: false, stage: '待确认', detail: '文案已修改，请重新确认' });
+                                    }}
+                                  />
+                                  {sentence.changes.length > 0 && (
+                                    <p className="mt-1.5 text-xs text-amber-800">
+                                      修改：{sentence.changes.map((change) => `${change.from} → ${change.to}`).join('；')}
+                                    </p>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </article>
               );
             })}
