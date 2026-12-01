@@ -766,6 +766,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
   const activeRow = rows.find((row) => ['上传中', '分析中', '生成中'].includes(row.stage));
   const doneCount = rows.filter((row) => row.stage === '已完成').length;
   const reviewCount = rows.filter((row) => row.stage === '待确认').length;
+  const failedCount = rows.filter((row) => row.stage === '失败').length;
 
   async function saveTemplate() {
     if (!profile.source.name.trim() || !profile.source.usage.trim() || !profile.target.name.trim() || !profile.target.usage.trim()) { setMessage('先填写两边的产品名称与使用方式'); return; }
@@ -829,6 +830,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
           )}
           <span className="tabular-nums">已完成 {doneCount}/{rows.length}</span>
           {reviewCount > 0 && <span className="font-semibold text-orange-700">待确认 {reviewCount}</span>}
+          {failedCount > 0 && <span className="font-semibold text-red-600">失败 {failedCount}</span>}
         </div>
       </header>
 
@@ -1017,7 +1019,11 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
                 />
                 {requireConfirm ? '生成前需确认文案' : '全自动生成（跳过确认）'}
               </label>
-              <span className="text-xs text-slate-400 tabular-nums">{rows.length} 条素材 · {doneCount} 条完成</span>
+              <span className="text-xs text-slate-400 tabular-nums">
+                {rows.length} 条素材 · {doneCount} 条完成
+                {reviewCount > 0 && <span className="font-medium text-orange-600"> · {reviewCount} 条待确认</span>}
+                {failedCount > 0 && <span className="font-semibold text-red-600"> · {failedCount} 条失败</span>}
+              </span>
             </div>
           </div>
 
