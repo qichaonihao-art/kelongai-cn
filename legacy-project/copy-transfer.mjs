@@ -128,9 +128,11 @@ export function createCopyTransferService({ uploadTempDir, voiceService, exec, e
     }
     const painting = normalizePaintingImages(body?.painting);
     const separated = await voiceService.separateForCopy({ sourceId, scene: 'Narrate' }, onProgress);
+    onProgress('核对分离后的背景音轨', 70);
     if (separated.musicId && !existsSync(path.join(uploadTempDir, `${separated.musicId}_vt_music.wav`))) {
       throw fail('原背景音乐暂不可用，请重新分析', 422);
     }
+    onProgress('核对转写时间轴', 74);
     const sentences = normalizeCopySentences(separated.sentences, separated.endSeconds);
     onProgress('Flash 对照产品信息修改文案', 78);
     const edits = await editText({ sentences, profile, painting });

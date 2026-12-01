@@ -728,25 +728,31 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
 
   async function analyzeAll() {
     if (busy || onlineLoading || !profile.source.name.trim() || !profile.source.usage.trim() || !profile.target.name.trim() || !profile.target.usage.trim()) { setMessage('请先填写原产品和目标产品的名称、使用方式'); return; }
-    if (paintingChanged && !batchImages.target && rows.some((row) => (row.stage === '待处理' || (row.stage === '失败' && !row.planId)) && (!row.imageMode || row.imageMode === 'batch'))) { setMessage('画面不同时，请先上传本批次的目标画心，或为每条素材单独设置'); return; }
+    if (paintingChanged && !batchImages.target && rows.some((row) => row.stage === '待处理' && (!row.imageMode || row.imageMode === 'batch'))) { setMessage('画面不同时，请先上传本批次的目标画心，或为每条素材单独设置'); return; }
     setBusy(true);
     setMessage(
       requireConfirm
-        ? '正在逐条分析，分析完成后会停下供你核对并确认文案。请保持页面打开。'
-        : '正在全自动处理：分析完成后将自动生成 MP3，无需手动确认。请保持页面打开。'
+        ? '同时处理最多 2 条；一条等待人声分离时，另一条继续。分析完成后请核对文案。请保持页面打开。'
+        : '同时处理最多 2 条；一条等待人声分离时，另一条继续。完成后自动生成 MP3，请保持页面打开。'
     );
     try {
-      // One at a time, including upload and ASR, to protect the shared server.
-      for (const row of rows) {
-        if (row.stage === '待处理' || (row.stage === '失败' && !row.planId)) {
-          await analyzeOne(row, profile, requireConfirm);
-        } else if (row.stage === '失败' && row.planId && row.revisions) {
-          // Analysis already succeeded; only retry MP3 synthesis without re-charging ASR/LLM.
-          await renderOne({ ...row, approved: true });
-        } else if (!requireConfirm && (row.stage === '待确认' || row.stage === '待生成') && row.planId && row.revisions) {
-          await renderOne({ ...row, approved: true });
+      // Two bounded workers: a remote separation that waits for its result
+      // leaves the other worker free to process the next file.
+      let nextIndex = 0;
+      const processNext = async () => {
+        while (nextIndex < rows.length) {
+          const row = rows[nextIndex++];
+          if (row.stage === '待处理') {
+            await analyzeOne(row, profile, requireConfirm);
+          } else if (row.stage === '失败' && row.planId && row.revisions) {
+            // Analysis already succeeded; only retry MP3 synthesis without re-charging ASR/LLM.
+            await renderOne({ ...row, approved: true });
+          } else if (!requireConfirm && (row.stage === '待确认' || row.stage === '待生成') && row.planId && row.revisions) {
+            await renderOne({ ...row, approved: true });
+          }
         }
-      }
+      };
+      await Promise.all(Array.from({ length: Math.min(2, rows.length) }, () => processNext()));
     } finally { setBusy(false); }
   }
 
@@ -833,7 +839,8 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
     'w-full rounded-xl border border-amber-200/90 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none transition-colors placeholder:text-slate-400 focus:border-amber-500 focus:ring-4 focus:ring-amber-500/15 disabled:opacity-60';
   const input =
     'w-full rounded-xl border border-slate-200/90 bg-[#f8f9fb] px-3.5 py-2.5 text-sm text-slate-900 outline-none transition-colors placeholder:text-slate-400 focus:border-amber-400 focus:bg-white focus:ring-4 focus:ring-amber-500/10 disabled:opacity-60';
-  const activeRow = rows.find((row) => ['上传中', '分析中', '生成中'].includes(row.stage));
+  const activeRows = rows.filter((row) => ['上传中', '分析中', '生成中'].includes(row.stage));
+  const activeRow = activeRows[0];
   const doneCount = rows.filter((row) => row.stage === '已完成').length;
   const reviewCount = rows.filter((row) => row.stage === '待确认').length;
   const failedCount = rows.filter((row) => row.stage === '失败').length;
@@ -1449,7 +1456,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
                 !rows.some(
                   (row) =>
                     row.stage === '待处理' ||
-                    row.stage === '失败' ||
+                    (row.stage === '失败' && Boolean(row.planId)) ||
                     (!requireConfirm && (row.stage === '待确认' || row.stage === '待生成') && Boolean(row.planId))
                 )
               }
@@ -1489,8 +1496,8 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
             )}
           </div>
 
-          {activeRow && (
-            <div role="status" aria-live="polite" className="relative mt-4 overflow-hidden rounded-2xl border border-amber-200/80 bg-amber-50/55 p-4">
+          {activeRows.map((row) => (
+            <div key={row.key} role="status" aria-live="polite" className="relative mt-4 overflow-hidden rounded-2xl border border-amber-200/80 bg-amber-50/55 p-4">
               <div className="copy-transfer-scan pointer-events-none absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-amber-300/30 to-transparent" />
               <div className="relative flex items-center justify-between gap-3">
                 <div className="flex min-w-0 items-center gap-2.5">
@@ -1501,25 +1508,25 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
                     <div className="flex items-center gap-2">
                       <span className="size-1.5 animate-pulse rounded-full bg-amber-500" />
                       <span className="truncate text-xs font-semibold text-slate-900">
-                        {activeRow.stage} · {activeRow.fileName}
+                        {row.stage} · {row.fileName}
                       </span>
                     </div>
                     <p className="mt-0.5 text-xs text-slate-500">
-                      {activeRow.detail || '正在准备'} · 已用时 {Math.floor(Math.max(0, now - (activeRow.startedAt || now)) / 60000)}分
-                      {String(Math.floor(Math.max(0, now - (activeRow.startedAt || now)) / 1000) % 60).padStart(2, '0')}秒
+                      {row.detail || '正在准备'} · 已用时 {Math.floor(Math.max(0, now - (row.startedAt || now)) / 60000)}分
+                      {String(Math.floor(Math.max(0, now - (row.startedAt || now)) / 1000) % 60).padStart(2, '0')}秒
                     </p>
                   </div>
                 </div>
-                <span className="font-mono text-lg font-bold tabular-nums text-amber-700">{activeRow.progress ?? 0}%</span>
+                <span className="font-mono text-lg font-bold tabular-nums text-amber-700">{row.progress ?? 0}%</span>
               </div>
               <div className="relative mt-3 h-2 overflow-hidden rounded-full bg-amber-100">
                 <div
                   className="h-full rounded-full bg-gradient-to-r from-amber-500 to-orange-400 transition-[width] duration-700"
-                  style={{ width: `${activeRow.progress ?? 0}%` }}
+                  style={{ width: `${row.progress ?? 0}%` }}
                 />
               </div>
             </div>
-          )}
+          ))}
 
           {!activeRow && message && (
             <p className="mt-4 rounded-xl border border-amber-200/70 bg-amber-50/60 px-4 py-2.5 text-xs font-medium text-amber-900">{message}</p>

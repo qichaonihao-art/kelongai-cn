@@ -42,6 +42,7 @@ test('voiceTransferService retries transient separation failure before cloning a
     const fetchCalls = [];
     let pollCount = 0;
     let submitCount = 0;
+    let uploadRequestCount = 0;
     const fakeVocalWav = makeFakeWavBuffer(128);
     const fakeTtsWav = makeFakeWavBuffer(256);
 
@@ -75,6 +76,7 @@ test('voiceTransferService retries transient separation failure before cloning a
     const fetchImpl = async (url, options = {}) => {
       fetchCalls.push({ url: String(url), method: options.method || 'GET', body: options.body });
       if (String(url).endsWith('/api/v1/tools-sync/request-media-upload-url')) {
+        if (++uploadRequestCount === 1) return new Response(JSON.stringify({ message: 'temporary overload' }), { status: 503 });
         return new Response(JSON.stringify({
           success: true,
           result: {
@@ -97,20 +99,18 @@ test('voiceTransferService retries transient separation failure before cloning a
         assert.equal(payload.audio_url, 'mediakit://audio-123');
         assert.equal(payload.scene, 'Narrate');
         assert.equal(payload.output_format, 'wav');
+        assert.match(payload.client_token, /^[a-f0-9]{32}$/);
+        if (submitCount === 1) throw new Error('submit response lost');
         return new Response(JSON.stringify({
           success: true,
           task_id: `amk-tool-separate-voice-test${submitCount}`,
         }), { status: 200 });
       }
-      if (String(url).includes('/api/v1/tasks/amk-tool-separate-voice-test1')) {
-        pollCount += 1;
-        if (pollCount === 1) {
-          return new Response(JSON.stringify({ message: 'temporary overload' }), { status: 503 });
-        }
-        return new Response(JSON.stringify({ success: true, status: 'failed', error_message: '人声背景音分离失败' }), { status: 200 });
-      }
       if (String(url).includes('/api/v1/tasks/amk-tool-separate-voice-test2')) {
         pollCount += 1;
+        if (pollCount <= 3) {
+          return new Response(JSON.stringify({ success: false, error: { code: 'RateLimitExceeded', message: 'temporarily rate limited' } }));
+        }
         return new Response(JSON.stringify({
           success: true,
           status: 'completed',
@@ -196,8 +196,11 @@ test('voiceTransferService retries transient separation failure before cloning a
     assert.equal(sep1.scene, 'Narrate');
     assert.equal(sep1.retried, true);
     assert.equal(submitCount, 2);
-    assert.equal(pollCount, 3);
+    assert.equal(pollCount, 4);
     assert.equal(fetchCalls.filter(({ url }) => url.endsWith('/api/v1/tools-sync/request-media-upload-url')).length, 2);
+    const submissions = fetchCalls.filter(({ url }) => url.endsWith('/api/v1/tools/separate-voice')).map(({ body }) => JSON.parse(body));
+    assert.equal(submissions[0].client_token, submissions[1].client_token);
+    assert.equal(submissions[0].audio_url, submissions[1].audio_url);
 
     // 2b. Same range/scene hits cache without calling MediaKit again
     const sep2 = await service.separateVocal({
@@ -248,6 +251,130 @@ test('groupSpeakerSegments merges close turns and filters tiny blips', () => {
   assert.equal(speakers[0].sampleText, '你好，欢迎光临。');
   assert.equal(speakers[1].speakerId, 1);
   assert.equal(speakers[1].sampleText, '谢谢大家的支持！');
+});
+
+test('copy transfer does not resubmit a remote separation when its outcome is unknown', async () => {
+  const tempDir = await mkdtemp(path.join(tmpdir(), 'vt-timeout-'));
+  try {
+    const sourceId = 'abcdef1234567890abcdef12';
+    await writeFile(path.join(tempDir, `${sourceId}_vt_source`), makeFakeWavBuffer());
+    let submissions = 0;
+    const service = createVoiceTransferService({
+      uploadTempDir: tempDir,
+      exec: async (cmd, args) => {
+        if (cmd === 'ffprobe') return { stdout: JSON.stringify({ streams: [{ codec_type: 'audio', sample_rate: '24000', channels: 1 }], format: { duration: '57' } }) };
+        await writeFile(args[args.length - 1], makeFakeWavBuffer());
+        return { stdout: '' };
+      },
+      fetchImpl: async (url, options = {}) => {
+        if (String(url).endsWith('/request-media-upload-url')) return new Response(JSON.stringify({ result: { file_id: 'mediakit://test', upload_url: 'https://upload.test/audio' } }));
+        if (String(url) === 'https://upload.test/audio') {
+          for await (const _chunk of options.body) {}
+          return new Response('', { status: 200 });
+        }
+        if (String(url).endsWith('/separate-voice')) {
+          submissions++;
+          return new Response(JSON.stringify({ task_id: 'remote-task-123' }));
+        }
+        throw new Error(`Unexpected URL: ${url}`);
+      },
+      getConfig: () => ({ mediaKey: 'test-key' }),
+      ensureTools: async () => {},
+      separatePollTimeoutMs: 0,
+      sleepImpl: async () => {},
+    });
+    await assert.rejects(
+      service.separateForCopy({ sourceId, scene: 'Narrate' }, () => {}),
+      /任务 remote-task-123 在 0 分钟内未完成；文件是否有问题尚未确认/
+    );
+    assert.equal(submissions, 1);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
+test('MediaKit HTTP 200 with success false reports the actual query error immediately', async () => {
+  const tempDir = await mkdtemp(path.join(tmpdir(), 'vt-query-error-'));
+  try {
+    const sourceId = 'abcdef1234567890abcdef12';
+    await writeFile(path.join(tempDir, `${sourceId}_vt_source`), makeFakeWavBuffer());
+    let submissions = 0;
+    const service = createVoiceTransferService({
+      uploadTempDir: tempDir,
+      exec: async (cmd, args) => {
+        if (cmd === 'ffprobe') return { stdout: JSON.stringify({ streams: [{ codec_type: 'audio', sample_rate: '24000', channels: 1 }], format: { duration: '57' } }) };
+        await writeFile(args[args.length - 1], makeFakeWavBuffer());
+        return { stdout: '' };
+      },
+      fetchImpl: async (url, options = {}) => {
+        if (String(url).endsWith('/request-media-upload-url')) return new Response(JSON.stringify({ result: { file_id: 'mediakit://test', upload_url: 'https://upload.test/audio' } }));
+        if (String(url) === 'https://upload.test/audio') {
+          for await (const _chunk of options.body) {}
+          return new Response('', { status: 200 });
+        }
+        if (String(url).endsWith('/separate-voice')) {
+          submissions++;
+          return new Response(JSON.stringify({ task_id: 'remote-task-456' }));
+        }
+        if (String(url).endsWith('/tasks/remote-task-456')) {
+          return new Response(JSON.stringify({ success: false, error: { code: 'TaskNotFound', message: 'Task is not found' } }));
+        }
+        throw new Error(`Unexpected URL: ${url}`);
+      },
+      getConfig: () => ({ mediaKey: 'test-key' }),
+      ensureTools: async () => {},
+      separatePollIntervalMs: 1,
+      separatePollTimeoutMs: 1000,
+      sleepImpl: async () => {},
+    });
+    await assert.rejects(service.separateForCopy({ sourceId, scene: 'Narrate' }, () => {}), /查询人声分离任务 remote-task-456 失败（TaskNotFound）：Task is not found/);
+    assert.equal(submissions, 1);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
+test('confirmed transient MediaKit task failure retries once with a new client token', async () => {
+  const tempDir = await mkdtemp(path.join(tmpdir(), 'vt-terminal-retry-'));
+  try {
+    const sourceId = 'abcdef1234567890abcdef12';
+    await writeFile(path.join(tempDir, `${sourceId}_vt_source`), makeFakeWavBuffer());
+    const tokens = [];
+    const service = createVoiceTransferService({
+      uploadTempDir: tempDir,
+      exec: async (cmd, args) => {
+        if (cmd === 'ffprobe') return { stdout: JSON.stringify({ streams: [{ codec_type: 'audio', sample_rate: '24000', channels: 1 }], format: { duration: '15' } }) };
+        await writeFile(args[args.length - 1], makeFakeWavBuffer());
+        return { stdout: '' };
+      },
+      fetchImpl: async (url, options = {}) => {
+        if (String(url).endsWith('/request-media-upload-url')) return new Response(JSON.stringify({ result: { file_id: 'mediakit://test', upload_url: 'https://upload.test/audio' } }));
+        if (String(url) === 'https://upload.test/audio') {
+          for await (const _chunk of options.body) {}
+          return new Response('', { status: 200 });
+        }
+        if (String(url).endsWith('/separate-voice')) {
+          tokens.push(JSON.parse(options.body).client_token);
+          return new Response(JSON.stringify({ task_id: `task-${tokens.length}` }));
+        }
+        if (String(url).endsWith('/tasks/task-1')) return new Response(JSON.stringify({ success: true, status: 'failed', error: { code: 'InternalError', message: 'temporary worker failure' } }));
+        if (String(url).endsWith('/tasks/task-2')) return new Response(JSON.stringify({ success: true, status: 'completed', result: { voice_audio_url: 'https://cdn.test/voice.wav' } }));
+        if (String(url) === 'https://cdn.test/voice.wav') return new Response(makeFakeWavBuffer());
+        throw new Error(`Unexpected URL: ${url}`);
+      },
+      getConfig: () => ({ mediaKey: 'test-key' }),
+      ensureTools: async () => {},
+      scheduleCleanup: () => {},
+      separatePollIntervalMs: 1,
+      sleepImpl: async () => {},
+    });
+    const result = await service.separateVocal({ sourceId, scene: 'Narrate' });
+    assert.equal(result.retried, true);
+    assert.equal(tokens.length, 2);
+    assert.notEqual(tokens[0], tokens[1]);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
 });
 
 test('voiceTransferService reuses _clip_source from online import and splits multi-speaker vocals', async () => {

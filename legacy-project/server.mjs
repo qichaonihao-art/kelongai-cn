@@ -21590,12 +21590,26 @@ function enqueueVoiceSeparation(body) {
 }
 const copyTransferTemplateStore = createCopyTransferTemplateStore({ runtimeStateDir: RUNTIME_STATE_DIR });
 let copyTransferQueue = Promise.resolve();
+const copyTransferAnalysisQueue = [];
+let activeCopyTransferAnalyses = 0;
+const MAX_COPY_TRANSFER_ANALYSES = 2;
 
-function enqueueCopyTransferJob(task) {
+function drainCopyTransferAnalyses() {
+  while (activeCopyTransferAnalyses < MAX_COPY_TRANSFER_ANALYSES && copyTransferAnalysisQueue.length) {
+    const run = copyTransferAnalysisQueue.shift();
+    activeCopyTransferAnalyses += 1;
+    void run().finally(() => {
+      activeCopyTransferAnalyses -= 1;
+      drainCopyTransferAnalyses();
+    });
+  }
+}
+
+function enqueueCopyTransferJob(task, { analysis = false } = {}) {
   const id = randomBytes(12).toString('hex');
   const job = { id, status: 'queued', stage: '排队等待', percent: 0, createdAt: Date.now() };
   copyTransferJobs.set(id, job);
-  const run = copyTransferQueue.then(async () => {
+  const run = async () => {
     job.status = 'running';
     try {
       job.result = await task((stage, percent) => {
@@ -21605,10 +21619,21 @@ function enqueueCopyTransferJob(task) {
       job.status = 'completed';
       job.percent = 100;
     }
-    catch (error) { job.error = error?.message || '任务失败'; job.status = 'failed'; }
-  });
-  copyTransferQueue = run.catch(() => {});
-  setTimeout(() => copyTransferJobs.delete(id), 2 * 60 * 60 * 1000).unref?.();
+    catch (error) {
+      const message = error?.message || '失败，具体原因未确认';
+      job.error = message.startsWith(`${job.stage}：`) ? message : `${job.stage === '排队等待' ? '处理任务' : job.stage}：${message}`;
+      job.status = 'failed';
+      console.warn('[copy-transfer] task failed', { jobId: id, stage: job.stage, elapsedMs: Date.now() - job.createdAt, error: job.error });
+    } finally {
+      setTimeout(() => copyTransferJobs.delete(id), 2 * 60 * 60 * 1000).unref?.();
+    }
+  };
+  if (analysis) {
+    copyTransferAnalysisQueue.push(run);
+    drainCopyTransferAnalyses();
+  } else {
+    copyTransferQueue = copyTransferQueue.then(run, run);
+  }
   return { jobId: id, status: job.status };
 }
 
@@ -21630,7 +21655,7 @@ async function handleCopyTransferRoute(req, res, url) {
         const result = await copyTransferService.analyze(body, progress);
         for (const speaker of result.speakers) markCopyTransferMedia(speaker.vocalUrl);
         return result;
-      }));
+      }, { analysis: true }));
     } else if (req.method === 'POST' && url.pathname === '/api/copy-transfer/render') {
       const body = await readRequestBody(req);
       sendJson(res, 202, enqueueCopyTransferJob(async (progress) => {
