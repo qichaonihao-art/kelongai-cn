@@ -177,8 +177,20 @@ export async function getImageTaskStatus(id: number): Promise<ImageTask> {
   return task;
 }
 
-export async function getImageTaskResultBlob(taskId: number, resultIndex: number): Promise<Blob> {
-  const response = await fetch(`/api/image/tasks/${taskId}/results/${resultIndex}`, {
+export function getImageTaskPreviewUrl(task: ImageTask, resultIndex: number, fallbackUrl: string): string {
+  if (task.id > 0 && String(task.resolution || '').toLowerCase() === '8k') {
+    return `/api/image/tasks/${task.id}/results/${resultIndex}?preview=1`;
+  }
+  return fallbackUrl;
+}
+
+export async function getImageTaskResultBlob(
+  taskId: number,
+  resultIndex: number,
+  options?: { download?: boolean }
+): Promise<Blob> {
+  const query = options?.download ? '?download=1' : '';
+  const response = await fetch(`/api/image/tasks/${taskId}/results/${resultIndex}${query}`, {
     credentials: 'include',
   });
   if (!response.ok) {

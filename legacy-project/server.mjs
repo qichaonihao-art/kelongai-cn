@@ -57,8 +57,8 @@ const DOUBAO_COPY_TEXT_TIMEOUT_MS = 3 * 60 * 1000;
 const QWEN_CREATIVE_MULTIMODAL_MODEL = 'qwen3.8-max';
 const QWEN_CREATIVE_MULTIMODAL_TIMEOUT_MS = 10 * 60 * 1000;
 const APIMART_API_BASE_URL = String(process.env.APIMART_API_BASE_URL || 'https://api.apimart.ai/v1').trim().replace(/\/+$/g, '');
-const APIMART_IMAGE_TEXT_MODEL = String(process.env.APIMART_IMAGE_TEXT_MODEL || 'gpt-image-2.5-flare').trim();
-const APIMART_IMAGE_EDIT_MODEL = String(process.env.APIMART_IMAGE_EDIT_MODEL || 'gpt-image-2.5-sunburst').trim();
+const APIMART_IMAGE_TEXT_MODEL = String(process.env.APIMART_IMAGE_TEXT_MODEL || 'gpt-image-2.6-sunburst').trim();
+const APIMART_IMAGE_EDIT_MODEL = String(process.env.APIMART_IMAGE_EDIT_MODEL || 'gpt-image-2.6-sunburst').trim();
 const APIMART_IMAGE_FALLBACK_MODEL = String(process.env.APIMART_IMAGE_FALLBACK_MODEL || process.env.APIMART_IMAGE_MODEL || 'gpt-image-2').trim();
 const APIMART_KLING_IMAGE_MODEL = String(process.env.APIMART_KLING_IMAGE_MODEL || 'kling-v4-image').trim();
 const KLING_IMAGE_SIZES = new Set(['auto', '16:9', '9:16', '1:1', '4:3', '3:4', '3:2', '2:3', '21:9']);
@@ -6007,6 +6007,7 @@ async function handleCreateImageTask(req, res) {
       quick: { resolution: '1k', quality: 'medium' },
       standard: { resolution: '2k', quality: 'high' },
       fine: { resolution: '4k', quality: 'xhigh' },
+      print: { resolution: '4k', quality: 'max' },
     };
     const legacyResolutionMode = { '1k': 'quick', '2k': 'standard', '4k': 'fine' }[String(body.resolution || '').toLowerCase()];
     const requestedMode = String(body.generation_mode || legacyResolutionMode || 'quick').toLowerCase();
@@ -6158,6 +6159,16 @@ async function handleGetImageTaskStatus(req, res, id) {
       task.status = 'completed';
       task.result_urls = urls;
       task.completed_at = upstreamTask.completed || Math.floor(Date.now() / 1000);
+      if (String(task.resolution || '').toLowerCase() === '8k' && urls.length > 0) {
+        urls.forEach((resultUrl, idx) => {
+          try {
+            const parsed = new URL(resultUrl);
+            if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+              void ensureImageTaskResultPreview(task.id, idx, parsed).catch(() => {});
+            }
+          } catch {}
+        });
+      }
     } else if (upstreamStatus === 'failed') {
       dbUpdateImageTaskStatus(task.id, {
         status: 'failed',
@@ -6207,6 +6218,76 @@ async function handleDeleteImageTask(req, res, id) {
   }
 }
 
+const IMAGE_PREVIEW_CACHE_DIR = path.join(RUNTIME_STATE_DIR, 'image-previews');
+const IMAGE_PREVIEW_MAX_EDGE = 1280;
+const IMAGE_RESULT_FETCH_TIMEOUT_MS = 5 * 60 * 1000;
+const imagePreviewInFlight = new Map();
+
+async function ensureImageTaskResultPreview(taskId, index, parsedUrl) {
+  const previewPath = path.join(IMAGE_PREVIEW_CACHE_DIR, `task-${taskId}-${index}.jpg`);
+  try {
+    const info = await stat(previewPath);
+    if (info.size > 0) return previewPath;
+  } catch {
+    // Cache miss
+  }
+
+  const cacheKey = `${taskId}-${index}`;
+  if (imagePreviewInFlight.has(cacheKey)) {
+    return imagePreviewInFlight.get(cacheKey);
+  }
+
+  const job = (async () => {
+    await mkdir(IMAGE_PREVIEW_CACHE_DIR, { recursive: true });
+    const stamp = `${Date.now()}-${randomBytes(4).toString('hex')}`;
+    const tmpSrc = path.join(IMAGE_PREVIEW_CACHE_DIR, `tmp-src-${taskId}-${index}-${stamp}.img`);
+    const tmpOut = path.join(IMAGE_PREVIEW_CACHE_DIR, `tmp-out-${taskId}-${index}-${stamp}.jpg`);
+    try {
+      const upstreamRes = await fetch(parsedUrl, {
+        headers: { Accept: 'image/*' },
+        signal: AbortSignal.timeout(IMAGE_RESULT_FETCH_TIMEOUT_MS),
+      });
+      if (!upstreamRes.ok || !upstreamRes.body) {
+        throw new Error(`读取生成图片失败（HTTP ${upstreamRes.status}）`);
+      }
+      const contentType = String(upstreamRes.headers.get('content-type') || 'image/png').split(';')[0].trim();
+      if (!contentType.startsWith('image/')) {
+        throw new Error('上游返回的内容不是图片');
+      }
+
+      await pipeline(Readable.fromWeb(upstreamRes.body), createWriteStream(tmpSrc));
+
+      await execFileAsync(
+        'ffmpeg',
+        [
+          '-hide_banner',
+          '-loglevel', 'error',
+          '-y',
+          '-i', tmpSrc,
+          '-vf', `scale='min(${IMAGE_PREVIEW_MAX_EDGE},iw)':'min(${IMAGE_PREVIEW_MAX_EDGE},ih)':force_original_aspect_ratio=decrease`,
+          '-q:v', '4',
+          '-frames:v', '1',
+          tmpOut,
+        ],
+        { maxBuffer: 4 * 1024 * 1024 }
+      );
+
+      await rename(tmpOut, previewPath);
+      return previewPath;
+    } finally {
+      await unlink(tmpSrc).catch(() => {});
+      await unlink(tmpOut).catch(() => {});
+    }
+  })();
+
+  imagePreviewInFlight.set(cacheKey, job);
+  try {
+    return await job;
+  } finally {
+    imagePreviewInFlight.delete(cacheKey);
+  }
+}
+
 async function handleGetImageTaskResult(req, res, id, resultIndex) {
   try {
     const task = dbGetImageTaskById(Number(id));
@@ -6229,8 +6310,25 @@ async function handleGetImageTaskResult(req, res, id, resultIndex) {
       return;
     }
 
+    const reqUrl = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+    const isPreview = reqUrl.searchParams.get('preview') === '1';
+    const isDownload = reqUrl.searchParams.get('download') === '1';
+
+    if (isPreview) {
+      const previewPath = await ensureImageTaskResultPreview(task.id, index, parsedUrl);
+      const info = await stat(previewPath);
+      res.writeHead(200, {
+        'Content-Type': 'image/jpeg',
+        'Content-Length': info.size,
+        'Cache-Control': 'private, max-age=86400',
+      });
+      await pipeline(createReadStream(previewPath), res);
+      return;
+    }
+
     const upstreamRes = await fetch(parsedUrl, {
       headers: { Accept: 'image/*' },
+      signal: AbortSignal.timeout(IMAGE_RESULT_FETCH_TIMEOUT_MS),
     });
     if (!upstreamRes.ok) {
       sendJson(res, 502, { error: `读取生成图片失败（HTTP ${upstreamRes.status}）` });
@@ -6240,6 +6338,18 @@ async function handleGetImageTaskResult(req, res, id, resultIndex) {
     const contentType = String(upstreamRes.headers.get('content-type') || 'image/png').split(';')[0].trim();
     if (!contentType.startsWith('image/')) {
       sendJson(res, 502, { error: '上游返回的内容不是图片' });
+      return;
+    }
+
+    if (isDownload && upstreamRes.body) {
+      const contentLength = upstreamRes.headers.get('content-length');
+      const headers = {
+        'Content-Type': contentType,
+        'Cache-Control': 'private, max-age=300',
+        ...(contentLength ? { 'Content-Length': contentLength } : {}),
+      };
+      res.writeHead(200, headers);
+      await pipeline(Readable.fromWeb(upstreamRes.body), res);
       return;
     }
 
@@ -6256,7 +6366,11 @@ async function handleGetImageTaskResult(req, res, id, resultIndex) {
     });
     res.end(content);
   } catch (error) {
-    sendJson(res, 502, { error: error.message || '读取生成图片失败' });
+    if (!res.headersSent) {
+      sendJson(res, 502, { error: error.message || '读取生成图片失败' });
+    } else {
+      res.destroy(error);
+    }
   }
 }
 

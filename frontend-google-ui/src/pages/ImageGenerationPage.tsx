@@ -32,6 +32,7 @@ import {
   replaceImageTaskSnapshot,
   saveImageTaskSnapshot,
   getImageTaskResultBlob,
+  getImageTaskPreviewUrl,
 } from "@/src/lib/image";
 import { saveUploadHistory } from "@/src/lib/uploadHistory";
 import {
@@ -57,7 +58,7 @@ const IMAGE_MODELS: Array<{
   badge: string;
   description: string;
 }> = [
-  { value: 'gpt', label: 'ChatGPT Image', badge: '1K-4K', description: 'ChatGPT Image 2.5，支持快速预览 / 标准 / 精细 3 档' },
+  { value: 'gpt', label: 'ChatGPT 2.6', badge: '1K-4K', description: 'GPT Image 2.6 Sunburst，支持 5:4 等全比例与最高画质' },
   { value: 'kling', label: '可灵 Kling V4', badge: '2K-8K', description: 'Kling V4 Image，支持 2K / 4K / 原生 8K PNG' },
 ];
 
@@ -101,7 +102,7 @@ const KLING_RESOLUTIONS: Array<{
   { value: '8K', label: '8K', description: '原生 8K 超清（约 80-130MB PNG，耗时约 2-3 分钟）' },
 ];
 
-type GenerationMode = 'quick' | 'standard' | 'fine';
+type GenerationMode = 'quick' | 'standard' | 'fine' | 'print';
 
 const GENERATION_MODES: Array<{
   value: GenerationMode;
@@ -110,15 +111,17 @@ const GENERATION_MODES: Array<{
   resolution: string;
   quality: string;
 }> = [
-  { value: 'quick', label: '快速预览', description: '速度优先，默认选中', resolution: '1k', quality: 'medium' },
-  { value: 'standard', label: '标准出图', description: '日常出图', resolution: '2k', quality: 'high' },
-  { value: 'fine', label: '精细成品', description: '最终交付', resolution: '4k', quality: 'xhigh' },
+  { value: 'quick', label: '快速预览', description: '1K · 中质量，速度优先', resolution: '1k', quality: 'medium' },
+  { value: 'standard', label: '标准出图', description: '2K · 高质量，日常出图', resolution: '2k', quality: 'high' },
+  { value: 'fine', label: '精细成品', description: '4K · 极高质量，常规成品', resolution: '4k', quality: 'xhigh' },
+  { value: 'print', label: '印刷顶配', description: '4K · 最高质量 (max)，适合画心精印', resolution: '4k', quality: 'max' },
 ];
 
 const MODE_LABELS: Record<string, string> = {
   quick: '快速预览',
   standard: '标准出图',
   fine: '精细成品',
+  print: '印刷顶配',
 };
 
 const MAX_REFERENCE_IMAGES_GPT = 16;
@@ -156,6 +159,7 @@ function getTaskStatusMeta(status: string) {
 
 function getModelDisplayName(model?: string) {
   if (model?.includes('kling')) return 'Kling V4 Image';
+  if (model?.includes('2.6-sunburst')) return 'GPT Image 2.6 Sunburst';
   if (model?.includes('sunburst')) return 'Image 2.5 Sunburst';
   if (model?.includes('flare')) return 'Image 2.5 Flare';
   return 'Image 2';
@@ -185,12 +189,13 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
   const [configStatus, setConfigStatus] = useState<{ reachable: boolean; gptImageApiKey: boolean } | null>(null);
   const [referenceImages, setReferenceImages] = useState<string[]>([]);
   const [isProcessingImages, setIsProcessingImages] = useState(false);
-  const [previewItem, setPreviewItem] = useState<{ url: string; task?: ImageTask; index?: number } | null>(null);
+  const [previewItem, setPreviewItem] = useState<{ url: string; originalUrl?: string; task?: ImageTask; index?: number } | null>(null);
   const [showSidebar, setShowSidebar] = useState(false);
   const [ratioMenuOpen, setRatioMenuOpen] = useState(false);
   const [isDraggingRefImage, setIsDraggingRefImage] = useState(false);
   const [saveDirHandle, setSaveDirHandle] = useState<FileSystemDirectoryHandle | null>(null);
   const [toastMessage, setToastMessage] = useState('');
+  const [downloadingImageKey, setDownloadingImageKey] = useState<string | null>(null);
   const [pushingImageKey, setPushingImageKey] = useState<string | null>(null);
   const [pushedImageKeys, setPushedImageKeys] = useState<Set<string>>(() => new Set());
   const pollingRefs = useRef<Map<number, number>>(new Map());
@@ -518,11 +523,7 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
     const currentMode = GENERATION_MODES.find((mode) => mode.value === generationMode) || GENERATION_MODES[0];
     const currentResolution = isKling ? klingResolution.toLowerCase() : currentMode.resolution;
     const currentQuality = isKling ? '' : currentMode.quality;
-    const currentModel = isKling
-      ? 'kling-v4-image'
-      : currentRefImages.length > 0
-        ? 'gpt-image-2.5-sunburst'
-        : 'gpt-image-2.5-flare';
+    const currentModel = isKling ? 'kling-v4-image' : 'gpt-image-2.6-sunburst';
     const currentGenerationMode = isKling ? klingResolution.toLowerCase() : currentMode.value;
 
     // Optimistic task: immediately show in chat
@@ -634,7 +635,10 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
   }
 
   async function handleDownload(url: string, task?: ImageTask, resultIndex?: number) {
+    const downloadKey = task && typeof resultIndex === 'number' ? `${task.id}-${resultIndex}` : url;
+    if (downloadingImageKey === downloadKey) return;
     setError('');
+    setDownloadingImageKey(downloadKey);
     try {
       let activeDirHandle = saveDirHandle;
       const canUseDirPicker = supportsLocalDirectorySave();
@@ -655,10 +659,15 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
         }
       }
 
+      const is8k = String(task?.resolution || '').toLowerCase() === '8k';
+      if (is8k) {
+        setToastMessage('正在下载 8K 原图（约 80-130MB），请稍候…');
+      }
+
       let blob: Blob;
       if (task && typeof resultIndex === 'number' && task.id > 0) {
         try {
-          blob = await getImageTaskResultBlob(task.id, resultIndex);
+          blob = await getImageTaskResultBlob(task.id, resultIndex, { download: true });
         } catch {
           const response = await fetch(url);
           blob = await response.blob();
@@ -701,6 +710,8 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
       }
       // fallback: open in new tab
       window.open(url, '_blank');
+    } finally {
+      setDownloadingImageKey((current) => (current === downloadKey ? null : current));
     }
   }
 
@@ -786,7 +797,8 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
             {tasks.map((task) => {
               const meta = getTaskStatusMeta(task.status);
               const StatusIcon = meta.icon;
-              const thumb = task.result_urls?.[0];
+              const rawThumb = task.result_urls?.[0];
+              const thumb = rawThumb ? getImageTaskPreviewUrl(task, 0, rawThumb) : undefined;
               const isSpinning = task.status !== 'completed' && task.status !== 'failed' && task.status !== 'submitted';
               return (
                 <div
@@ -928,7 +940,12 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
                     if (resUpper === '2K' || resUpper === '4K' || resUpper === '8K') {
                       setKlingResolution(resUpper);
                     }
-                  } else if (task.generation_mode === 'quick' || task.generation_mode === 'standard' || task.generation_mode === 'fine') {
+                  } else if (
+                    task.generation_mode === 'quick' ||
+                    task.generation_mode === 'standard' ||
+                    task.generation_mode === 'fine' ||
+                    task.generation_mode === 'print'
+                  ) {
                     setGenerationMode(task.generation_mode);
                   }
                   textareaRef.current?.focus();
@@ -976,6 +993,9 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
                     const imageKey = `${task.id}-${idx}`;
                     const isPushing = pushingImageKey === imageKey;
                     const isPushed = pushedImageKeys.has(imageKey);
+                    const isDownloading = downloadingImageKey === imageKey;
+                    const displayUrl = getImageTaskPreviewUrl(task, idx, url);
+                    const is8kImage = String(task.resolution || '').toLowerCase() === '8k';
                     const cardAspectRatio = task.size && task.size.includes(':') ? task.size.replace(':', '/') : '1/1';
                     return (
                       <div
@@ -984,24 +1004,38 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
                         style={{ aspectRatio: cardAspectRatio }}
                       >
                         <img
-                          src={url}
+                          src={displayUrl}
                           alt={`生成结果 ${idx + 1}`}
                           className="h-full w-full cursor-zoom-in object-cover transition-transform duration-300 group-hover:scale-[1.02]"
                           loading="lazy"
-                          onClick={() => setPreviewItem({ url, task, index: idx })}
+                          onClick={() => setPreviewItem({ url: displayUrl, originalUrl: url, task, index: idx })}
                         />
                         <div className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-slate-950/60 via-slate-950/20 to-transparent opacity-0 transition-opacity duration-200 group-hover:opacity-100" />
                         <div className="absolute bottom-2.5 right-2.5 z-10 flex items-center gap-1.5">
                           <button
                             type="button"
+                            disabled={isDownloading}
                             onClick={(e) => {
                               e.stopPropagation();
                               void handleDownload(url, task, idx);
                             }}
-                            className="flex size-8 cursor-pointer items-center justify-center rounded-lg bg-white/95 text-slate-700 opacity-0 shadow-md backdrop-blur-sm transition-all hover:bg-white hover:text-indigo-600 group-hover:opacity-100 focus-visible:opacity-100"
-                            title={saveDirHandle ? `保存到 ${saveDirHandle.name}/${formatResolutionFolderName(task.resolution)}` : '下载图片'}
+                            className={cn(
+                              'flex size-8 cursor-pointer items-center justify-center rounded-lg bg-white/95 text-slate-700 shadow-md backdrop-blur-sm transition-all hover:bg-white hover:text-indigo-600 focus-visible:opacity-100 disabled:cursor-wait',
+                              is8kImage || isDownloading ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+                            )}
+                            title={
+                              isDownloading
+                                ? '正在下载原图…'
+                                : saveDirHandle
+                                  ? `下载原图并保存到 ${saveDirHandle.name}/${formatResolutionFolderName(task.resolution)}`
+                                  : '下载原图'
+                            }
                           >
-                            <Download className="size-3.5" />
+                            {isDownloading ? (
+                              <Loader2 className="size-3.5 animate-spin text-indigo-600 motion-reduce:animate-none" />
+                            ) : (
+                              <Download className="size-3.5" />
+                            )}
                           </button>
                           <button
                             type="button"
@@ -1495,10 +1529,10 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
             <div className="absolute right-4 top-4 flex items-center gap-2">
               <button
                 type="button"
-                aria-label="下载图片"
+                aria-label="下载原图"
                 onClick={(e) => {
                   e.stopPropagation();
-                  void handleDownload(previewItem.url, previewItem.task, previewItem.index);
+                  void handleDownload(previewItem.originalUrl || previewItem.url, previewItem.task, previewItem.index);
                 }}
                 className="flex size-10 cursor-pointer items-center justify-center rounded-full bg-white/12 text-white backdrop-blur-md transition-colors hover:bg-white/25"
               >
