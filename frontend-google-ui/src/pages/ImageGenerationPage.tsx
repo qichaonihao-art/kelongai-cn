@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ChangeEvent, type MouseEvent } from "react";
+import { useEffect, useRef, useState, type ChangeEvent, type DragEvent, type MouseEvent } from "react";
 import {
   Loader2,
   Trash2,
@@ -6,12 +6,12 @@ import {
   AlertCircle,
   X,
   CheckCircle2,
+  ChevronDown,
   Clock,
-  Wand2,
-  ImageIcon,
   ImagePlus,
   Plus,
   PanelLeft,
+  RotateCcw,
   Send,
   Sparkles,
   History,
@@ -19,10 +19,8 @@ import {
 import { motion, AnimatePresence } from "motion/react";
 import ModuleQuickNav, { type ModuleId } from "@/src/components/ModuleQuickNav";
 import HomeBackButton from "@/src/components/HomeBackButton";
-import SiteFooter from "@/src/components/SiteFooter";
-import { Button } from "@/src/components/ui/button";
-import { Label } from "@/src/components/ui/label";
 import { cn } from "@/src/lib/utils";
+import "./copy-transfer.css";
 import {
   type ImageTask,
   createImageTask,
@@ -95,11 +93,18 @@ const EXAMPLE_PROMPTS = [
 ];
 
 const STATUS_META: Record<string, { label: string; color: string; icon: typeof Loader2 }> = {
-  submitted: { label: '已提交', color: 'text-slate-400', icon: Clock },
-  processing: { label: '生成中', color: 'text-amber-500', icon: Loader2 },
-  completed: { label: '已完成', color: 'text-emerald-500', icon: CheckCircle2 },
-  failed: { label: '失败', color: 'text-red-500', icon: AlertCircle },
+  submitted: { label: '排队中', color: 'text-slate-400', icon: Clock },
+  processing: { label: '生成中', color: 'text-indigo-600', icon: Loader2 },
+  completed: { label: '已完成', color: 'text-emerald-600', icon: CheckCircle2 },
+  failed: { label: '失败', color: 'text-rose-600', icon: AlertCircle },
 };
+
+function getRatioPreviewDims(ratio: string): { w: number; h: number } {
+  const [rw, rh] = ratio.split(':').map(Number);
+  if (!rw || !rh) return { w: 12, h: 12 };
+  if (rw >= rh) return { w: 14, h: Math.max(5, Math.round((14 * rh) / rw)) };
+  return { w: Math.max(5, Math.round((14 * rw) / rh)), h: 14 };
+}
 
 export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerationPageProps) {
   const [prompt, setPrompt] = useState('');
@@ -114,12 +119,42 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
   const [isProcessingImages, setIsProcessingImages] = useState(false);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [showSidebar, setShowSidebar] = useState(true);
+  const [ratioMenuOpen, setRatioMenuOpen] = useState(false);
+  const [isDraggingRefImage, setIsDraggingRefImage] = useState(false);
   const [pushingImageKey, setPushingImageKey] = useState<string | null>(null);
   const [pushedImageKeys, setPushedImageKeys] = useState<Set<string>>(() => new Set());
   const pollingRefs = useRef<Map<number, number>>(new Map());
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const ratioMenuRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!ratioMenuOpen) return;
+    const onOutside = (event: globalThis.MouseEvent) => {
+      if (ratioMenuRef.current && !ratioMenuRef.current.contains(event.target as Node)) {
+        setRatioMenuOpen(false);
+      }
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setRatioMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onOutside);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onOutside);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [ratioMenuOpen]);
+
+  useEffect(() => {
+    if (!previewUrl) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setPreviewUrl(null);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [previewUrl]);
 
   useEffect(() => {
     let cancelled = false;
@@ -252,20 +287,17 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
     }
   }
 
-  async function handleFileSelect(event: ChangeEvent<HTMLInputElement>) {
-    const files = event.target.files;
-    if (!files) return;
+  async function processReferenceFiles(selectedFiles: File[]) {
+    if (selectedFiles.length === 0) return;
 
     setError('');
 
     const remainingSlots = MAX_REFERENCE_IMAGES - referenceImages.length;
     if (remainingSlots <= 0) {
       setError(`参考图最多上传 ${MAX_REFERENCE_IMAGES} 张`);
-      event.target.value = '';
       return;
     }
 
-    const selectedFiles = Array.from(files as Iterable<File>);
     const rejectedMessages: string[] = [];
     const toProcess = selectedFiles
       .slice(0, remainingSlots)
@@ -305,7 +337,33 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
       setError(e instanceof Error ? e.message : '图片处理失败');
     } finally {
       setIsProcessingImages(false);
-      event.target.value = '';
+    }
+  }
+
+  async function handleFileSelect(event: ChangeEvent<HTMLInputElement>) {
+    const files = event.target.files;
+    if (!files) return;
+    await processReferenceFiles(Array.from(files as Iterable<File>));
+    event.target.value = '';
+  }
+
+  function handleComposerDragOver(event: DragEvent<HTMLDivElement>) {
+    event.preventDefault();
+    if (!isProcessingImages) setIsDraggingRefImage(true);
+  }
+
+  function handleComposerDragLeave(event: DragEvent<HTMLDivElement>) {
+    event.preventDefault();
+    setIsDraggingRefImage(false);
+  }
+
+  function handleComposerDrop(event: DragEvent<HTMLDivElement>) {
+    event.preventDefault();
+    setIsDraggingRefImage(false);
+    if (isProcessingImages) return;
+    const files = Array.from(event.dataTransfer.files || []).filter((f) => f.type.startsWith('image/'));
+    if (files.length > 0) {
+      void processReferenceFiles(files);
     }
   }
 
@@ -470,14 +528,16 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
   const sidebarContent = (
     <div className="flex h-full flex-col">
       {/* Sidebar Header */}
-      <div className="flex items-center gap-2 px-3 py-3">
+      <div className="flex items-center gap-2 border-b border-slate-200/70 px-3 py-3">
         <button
+          type="button"
           onClick={() => {
             setPrompt('');
             setReferenceImages([]);
+            textareaRef.current?.focus();
             scrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
           }}
-          className="flex flex-1 items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 shadow-sm transition-colors hover:bg-slate-50"
+          className="flex h-9 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-3 text-xs font-semibold text-white shadow-[0_4px_12px_-4px_rgba(79,70,229,0.5)] transition-all hover:from-indigo-500 hover:to-violet-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40"
         >
           <Plus className="size-3.5" />
           新建生成
@@ -485,49 +545,72 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
       </div>
 
       {/* Task List */}
-      <div className="flex-1 overflow-y-auto px-2 pb-2">
-        <div className="mb-2 px-2 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-          历史记录
+      <div className="flex-1 overflow-y-auto px-2.5 py-2.5">
+        <div className="mb-2 flex items-center justify-between px-1.5 text-[11px] font-semibold text-slate-400">
+          <span>历史记录</span>
+          <span className="tabular-nums">{tasks.length}</span>
         </div>
         {isLoadingTasks ? (
-          <div className="flex justify-center py-4">
-            <Loader2 className="size-4 animate-spin text-slate-400" />
+          <div className="flex justify-center py-6">
+            <Loader2 className="size-4 animate-spin text-indigo-500 motion-reduce:animate-none" />
           </div>
         ) : tasks.length === 0 ? (
-          <div className="px-2 py-4 text-center text-xs text-slate-400">暂无记录</div>
+          <div className="rounded-xl border border-dashed border-slate-200 px-3 py-6 text-center text-xs text-slate-400">
+            暂无记录
+          </div>
         ) : (
-          <div className="space-y-0.5">
+          <div className="space-y-1">
             {tasks.map((task) => {
               const meta = STATUS_META[task.status] || STATUS_META.submitted;
               const StatusIcon = meta.icon;
+              const thumb = task.result_urls?.[0];
               return (
-                <button
+                <div
                   key={task.id}
                   onClick={() => {
                     const el = document.getElementById(`task-${task.id}`);
-                    if (el) {
-                      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                  }}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                      event.preventDefault();
+                      const el = document.getElementById(`task-${task.id}`);
+                      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
                     }
                   }}
-                  className={cn(
-                    'group flex w-full items-start gap-2 rounded-lg px-2 py-2 text-left transition-colors text-slate-600 hover:bg-slate-100'
-                  )}
+                  className="group flex w-full cursor-pointer items-center gap-2.5 rounded-xl border border-transparent px-2 py-2 text-left transition-colors hover:border-slate-200/80 hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/30"
                 >
-                  <StatusIcon className={cn('mt-0.5 size-3 shrink-0', meta.color, task.status === 'processing' && 'animate-spin')} />
+                  {thumb ? (
+                    <img
+                      src={thumb}
+                      alt=""
+                      loading="lazy"
+                      className="size-9 shrink-0 rounded-lg object-cover ring-1 ring-slate-900/5"
+                    />
+                  ) : (
+                    <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-400">
+                      <StatusIcon className={cn('size-3.5', meta.color, task.status === 'processing' && 'animate-spin motion-reduce:animate-none')} />
+                    </span>
+                  )}
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-xs font-medium leading-tight">{truncate(task.prompt, 40)}</p>
-                    <div className="mt-1 flex items-center gap-1.5">
-                      <span className={cn('text-[10px]', meta.color)}>{meta.label}</span>
-                      <span className="text-[10px] text-slate-400">{task.size}</span>
+                    <p className="truncate text-xs font-medium text-slate-800">{truncate(task.prompt, 28)}</p>
+                    <div className="mt-0.5 flex items-center gap-1.5 text-[10px]">
+                      <span className={cn('font-medium', meta.color)}>{meta.label}</span>
+                      <span className="text-slate-300">·</span>
+                      <span className="text-slate-400 tabular-nums">{task.size}</span>
                     </div>
                   </div>
                   <button
+                    type="button"
+                    aria-label="删除任务"
                     onClick={(e) => handleDelete(task.id, e)}
-                    className="shrink-0 rounded p-0.5 text-slate-400 opacity-0 transition-opacity group-hover:opacity-100 hover:text-red-500"
+                    className="shrink-0 cursor-pointer rounded-md p-1 text-slate-400 opacity-0 transition-all hover:bg-rose-50 hover:text-rose-600 group-hover:opacity-100 focus-visible:opacity-100"
                   >
-                    <Trash2 className="size-3" />
+                    <Trash2 className="size-3.5" />
                   </button>
-                </button>
+                </div>
               );
             })}
           </div>
@@ -537,24 +620,24 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
   );
 
   const welcomeScreen = (
-    <div className="flex h-full flex-col items-center justify-center px-4">
-      <div className="mb-8 flex size-16 items-center justify-center rounded-2xl bg-gradient-to-br from-amber-500 to-orange-600 text-white shadow-lg">
-        <Sparkles className="size-8" />
+    <div className="flex min-h-[60vh] flex-col items-center justify-center px-4 py-10">
+      <div className="mb-5 flex size-14 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-600 to-violet-600 text-white shadow-[0_10px_28px_-6px_rgba(99,102,241,0.5)]">
+        <Sparkles className="size-7" strokeWidth={1.8} />
       </div>
-      <h2 className="mb-2 text-2xl font-bold text-slate-900">图片生成</h2>
-      <p className="mb-8 text-sm text-slate-500">用文字描述，AI 为你创造画面</p>
+      <h1 className="mb-6 text-xl font-semibold tracking-tight text-slate-900">图片生成</h1>
 
-      <div className="mb-8 grid w-full max-w-xl gap-3 sm:grid-cols-2">
+      <div className="grid w-full max-w-2xl gap-2.5 sm:grid-cols-2">
         {EXAMPLE_PROMPTS.map((p, i) => (
           <button
             key={i}
+            type="button"
             onClick={() => {
               setPrompt(p);
               textareaRef.current?.focus();
             }}
-            className="rounded-xl border border-slate-200 bg-white p-4 text-left text-sm text-slate-600 shadow-sm transition-all hover:border-amber-300 hover:shadow-md"
+            className="group cursor-pointer rounded-xl border border-slate-200/80 bg-white/90 px-4 py-3.5 text-left text-xs leading-5 text-slate-600 shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition-all hover:border-indigo-300 hover:bg-white hover:text-slate-900 hover:shadow-[0_6px_18px_-8px_rgba(79,70,229,0.2)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/30"
           >
-            {truncate(p, 36)}
+            <span className="line-clamp-2">{p}</span>
           </button>
         ))}
       </div>
@@ -564,180 +647,192 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
   function renderTaskMessage(task: ImageTask) {
     const meta = STATUS_META[task.status] || STATUS_META.submitted;
     const StatusIcon = meta.icon;
+    const isWorking = task.status === 'processing' || task.status === 'submitted';
+
     return (
-      <div key={task.id} id={`task-${task.id}`} className="flex flex-col gap-6 py-4">
+      <div key={task.id} id={`task-${task.id}`} className="flex flex-col gap-5 py-5">
         {/* User Prompt Bubble */}
         <div className="flex justify-end">
-          <div className="max-w-[85%] sm:max-w-[70%]">
-            <div className="rounded-2xl rounded-tr-sm bg-slate-900 px-5 py-3.5 text-sm leading-relaxed text-white shadow-sm">
-              <p>{task.prompt}</p>
+          <div className="max-w-[85%] sm:max-w-[72%]">
+            <div className="rounded-2xl rounded-tr-sm bg-gradient-to-br from-slate-900 to-indigo-950 px-4 py-3 text-sm leading-6 text-white shadow-[0_6px_20px_-8px_rgba(15,23,42,0.35)]">
+              <p className="whitespace-pre-wrap">{task.prompt}</p>
               {task.reference_images && task.reference_images.length > 0 && (
-                <div className="mt-2 flex flex-wrap gap-2">
+                <div className="mt-2.5 flex flex-wrap gap-2">
                   {task.reference_images.map((img, idx) => (
                     <img
                       key={idx}
                       src={img}
                       alt=""
-                      className="h-16 w-16 rounded-lg object-cover border border-white/20"
+                      className="size-14 cursor-zoom-in rounded-lg border border-white/20 object-cover transition-transform hover:scale-105"
                       onClick={() => setPreviewUrl(img)}
                     />
                   ))}
                 </div>
               )}
-              <div className="mt-2 flex flex-wrap gap-1.5">
-                <span className="rounded-md bg-white/10 px-2 py-0.5 text-[10px]">{task.size}</span>
-                <span className="rounded-md bg-white/10 px-2 py-0.5 text-[10px]">{task.resolution.toUpperCase()}</span>
+              <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                <span className="rounded-md bg-white/12 px-2 py-0.5 text-[10px] font-medium tabular-nums">{task.size}</span>
+                <span className="rounded-md bg-white/12 px-2 py-0.5 text-[10px] font-medium">{task.resolution.toUpperCase()}</span>
                 {task.generation_mode && (
-                  <span className="rounded-md bg-white/10 px-2 py-0.5 text-[10px]">
+                  <span className="rounded-md bg-white/12 px-2 py-0.5 text-[10px] font-medium">
                     {MODE_LABELS[task.generation_mode] || task.generation_mode}
                   </span>
                 )}
               </div>
             </div>
-            <p className="mt-1.5 px-1 text-right text-[10px] text-slate-400">
-              {formatTime(task.created_at)}
-            </p>
+            <div className="mt-1.5 flex items-center justify-end gap-2 px-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setPrompt(task.prompt);
+                  if (task.size) setSize(task.size);
+                  textareaRef.current?.focus();
+                }}
+                className="inline-flex cursor-pointer items-center gap-1 text-[11px] font-medium text-slate-400 transition-colors hover:text-indigo-600"
+              >
+                <RotateCcw className="size-3" />
+                复用提示词
+              </button>
+              <span className="text-[10px] text-slate-400 tabular-nums">{formatTime(task.created_at)}</span>
+            </div>
           </div>
         </div>
 
         {/* AI Response */}
         <div className="flex justify-start">
-          <div className="max-w-[90%] sm:max-w-[75%]">
-            <div className="flex items-center gap-2 mb-2">
-              <div className="flex size-7 items-center justify-center rounded-full bg-gradient-to-br from-amber-500 to-orange-600 text-white">
+          <div className="w-full max-w-[92%] sm:max-w-[78%]">
+            <div className="mb-2.5 flex items-center gap-2">
+              <span className="flex size-7 items-center justify-center rounded-lg bg-gradient-to-br from-indigo-600 to-violet-600 text-white shadow-xs">
                 <Sparkles className="size-3.5" />
-              </div>
-              <span className="text-xs font-semibold text-slate-700">
+              </span>
+              <span className="text-xs font-semibold text-slate-800">
                 {task.model?.includes('sunburst')
                   ? 'Image 2.5 Sunburst'
                   : task.model?.includes('flare')
                     ? 'Image 2.5 Flare'
                     : 'Image 2'}
               </span>
-              <span className={cn('text-[10px] font-medium', meta.color)}>
-                <StatusIcon className={cn('mr-0.5 inline size-3', task.status === 'processing' && 'animate-spin')} />
+              <span className={cn('inline-flex items-center gap-1 rounded-full bg-white px-2 py-0.5 text-[11px] font-medium ring-1 ring-slate-200/80', meta.color)}>
+                <StatusIcon className={cn('size-3', task.status === 'processing' && 'animate-spin motion-reduce:animate-none')} />
                 {meta.label}
               </span>
             </div>
 
             {/* Result Content */}
             {task.status === 'completed' && task.result_urls.length > 0 ? (
-              <div className="space-y-3">
-                <div className={cn(
-                  'grid gap-3',
-                  task.result_urls.length === 1 ? 'grid-cols-1 max-w-md' :
-                  task.result_urls.length === 2 ? 'grid-cols-2 max-w-lg' :
-                  'grid-cols-2 sm:grid-cols-3'
-                )}>
+              <div className="space-y-2.5">
+                <div
+                  className={cn(
+                    'grid gap-3',
+                    task.result_urls.length === 1
+                      ? 'max-w-md grid-cols-1'
+                      : task.result_urls.length === 2
+                        ? 'max-w-lg grid-cols-2'
+                        : 'grid-cols-2 sm:grid-cols-3'
+                  )}
+                >
                   {task.result_urls.map((url, idx) => {
                     const imageKey = `${task.id}-${idx}`;
                     const isPushing = pushingImageKey === imageKey;
                     const isPushed = pushedImageKeys.has(imageKey);
                     return (
-                    <div
-                      key={idx}
-                      className="group relative overflow-hidden rounded-xl border border-slate-200 bg-slate-100 shadow-sm"
-                      style={{ aspectRatio: task.size.replace(':', '/') }}
-                    >
-                      <img
-                        src={url}
-                        alt={`生成结果 ${idx + 1}`}
-                        className="h-full w-full cursor-zoom-in object-cover"
-                        loading="lazy"
-                        onClick={() => setPreviewUrl(url)}
-                      />
-                      <div className="absolute inset-0 flex items-center justify-center bg-black/0 transition-colors group-hover:bg-black/40">
-                        <button
-                          onClick={(e) => { e.stopPropagation(); handleDownload(url); }}
-                          className="flex h-9 w-9 scale-75 items-center justify-center rounded-full bg-white text-slate-700 opacity-0 shadow-lg transition-all group-hover:scale-100 group-hover:opacity-100"
-                          title="下载图片"
-                        >
-                          <Download className="size-4" />
-                        </button>
-                      </div>
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void handlePushToCreative(task, idx);
-                        }}
-                        disabled={Boolean(pushingImageKey) || isPushed}
-                        className={cn(
-                          'absolute bottom-2 right-2 z-10 inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[11px] font-bold shadow-lg transition-all disabled:cursor-default',
-                          isPushed ? 'bg-emerald-500 text-white' : 'bg-white text-amber-600 hover:bg-amber-50'
-                        )}
-                        title={isPushed ? '已推送到创意创作历史图片' : '推送到创意创作历史图片'}
+                      <div
+                        key={idx}
+                        className="group relative overflow-hidden rounded-2xl border border-slate-200/90 bg-slate-100 shadow-[0_4px_16px_-8px_rgba(15,23,42,0.16)]"
+                        style={{ aspectRatio: task.size.replace(':', '/') }}
                       >
-                        {isPushing ? (
-                          <Loader2 className="size-3.5 animate-spin" />
-                        ) : isPushed ? (
-                          <CheckCircle2 className="size-3.5" />
-                        ) : (
-                          <ImagePlus className="size-3.5" />
-                        )}
-                        {isPushing ? '推送中' : isPushed ? '已推送' : '推送'}
-                      </button>
-                    </div>
+                        <img
+                          src={url}
+                          alt={`生成结果 ${idx + 1}`}
+                          className="h-full w-full cursor-zoom-in object-cover transition-transform duration-300 group-hover:scale-[1.02]"
+                          loading="lazy"
+                          onClick={() => setPreviewUrl(url)}
+                        />
+                        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-slate-950/60 via-slate-950/20 to-transparent opacity-0 transition-opacity duration-200 group-hover:opacity-100" />
+                        <div className="absolute bottom-2.5 right-2.5 z-10 flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handleDownload(url);
+                            }}
+                            className="flex size-8 cursor-pointer items-center justify-center rounded-lg bg-white/95 text-slate-700 opacity-0 shadow-md backdrop-blur-sm transition-all hover:bg-white hover:text-indigo-600 group-hover:opacity-100 focus-visible:opacity-100"
+                            title="下载图片"
+                          >
+                            <Download className="size-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handlePushToCreative(task, idx);
+                            }}
+                            disabled={Boolean(pushingImageKey) || isPushed}
+                            className={cn(
+                              'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-[11px] font-semibold shadow-md backdrop-blur-sm transition-all disabled:cursor-default',
+                              isPushed
+                                ? 'bg-emerald-600 text-white'
+                                : 'bg-white/95 text-indigo-700 hover:bg-white'
+                            )}
+                            title={isPushed ? '已推送到创意创作历史图片' : '推送到创意创作历史图片'}
+                          >
+                            {isPushing ? (
+                              <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" />
+                            ) : isPushed ? (
+                              <CheckCircle2 className="size-3.5" />
+                            ) : (
+                              <ImagePlus className="size-3.5" />
+                            )}
+                            {isPushing ? '推送中' : isPushed ? '已推送' : '推送'}
+                          </button>
+                        </div>
+                      </div>
                     );
                   })}
                 </div>
-                <div className="flex items-center gap-3 text-[10px] text-slate-400">
+                <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-400 tabular-nums">
                   <span>
                     {task.size} · {task.resolution.toUpperCase()}
-                    {task.quality ? ` · ${task.quality}` : ''}
                     {task.generation_mode ? ` · ${MODE_LABELS[task.generation_mode] || task.generation_mode}` : ''}
                   </span>
-                  {task.completed_at && (
-                    <span>完成于 {formatTime(task.completed_at)}</span>
-                  )}
+                  {task.completed_at && <span>· 完成于 {formatTime(task.completed_at)}</span>}
                 </div>
               </div>
-            ) : task.status === 'processing' ? (
-              <div className="flex items-center gap-3 rounded-2xl bg-slate-50 px-5 py-3">
-                <div className="flex items-center gap-1.5">
-                  {[0, 1, 2].map((i) => (
-                    <motion.div
-                      key={i}
-                      className="size-3 rounded-full bg-gradient-to-br from-amber-500 to-orange-600"
-                      animate={{
-                        scale: [1, 1.6, 1],
-                        opacity: [0.4, 1, 0.4],
-                      }}
-                      transition={{
-                        duration: 1.2,
-                        repeat: Infinity,
-                        delay: i * 0.2,
-                        ease: 'easeInOut',
-                      }}
-                    />
-                  ))}
+            ) : isWorking ? (
+              <div
+                role="status"
+                aria-busy="true"
+                className="relative max-w-sm overflow-hidden rounded-2xl border border-indigo-200/80 bg-gradient-to-br from-indigo-50/55 via-white to-violet-50/45 p-4 shadow-[0_4px_16px_-8px_rgba(79,70,229,0.18)]"
+              >
+                <div className="copy-transfer-scan pointer-events-none absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-indigo-200/35 to-transparent" />
+                <div className="relative flex items-center gap-3">
+                  <span className="flex size-9 shrink-0 items-end justify-center gap-[2.5px] rounded-xl bg-gradient-to-br from-indigo-50 to-violet-50 pb-2.5 ring-1 ring-indigo-200/60">
+                    <span className="ai-wave-bar h-3.5 w-[2.5px] rounded-full bg-indigo-500" />
+                    <span className="ai-wave-bar h-4 w-[2.5px] rounded-full bg-violet-500" />
+                    <span className="ai-wave-bar h-3 w-[2.5px] rounded-full bg-indigo-500" />
+                    <span className="ai-wave-bar h-4 w-[2.5px] rounded-full bg-cyan-500" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-slate-900">
+                      {task.status === 'processing' ? '正在绘制图像…' : '已提交队列，等待开始…'}
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-slate-500 tabular-nums">
+                      {task.size} · {task.resolution.toUpperCase()} · 约需 30–60 秒
+                    </p>
+                  </div>
                 </div>
-                <span className="text-sm font-bold text-slate-500">图片生成中，约需 30-60 秒</span>
-              </div>
-            ) : task.status === 'failed' ? (
-              <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3">
-                <p className="text-sm text-red-600">{task.error_message || '生成失败'}</p>
+                <div className="relative mt-3 h-1.5 overflow-hidden rounded-full bg-indigo-100/80">
+                  <div
+                    className="relative h-full overflow-hidden rounded-full bg-gradient-to-r from-indigo-600 via-violet-500 to-cyan-500"
+                    style={{ width: task.status === 'processing' ? '68%' : '22%' }}
+                  >
+                    <div className="ai-progress-shimmer absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-white/45 to-transparent" />
+                  </div>
+                </div>
               </div>
             ) : (
-              <div className="flex items-center gap-3 rounded-2xl bg-slate-50 px-5 py-3">
-                <div className="flex items-center gap-1.5">
-                  {[0, 1, 2].map((i) => (
-                    <motion.div
-                      key={i}
-                      className="size-3 rounded-full bg-gradient-to-br from-amber-500 to-orange-600"
-                      animate={{
-                        scale: [1, 1.6, 1],
-                        opacity: [0.4, 1, 0.4],
-                      }}
-                      transition={{
-                        duration: 1.2,
-                        repeat: Infinity,
-                        delay: i * 0.2,
-                        ease: 'easeInOut',
-                      }}
-                    />
-                  ))}
-                </div>
-                <span className="text-sm font-bold text-slate-500">等待处理...</span>
+              <div className="inline-flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50/85 px-4 py-3 text-xs font-medium text-rose-700">
+                <AlertCircle className="mt-0.5 size-4 shrink-0 text-rose-600" />
+                <span>{task.error_message || '生成失败'}</span>
               </div>
             )}
           </div>
@@ -746,95 +841,158 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
     );
   }
 
+  const activeRatioDims = getRatioPreviewDims(size);
+
   const inputArea = (
-    <div className="border-t border-slate-200 bg-white px-4 py-3">
+    <div className="shrink-0 border-t border-slate-200/80 bg-white/90 px-4 py-3 backdrop-blur-md">
       <div className="mx-auto max-w-3xl">
         {error && (
-          <motion.div
-            initial={{ opacity: 0, y: -5 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="mb-2 flex items-center gap-2 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-600"
+          <div
+            role="alert"
+            className="mb-2.5 flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50/85 px-3.5 py-2 text-xs font-medium text-rose-700"
           >
-            <AlertCircle className="size-3.5" />
+            <AlertCircle className="size-3.5 shrink-0 text-rose-600" />
             <span className="flex-1">{error}</span>
-            <button onClick={() => setError('')} className="rounded p-0.5 hover:bg-red-100">
-              <X className="size-3" />
+            <button
+              type="button"
+              aria-label="关闭提示"
+              onClick={() => setError('')}
+              className="cursor-pointer rounded p-0.5 text-rose-400 hover:bg-rose-100 hover:text-rose-700"
+            >
+              <X className="size-3.5" />
             </button>
-          </motion.div>
+          </div>
         )}
 
-        <div className="mb-3 flex flex-wrap items-center gap-3">
-          <div className="flex items-center gap-2">
-            <Label className="text-[10px] font-bold uppercase tracking-wider text-slate-400">比例</Label>
-            <div className="flex flex-wrap gap-1">
-              {SIZE_OPTIONS.map((opt) => (
-                <button
-                  key={opt.value}
-                  onClick={() => setSize(opt.value)}
-                  className={cn(
-                    'rounded-md px-2 py-1 text-[11px] font-medium transition-colors',
-                    size === opt.value
-                      ? 'bg-amber-100 text-amber-700'
-                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                  )}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-          </div>
-          <div className="flex items-center gap-2">
-            <Label className="text-[10px] font-bold uppercase tracking-wider text-slate-400">出图模式</Label>
-            <div className="flex flex-wrap gap-1">
-              {GENERATION_MODES.map((opt) => (
-                <button
-                  key={opt.value}
-                  onClick={() => setGenerationMode(opt.value)}
-                  title={`${opt.resolution.toUpperCase()} · ${opt.quality} · ${opt.description}`}
-                  className={cn(
-                    'inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors',
-                    generationMode === opt.value
-                      ? 'bg-amber-100 text-amber-700'
-                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                  )}
-                >
-                  {opt.label}
-                  <span className="text-[9px] opacity-65">{opt.resolution.toUpperCase()}</span>
-                </button>
-              ))}
-            </div>
+        {/* 紧凑参数条：比例弹出选择器 + 分段出图模式 + 已选参考图 */}
+        <div className="mb-2.5 flex flex-wrap items-center gap-2.5">
+          {/* 比例弹出选择器（替代 15 按钮墙） */}
+          <div ref={ratioMenuRef} className="relative">
+            <button
+              type="button"
+              aria-haspopup="listbox"
+              aria-expanded={ratioMenuOpen}
+              onClick={() => setRatioMenuOpen((open) => !open)}
+              className={cn(
+                'inline-flex h-8 cursor-pointer items-center gap-2 rounded-xl border px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/30',
+                ratioMenuOpen
+                  ? 'border-indigo-300 bg-indigo-50/70 text-indigo-700'
+                  : 'border-slate-200 bg-slate-50/70 text-slate-700 hover:border-slate-300 hover:bg-white'
+              )}
+            >
+              <span
+                className="inline-block shrink-0 rounded-[2px] border-[1.5px] border-current"
+                style={{ width: activeRatioDims.w, height: activeRatioDims.h }}
+                aria-hidden="true"
+              />
+              <span className="tabular-nums">{size}</span>
+              <ChevronDown className={cn('size-3.5 text-slate-400 transition-transform', ratioMenuOpen && 'rotate-180 text-indigo-600')} />
+            </button>
+
+            {ratioMenuOpen && (
+              <div
+                role="listbox"
+                aria-label="选择画面比例"
+                className="absolute bottom-full left-0 z-40 mb-2 w-72 rounded-xl border border-slate-200/90 bg-white p-2.5 shadow-[0_14px_36px_-10px_rgba(15,23,42,0.18)] ring-1 ring-slate-900/5"
+              >
+                <div className="grid grid-cols-5 gap-1.5">
+                  {SIZE_OPTIONS.map((opt) => {
+                    const dims = getRatioPreviewDims(opt.value);
+                    const isSelected = size === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        role="option"
+                        aria-selected={isSelected}
+                        onClick={() => {
+                          setSize(opt.value);
+                          setRatioMenuOpen(false);
+                        }}
+                        className={cn(
+                          'flex cursor-pointer flex-col items-center justify-center gap-1 rounded-lg border py-1.5 text-[11px] font-medium tabular-nums transition-colors',
+                          isSelected
+                            ? 'border-indigo-300 bg-indigo-50 text-indigo-700'
+                            : 'border-transparent bg-slate-50 text-slate-600 hover:border-slate-200 hover:bg-white'
+                        )}
+                      >
+                        <span
+                          className="inline-block rounded-[2px] border-[1.5px] border-current"
+                          style={{ width: dims.w, height: dims.h }}
+                        />
+                        <span>{opt.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
 
-          {/* Reference Images */}
+          {/* 出图模式分段切换 */}
+          <div className="inline-flex rounded-xl bg-slate-100/90 p-0.5 ring-1 ring-slate-200/60">
+            {GENERATION_MODES.map((opt) => {
+              const isSelected = generationMode === opt.value;
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => setGenerationMode(opt.value)}
+                  title={`${opt.resolution.toUpperCase()} · ${opt.description}`}
+                  className={cn(
+                    'inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg px-2.5 text-xs font-medium transition-all',
+                    isSelected
+                      ? 'bg-white text-indigo-700 shadow-2xs ring-1 ring-indigo-100'
+                      : 'text-slate-500 hover:text-slate-800'
+                  )}
+                >
+                  <span>{opt.label}</span>
+                  <span className="text-[10px] opacity-65">{opt.resolution.toUpperCase()}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* 已选参考图预览 */}
           {referenceImages.length > 0 && (
-            <div className="flex items-center gap-2">
-              <Label className="text-[10px] font-bold uppercase tracking-wider text-slate-400">参考图</Label>
-              <div className="flex gap-1">
-                {referenceImages.map((img, idx) => (
-                  <div key={idx} className="group relative size-8 overflow-hidden rounded-md border border-slate-200">
-                    <img src={img} alt="" className="h-full w-full object-cover" />
-                    <button
-                      onClick={() => removeReferenceImage(idx)}
-                      className="absolute inset-0 flex items-center justify-center bg-black/50 text-white opacity-0 transition-opacity group-hover:opacity-100"
-                    >
-                      <X className="size-3" />
-                    </button>
-                  </div>
-                ))}
-                {referenceImages.length < MAX_REFERENCE_IMAGES && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {referenceImages.map((img, idx) => (
+                <div key={idx} className="group relative size-8 overflow-hidden rounded-lg border border-indigo-200/80">
+                  <img src={img} alt="" className="h-full w-full object-cover" />
                   <button
-                    onClick={() => fileInputRef.current?.click()}
-                    className="flex size-8 items-center justify-center rounded-md border border-dashed border-slate-300 text-slate-400 hover:border-slate-400 hover:text-slate-600"
+                    type="button"
+                    aria-label="移除参考图"
+                    onClick={() => removeReferenceImage(idx)}
+                    className="absolute inset-0 flex cursor-pointer items-center justify-center bg-slate-900/60 text-white opacity-0 transition-opacity group-hover:opacity-100"
                   >
-                    <Plus className="size-3" />
+                    <X className="size-3" />
                   </button>
-                )}
-              </div>
+                </div>
+              ))}
+              {referenceImages.length < MAX_REFERENCE_IMAGES && (
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  title="继续添加参考图"
+                  className="flex size-8 cursor-pointer items-center justify-center rounded-lg border border-dashed border-slate-300 text-slate-400 transition-colors hover:border-indigo-400 hover:text-indigo-600"
+                >
+                  <Plus className="size-3.5" />
+                </button>
+              )}
             </div>
           )}
         </div>
 
-        <div className="relative flex items-end gap-2 rounded-2xl border border-slate-200 bg-white p-2 shadow-sm transition-shadow focus-within:shadow-md focus-within:border-amber-300">
+        {/* 提示词输入盒（支持拖拽参考图） */}
+        <div
+          onDragOver={handleComposerDragOver}
+          onDragLeave={handleComposerDragLeave}
+          onDrop={handleComposerDrop}
+          className={cn(
+            'relative flex items-end gap-2 rounded-2xl border bg-slate-50/50 p-2 transition-all focus-within:border-indigo-400 focus-within:bg-white focus-within:shadow-[0_6px_24px_-10px_rgba(79,70,229,0.22)] focus-within:ring-2 focus-within:ring-indigo-500/15',
+            isDraggingRefImage ? 'border-indigo-500 bg-indigo-50/50' : 'border-slate-200/90'
+          )}
+        >
           <textarea
             ref={textareaRef}
             value={prompt}
@@ -842,42 +1000,38 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault();
-                handleSubmit();
+                void handleSubmit();
               }
             }}
-            placeholder="描述你想生成的图片..."
-            rows={3}
-            className="min-h-[60px] max-h-32 flex-1 resize-none overflow-y-auto bg-transparent px-3 py-2.5 text-sm leading-5 text-slate-700 outline-none placeholder:text-slate-400"
+            placeholder="描述你想生成的画面…（支持拖拽参考图）"
+            rows={2}
+            className="min-h-[52px] max-h-32 flex-1 resize-none overflow-y-auto bg-transparent px-3 py-2 text-sm leading-6 text-slate-800 outline-none placeholder:text-slate-400"
           />
-          <div className="flex items-center gap-1 pb-1">
+          <div className="flex items-center gap-1.5 pb-1 pr-0.5">
             <button
+              type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-600"
-              title="上传参考图"
+              className="flex size-9 cursor-pointer items-center justify-center rounded-xl border border-slate-200/80 bg-white text-slate-500 transition-colors hover:border-indigo-300 hover:bg-indigo-50/60 hover:text-indigo-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/30"
+              title="上传参考图（最多 16 张）"
             >
-              {isProcessingImages ? <Loader2 className="size-4 animate-spin" /> : <ImagePlus className="size-4" />}
+              {isProcessingImages ? <Loader2 className="size-4 animate-spin motion-reduce:animate-none" /> : <ImagePlus className="size-4" />}
             </button>
             <button
-              onClick={handleSubmit}
+              type="button"
+              onClick={() => void handleSubmit()}
               disabled={isSubmitting || isProcessingImages || !prompt.trim()}
               className={cn(
-                'flex h-8 w-8 items-center justify-center rounded-lg transition-colors',
+                'flex size-9 cursor-pointer items-center justify-center rounded-xl transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40',
                 isSubmitting || isProcessingImages || !prompt.trim()
-                  ? 'bg-slate-100 text-slate-400'
-                  : 'bg-slate-900 text-white hover:bg-slate-800'
+                  ? 'cursor-not-allowed bg-slate-200/80 text-slate-400'
+                  : 'bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-[0_4px_12px_-4px_rgba(79,70,229,0.55)] hover:from-indigo-500 hover:to-violet-500'
               )}
+              title="发送生成（Enter）"
             >
-              {isSubmitting ? (
-                <Loader2 className="size-4 animate-spin" />
-              ) : (
-                <Send className="size-4" />
-              )}
+              {isSubmitting ? <Loader2 className="size-4 animate-spin motion-reduce:animate-none" /> : <Send className="size-4" />}
             </button>
           </div>
         </div>
-        <p className="mt-1.5 text-center text-[10px] text-slate-400">
-          按 Enter 发送，Shift + Enter 换行 · {REFERENCE_IMAGE_LIMIT_TEXT}
-        </p>
       </div>
 
       <input
@@ -892,23 +1046,27 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
   );
 
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-white">
+    <div className="flex h-screen flex-col overflow-hidden bg-[#f7f8fc] text-slate-900">
       {/* Top Header */}
-      <header className="flex shrink-0 items-center justify-between border-b border-slate-200/80 bg-white px-4 py-2.5">
-        <div className="flex items-center gap-3">
+      <header className="flex h-14 shrink-0 items-center justify-between border-b border-slate-200/80 bg-white/90 px-4 backdrop-blur-md md:px-6">
+        <div className="flex items-center gap-2.5">
           <HomeBackButton onClick={onBack} />
+          <button
+            type="button"
+            onClick={() => setShowSidebar((v) => !v)}
+            title={showSidebar ? '收起历史侧栏' : '展开历史侧栏'}
+            className={cn(
+              'flex size-8 cursor-pointer items-center justify-center rounded-lg border transition-colors',
+              showSidebar
+                ? 'border-indigo-200 bg-indigo-50/70 text-indigo-700'
+                : 'border-slate-200 bg-white text-slate-500 hover:bg-slate-50'
+            )}
+          >
+            <PanelLeft className="size-4" />
+          </button>
         </div>
 
         <div className="flex items-center gap-2">
-          <button
-            onClick={() => setShowSidebar(!showSidebar)}
-            className={cn(
-              'flex h-8 w-8 items-center justify-center rounded-lg transition-colors sm:hidden',
-              showSidebar ? 'bg-amber-100 text-amber-600' : 'text-slate-500 hover:bg-slate-100'
-            )}
-          >
-            <History className="size-4" />
-          </button>
           <div className="hidden sm:flex">
             <ModuleQuickNav current="image" onNavigate={onNavigate} />
           </div>
@@ -917,8 +1075,8 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
 
       {/* Config Warning */}
       {configStatus && !configStatus.gptImageApiKey && (
-        <div className="shrink-0 flex items-center gap-2 bg-amber-50 px-4 py-2 text-xs text-amber-700">
-          <AlertCircle className="size-3.5" />
+        <div className="flex shrink-0 items-center gap-2 border-b border-amber-200/80 bg-amber-50 px-4 py-2 text-xs font-medium text-amber-800">
+          <AlertCircle className="size-3.5 shrink-0" />
           未配置 GPT_IMAGE_API_KEY，请在服务端 .env 中设置
         </div>
       )}
@@ -933,22 +1091,22 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
               animate={{ width: 260, opacity: 1 }}
               exit={{ width: 0, opacity: 0 }}
               transition={{ duration: 0.2 }}
-              className="shrink-0 overflow-hidden border-r border-slate-200 bg-slate-50/50"
+              className="shrink-0 overflow-hidden border-r border-slate-200/80 bg-slate-50/70"
             >
-              <div className="w-[260px]">
-                {sidebarContent}
-              </div>
+              <div className="h-full w-[260px]">{sidebarContent}</div>
             </motion.aside>
           )}
         </AnimatePresence>
 
         {/* Main Content */}
-        <main className="flex flex-1 flex-col overflow-hidden bg-white">
+        <main className="flex flex-1 flex-col overflow-hidden bg-[#f7f8fc] bg-[radial-gradient(ellipse_75%_40%_at_50%_-10%,rgba(99,102,241,0.08),transparent)]">
           {/* Scrollable Area */}
           <div ref={scrollRef} className="flex-1 overflow-y-auto">
-            <div className="mx-auto max-w-3xl px-4">
-              {tasks.length === 0 ? welcomeScreen : (
-                <div className="flex flex-col">
+            <div className="mx-auto max-w-3xl px-4 pb-6">
+              {tasks.length === 0 ? (
+                welcomeScreen
+              ) : (
+                <div className="flex flex-col divide-y divide-slate-200/60">
                   {[...tasks].reverse().map((task) => renderTaskMessage(task))}
                 </div>
               )}
@@ -967,30 +1125,37 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/88 p-4 backdrop-blur-sm"
             onClick={() => setPreviewUrl(null)}
           >
             <motion.img
-              initial={{ scale: 0.9 }}
+              initial={{ scale: 0.94 }}
               animate={{ scale: 1 }}
-              exit={{ scale: 0.9 }}
+              exit={{ scale: 0.94 }}
               src={previewUrl}
               alt="预览"
-              className="max-h-[90vh] max-w-[90vw] rounded-lg object-contain shadow-2xl"
+              className="max-h-[90vh] max-w-[90vw] rounded-2xl object-contain shadow-2xl"
               onClick={(e) => e.stopPropagation()}
             />
             <div className="absolute right-4 top-4 flex items-center gap-2">
               <button
-                onClick={(e) => { e.stopPropagation(); handleDownload(previewUrl); }}
-                className="flex h-10 w-10 items-center justify-center rounded-full bg-white/10 text-white backdrop-blur-sm transition-colors hover:bg-white/20"
+                type="button"
+                aria-label="下载图片"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void handleDownload(previewUrl);
+                }}
+                className="flex size-10 cursor-pointer items-center justify-center rounded-full bg-white/12 text-white backdrop-blur-md transition-colors hover:bg-white/25"
               >
-                <Download className="size-5" />
+                <Download className="size-4.5" />
               </button>
               <button
+                type="button"
+                aria-label="关闭预览"
                 onClick={() => setPreviewUrl(null)}
-                className="flex h-10 w-10 items-center justify-center rounded-full bg-white/10 text-white backdrop-blur-sm transition-colors hover:bg-white/20"
+                className="flex size-10 cursor-pointer items-center justify-center rounded-full bg-white/12 text-white backdrop-blur-md transition-colors hover:bg-white/25"
               >
-                <X className="size-5" />
+                <X className="size-4.5" />
               </button>
             </div>
           </motion.div>

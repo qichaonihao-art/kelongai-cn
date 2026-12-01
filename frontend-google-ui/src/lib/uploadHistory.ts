@@ -10,7 +10,13 @@ const MAX_HISTORY_BY_KIND: Record<UploadHistoryItem['kind'], number> = {
   audio: 100,
 };
 
-export type UploadHistoryScope = 'general' | 'ornament-side' | 'ornament-frame' | 'ornament-back';
+export type UploadHistoryScope =
+  | 'general'
+  | 'ornament-side'
+  | 'ornament-frame'
+  | 'ornament-back'
+  | 'copy-transfer-source'
+  | 'copy-transfer-target';
 
 export interface UploadHistoryItem {
   id: number;

@@ -8,6 +8,7 @@ import {
   ChevronUp,
   Download,
   FileAudio,
+  History,
   ImagePlus,
   Link2,
   LoaderCircle,
@@ -25,6 +26,14 @@ import HomeBackButton from '@/src/components/HomeBackButton';
 import ModuleQuickNav, { type ModuleId } from '@/src/components/ModuleQuickNav';
 import CreativeSubNav from '@/src/components/CreativeSubNav';
 import { resolveCpExtract, type DouyinDownloadCandidate, type DouyinResolveResult } from '@/src/lib/douyin';
+import {
+  blobToFile,
+  deleteUploadHistory,
+  getUploadHistoryItem,
+  loadUploadHistorySummaries,
+  saveUploadHistory,
+  type UploadHistoryScope,
+} from '@/src/lib/uploadHistory';
 import { cn } from '@/src/lib/utils';
 import './copy-transfer.css';
 
@@ -237,17 +246,22 @@ function PaintingPicker({
   onChange,
   disabled,
   readOnly = false,
+  historyScope,
 }: {
   label: string;
   file: File | null;
   onChange: (file: File | null) => void;
   disabled: boolean;
   readOnly?: boolean;
+  historyScope?: UploadHistoryScope;
 }) {
   const [preview, setPreview] = useState('');
   const [compressing, setCompressing] = useState(false);
   const [note, setNote] = useState('');
   const [pickError, setPickError] = useState('');
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyItems, setHistoryItems] = useState<Array<{ id: number; name: string; previewUrl: string }>>([]);
+  const [historyTick, setHistoryTick] = useState(0);
 
   useEffect(() => {
     if (!file) {
@@ -260,6 +274,42 @@ function PaintingPicker({
     setPreview(url);
     return () => URL.revokeObjectURL(url);
   }, [file]);
+
+  useEffect(() => {
+    if (!historyScope || readOnly) return;
+    let cancelled = false;
+    let createdUrls: string[] = [];
+    void (async () => {
+      try {
+        const summaries = await loadUploadHistorySummaries('image', historyScope);
+        if (cancelled) return;
+        const mapped = summaries
+          .filter((item) => item.previewBlob)
+          .slice(0, 24)
+          .map((item) => ({
+            id: item.id,
+            name: item.name,
+            previewUrl: URL.createObjectURL(item.previewBlob as Blob),
+          }));
+        createdUrls = mapped.map((item) => item.previewUrl);
+        setHistoryItems(mapped);
+      } catch {
+        if (!cancelled) setHistoryItems([]);
+      }
+    })();
+    return () => {
+      cancelled = true;
+      createdUrls.forEach((url) => URL.revokeObjectURL(url));
+    };
+  }, [historyScope, readOnly, historyTick]);
+
+  async function recordToHistory(targetFile: File) {
+    if (!historyScope || readOnly) return;
+    try {
+      await saveUploadHistory(targetFile, 'image', historyScope);
+      setHistoryTick((n) => n + 1);
+    } catch {}
+  }
 
   async function handleFileSelect(selected: File | null) {
     setPickError('');
@@ -274,6 +324,7 @@ function PaintingPicker({
         const result = await compressPaintingFileIfNeeded(selected);
         setNote(result.compressedNote || '');
         onChange(result.file);
+        void recordToHistory(result.file);
       } catch (err) {
         setPickError(err instanceof Error ? err.message : '图片压缩失败，请重试');
       } finally {
@@ -282,49 +333,132 @@ function PaintingPicker({
       return;
     }
     onChange(selected);
+    void recordToHistory(selected);
+  }
+
+  async function handlePickHistory(id: number) {
+    if (disabled || compressing) return;
+    setPickError('');
+    setNote('');
+    try {
+      const item = await getUploadHistoryItem(id);
+      if (!item) return;
+      const restored = blobToFile(item);
+      onChange(restored);
+      setHistoryOpen(false);
+      void recordToHistory(restored);
+    } catch {
+      setPickError('读取历史图片失败，请重新选择');
+    }
+  }
+
+  async function handleDeleteHistory(id: number) {
+    try {
+      await deleteUploadHistory(id);
+      setHistoryTick((n) => n + 1);
+    } catch {}
   }
 
   return (
-    <div className="flex min-w-0 items-center gap-3 rounded-xl border border-slate-200/90 bg-white p-3 transition-colors hover:border-slate-300">
-      {preview ? (
-        <img src={preview} alt={`${label}预览`} className="size-11 shrink-0 rounded-lg object-cover ring-1 ring-slate-900/5" />
-      ) : (
-        <span className="flex size-11 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-500">
-          {compressing ? <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" /> : <ImagePlus className="size-4" />}
-        </span>
-      )}
-      <div className="min-w-0 flex-1">
-        <p className="text-xs font-semibold text-slate-900">{label}</p>
-        <p className="mt-0.5 truncate text-xs text-slate-500">
-          {compressing ? '图片超过 10MB，正在自动压缩…' : file ? `${file.name} (${formatFileSize(file.size)})` : '未选择（大于 10MB 自动压缩）'}
-        </p>
-        {note && <p className="mt-0.5 text-[11px] font-medium text-emerald-700">{note}</p>}
-        {pickError && <p className="mt-0.5 text-[11px] font-medium text-rose-600">{pickError}</p>}
-      </div>
-      {!readOnly && file && (
-        <button
-          type="button"
-          disabled={disabled || compressing}
-          onClick={() => void handleFileSelect(null)}
-          className="cursor-pointer rounded-lg px-2 py-1 text-xs font-medium text-slate-400 transition-colors hover:bg-rose-50 hover:text-rose-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 disabled:cursor-not-allowed disabled:opacity-40"
-        >
-          移除
-        </button>
-      )}
-      {!readOnly && (
-        <label className="cursor-pointer rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:border-indigo-300 hover:bg-indigo-50/60 hover:text-indigo-700">
-          {file ? '更换' : '选择'}
-          <input
-            hidden
-            type="file"
-            accept="image/*,.jpg,.jpeg,.png,.webp"
+    <div className="min-w-0 rounded-xl border border-slate-200/90 bg-white p-3 transition-colors hover:border-slate-300">
+      <div className="flex min-w-0 items-center gap-3">
+        {preview ? (
+          <img src={preview} alt={`${label}预览`} className="size-11 shrink-0 rounded-lg object-cover ring-1 ring-slate-900/5" />
+        ) : (
+          <span className="flex size-11 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-500">
+            {compressing ? <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" /> : <ImagePlus className="size-4" />}
+          </span>
+        )}
+        <div className="min-w-0 flex-1">
+          <p className="text-xs font-semibold text-slate-900">{label}</p>
+          <p className="mt-0.5 truncate text-xs text-slate-500">
+            {compressing ? '图片超过 10MB，正在自动压缩…' : file ? `${file.name} (${formatFileSize(file.size)})` : '未选择'}
+          </p>
+          {note && <p className="mt-0.5 text-[11px] font-medium text-emerald-700">{note}</p>}
+          {pickError && <p className="mt-0.5 text-[11px] font-medium text-rose-600">{pickError}</p>}
+        </div>
+        {!readOnly && file && (
+          <button
+            type="button"
             disabled={disabled || compressing}
-            onChange={(event) => {
-              void handleFileSelect(event.target.files?.[0] || null);
-              event.target.value = '';
-            }}
-          />
-        </label>
+            onClick={() => void handleFileSelect(null)}
+            className="cursor-pointer rounded-lg px-2 py-1 text-xs font-medium text-slate-400 transition-colors hover:bg-rose-50 hover:text-rose-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            移除
+          </button>
+        )}
+        {!readOnly && historyScope && (
+          <button
+            type="button"
+            disabled={disabled || compressing}
+            aria-expanded={historyOpen}
+            onClick={() => setHistoryOpen((open) => !open)}
+            className={cn(
+              'inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/30 disabled:cursor-not-allowed disabled:opacity-40',
+              historyOpen
+                ? 'border-indigo-200 bg-indigo-50 text-indigo-700'
+                : 'border-slate-200 bg-white text-slate-600 hover:border-indigo-200 hover:bg-indigo-50/50 hover:text-indigo-700'
+            )}
+          >
+            <History className="size-3.5" />
+            <span>历史</span>
+            {historyItems.length > 0 && (
+              <span className="rounded bg-slate-100 px-1 text-[10px] text-slate-500 tabular-nums">
+                {historyItems.length}
+              </span>
+            )}
+          </button>
+        )}
+        {!readOnly && (
+          <label className="shrink-0 cursor-pointer rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:border-indigo-300 hover:bg-indigo-50/60 hover:text-indigo-700">
+            {file ? '更换' : '选择'}
+            <input
+              hidden
+              type="file"
+              accept="image/*,.jpg,.jpeg,.png,.webp"
+              disabled={disabled || compressing}
+              onChange={(event) => {
+                void handleFileSelect(event.target.files?.[0] || null);
+                event.target.value = '';
+              }}
+            />
+          </label>
+        )}
+      </div>
+
+      {!readOnly && historyScope && historyOpen && (
+        <div className="mt-3 border-t border-slate-100 pt-2.5">
+          {historyItems.length === 0 ? (
+            <p className="py-2 text-center text-xs text-slate-400">暂无历史图片，上传后将自动记录</p>
+          ) : (
+            <div className="grid max-h-36 grid-cols-5 gap-2 overflow-y-auto pr-0.5 sm:grid-cols-6">
+              {historyItems.map((item) => (
+                <div key={item.id} className="group relative aspect-square">
+                  <button
+                    type="button"
+                    disabled={disabled || compressing}
+                    onClick={() => void handlePickHistory(item.id)}
+                    title={item.name}
+                    className="h-full w-full cursor-pointer overflow-hidden rounded-lg border border-slate-200 bg-slate-50 transition-all hover:border-indigo-400 hover:ring-2 hover:ring-indigo-500/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40"
+                  >
+                    <img src={item.previewUrl} alt={item.name} className="h-full w-full object-cover" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`删除历史图片 ${item.name}`}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      void handleDeleteHistory(item.id);
+                    }}
+                    className="absolute -right-1 -top-1 hidden size-4 cursor-pointer items-center justify-center rounded-full bg-slate-800/85 text-white shadow-xs transition-colors hover:bg-rose-600 group-hover:flex"
+                  >
+                    <X className="size-2.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       )}
     </div>
   );
@@ -1425,12 +1559,14 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
                       label="原产品画心（选填）"
                       file={batchImages.source}
                       disabled={busy}
+                      historyScope="copy-transfer-source"
                       onChange={(source) => setBatchImages((images) => ({ ...images, source }))}
                     />
                     <PaintingPicker
                       label="目标产品画心（必填）"
                       file={batchImages.target}
                       disabled={busy}
+                      historyScope="copy-transfer-target"
                       onChange={(target) => setBatchImages((images) => ({ ...images, target }))}
                     />
                   </div>
@@ -1961,12 +2097,14 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
                               label="原画心（选填）"
                               file={row.images?.source || null}
                               disabled={busy}
+                              historyScope="copy-transfer-source"
                               onChange={(source) => patch(row.key, { images: { source, target: row.images?.target || null } })}
                             />
                             <PaintingPicker
                               label="目标画心（必填）"
                               file={row.images?.target || null}
                               disabled={busy}
+                              historyScope="copy-transfer-target"
                               onChange={(target) => patch(row.key, { images: { source: row.images?.source || null, target } })}
                             />
                           </div>
