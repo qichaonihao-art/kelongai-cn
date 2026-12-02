@@ -66,13 +66,13 @@ export function applyCopyEdits(sentences, edits) {
       throw fail('模型返回了重复或不存在的句子编号，请人工检查', 422);
     }
     if (!Array.isArray(entry.patches) || entry.patches.length > 8) throw fail('模型返回的替换项无效', 422);
-    byIndex.set(index, entry.patches);
+    byIndex.set(index, entry);
   }
   return sentences.map((sentence, index) => {
     const original = sentence.text;
     let revised = original;
     const changes = [];
-    for (const patch of byIndex.get(index) || []) {
+    for (const patch of byIndex.get(index)?.patches || []) {
       const from = String(patch?.from || '');
       const to = String(patch?.to || '');
       if (!from || !to || from === to || !revised.includes(from) || revised.split(from).length !== 2) {
@@ -82,11 +82,61 @@ export function applyCopyEdits(sentences, edits) {
       changes.push({ from, to });
     }
     const lengthRatio = original.length ? revised.length / original.length : 1;
+    const pauseHints = byIndex.get(index)?.pauses;
+    const pauses = changes.length && Array.isArray(pauseHints) ? pauseHints.slice(0, 4).filter((hint) => {
+      const after = String(hint?.after || '');
+      const position = revised.indexOf(after);
+      return after.length > 0 && after.length <= 30 && position >= 0 && revised.indexOf(after, position + 1) < 0
+        && position + after.length < revised.length - 1 && [150, 220, 300].includes(Number(hint?.ms));
+    }).map(({ after, ms }) => ({ after, ms: Number(ms) })) : [];
     return {
       ...sentence, original, revised, changes,
+      pauses,
       needsReview: lengthRatio < 0.78 || lengthRatio > 1.22 || changes.length > 3,
     };
   });
+}
+
+const escapeSpeechXml = (value) => value.replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[char]);
+
+// Keep the edited copy untouched. Insert controlled pauses only in the TTS payload,
+// spending a small fraction of the original sentence window on silence.
+export function buildCopySpeech(text, slotSeconds, hints = []) {
+  if (!Number.isFinite(slotSeconds) || slotSeconds < 1.5) return { text, enableSsml: false };
+  const candidates = [];
+  for (const match of text.matchAll(/[，,；;：:。！？!?]/g)) {
+    const at = match.index + match[0].length;
+    if (at < text.length - 1) candidates.push({ at, ms: /[；;。！？!?]/.test(match[0]) ? 260 : 180 });
+  }
+  for (const hint of hints) {
+    const anchor = String(hint?.after || '');
+    if (!anchor) continue;
+    const start = text.indexOf(anchor);
+    if (start < 0 || text.indexOf(anchor, start + 1) >= 0) continue;
+    const at = start + anchor.length;
+    if (at < 2 || at >= text.length - 1 || /[，,；;：:。！？!?]/.test(text[at - 1] || '')) continue;
+    if (![150, 220, 300].includes(Number(hint.ms))) continue;
+    candidates.push({ at, ms: Number(hint.ms) });
+  }
+  let budgetMs = Math.min(800, Math.floor(slotSeconds * 120));
+  const selected = [];
+  for (const { at, ms } of candidates.sort((a, b) => a.at - b.at)) {
+    if (selected.length >= 3 || budgetMs < 120) break;
+    if (selected.some((item) => Math.abs(item.at - at) <= 1)) continue;
+    const duration = Math.min(ms, budgetMs);
+    if (duration < 120) break;
+    selected.push({ at, ms: duration });
+    budgetMs -= duration;
+  }
+  if (!selected.length) return { text, enableSsml: false };
+  let pos = 0;
+  const fragments = [];
+  for (const pause of selected) {
+    fragments.push(escapeSpeechXml(text.slice(pos, pause.at)), `<break time="${pause.ms}ms"/>`);
+    pos = pause.at;
+  }
+  fragments.push(escapeSpeechXml(text.slice(pos)));
+  return { text: `<speak>${fragments.join('')}</speak>`, enableSsml: true };
 }
 
 export function normalizeCopySentences(raw, duration) {
@@ -165,7 +215,7 @@ export function createCopyTransferService({ uploadTempDir, voiceService, exec, e
       if (!revised || revised.length > 300 || revised.length > sentence.original.length * 1.35 + 5) {
         throw fail(`第 ${index + 1} 句长度不适合原音轨，请缩短后重试`, 422);
       }
-      return { ...sentence, revised };
+      return { ...sentence, revised, pauses: revised === sentence.revised ? sentence.pauses : [] };
     });
     const replacements = [];
     const changedCount = edited.filter((sentence) => sentence.original !== sentence.revised).length;
@@ -175,10 +225,11 @@ export function createCopyTransferService({ uploadTempDir, voiceService, exec, e
       if (sentence.original === sentence.revised) continue;
       const speaker = plan.speakers.find((sp) => String(sp.speakerId) === sentence.speakerId);
       if (!speaker || speaker.durationSeconds < 3) throw fail('说话人样本不足 3 秒，请换一段清晰原声素材', 422);
-      const generated = await voiceService.synthesizeMp3({ vocalId: speaker.vocalId, text: sentence.revised }, req);
+      const slot = sentence.end - sentence.start;
+      const speech = buildCopySpeech(sentence.revised, slot, sentence.pauses);
+      const generated = await voiceService.synthesizeMp3({ vocalId: speaker.vocalId, ...speech }, req);
       const audioPath = path.join(uploadTempDir, path.basename(new URL(generated.audioUrl, 'http://localhost').pathname));
       const length = await probeDuration(audioPath);
-      const slot = sentence.end - sentence.start;
       const { tempo, playedDuration } = resolveReplacementTempo(length, slot, sentence.original);
       replacements.push({ ...sentence, audioPath, tempo, playedDuration });
       completedCount += 1;

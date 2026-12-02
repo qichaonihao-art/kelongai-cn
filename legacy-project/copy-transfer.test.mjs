@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { applyCopyEdits, createCopyTransferService, normalizeCopySentences, normalizePaintingImages } from './copy-transfer.mjs';
+import { applyCopyEdits, buildCopySpeech, createCopyTransferService, normalizeCopySentences, normalizePaintingImages } from './copy-transfer.mjs';
 
 test('optional painting comparison validates the target and actual image bytes', () => {
   const jpg = `data:image/jpeg;base64,${Buffer.from([0xff, 0xd8, 0xff, 0xd9]).toString('base64')}`;
@@ -19,6 +19,23 @@ test('local patches preserve every unrelated character and reject ambiguous edit
   assert.equal(revised[0].revised, '曾国藩摆在床头柜上，寓意很好。');
   assert.throws(() => applyCopyEdits(sentences, [{ index: 0, patches: [{ from: '不存在', to: '别的' }] }]), /无法准确定位/);
   assert.throws(() => applyCopyEdits(sentences, [{ index: 0, patches: [] }, { index: 0, patches: [] }]), /重复/);
+});
+
+test('changed copy carries validated pauses into a time-bounded SSML payload without altering the copy', () => {
+  const original = '这个挂画放在客厅很好看又很实用';
+  const [sentence] = applyCopyEdits([{ text: original }], [{
+    index: 0, patches: [{ from: '挂画', to: '摆台' }],
+    pauses: [{ after: '放在客厅', ms: 220 }, { after: '放在客厅', ms: 9000 }, { after: '不存在', ms: 150 }],
+  }]);
+  assert.equal(sentence.revised, '这个摆台放在客厅很好看又很实用');
+  assert.deepEqual(sentence.pauses, [{ after: '放在客厅', ms: 220 }]);
+  assert.deepEqual(buildCopySpeech(sentence.revised, 4, sentence.pauses), {
+    text: '<speak>这个摆台放在客厅<break time="220ms"/>很好看又很实用</speak>', enableSsml: true,
+  });
+  assert.deepEqual(buildCopySpeech('这个摆台，漂亮 & 实用。', 3), {
+    text: '<speak>这个摆台，<break time="180ms"/>漂亮 &amp; 实用。</speak>', enableSsml: true,
+  });
+  assert.deepEqual(buildCopySpeech(sentence.revised, 1, sentence.pauses), { text: sentence.revised, enableSsml: false });
 });
 
 test('ASR timestamps reject overlaps rather than losing speaker placement', () => {
@@ -52,13 +69,14 @@ test('render retains original vocal outside changed window and music at its sour
             vocalId, musicId: vocalId, endSeconds: 10,
             sentences: [
               { text: '原文不改。', speaker_id: 1, begin_time: 1000, end_time: 2500 },
-              { text: '挂在墙上。', speaker_id: 1, begin_time: 4000, end_time: 6000 },
+              { text: '挂在墙上，好看实用。', speaker_id: 1, begin_time: 4000, end_time: 6000 },
             ],
             speakers: [{ speakerId: 1, vocalId, durationSeconds: 8 }],
           };
         },
-        async synthesizeMp3({ text }) {
-          assert.equal(text, '摆在桌上。');
+        async synthesizeMp3({ text, enableSsml }) {
+          assert.equal(text, '<speak>摆在桌上，<break time="180ms"/>好看实用。</speak>');
+          assert.equal(enableSsml, true);
           return { audioUrl: `/uploads/${synthId}_vt_output.mp3` };
         },
       },
@@ -91,7 +109,7 @@ test('render retains original vocal outside changed window and music at its sour
       target: { name: '摆台', usage: '摆放' },
     } }), /目标产品的对应信息/);
     assert.equal(plan.sentences[0].revised, '原文不改。');
-    assert.equal(plan.sentences[1].revised, '摆在桌上。');
+    assert.equal(plan.sentences[1].revised, '摆在桌上，好看实用。');
     const output = await service.render({ planId: plan.planId, revisions: plan.sentences.map((s) => s.revised) }, {}, (stage, percent) => stages.push({ stage, percent }));
     assert.ok(stages.some(({ stage }) => stage.includes('阿里云')));
     assert.ok(stages.some(({ stage }) => stage.includes('BGM')));

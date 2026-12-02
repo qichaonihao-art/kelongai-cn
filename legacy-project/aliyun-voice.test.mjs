@@ -94,6 +94,19 @@ test('synthesis queries readiness, uses the new HTTP protocol and returns WAV by
   assert.equal(calls[2].options.headers, undefined, 'never send the API key to the download host');
 });
 
+test('synthesis enables SSML only when the caller supplies a prepared speech payload', async () => {
+  const calls = [];
+  const service = createAliyunVoiceService({ fetchImpl: async (url, options) => {
+    calls.push({ url, options });
+    if (calls.length === 1) return asJson({ output: { status: 'OK', target_model: ALIYUN_VOICE_MODEL } });
+    if (calls.length === 2) return asJson({ output: { audio: { url: 'https://result.oss-cn-beijing.aliyuncs.com/audio.wav' } } });
+    return new Response(wav);
+  } });
+  await service.synthesize({ apiKey: 'test-key', model: ALIYUN_VOICE_MODEL, voice: 'new-voice',
+    text: '<speak>你好<break time="220ms"/>朋友</speak>', enableSsml: true });
+  assert.equal(JSON.parse(calls[1].options.body).input.enable_ssml, true);
+});
+
 test('retired voices fail clearly without a paid request or automatic model relabeling', async () => {
   let calls = 0;
   const service = createAliyunVoiceService({ fetchImpl: async () => { calls++; throw new Error('unexpected request'); } });

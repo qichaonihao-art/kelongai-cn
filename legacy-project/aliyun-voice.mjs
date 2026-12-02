@@ -104,7 +104,7 @@ export function createAliyunVoiceService({ apiBase, fetchImpl = (...args) => fet
       return { ...json, output: { ...json.output, voice: voiceId }, engineModel: ALIYUN_VOICE_MODEL };
     },
 
-    async synthesize({ apiKey, model, voice, text }) {
+    async synthesize({ apiKey, model, voice, text, enableSsml = false }) {
       if (/^qwen3-tts-vc-realtime(?:-|$)/.test(String(model || '')) || /^qwen3-tts-vc-realtime(?:-|$)/.test(String(voice || ''))) {
         throw fail(ALIYUN_VOICE_RECLONE_MESSAGE, 410);
       }
@@ -119,7 +119,7 @@ export function createAliyunVoiceService({ apiBase, fetchImpl = (...args) => fet
       if (details.output?.status !== 'OK') throw fail('这个音色当前不可用，请在百炼后台检查音色状态或重新克隆。', 409);
 
       const json = await requestJson('/services/audio/tts/SpeechSynthesizer', apiKey, {
-        model, input: { text, voice, format: 'wav', sample_rate: 24000 },
+        model, input: { text, voice, format: 'wav', sample_rate: 24000, ...(enableSsml ? { enable_ssml: true } : {}) },
       });
       let url;
       try { url = new URL(json.output?.audio?.url); } catch { throw fail('阿里云未返回生成的音频地址。'); }

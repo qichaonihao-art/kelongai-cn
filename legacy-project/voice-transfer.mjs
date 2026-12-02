@@ -819,6 +819,7 @@ export function createVoiceTransferService({
             model: cachedVoice.engineModel,
             voice: cachedVoice.voiceId,
             text,
+            enableSsml: body?.enableSsml === true,
           });
           break;
         } catch (error) {
