@@ -556,7 +556,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
   const [onlineElapsedSeconds, setOnlineElapsedSeconds] = useState(0);
 
   const [rows, setRows] = useState<Row[]>([]);
-  const [expandedRows, setExpandedRows] = useState<Record<string, boolean>>({});
+  const [expandedRowKey, setExpandedRowKey] = useState<string | null>(null);
   const [onlyChangedByRow, setOnlyChangedByRow] = useState<Record<string, boolean>>({});
   const [isDragging, setIsDragging] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -574,6 +574,20 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
     }
   });
   const patch = (key: string, update: Partial<Row>) => setRows((current) => current.map((row) => row.key === key ? { ...row, ...update } : row));
+
+  useEffect(() => {
+    if (!expandedRowKey) return;
+    function handleOutsideMouseDown(event: MouseEvent) {
+      const target = event.target as HTMLElement | null;
+      const insideCard = target?.closest('[data-copy-transfer-row-key]');
+      if (insideCard?.getAttribute('data-copy-transfer-row-key') === expandedRowKey) return;
+      setExpandedRowKey(null);
+    }
+    document.addEventListener('mousedown', handleOutsideMouseDown);
+    return () => {
+      document.removeEventListener('mousedown', handleOutsideMouseDown);
+    };
+  }, [expandedRowKey]);
 
   useEffect(() => {
     if (!templateMenuOpen) return;
@@ -1940,7 +1954,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
               {rows.map((row, rowIndex) => {
                 const isRowActive = ['上传中', '分析中', '生成中'].includes(row.stage);
                 const previewUrl = row.sourceUrl || (row.sourceId ? `/uploads/${row.sourceId}_vt_source` : '');
-                const isDetailsExpanded = Boolean(expandedRows[row.key]);
+                const isDetailsExpanded = expandedRowKey === row.key;
                 const onlyChanged = Boolean(onlyChangedByRow[row.key]);
                 const changedSentenceCount = row.sentences
                   ? row.sentences.filter(
@@ -1990,6 +2004,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
                 return (
                   <article
                     key={row.key}
+                    data-copy-transfer-row-key={row.key}
                     className={cn(
                       'overflow-hidden rounded-2xl border border-slate-200/90 border-l-4 bg-white p-4 shadow-sm transition-shadow hover:shadow-md sm:p-5',
                       stageAccentBar,
@@ -2205,7 +2220,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <button
                             type="button"
-                            onClick={() => setExpandedRows((prev) => ({ ...prev, [row.key]: !prev[row.key] }))}
+                            onClick={() => setExpandedRowKey((prev) => (prev === row.key ? null : row.key))}
                             className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-1.5 py-1 text-xs font-semibold text-slate-600 transition-colors hover:bg-slate-100 hover:text-indigo-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/30"
                           >
                             {isDetailsExpanded ? <ChevronUp className="size-4 text-slate-400" /> : <ChevronDown className="size-4 text-slate-400" />}
