@@ -4453,7 +4453,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
       variationRound,
       creativeSessionId: paintingCreativeSessionId,
       styleVersion: 2,
-      ornamentFrameworkVersion: isOrnament ? 6 : undefined,
+      ornamentFrameworkVersion: isOrnament ? 8 : undefined,
       profile: {
         structureVersion: isOrnament ? ORNAMENT_STRUCTURE_VERSION : undefined,
         productType: paintingProductType,
