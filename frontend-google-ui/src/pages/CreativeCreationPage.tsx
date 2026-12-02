@@ -1,4 +1,4 @@
-import { ORNAMENT_MARKER, ORNAMENT_STRUCTURE_VERSION, ornamentReferenceGuide } from '../../../legacy-project/ornament-creative.mjs';
+import { ORNAMENT_MARKER, ORNAMENT_STRUCTURE_VERSION, ornamentVideoReferenceGuide } from '../../../legacy-project/ornament-creative.mjs';
 import { resolvePaintingVideoLibraryFolder, type VideoLibraryFolderChoiceSource } from '@/src/lib/paintingVideoLibraryFolder';
 import PersonReplacementPanel from '@/src/components/PersonReplacementPanel';
 import UploadHistoryPreview from '@/src/components/UploadHistoryPreview';
@@ -3048,7 +3048,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
     lastReverseDialogueInputRef.current = additionalChange;
 
     if (reverseMode === 'replace') {
-      const prompt = replacementProductRules(replacementProductType) + '\n' + (replacementProductType === 'ornament' ? ornamentSizeRule({ widthCm: replacementOrnamentWidthCm, heightCm: replacementOrnamentHeightCm }) + '\n' : '') + (replacementProductType === 'ornament' ? `第一个素材是原视频，以下图号只对后续产品照片计数。\n${ornamentReferenceGuide(Boolean(replacementReferences.side))}\n` : '') + VIDEO_REPLACE_PROMPT(replaceTarget.trim(), replaceWith.trim(), { durationSeconds, sourceDurationSeconds, additionalChange, includeSubtitles, characterRemix: characterRemixText, clipAudioMode: activeClipAudioMode });
+      const prompt = replacementProductRules(replacementProductType) + '\n' + (replacementProductType === 'ornament' ? ornamentSizeRule({ widthCm: replacementOrnamentWidthCm, heightCm: replacementOrnamentHeightCm }) + '\n' : '') + (replacementProductType === 'ornament' ? `第一个素材是原视频，以下图号只对后续产品照片计数。\n${ornamentVideoReferenceGuide(Boolean(replacementReferences.side), 0)}\n` : '') + VIDEO_REPLACE_PROMPT(replaceTarget.trim(), replaceWith.trim(), { durationSeconds, sourceDurationSeconds, additionalChange, includeSubtitles, characterRemix: characterRemixText, clipAudioMode: activeClipAudioMode });
       setInput(prompt);
       setRequestError("");
       saveAdditionalChangeHistory(additionalChange);
@@ -4605,7 +4605,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
         character: paintingPlan.character,
         audio: paintingPlan.audio,
         scene: paintingPlan.scene,
-        extraRequirements: [paintingPlan.extraRequirements, woodReferenceRequirement, isOrnament ? ornamentReferenceGuide(Boolean(ornamentReferences.side)) : ''].filter(Boolean).join('\n'),
+        extraRequirements: [paintingPlan.extraRequirements, woodReferenceRequirement, isOrnament ? ornamentVideoReferenceGuide(Boolean(ornamentReferences.side), 0) : ''].filter(Boolean).join('\n'),
         elementVariationIndex,
         previousPrompt: shouldAvoidPreviousPrompt ? paintingIdeaLastPrompts[usageKey] || '' : '',
       });
