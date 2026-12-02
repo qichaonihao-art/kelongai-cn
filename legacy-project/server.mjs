@@ -22,7 +22,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { WebSocket } from 'ws';
 import { config as loadDotenv } from 'dotenv';
 import { tryHandleCopypilotRoute } from './copypilot-adapter.mjs';
-import { ORNAMENT_STRUCTURE_RULE, ornamentReferenceGuide, requireCurrentOrnamentProfile, isOrnamentProduct, normalizeOrnamentProfile, ORNAMENT_FRAMEWORKS, ornamentDuration, buildOrnamentVideoRequest, buildOrnamentIdeasRequest, ensureOrnamentPrompt, ornamentProfileFromPrompt } from './ornament-creative.mjs';
+import { ORNAMENT_STRUCTURE_RULE, ornamentReferenceGuide, requireCurrentOrnamentProfile, isOrnamentProduct, normalizeOrnamentProfile, ORNAMENT_FRAMEWORKS, ornamentDuration, buildOrnamentVideoRequest, buildOrnamentIdeasRequest, ensureOrnamentPrompt, ornamentProfileFromPrompt, inspectOrnamentMotionIssues } from './ornament-creative.mjs';
 import { isStickerProduct, normalizeStickerProfile, productUsageHash, STICKER_FRAMEWORKS, stickerDuration, buildStickerIdeasRequest, buildStickerVideoRequest, ensureStickerPrompt, stickerProfileFromPrompt } from './sticker-creative.mjs';
 import { setVideoLibraryShotRole } from './video-library-shot-role.mjs';
 import { deleteEmptyVideoLibraryFolder } from './video-library-folder-delete.mjs';
@@ -17883,6 +17883,10 @@ async function submitSeedanceTaskForBatchTask(task, batchRun, onSubmitting = () 
   let promptForSubmission = isOrnament ? ensureOrnamentPrompt(task.prompt, batchRun.profile, task.directionNumber) : isSticker ? ensureStickerPrompt(task.prompt, batchRun.profile, task.directionNumber) : ensurePaintingProductFocusedEnding(
     ensurePaintingRollingUnfoldInstruction(task.prompt, task.directionNumber)
   );
+  if (isOrnament) {
+    const motionIssues = inspectOrnamentMotionIssues(promptForSubmission, task.directionNumber);
+    if (motionIssues.length) throw new Error(motionIssues.join('；'));
+  }
   if (isWan3) {
     promptForSubmission = ensureWan3CameraMotionLock(promptForSubmission);
     promptForSubmission = isOrnament ? promptForSubmission : isSticker
@@ -19976,6 +19980,10 @@ async function handleSeedanceCreateTask(req, res) {
     let prompt = ornamentProfile ? ensureOrnamentPrompt(readValue(body?.prompt), ornamentProfile, manualDirection || Number(String(body?.prompt).match(/框架方向：(\d+)/)?.[1]) || 1) : stickerProfile
       ? ensureStickerPrompt(readValue(body?.prompt), stickerProfile, manualDirection || Number(String(body?.prompt).match(/框架方向：(\d+)/)?.[1]) || 1)
       : ensurePaintingRollingUnfoldInstruction(readValue(body?.prompt), manualDirection);
+    if (ornamentProfile) {
+      const motionIssues = inspectOrnamentMotionIssues(prompt, manualDirection || Number(prompt.match(/框架方向：(\d+)/)?.[1]) || 1);
+      if (motionIssues.length) throw Object.assign(new Error(motionIssues.join('；')), { statusCode: 400 });
+    }
     if (isWan3 && isPaintingCreativeTask) {
       prompt = ensureWan3PaintingStructureLock(prompt, manualDirection);
     }
