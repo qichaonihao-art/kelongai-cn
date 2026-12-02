@@ -19,7 +19,7 @@ export function ornamentVideoReferenceGuide(hasSide, direction) {
     .replace('该支撑件仅在背面并向后撑地', '该支撑件仅在背面并随面板一起交接，全程不要求接触台面');
   return guide;
 }
-export const ORNAMENT_SAME_OBJECT_RULE = '【正背同体连续性】图1的正面印刷层与图2的背板属于同一块圆角薄面板的前后两面，金色包边沿同一外框连续；图2可见的固定座和金属丝只连接在这一块背板上。摄影机推拉摇移、切换机位或框架允许的人手搬放时，面板、边框与后撑始终作为一件实体保持连接。镜头拍到侧沿或侧后时，从同一外框连续露出图2中实际可见的背板、固定座和支撑形状，不添加另一块独立面板；不为交代图2而强行安排背面镜头。';
+export const ORNAMENT_SAME_OBJECT_RULE = '【正背同体连续性】图1的正面印刷层与图2的背板属于同一块圆角薄面板的前后两面，金色包边沿同一外框连续；图2可见的固定座和金属丝只连接在这一块背板上。仅按本方向允许的摄影机或人手动作拍摄，面板、边框与后撑始终作为一件实体保持连接。仅当本方向机位实际拍到侧沿或侧后时，从同一外框连续露出图2中实际可见的背板、固定座和支撑形状，不添加另一块独立面板；不为交代图2而强行安排背面镜头。';
 export const ORNAMENT_MARKER = '【固定一体摆件物理锁定】';
 export const isOrnamentProduct = (profile) => profile?.productType === 'ornament';
 export function normalizeOrnamentProfile(profile = {}) {
@@ -68,7 +68,7 @@ const entries = [
   ["茶室单人缓退见空间", "摆台原位站稳在茶室边柜，远处一位成年人在茶席后方安静落座；摄影机从完整产品的中近景平稳后退至可见茶席、柜体和人物的中远景，产品仍在清晰前景，借纵深而不是扩大实物保持主体感。"],
   ["主图缓退见单人工作角", "从真实主图局部特写开场，摄影机沿正面平稳缓退，逐渐露出完整边框、少量台面，以及远处工作角一位成年人安静整理桌上纸张，产品始终原位站稳。"],
   ["边框转角细节", "近景展示本款边框可见的转角，镜头沿短段直线边框移到相邻正面图案；接缝与框线稳定，不改变材质和形状。"],
-  ["本款背面与支撑结构", "从侧后方中近景轻微侧移，展示本款背面照片可见的颜色、表面纹理、固定支撑及其与台面的接触关系；保持连接，不拆装。"],
+  ["本款背面与支撑结构", "摄影机从侧后方中近景轻微侧移，摆台与固定支撑全程原位不动，展示本款背面照片可见的颜色、表面纹理、固定支撑及其与台面的接触关系；保持连接，不拆装。"],
   ["主纹样近景巡游", "摄影机仅沿本款正面真实主图做一次短距离连续移动，摆台与台面保持原位，保留色彩、笔触与平面图像光影；图案不变成真实浮雕或会动的实物。"],
   ["题字与落款阅读", "摄影机近乎正面沿真实题字短距离横移到可见落款，没有落款则停在题字；摆台和题字原位不动，逐帧文字不改字，不补写宣传词。"],
   ["真实侧沿厚度", "摄影机在正面一侧小角度近景展示参考图可确认的实体侧沿，随后短移到相邻主图；摆台和桌面原位不动，无侧面图时只展示正背图可确认的边缘，不补拍未知角度或猜测厚度。"],
@@ -107,6 +107,28 @@ export const ORNAMENT_FRAMEWORKS = entries.map(([title, action], index) => {
   const shot = shotGroups.find(item => directionNumber <= item.end);
   return { directionNumber, title, action, group: shot.group, shotRule: directionNumber === ORNAMENT_RED_CLOTH_DIRECTION ? '' : shot.shotRule, ...(index < ornamentCastTypes.length ? { castType: ornamentCastTypes[index] } : {}) };
 });
+const ORNAMENT_FIXED_CAMERA_DIRECTIONS = new Set([1, 2, 3, 4, 5, 41, 42, 43, 44]);
+// 只对摆件视频使用：Wan 的通用四等分运镜规则会与固定机位、先人物后运镜及收尾停留冲突。
+export function ornamentWanVideoMotionLock(prompt, direction) {
+  const text = String(prompt || '').trim();
+  const number = ornamentFramework(direction).directionNumber;
+  const marker = '【本方向摄像机与摆台运动分工】';
+  if (text.includes(marker)) return text;
+  const fixedCamera = ORNAMENT_FIXED_CAMERA_DIRECTIONS.has(number);
+  const camera = number === 44
+    ? '摄影机从首帧至末帧固定在原位，只按框架连续改变对焦；不推拉、横移、环绕或转动摆台来完成焦点交接。'
+    : fixedCamera
+      ? '摄影机从首帧至末帧固定在原位，不为增加动感而推拉、横移、环绕或转动摆台。'
+      : '摄影机只按本方向固定框架指定的路径平稳移动，允许侧拍及框架指定的侧后视角；人物动作、揭布或收尾需要时间时，缩短运镜距离，不要求镜头从第一帧到最后一帧始终运动。';
+  const product = number === 2
+    ? '摆台只在人物双手持续托扶时随手移动；一次落台站稳、双手撤离后，边框与台面的接触点和正面朝向固定，不能自行滑动或转向。'
+    : number === 41
+      ? '摆台只随女儿与父亲的双手完成一次腰侧交接，始终有人托扶，不追加落台或无人操作的位移。'
+      : fixedCamera
+        ? '摆台从首帧到结尾与台面的接触点、倾角和朝向固定；桌柜与摆台都不自行移动或转动。'
+        : '摆台从首帧到结尾与台面的接触点、倾角和朝向固定；看到不同视角仅来自摄影机移动及透视变化，桌柜与摆台都不自行移动或转动。';
+  return `${text}\n\n${marker}\n${camera}${product}`;
+}
 export function ornamentFramework(direction) {
   const framework = ORNAMENT_FRAMEWORKS[Number(direction) - 1];
   if (!framework) throw new Error(`摆件方向编号必须为1至${ORNAMENT_FRAMEWORKS.length}`);
@@ -153,7 +175,7 @@ export function ornamentScaleRules(profile) {
   const { widthCm, heightCm } = normalizeOrnamentSize(profile);
   const percent = (value, reference) => Number((value / reference * 100).toFixed(1));
   const standardSize = widthCm === 20 && heightCm === 20;
-  return `【摆台与人物真实比例】先建立正常体型成年人、正常大小的双手和桌柜，再放入外框宽${widthCm}厘米、高${heightCm}厘米的小型桌面摆台。尺度参照取正常成人肩宽约40厘米、全身高约165厘米：同距离、正面且没有透视缩短时，摆台宽约为肩宽的${percent(widthCm, 40)}%，摆台高约为全身高的${percent(heightCm, 165)}%。这些是同景深的实物尺度参照，不是视频画面占比，不要求人物恰好为该身高或肩宽。${standardSize ? '本款20×20厘米：宽约半个成人肩宽，高约成人身高的八分之一；一条20厘米外框边长大致接近一只成人从手腕到中指尖的完整手长，不是一整段上半身的高度。' : '自定义尺寸按本次输入同比例呈现，不套用20×20厘米款的手长或半肩宽关系。'}\n人物搬运时摆台贴近身体腰侧，不前伸到镜头前，不靠近镜头制造近大远小；人物、双手与摆台应处于相近景深，采用自然标准透视，避免超广角夸大前景。双手只是轻扶底边和侧边，${widthCm <= 20 ? '不能把这款小摆台做成与双肩同宽的大画框。' : '框体宽度严格依照本次厘米尺寸，不按双手张开的距离猜测尺寸。'}搬运、转向、落台、撤手全过程保持同一件产品的实体大小，放到桌柜上后不能突然变大或缩小；桌柜也不缩小来迎合摆台。\n人物全景与生活全景中允许产品自然较小，靠清楚的轮廓、正面朝向、合理光线与背景区分提高辨识度，不靠增大产品。人物中景也保持相同实物比例。无人整体展示和局部特写可以通过摄影机取景让产品或局部占画面较多，产品仍是相同厘米尺寸；整件、手指、框边与台面之间的比例不能变化。人物推进特写方向仅在开场要求人物与摆台同景深，随后摄影机靠近，人物可自然退出构图；不能通过放大实物保证开场小字可读。实际厘米尺寸和同景深比例优先于正文、旧方案中的产品画面占比建议。【/摆台与人物真实比例】`;
+  return `【摆台与人物真实比例】先建立正常体型成年人、正常大小的双手和桌柜，再放入外框宽${widthCm}厘米、高${heightCm}厘米的小型桌面摆台。尺度参照取正常成人肩宽约40厘米、全身高约165厘米：同距离、正面且没有透视缩短时，摆台宽约为肩宽的${percent(widthCm, 40)}%，摆台高约为全身高的${percent(heightCm, 165)}%。这些是同景深的实物尺度参照，不是视频画面占比，不要求人物恰好为该身高或肩宽。${standardSize ? '本款20×20厘米：宽约半个成人肩宽，高约成人身高的八分之一；一条20厘米外框边长大致接近一只成人从手腕到中指尖的完整手长，不是一整段上半身的高度。' : '自定义尺寸按本次输入同比例呈现，不套用20×20厘米款的手长或半肩宽关系。'}\n人物搬运时摆台贴近身体腰侧，不前伸到镜头前，不靠近镜头制造近大远小；人物、双手与摆台应处于相近景深，采用自然标准透视，避免超广角夸大前景。双手只是轻扶底边和侧边，${widthCm <= 20 ? '不能把这款小摆台做成与双肩同宽的大画框。' : '框体宽度严格依照本次厘米尺寸，不按双手张开的距离猜测尺寸。'}托扶、落台、撤手全过程保持同一件产品的实体大小，放到桌柜上后不能突然变大或缩小；桌柜也不缩小来迎合摆台。\n人物全景与生活全景中允许产品自然较小，靠清楚的轮廓、正面朝向、合理光线与背景区分提高辨识度，不靠增大产品。人物中景也保持相同实物比例。无人整体展示和局部特写可以通过摄影机取景让产品或局部占画面较多，产品仍是相同厘米尺寸；整件、手指、框边与台面之间的比例不能变化。人物推进特写方向仅在开场要求人物与摆台同景深，随后摄影机靠近，人物可自然退出构图；不能通过放大实物保证开场小字可读。实际厘米尺寸和同景深比例优先于正文、旧方案中的产品画面占比建议。【/摆台与人物真实比例】`;
 }
 export function ornamentCommonPhysicalRules(profile) {
   const p = normalizeOrnamentProfile(profile);
@@ -179,23 +201,34 @@ function ornamentDirectionScaleRules(profile, framework) {
   if (framework.castType === 'none') return `【摆台与场景真实比例】外框宽${widthCm}厘米、高${heightCm}厘米，台面、书册和家具均为真实正常尺寸。摆台在空间全景中允许自然较小，近景只改变机位取景，不放大实物、缩小家具或改变框体与台面的比例。产品始终为同一厘米尺寸。【/摆台与场景真实比例】`;
   if (!['placement', 'handoff'].includes(ornamentMotionMode(framework))) return `【摆台与人物真实比例】外框宽${widthCm}厘米、高${heightCm}厘米，与正常成人、正常桌柜保持真实同景深比例。画面全景中产品可自然较小，近景通过摄影机取景实现，不改变摆台实体尺寸或缩小人物、家具；摆台在台面的位置从首帧至收尾不变。【/摆台与人物真实比例】`;
   return framework.directionNumber === ORNAMENT_HANDOFF_DIRECTION
-    ? ornamentScaleRules(profile).replace('搬运、转向、落台、撤手全过程保持同一件产品的实体大小，放到桌柜上后不能突然变大或缩小；桌柜也不缩小来迎合摆台。', '交接及撤手全过程保持同一件产品的实体大小，不改变人物、双手或背景家具的尺度。')
+    ? ornamentScaleRules(profile).replace('托扶、落台、撤手全过程保持同一件产品的实体大小，放到桌柜上后不能突然变大或缩小；桌柜也不缩小来迎合摆台。', '交接及撤手全过程保持同一件产品的实体大小，不改变人物、双手或背景家具的尺度。')
     : ornamentScaleRules(profile);
 }
 function ornamentDirectionPresentationRule(framework) {
   const mode = ornamentMotionMode(framework);
-  if (framework.castType === 'none') return '【本方向摆台动作】首帧摆台已稳立在指定台面，直到结尾与台面的接触位置、朝向及结构保持不变；画面变化仅来自框架规定的机位、对焦和自然光线。全片每镜均为空场景。';
-  if (mode === 'placement') return '【本方向摆台动作】仅一位人物从腰侧托扶同一件完整摆台，放到指定柜面并立稳，随后双手撤离；动作完成后摆台位置不变。';
+  const fixedCamera = ORNAMENT_FIXED_CAMERA_DIRECTIONS.has(framework.directionNumber);
+  if (framework.castType === 'none') {
+    if (framework.directionNumber === 44) return '【本方向摆台动作】首帧摆台已稳立在指定台面，直到结尾与台面的接触位置、倾角和朝向保持不变；摄影机固定在原位，画面变化仅来自框架规定的连续对焦变化，摆台绝不自行移动或转动。全片每镜均为空场景。';
+    if (fixedCamera) return '【本方向摆台动作】首帧摆台已稳立在指定台面，直到结尾与台面的接触位置、倾角和朝向保持不变；摄影机固定在原位不运镜，摆台绝不自行移动或转动。全片每镜均为空场景。';
+    return '【本方向摆台动作】首帧摆台已稳立在指定台面，直到结尾与台面的接触位置、倾角和朝向保持不变；视角变化仅来自框架规定的摄影机移动，摆台绝不自行移动或转动。全片每镜均为空场景。';
+  }
+  if (mode === 'placement') return '【本方向摆台动作】仅一位人物从腰侧托扶同一件完整摆台，放到指定柜面并立稳，随后双手撤离；摆台只在双手持续托扶时随手移动，落稳撤手后接触点、倾角与朝向完全固定，绝不自行滑动或转向。摄影机保持固定中景。';
   if (mode === 'handoff') return '【本方向摆台动作】仅成年女儿先走近年长父亲，再在腰侧将完整摆台交给父亲；父亲接稳后女儿撤手。只进行这一次交接，不追加落台或重复传递。';
-  if (mode === 'reveal') return '【本方向摆台动作】摆台首帧已稳立在台面；一位揭幕者只抓住并移走覆盖正面的红布，产品主体、下边框与背后固定支撑全程保持原位。';
-  if (mode === 'lecture') return '【本方向摆台动作】摆台首帧已稳立在台面；一位讲解者仅在产品左右两侧空处摊掌示意后收手，不触碰或遮挡产品，摆台位置不变。';
-  return '【本方向摆台动作】摆台首帧已稳立在指定台面，直到结尾不移动、不转向；框架指定人物只在背景完成自己的生活动作，不触碰产品。镜头按本方向移动，摆台保持静止。';
+  if (mode === 'reveal') return '【本方向摆台动作】摆台首帧已稳立在台面；一位揭幕者只抓住并移走覆盖正面的红布，产品主体、下边框与背后固定支撑全程保持原位不动。';
+  if (mode === 'lecture') return '【本方向摆台动作】摆台首帧已稳立在台面；一位讲解者仅在产品左右两侧空处摊掌示意后收手，不触碰或遮挡产品，摄影机保持固定机位，摆台位置与朝向全程不变。';
+  return fixedCamera
+    ? '【本方向摆台动作】摆台首帧已稳立在指定台面，直到结尾不移动、不转向；框架指定人物只在背景完成自己的生活动作，不触碰产品。摄影机保持固定机位，摆台全程静止。'
+    : '【本方向摆台动作】摆台首帧已稳立在指定台面，直到结尾不移动、不转向；框架指定人物只在背景完成自己的生活动作，不触碰产品。仅由摄影机按本方向路径移动，摆台保持静止。';
 }
 function ornamentDirectionWorldRule(framework) {
   const mode = ornamentMotionMode(framework);
-  const allowed = mode === 'placement' ? '仅第02号由指定单人托扶摆台并一次落台。' : mode === 'handoff' ? '仅第41号由指定两人完成一次手持交接。' : mode === 'reveal' ? '仅第29号由揭幕者移动红布，摆台仍固定在台面。' : framework.castType === 'none' ? '全程无人操作物件；画面变化只来自本方向规定的摄影机位移或对焦，固定机位方向保持静态。' : '只有框架写明的人物可以在指定后景完成生活动作；杯子、餐具、书页等小物件仅在人物明确操作时改变位置。';
-  const productPosition = mode === 'placement' ? '摆台落稳后与柜面接触位置保持不变。' : mode === 'handoff' ? '摆台仅随交接者双手移动，不凭空改变位置。' : '摆台与承托台面的接触位置、朝向从首帧到结束保持不变。';
-  return `【场景物理连续性】承托摆台的桌柜与台面、书架、墙面及其余固定陈设在同一空间内从首帧到结束保持位置、尺度和相互距离不变，跨镜头仍是同一布局。${productPosition}${allowed}运镜时由摄影机沿框架指定路径移动，物件在画面中的位置变化只由机位和透视造成，不能让桌柜、摆台或背景自行移动、旋转或变形来代替摄影机运动。`;
+  const fixedCamera = ORNAMENT_FIXED_CAMERA_DIRECTIONS.has(framework.directionNumber);
+  const allowed = mode === 'placement' ? '仅第02号由指定单人托扶摆台并一次落台。' : mode === 'handoff' ? '仅第41号由指定两人完成一次手持交接。' : mode === 'reveal' ? '仅第29号由揭幕者移动红布，摆台仍固定在台面。' : framework.castType === 'none' ? (framework.directionNumber === 44 ? '全程无人操作物件；机位固定，画面变化只来自本方向规定的连续对焦变化。' : fixedCamera ? '全程无人操作物件；机位固定，画面保持静态。' : '全程无人操作物件；画面变化只来自本方向规定的摄影机位移。') : '只有框架写明的人物可以在指定后景完成生活动作；杯子、餐具、书页等小物件仅在人物明确操作时改变位置。';
+  const productPosition = mode === 'placement' ? '摆台只在双手托扶时移动，落稳撤手后与柜面接触位置、倾角和朝向保持不变。' : mode === 'handoff' ? '摆台仅随交接者双手移动，不凭空改变位置。' : '摆台与承托台面的接触位置、倾角和朝向从首帧到结束保持不变。';
+  const cameraMotion = fixedCamera
+    ? '本方向机位固定，不靠推拉摇移制造动态；不能让桌柜、摆台或背景自行移动、旋转或变形。'
+    : '运镜时仅由摄影机沿框架指定路径移动，物件在画面中的位置变化只由机位和透视造成，不能让桌柜、摆台或背景自行移动、旋转或变形来代替摄影机运动。';
+  return `【场景物理连续性】承托摆台的桌柜与台面、书架、墙面及其余固定陈设在同一空间内从首帧到结束保持位置、尺度和相互距离不变，跨镜头仍是同一布局。${productPosition}${allowed}${cameraMotion}`;
 }
 function ornamentDirectionShotRule(framework) {
   if (framework.castType === 'none') return '按固定动作框架指定的机位、取景和连续路径展示。固定机位方向全程不运镜；其余方向只做指定的一次摄影机运动或对焦变化。摆台始终原位站稳，正面或指定细节清晰，收尾稳定停留；不追加第二场景。';
@@ -206,18 +239,28 @@ function ornamentDirectionPhysicalRules(profile, framework) {
   if (!framework.castType) return ornamentCommonPhysicalRules(profile);
   const p = normalizeOrnamentProfile(profile);
   const mode = ornamentMotionMode(framework);
-  let structure = mode === 'placement' ? ORNAMENT_STRUCTURE_RULE : ORNAMENT_STRUCTURE_RULE.replace('主体与支撑结构保持固定连接，搬放或转向时整件同步移动，站稳后才撤手。', mode === 'handoff' ? '主体与支撑结构始终固定连接，女儿向父亲交接时整件同步移动，父亲接稳后女儿撤手。' : '主体与支撑结构始终固定连接，摆台在首帧已站稳，直到结束位置和倾角保持不变。');
+  const fixedCamera = ORNAMENT_FIXED_CAMERA_DIRECTIONS.has(framework.directionNumber);
+  let structure = ORNAMENT_STRUCTURE_RULE.replace('主体与支撑结构保持固定连接，搬放或转向时整件同步移动，站稳后才撤手。', mode === 'placement'
+    ? '主体与支撑结构始终固定连接，仅人物双手托扶落台时整件同步移动，站稳后才撤手，撤手后位置、倾角与朝向完全固定。'
+    : mode === 'handoff'
+      ? '主体与支撑结构始终固定连接，女儿向父亲交接时整件同步移动，父亲接稳后女儿撤手。'
+      : '主体与支撑结构始终固定连接，摆台在首帧已站稳，直到结束位置、倾角和朝向保持不变。');
   if (mode === 'placement' || mode === 'handoff') structure = structure
     .replace('支撑件仅位于产品背面并向后撑地', mode === 'placement' ? '支撑件仅位于产品背面，手持时与面板同步移动，落稳后向后撑地' : '支撑件仅位于产品背面，交接时随面板同步移动，不要求接触台面')
     .replace('正面下边框直接贴合台面站立', mode === 'placement' ? '手持时下边框由人物在腰侧托扶，落稳后正面下边框直接贴合台面站立' : '交接时下边框由人物双手托扶，整个方向不落台');
   const size = mode === 'placement' || mode === 'handoff' ? ornamentSizeRule(p) : ornamentSizeRule(p).replace('按照真实尺寸呈现摆台与正常成人双手、身体、桌柜的比例，不放大为巨型摆件，不缩小人物或家具。', framework.castType === 'none' ? '按照真实尺寸呈现摆台与正常桌柜的比例，不放大摆台或缩小家具。' : '按照真实尺寸呈现摆台与正常成人及桌柜的比例，不放大摆台或缩小人物、家具。');
   const activity = framework.castType === 'none' ? '稳定的场景光线' : '框架指定的背景活动';
   const continuity = mode === 'placement'
-    ? '【单镜头动作与收尾】只完成一次腰侧托扶、落台、立稳和撤手，镜头平稳连续，末尾至少一秒展示完整产品；落稳后下边框贴台，后撑始终连接且在正面镜头不可见。'
+    ? '【单镜头动作与收尾】摄影机保持固定中景，只完成一次腰侧托扶、落台、立稳和撤手，镜头平稳连续，末尾至少一秒展示完整产品；落稳撤手后下边框贴台且接触点与朝向固定、不自行滑动或转向，后撑始终连接且在正面镜头不可见。'
     : mode === 'handoff'
       ? '【单镜头动作与收尾】女儿先走近，再完成一次腰侧交接；父亲接稳整件后女儿撤手，固定机位连续记录，末尾至少一秒展示完整产品，不追加其他动作。后撑始终固定连接且在正面不可见。'
-      : `【单镜头动作与收尾】画面只执行本框架指定的摄影机运动及${activity}，按连续路径平稳起停、对焦自然，末尾清晰展示产品至少约一秒；摆台从首帧到结束为同一件，下边框与台面的接触位置连续，正面或前侧拍摄时后撑隐于背后，不凭空添加前置支架或底座。`;
-  return `${ORNAMENT_MARKER}\n${ornamentDirectionPresentationRule(framework)}\n${ornamentDirectionWorldRule(framework)}\n【唯一产品实体】全片只有一件完整摆台，正面图案、背板和固定后撑属于这同一件产品；按本方向指定机位拍摄。\n产品档案：${JSON.stringify(p)}\n${structure}\n${ORNAMENT_SAME_OBJECT_RULE}\n${size}\n${ornamentDirectionScaleRules(p, framework)}\n${continuity}\n主体与本款支撑保持固定连接。正面、背面和侧沿分别以本款对应实拍照片及已分析档案可确认的细节为准，未知材质、厚度及尺寸不编造。不复制参考图的背景或字幕。产品不是墙贴、卷轴或独立装饰盘，不上墙、不揭膜、不卷展、不装配托架。图案和题字静止附着在产品上，不活化、不改字。摄影机运动不改变产品实体尺寸，结尾产品仍为视觉焦点。`;
+      : framework.directionNumber === 44
+        ? '【单镜头动作与收尾】摄影机全程固定在原位，只执行本框架规定的连续对焦变化，末尾清晰展示产品至少约一秒；摆台从首帧到结束为同一件，与台面的接触位置、倾角和朝向完全固定，绝不自行移动或转动，正面或前侧拍摄时后撑隐于背后，不凭空添加前置支架或底座。'
+        : fixedCamera
+          ? `【单镜头动作与收尾】摄影机全程固定在原位，不推拉、不横移、不环绕，画面只保留${activity}，末尾清晰展示产品至少约一秒；摆台从首帧到结束为同一件，与台面的接触位置、倾角和朝向完全固定，绝不自行移动或转动，正面或前侧拍摄时后撑隐于背后，不凭空添加前置支架或底座。`
+          : `【单镜头动作与收尾】画面只执行本框架指定的摄影机运动及${activity}，按连续路径平稳起停、对焦自然，末尾清晰展示产品至少约一秒；摆台从首帧到结束为同一件，与台面的接触位置、倾角和朝向完全固定，绝不自行移动或转动，正面或前侧拍摄时后撑隐于背后，不凭空添加前置支架或底座。`;
+  const sizeEnding = fixedCamera ? '全片保持产品实体尺寸不变，结尾产品仍为视觉焦点。' : '摄影机运动不改变产品实体尺寸，结尾产品仍为视觉焦点。';
+  return `${ORNAMENT_MARKER}\n${ornamentDirectionPresentationRule(framework)}\n${ornamentDirectionWorldRule(framework)}\n【唯一产品实体】全片只有一件完整摆台，正面图案、背板和固定后撑属于这同一件产品；按本方向指定机位拍摄。\n产品档案：${JSON.stringify(p)}\n${structure}\n${ORNAMENT_SAME_OBJECT_RULE}\n${size}\n${ornamentDirectionScaleRules(p, framework)}\n${continuity}\n主体与本款支撑保持固定连接。正面、背面和侧沿分别以本款对应实拍照片及已分析档案可确认的细节为准，未知材质、厚度及尺寸不编造。不复制参考图的背景或字幕。产品不是墙贴、卷轴或独立装饰盘，不上墙、不揭膜、不卷展、不装配托架。图案和题字静止附着在产品上，不活化、不改字。${sizeEnding}`;
 }
 export function ornamentPhysicalRules(profile, direction) {
   const f = ornamentPromptFramework(direction);
@@ -280,14 +323,24 @@ export function inspectOrnamentMotionIssues(prompt, direction) {
   if (![2, 36, 39, 41].includes(framework.directionNumber) && affirmative.some(part => /(?:展示|拍到|切到|转到|绕到|露出|看到).{0,12}(?:背面|背板|后撑|背后支架)|(?:背面|背板|后撑).{0,12}(?:入镜|可见|展示|露出)/.test(part))) {
     return ['本方向不安排背面或后撑镜头，创意正文却要求其入镜，请重新生成完整提示词'];
   }
+  const product = '(?:摆台|摆件|产品|整件|框体|面板)';
+  const productMotion = '(?:滑动|漂移|位移|移动|转动|旋转|转向|翻转|飞起|升起)';
+  if (affirmative.some(part => new RegExp(`${product}.{0,16}(?:自己|自行|无人操作).{0,12}${productMotion}`).test(part))) {
+    return ['摆台不能在无人操作时自行运动，请保持原位并由指定人物或摄影机完成动作'];
+  }
   const furniture = '(?:桌子|桌面|桌柜|台面|茶几|边柜|餐桌|柜子|书架|沙发|展台|背景墙)';
   const autonomousFurniture = new RegExp(`${furniture}.{0,12}(?:自己|自行|突然|缓缓|整体).{0,12}(?:移动|滑动|旋转|转动|横移|侧移|漂移|飘起|飞起|升起|后退|摇晃|晃动)`);
   const directionalFurniture = new RegExp(`${furniture}.{0,8}(?:向左|向右|往左|往右|朝前|向前|往前|向后|往后|左右|缓慢).{0,8}(?:移动|滑动|横移|侧移|漂移|飘起|飞起|旋转|转动)`);
   if (affirmative.some(part => (autonomousFurniture.test(part) || directionalFurniture.test(part)) && (new RegExp(`${furniture}.{0,12}(?:自己|自行)`).test(part) || !/(?:摄影机|摄像机|相机|镜头|机位)/.test(part)))) {
     return ['创意正文要求固定的桌柜或背景自行运动；请改为摄影机按框架路径移动，陈设保持原位后重新生成完整提示词'];
   }
+  if (ORNAMENT_FIXED_CAMERA_DIRECTIONS.has(framework.directionNumber) && affirmative.some(part => /(?:摄影机|摄像机|相机|镜头|机位)[^，。；;\n人物背景红布茶杯手]{0,18}(?:推近|缓推|推进|侧移|横移|摇移|环绕|升起|下降|后退|拉远|旋转|移动|小弧|扫拍)/.test(part))) {
+    return [framework.directionNumber === 44 ? '本方向机位固定，第44号只允许改变对焦，创意正文却要求运镜，请重新生成完整提示词' : '本方向机位固定，创意正文却要求运镜，请保持固定机位后重新生成完整提示词'];
+  }
+  if (mode === 'placement' && affirmative.some(part => new RegExp(`(?:撤手|松手|手离开|放稳|落稳|站稳|立稳)后.{0,35}${product}.{0,16}${productMotion}|${product}.{0,16}(?:在|于)(?:撤手|松手|放稳|落稳|站稳|立稳)后.{0,16}${productMotion}`).test(part))) {
+    return ['第02号摆台落稳并撤手后不能再移动或转向，请重新生成完整提示词'];
+  }
   if (mode === 'placement' || mode === 'handoff') return [];
-  const product = '(?:摆台|摆件|产品|整件|框体|面板)';
   const move = '(?:拿起|捧起|托起|搬起|抬起|举起|移到|移动|放到|放上|递给|交给|交接|转动|转向|旋转)';
   const forward = new RegExp(`${product}.{0,18}${move}`);
   const reverse = new RegExp(`${move}.{0,18}${product}`);
@@ -355,16 +408,28 @@ export function buildOrnamentVideoRequest(profile, idea, context, style) {
   const mode = ornamentMotionMode(f);
   const isEmptyScene = f.castType === 'none';
   const sceneContext = isEmptyScene ? { ...context, character: '', previousPrompt: '', avoidElements: [] } : context;
+  const fixedCamera = ORNAMENT_FIXED_CAMERA_DIRECTIONS.has(f.directionNumber);
   const actionInstruction = mode === 'placement'
-    ? '只按本方向描述一位人物从腰侧托扶、一次落台、整件立稳与撤手的先后顺序。'
+    ? '只按本方向描述一位人物从腰侧托扶、一次落台、整件立稳与撤手的先后顺序；撤手后摆台与台面的接触点及朝向固定，不再转向或滑动，摄影机保持固定中景。'
     : mode === 'handoff'
-      ? '只按本方向描述女儿走近、父亲接稳的单次腰侧交接，不追加落台。'
+      ? '只按本方向描述女儿走近、父亲接稳的单次腰侧交接，不追加落台，摄影机保持固定中景。'
       : mode === 'reveal'
         ? '只描述一位揭幕者手抓红布上角揭开，布移动、摆台不动；结尾完整露出产品。'
         : mode === 'lecture'
-          ? '只描述一位讲解者在产品后方示意，两手停在左右两侧的空处后收回；摆台始终原位不动。'
+          ? '只描述一位讲解者在产品后方示意，两手停在左右两侧的空处后收回；摄影机保持固定中近景，摆台始终原位不动。'
         : isEmptyScene
-          ? '首帧摆台和桌柜已经站稳，始终无人、无手；场景陈设及摆台原位静止。只有本方向写明摄影机运动时摄影机才沿指定路径移动，固定机位方向只允许指定的对焦变化；不要让桌子或摆台运动来代替镜头。'
-          : '摆台从首帧到结尾原位站稳；人物仅在指定后景完成本方向生活动作，只有人物实际操作的小物件可移动，不触碰摆台；桌柜及背景布局固定，摄影机只沿本方向路径运动。';
-  return `输出可直接生成视频的中文完整提示词。${ornamentPhysicalRules(profile, f.directionNumber)}\n【已按风格展开的创意方案】标题：${idea.title || f.title}；核心创意：${idea.summary || f.action}\n继承方案中具体的空间布局、家具陈设、配色和光线，按本方向实际动作细化为连续时间轴；若旧摘要包含与人数或产品动作冲突的内容，保留其场景信息并舍弃冲突动作。当前固定动作、景别和运镜规则优先于旧方案；产品结构、真实厘米尺寸和参考图优先于任何描述。${f.castType ? `【本方向人数】${{ none: '无可见人物', single: '恰好一位可见人物', multi: '多人，严格按固定方向指定的身份与人数' }[f.castType]}；每个镜头遵守同一人数身份限制。` : ''}${f.directionNumber === 36 ? '' : '正面或前侧视角中支撑件完全位于产品背后，正面下边框直接贴合台面，严禁把图2的背面支撑画到正面或下边框前方，严禁添加底座或前托脚。'}\n用户计划：${JSON.stringify(sceneContext)}\n${Number(context.elementVariationIndex) > 0 ? (isEmptyScene ? '【换元素】仅在不同版本之间重新选定环境家具、灯光和配色；同一条视频内桌柜与所有陈设原位固定，摆台及可见人数保持本方向规定。' : '【换元素】仅在不同版本之间更换环境、指定人物服装和空间配色；同一条视频内桌柜及陈设保持原位，人物身份及产品物理信息保持一致。') : ''}${context.previousPrompt || context.avoidElements?.length ? '历史提示词仅供避重，不继承其中与本方向冲突的动作、人数或尺寸。' : ''}\n${ornamentSceneStyleRules({ style, scene: context.scene, character: isEmptyScene ? '' : context.character, variationIndex: context.elementVariationIndex }, f.directionNumber)}\n${actionInstruction}风格中的木材、石材和织物仅用于环境，不改变本款产品结构与材质。必须遵守固定框架，一镜到底；按本方向分时间段描述开场、唯一主动作或运镜、结尾稳定展示，不加额外剧情或动作。时长取${range.durationMin}至${range.durationMax}之间整数；以“总时长：X秒”结尾。`;
+          ? (f.directionNumber === 44
+            ? '首帧摆台和桌柜已经站稳，始终无人、无手；摄影机固定在原位，只做一次连续对焦变化，场景陈设及摆台全程原位静止，绝不自行移动或转动。'
+            : fixedCamera
+              ? '首帧摆台和桌柜已经站稳，始终无人、无手；摄影机固定在原位不推拉摇移，场景陈设及摆台全程原位静止，绝不自行移动或转动。'
+              : '首帧摆台和桌柜已经站稳，始终无人、无手；场景陈设及摆台全程原位静止，绝不自行移动或转动。仅由摄影机沿本方向指定路径平稳移动，不要让桌子或摆台运动来代替镜头。')
+          : (fixedCamera
+            ? '摆台从首帧到结尾原位站稳，绝不自行移动或转动；人物仅在指定后景完成本方向生活动作，只有人物实际操作的小物件可移动，不触碰摆台；桌柜及背景布局固定，摄影机保持固定机位，不推拉摇移。'
+            : '摆台从首帧到结尾原位站稳，绝不自行移动或转动；人物仅在指定后景完成本方向生活动作，只有人物实际操作的小物件可移动，不触碰摆台；桌柜及背景布局固定，仅由摄影机沿本方向路径平稳运动。');
+  const contactRule = f.directionNumber === 36 ? '' : mode === 'placement'
+    ? '正面或前侧视角中支撑件完全位于产品背后；只有人物手持阶段下边框离开台面，落稳后贴合台面。严禁把图2背面支撑画到正面或下边框前方，严禁添加底座或前托脚。'
+    : mode === 'handoff'
+      ? '正面或前侧视角中支撑件完全位于产品背后；摆台全程由人物腰侧托扶交接，下边框不接触台面，严禁添加底座或前托脚。'
+      : '正面或前侧视角中支撑件完全位于产品背后，正面下边框直接贴合台面，严禁把图2的背面支撑画到正面或下边框前方，严禁添加底座或前托脚。';
+  return `输出可直接生成视频的中文完整提示词。${ornamentPhysicalRules(profile, f.directionNumber)}\n【已按风格展开的创意方案】标题：${idea.title || f.title}；核心创意：${idea.summary || f.action}\n继承方案中具体的空间布局、家具陈设、配色和光线，按本方向实际动作细化为连续时间轴；若旧摘要包含与人数或产品动作冲突的内容，保留其场景信息并舍弃冲突动作。当前固定动作、景别和运镜规则优先于旧方案；产品结构、真实厘米尺寸和参考图优先于任何描述。${f.castType ? `【本方向人数】${{ none: '无可见人物', single: '恰好一位可见人物', multi: '多人，严格按固定方向指定的身份与人数' }[f.castType]}；每个镜头遵守同一人数身份限制。` : ''}${contactRule}\n用户计划：${JSON.stringify(sceneContext)}\n${Number(context.elementVariationIndex) > 0 ? (isEmptyScene ? '【换元素】仅在不同版本之间重新选定环境家具、灯光和配色；同一条视频内桌柜与所有陈设原位固定，摆台及可见人数保持本方向规定。' : '【换元素】仅在不同版本之间更换环境、指定人物服装和空间配色；同一条视频内桌柜及陈设保持原位，人物身份及产品物理信息保持一致。') : ''}${context.previousPrompt || context.avoidElements?.length ? '历史提示词仅供避重，不继承其中与本方向冲突的动作、人数或尺寸。' : ''}\n${ornamentSceneStyleRules({ style, scene: context.scene, character: isEmptyScene ? '' : context.character, variationIndex: context.elementVariationIndex }, f.directionNumber)}\n${actionInstruction}风格中的木材、石材和织物仅用于环境，不改变本款产品结构与材质。必须遵守固定框架，一镜到底；按本方向分时间段描述开场、唯一主动作或运镜、结尾稳定展示，不加额外剧情或动作。时长取${range.durationMin}至${range.durationMax}之间整数；以“总时长：X秒”结尾。`;
 }

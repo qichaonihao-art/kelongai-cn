@@ -12,6 +12,20 @@
 
 ## 后续修改记录
 
+### 2026-12-02 23:55（北京时间）· 摆台自行转动排查修改前
+
+- Git 基线 `c11fcc5`；摆件方向数 44。拟涉及 `legacy-project/ornament-creative.mjs`、`legacy-project/server.mjs`、`legacy-project/test-ornament-creative.mjs` 和本记录；这些文件修改前均无未提交内容，可从该 Git 基线恢复。
+- 用户复测 02、03、04：背靠背及后撑问题在这三条未复现，但 02、03 成片出现无人操作时摆件自行运动。02 仅允许手持至一次落台，撤手后固定；03 无人与固定机位、摆台全程固定；04 背景人物操作茶杯而非摆台。
+- 发现摆件通用连续性文字含“摄影机推拉摇移、切换机位”，而 Wan3 全局运镜速度规则仍无条件追加在摆件方向上，要求视频四等分持续移动，固定机位方向可能冲突。02 的最终扩写指令还无条件说下边框贴台，提交前动作检查对 02/41 提前返回；批量相似度重写也允许改镜头路径。修改应按方向与手持阶段隔离运动规则，保留 44 条动作及正背实拍输入。
+
+### 2026-12-03 00:13（北京时间）· 摆台无外力自行运动排查修改后
+
+- 44 个方向数量、前 42 个方向的 14/14/14 人数配比、所有方向继续发送正背（及可选侧）实拍参考图，以及【正背同体连续性】与后撑实拍一致约束均保持不变；仅移除原通用连续性中与固定机位冲突的“摄影机推拉摇移、切换机位”措辞。
+- 明确 9 个固定机位方向（`01, 02, 03, 04, 05, 41, 42, 43, 44`）与 35 个摄影机运动方向（`06–40`），并在 `ornamentDirectionPresentationRule`、`ornamentDirectionWorldRule`、`ornamentDirectionPhysicalRules`、`buildOrnamentVideoRequest` 与 `ornamentWanVideoMotionLock` 五层文案全部对齐：固定机位不再混入“镜头按本方向移动”“按连续路径平稳起停”“摄影机只沿本方向路径运动”“看到不同视角来自摄影机移动”等自相矛盾语句；所有 42 个静态方向（含 36 号背面特写）全程锁定无外力摆台绝不自行移动或转动；02 号移除残留的“转向”措辞，明确仅双手持续托扶时移动、落稳撤手后接触点与朝向固定；41 号保持全程腰侧交接不落台。该物理锁定位于所有视频模型共用的 `ensureOrnamentPrompt` 前缀中（Seedance、Wan3、MiniMax 均生效）。
+- `server.mjs` 中 Wan3 手动与批量提交改为调用 `ornamentWanVideoMotionLock`，不再对摆件追加全局四等分强制运镜规则；批量相似度重写 `rewritePromptForDiversity` 对摆件改为仅换空间布局、陈设、配色与光线（有人方向可换服装），禁止改镜头运动路径或人数。
+- 提交前检查 `inspectOrnamentMotionIssues` 新增拦截无外力摆台自行运动、02 撤手后运动、固定机位运镜（收紧正则避免误伤“镜头固定，背景人物移动”），并将摆台自行运动检查置于桌柜检查之前。
+- 验证：`node legacy-project/test-ornament-creative.mjs`（含 44 方向全量跨层矛盾扫描、02/03/04/13/36/41 专项校验、手动/批量模拟提交）、`node --check legacy-project/ornament-creative.mjs`、`node --check legacy-project/server.mjs`、`git diff --check` 全部通过；已抽查 02、03、04、36 组装后的完整提交文本无内部冲突。未调用收费模型生成实片，需新生成 02、03（不要复用旧最终提示词）实测验证。当前工作区未提交或部署；回滚本轮仅对照 `c11fcc5` 撤回上述三个源码文件及本条记录，不影响其他模块与此前回滚点。
+
 ### 2026-12-02 23:26（北京时间）· 最终提示词跨层冲突排查修改前
 
 - Git 基线仍为 `aa12f79`，44 个方向。`legacy-project/ornament-creative.mjs`、`legacy-project/server.mjs`、`legacy-project/test-ornament-creative.mjs` 及本记录已有上一轮未提交修改；修改前原样快照存入 `docs/ornament-checkpoints/20261202-2326-before-prompt-conflict-audit/`。前端无未提交改动。

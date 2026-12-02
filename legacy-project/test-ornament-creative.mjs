@@ -6,7 +6,7 @@ import { mkdtempSync, writeFileSync, readFileSync } from 'node:fs';
 import { Readable } from 'node:stream';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ORNAMENT_FRAMEWORKS, ORNAMENT_MARKER, ORNAMENT_RED_CLOTH_DIRECTION, buildOrnamentVideoRequest, buildOrnamentIdeasRequest, normalizeOrnamentProfile, ornamentScaleRules, inspectOrnamentPromptIssues, inspectOrnamentMotionIssues, ensureOrnamentPrompt, ornamentProfileFromPrompt, ornamentReferenceGuide, ornamentVideoReferenceGuide } from './ornament-creative.mjs';
+import { ORNAMENT_FRAMEWORKS, ORNAMENT_MARKER, ORNAMENT_RED_CLOTH_DIRECTION, buildOrnamentVideoRequest, buildOrnamentIdeasRequest, normalizeOrnamentProfile, ornamentScaleRules, inspectOrnamentPromptIssues, inspectOrnamentMotionIssues, ensureOrnamentPrompt, ornamentProfileFromPrompt, ornamentReferenceGuide, ornamentVideoReferenceGuide, ornamentWanVideoMotionLock } from './ornament-creative.mjs';
 import { productUsageHash } from './sticker-creative.mjs';
 process.env.RUNTIME_STATE_DIR = mkdtempSync(join(tmpdir(), 'kelong-ornament-test-'));
 process.env.KELONG_SKIP_LISTEN = '1';
@@ -118,7 +118,30 @@ const oldFinalPrompt = `${handoffPrompt}\n${ornamentReferenceGuide(false)}`;
 assert.doesNotMatch(ensureOrnamentPrompt(oldFinalPrompt, profile, 41), /【本款摆件参考图】/);
 assert.match(inspectOrnamentMotionIssues(ensureOrnamentPrompt('父亲接稳后，把摆台放到桌上。', profile, 41), 41).join(''), /不安排落台/);
 assert.match(inspectOrnamentMotionIssues(ensureOrnamentPrompt('正面摆台后方还有第二件背板摆件。', profile, 3), 3).join(''), /多个实体/);
-assert.deepEqual(inspectOrnamentMotionIssues(ensureOrnamentPrompt('摄影机沿桌沿侧移，摆台保持原位。', profile, 3), 3), []);
+assert.deepEqual(inspectOrnamentMotionIssues(ensureOrnamentPrompt('摄影机沿桌沿侧移，摆台保持原位。', profile, 13), 13), []);
+assert.match(inspectOrnamentMotionIssues(ensureOrnamentPrompt('摄影机沿桌沿侧移，摆台保持原位。', profile, 3), 3).join(''), /本方向机位固定/);
+assert.deepEqual(inspectOrnamentMotionIssues(ensureOrnamentPrompt('镜头保持固定，背景祖母缓慢移动茶杯，摆台保持原位。', profile, 4), 4), []);
+assert.match(inspectOrnamentMotionIssues(ensureOrnamentPrompt('人物托扶摆台轻放到边柜，落稳撤手后摆台缓缓转向。', profile, 2), 2).join(''), /撤手后不能再移动或转向/);
+assert.match(inspectOrnamentMotionIssues(ensureOrnamentPrompt('摆台自己在桌面上缓缓旋转。', profile, 13), 13).join(''), /无人操作时自行运动/);
+assert.doesNotMatch(placementPrompt, /搬放或转向|搬运、转向/);
+const fixedCameraSet = new Set([1, 2, 3, 4, 5, 41, 42, 43, 44]);
+for (const f of ORNAMENT_FRAMEWORKS) {
+ const wrapped = ensureOrnamentPrompt('0-6秒：按本方向平稳展示。\n总时长：6秒', profile, f.directionNumber);
+ const wanLocked = ornamentWanVideoMotionLock(wrapped, f.directionNumber);
+ const reqText = buildOrnamentVideoRequest(profile, { ...f, summary: f.action }, { durationMin: 6, durationMax: 8 }, { label: '现代简约', direction: '浅色木面与柔和自然光', wardrobe: ['米白'] });
+ assert.match(wrapped, /【正背同体连续性】/, `方向${f.directionNumber}必须保留正背同体连续性`);
+ assert.doesNotMatch(wrapped, /摄影机推拉摇移、切换机位/, `方向${f.directionNumber}不得残留通用推拉摇移文案`);
+ assert.match(wanLocked, /【本方向摄像机与摆台运动分工】/, `方向${f.directionNumber}必须包含运动分工`);
+ assert.doesNotMatch(wanLocked, /将总时长划分为4个完全等长的时间段/, `方向${f.directionNumber}不得叠加Wan3四等分强制运镜`);
+ if (fixedCameraSet.has(f.directionNumber)) {
+  for (const sample of [wrapped, wanLocked, reqText]) {
+   assert.doesNotMatch(sample, /镜头按本方向移动|执行本框架指定的摄影机运动|按连续路径平稳起停|摄影机只沿本方向路径运动|摄影机运动不改变产品实体尺寸|看到不同视角仅来自摄影机移动/, `固定机位方向${f.directionNumber}不得出现矛盾的运镜文案`);
+  }
+ }
+ if (![2, 41].includes(f.directionNumber)) {
+  assert.match(wrapped, /绝不自行移动或转动|保持原位不动|位置与朝向全程不变|接触位置、倾角和朝向从首帧到结束保持不变/, `静态方向${f.directionNumber}必须锁定无外力不动`);
+ }
+}
 for (const [limit, expected] of [[10, [3, 4, 3]], [20, [6, 7, 7]], [30, [8, 11, 11]], [42, [14, 14, 14]]]) {
  const actual = ['none', 'single', 'multi'].map(type => ORNAMENT_FRAMEWORKS.slice(0, limit).filter(f => f.castType === type).length);
  assert.deepEqual(actual, expected, `前${limit}个方向的无人/单人/多人分布`);
@@ -142,11 +165,12 @@ for (const f of ORNAMENT_FRAMEWORKS) {
  const prefix = ensureOrnamentPrompt('摆台按方向展示。\n总时长：8秒', profile, f.directionNumber, style).split('【摆件创意正文】')[0];
  const videoRequest = buildOrnamentVideoRequest(profile, f, plan, {});
  assert.match(prefix, /【场景物理连续性】承托摆台的桌柜与台面、书架、墙面及其余固定陈设/);
- assert.match(prefix, /运镜时由摄影机沿框架指定路径移动/);
+ if (fixedCameraSet.has(f.directionNumber)) assert.match(prefix, /本方向机位固定，不靠推拉摇移制造动态/);
+ else assert.match(prefix, /运镜时仅由摄影机沿框架指定路径移动/);
  assert.match(videoRequest, /【场景物理连续性】/);
  if (f.directionNumber === 2) assert.match(prefix, /仅第02号由指定单人托扶摆台并一次落台/);
  else if (f.directionNumber === 41) assert.match(prefix, /仅第41号由指定两人完成一次手持交接/);
- else assert.match(prefix, /摆台与承托台面的接触位置、朝向从首帧到结束保持不变/);
+ else assert.match(prefix, /摆台与承托台面的接触位置、倾角和朝向从首帧到结束保持不变/);
  if (f.directionNumber === 29) assert.match(prefix, /仅第29号由揭幕者移动红布/);
  if (f.castType === 'none' || f.directionNumber === 44) {
   assert.match(prefix, /【本方向摆台动作】首帧摆台已稳立|【本方向摆台动作】摆台首帧已稳立/);
@@ -161,7 +185,7 @@ assert.match(ensureOrnamentPrompt('正文', profile, 2), /仅一位人物从腰�
 assert.match(ensureOrnamentPrompt('正文', profile, 29), /一位揭幕者只抓住并移走覆盖正面的红布/);
 assert.match(ensureOrnamentPrompt('正文', profile, 41), /仅成年女儿先走近年长父亲/);
 assert.match(ensureOrnamentPrompt('正文', profile, 43), /讲解者仅在产品左右两侧空处摊掌示意/);
-assert.deepEqual(inspectOrnamentMotionIssues(ensureOrnamentPrompt('0-8秒摆台稳稳摆放在柜上，摄影机侧移。', profile, 3), 3), []);
+assert.deepEqual(inspectOrnamentMotionIssues(ensureOrnamentPrompt('0-8秒摆台稳稳摆放在柜上，摄影机侧移。', profile, 13), 13), []);
 assert.match(inspectOrnamentMotionIssues(ensureOrnamentPrompt('0-2秒：一位女人把摆台拿起放到桌上。', profile, 3), 3).join(''), /摆台应从首帧原位站稳/);
 assert.match(inspectOrnamentMotionIssues(ensureOrnamentPrompt('0-2秒：一位女人在书房看书。', profile, 3), 3).join(''), /全程无人/);
 assert.deepEqual(inspectOrnamentMotionIssues(ensureOrnamentPrompt('0-2秒：一位女人把摆台拿起放到桌上。', profile, 2), 2), []);
@@ -171,7 +195,7 @@ for (const direction of [2, 3, 4, 41, 44]) {
  assert.match(inspectOrnamentMotionIssues(ensureOrnamentPrompt('0-2秒：桌子自行向左滑动，摆台留在画面中央。', profile, direction), direction).join(''), /固定的桌柜或背景自行运动/);
 }
 assert.match(inspectOrnamentMotionIssues(ensureOrnamentPrompt('0-2秒：书架向右缓慢移动，摆台不动。', profile, 3), 3).join(''), /固定的桌柜或背景自行运动/);
-assert.deepEqual(inspectOrnamentMotionIssues(ensureOrnamentPrompt('0-2秒：摄影机沿桌面缓缓移动，书架与摆台保持原位。', profile, 3), 3), []);
+assert.deepEqual(inspectOrnamentMotionIssues(ensureOrnamentPrompt('0-2秒：摄影机沿桌面缓缓移动，书架与摆台保持原位。', profile, 13), 13), []);
 assert.match(inspectOrnamentMotionIssues(ensureOrnamentPrompt('0-2秒：摄影机跟随桌子边缘移动，桌子自己向右滑动。', profile, 3), 3).join(''), /固定的桌柜或背景自行运动/);
 for (const direction of [15, 44]) assert.deepEqual(inspectOrnamentMotionIssues(ORNAMENT_FRAMEWORKS[direction - 1].action, direction), [], `方向${direction}的运镜或对焦不是摆台移动`);
 

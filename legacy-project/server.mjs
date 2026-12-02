@@ -22,7 +22,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { WebSocket } from 'ws';
 import { config as loadDotenv } from 'dotenv';
 import { tryHandleCopypilotRoute } from './copypilot-adapter.mjs';
-import { ORNAMENT_STRUCTURE_RULE, ornamentReferenceGuide, ornamentVideoReferenceGuide, requireCurrentOrnamentProfile, isOrnamentProduct, normalizeOrnamentProfile, ORNAMENT_FRAMEWORKS, ornamentDuration, buildOrnamentVideoRequest, buildOrnamentIdeasRequest, ensureOrnamentPrompt, ornamentProfileFromPrompt, inspectOrnamentMotionIssues } from './ornament-creative.mjs';
+import { ORNAMENT_STRUCTURE_RULE, ornamentReferenceGuide, ornamentVideoReferenceGuide, ornamentWanVideoMotionLock, requireCurrentOrnamentProfile, isOrnamentProduct, normalizeOrnamentProfile, ORNAMENT_FRAMEWORKS, ornamentDuration, buildOrnamentVideoRequest, buildOrnamentIdeasRequest, ensureOrnamentPrompt, ornamentProfileFromPrompt, inspectOrnamentMotionIssues } from './ornament-creative.mjs';
 import { isStickerProduct, normalizeStickerProfile, productUsageHash, STICKER_FRAMEWORKS, stickerDuration, buildStickerIdeasRequest, buildStickerVideoRequest, ensureStickerPrompt, stickerProfileFromPrompt } from './sticker-creative.mjs';
 import { setVideoLibraryShotRole } from './video-library-shot-role.mjs';
 import { deleteEmptyVideoLibraryFolder } from './video-library-folder-delete.mjs';
@@ -17910,7 +17910,9 @@ async function submitSeedanceTaskForBatchTask(task, batchRun, onSubmitting = () 
     if (motionIssues.length) throw new Error(motionIssues.join('；'));
   }
   if (isWan3) {
-    promptForSubmission = ensureWan3CameraMotionLock(promptForSubmission);
+    promptForSubmission = isOrnament
+      ? ornamentWanVideoMotionLock(promptForSubmission, task.directionNumber)
+      : ensureWan3CameraMotionLock(promptForSubmission);
     promptForSubmission = isOrnament ? promptForSubmission : isSticker
       ? ensureWan3StickerCoplanarLock(promptForSubmission)
       : ensureWan3PaintingStructureLock(promptForSubmission, task.directionNumber);
@@ -18120,10 +18122,13 @@ async function rewritePromptForDiversity(requestId, apiKey, profile, idea, conte
     const maxSimilarity = Math.max(...refs.map((p) => paintingPromptSimilarity(finalPrompt, p)));
     if (maxSimilarity < PAINTING_BATCH_PROMPT_SIMILARITY_THRESHOLD) break;
     rewriteAttempt += 1;
+    const rewriteInstruction = isOrnamentProduct(profile)
+      ? `【必须重写】本条提示词与同批量其他方向相似度过高（${Math.round(maxSimilarity * 100)}%）。必须更换空间布局、家具陈设、配色、光线时段（有人方向可换服装款式）中的至少 3 项，严格保留本方向的固定动作框架、机位方式（固定机位不可改为运镜）、可见人数、产品真实尺寸和无外力时摆台不自行运动的物理逻辑。禁止只改房间名称或衣服颜色。`
+      : `【必须重写】本条提示词与同批量其他方向相似度过高（${Math.round(maxSimilarity * 100)}%）。必须更换场景、人物、服装、家具陈设、光线时段、镜头运动路径中的至少 3 项，同时保留固定方向的大框架、产品真实尺寸和物理逻辑。禁止只改房间名称或衣服颜色。`;
     const rewrite = await generatePaintingIdeaPromptCore(`${requestId}-rewrite${rewriteAttempt}`, apiKey, profile, idea, {
       ...context,
       avoidElements: refs.slice(-12).map((p) => extractPaintingDiversitySummary(p).snippet).filter(Boolean),
-      extraRequirements: `${context.extraRequirements || ''}\n【必须重写】本条提示词与同批量其他方向相似度过高（${Math.round(maxSimilarity * 100)}%）。必须更换场景、人物、服装、家具陈设、光线时段、镜头运动路径中的至少 3 项，同时保留固定方向的大框架、产品真实尺寸和物理逻辑。禁止只改房间名称或衣服颜色。`.trim(),
+      extraRequirements: `${context.extraRequirements || ''}\n${rewriteInstruction}`.trim(),
     });
     finalPrompt = rewrite.prompt;
     finalDuration = rewrite.duration;
@@ -20011,7 +20016,9 @@ async function handleSeedanceCreateTask(req, res) {
     }
     if (isPaintingCreativeTask) prompt = ensurePaintingProductFocusedEnding(prompt);
     if (isWan3 && isPaintingFamilyTask) {
-      prompt = ensureWan3CameraMotionLock(prompt);
+      prompt = ornamentProfile
+        ? ornamentWanVideoMotionLock(prompt, manualDirection || Number(prompt.match(/框架方向：(\d+)/)?.[1]) || 1)
+        : ensureWan3CameraMotionLock(prompt);
       if (stickerProfile) prompt = ensureWan3StickerCoplanarLock(prompt);
     }
     if (replacementType && replacementType !== 'generic') prompt += `\n${replacementStructureRule(replacementType, body.prompt)}`;
