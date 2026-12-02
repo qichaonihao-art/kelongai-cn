@@ -83,6 +83,19 @@ const req = body => {
 };
 const res = () => ({ status: 0, body: '', writeHead(status, headers) { this.status = status; this.headers = headers; }, end(body) { this.body = String(body); } });
 assert.equal(ORNAMENT_FRAMEWORKS.length, 44);
+for (const [limit, expected] of [[10, [3, 4, 3]], [20, [6, 7, 7]], [30, [8, 11, 11]], [42, [14, 14, 14]]]) {
+ const actual = ['none', 'single', 'multi'].map(type => ORNAMENT_FRAMEWORKS.slice(0, limit).filter(f => f.castType === type).length);
+ assert.deepEqual(actual, expected, `前${limit}个方向的无人/单人/多人分布`);
+}
+assert.ok(ORNAMENT_FRAMEWORKS.slice(34, 40).every(f => f.castType === 'none'), '产品细节镜头保持无人');
+assert.ok(ORNAMENT_FRAMEWORKS.slice(42).every(f => !f.castType), '第43、44号保持原状');
+for (const direction of [4, 7, 12, 14, 15, 21, 24, 28, 42]) {
+ const action = ORNAMENT_FRAMEWORKS[direction - 1].action;
+ assert.match(action, /祖父|祖母/);
+ assert.match(action, /父亲|母亲|女儿|女孩/);
+}
+assert.match(buildOrnamentVideoRequest(profile, { ...ORNAMENT_FRAMEWORKS[2], summary: '旧方案有人聊天' }, plan, {}), /【本方向人数】无可见人物/);
+
 assert.equal(ORNAMENT_FRAMEWORKS.filter(f => f.group === '场景纵深扫拍').length, 10);
 assert.equal(ORNAMENT_FRAMEWORKS.filter(f => f.group === '场景小弧环视').length, 8);
 assert.match(ORNAMENT_FRAMEWORKS[1].action, /贴稳|立稳/);
@@ -110,7 +123,9 @@ for (const n of [13, 14, 15]) assert.match(ORNAMENT_FRAMEWORKS[n - 1].action, /�
 const reveal = ORNAMENT_FRAMEWORKS[ORNAMENT_RED_CLOTH_DIRECTION - 1];
 assert.equal(reveal.directionNumber, 29);
 assert.equal(reveal.title, '红布揭幕展示');
-assert.equal(reveal.action, '开场摆台已经站稳在台面，正面主图由一块不透明红布遮盖；一只手抓住红布上角，向上并向侧方连续揭开，真实布料逐渐露出完整摆台；红布最后被手持带到主体侧外，摆台与固定支架全程原位不动，完整正面清楚展示，镜头仅轻推。可换玄关柜、书桌、茶台或陈列柜等场景，红布与揭幕动作保持不变。');
+assert.match(reveal.action, /一位成年人站在台面一侧/);
+assert.match(reveal.action, /摆台与固定支架全程原位不动/);
+assert.match(reveal.action, /红布与揭幕动作保持不变/);
 assert.equal(reveal.shotRule, '', '红布框架不追加新的占比或景别约束');
 assert.deepEqual(Object.fromEntries([...new Set(ORNAMENT_FRAMEWORKS.map(f => f.group))].map(group => [group, ORNAMENT_FRAMEWORKS.filter(f => f.group === group).length])), {
  '人物与生活场景': 5, '生活场景缓推展示': 5, '场景纵深扫拍': 10, '场景小弧环视': 8, '产品与空间景别变化': 6, '局部特写': 6,
@@ -137,7 +152,7 @@ for (const scene of ['玄关柜', '书桌', '茶台']) {
  assert.match(request, /第0秒摆件已在台面稳定站立/);
  assert.match(request, /向上及侧方揭布/);
  assert.match(request, /主体与固定支架位置和倾角不变/);
- assert.match(request, /允许仅手入镜/);
+ assert.match(request, /一位揭幕者位于台面侧方/);
  assert.doesNotMatch(request, /无人镜头不添加手/);
 }
 assert.ok(inspectOrnamentPromptIssues('开场完整展示摆台，镜头推近。', 29).length);
