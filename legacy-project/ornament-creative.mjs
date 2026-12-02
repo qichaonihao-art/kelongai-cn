@@ -3,8 +3,9 @@ import { normalizeOrnamentSize, ornamentSizeRule } from './ornament-size.mjs';
 export const ORNAMENT_RED_CLOTH_DIRECTION = 29;
 export const ORNAMENT_STRUCTURE_VERSION = 'current-product-views-v1';
 export const ORNAMENT_STRUCTURE_RULE = '【本款固定一体摆台结构】主体与支撑结构保持固定连接，搬放或转向时整件同步移动，站稳后才撤手。支撑件仅位于产品背面并向后撑地；从正面及前侧角度拍摄时，支撑件完全被主体遮挡在背后、正面不可见，正面下边框直接贴合台面站立，正面无底座、无前托脚、无前伸支架，严禁将图2背面支撑件画到正面或下边框前方。保留本款参考图可见的边框轮廓、颜色、表面、背面和支撑结构。只描述图片能确认的细节；看不准的材质、厚度和连接方式保持未知。产品图案、题字和图内光影留在产品表面，不变为独立实物或动画。保持本款连接和摆放状态，不拆装支撑结构。';
-export function ornamentReferenceGuide(hasSide) {
-  return `【本款摆件参考图】图1是本款正面，决定正面图案、题字、颜色及可见外形（正面下边框直接落台，正面无任何支架、托脚或底座）。图2是同一款的背面，决定背面颜色、纹理和后置支撑连接；该支撑件仅在背面并向后撑地，正面镜头中完全被挡在背后不可见，严禁把图2的背面支撑画到图1正面下方或前侧。${hasSide ? '图3是同一款的侧面，补充侧沿、厚度和后撑角度。' : '侧沿仅展示正面或背面图能确认的部分。'}结合各角度保留本款实物外观，不复制图片里的背景、手或道具。`;
+export function ornamentReferenceGuide(hasSide, frontOnly = false) {
+  if (frontOnly) return '【本款摆件参考图】唯一上传的图1是整件摆台的正面，不是两件摆件的其中一件。整段视频只出现这一件圆角边框摆台；背面支架已由产品档案记录，藏于同一面板后方，从正面及前侧不可见。严禁在它后面再竖一块黑色背板、另一个边框、第二件摆台，或让正背两块板互相倚靠。正面下边框直接接触台面，不添加前置底座、托脚或支架。不复制参考图背景或手。';
+  return `【本款摆件参考图】图1是本款正面，决定正面图案、题字、颜色及可见外形（正面下边框直接落台，正面无任何支架、托脚或底座）。图2是同一件摆台的背面结构资料，只决定同一面板背面的颜色、纹理和后置支撑连接，绝不是第二件摆台、第二块板或可单独竖起的黑色背板；整段视频只有一件完整摆台，正背属于同一实体，不得背靠背复制。后撑仅在背面并向后撑地，正面镜头中完全被挡在背后不可见，严禁把背面支撑画到正面下方或前侧。${hasSide ? '图3是同一件摆台的侧面，补充侧沿、厚度和后撑角度。' : '侧沿仅展示正面或背面图能确认的部分。'}结合各角度保留本款实物外观，不复制图片里的背景、手或道具。`;
 }
 export const ORNAMENT_MARKER = '【固定一体摆件物理锁定】';
 export const isOrnamentProduct = (profile) => profile?.productType === 'ornament';
@@ -88,6 +89,10 @@ const ornamentCastTypes = [
 const ORNAMENT_TWO_PERSON_DIRECTIONS = new Set([5, 16, 23, 32, 41]);
 const ORNAMENT_PLACEMENT_DIRECTION = 2;
 const ORNAMENT_HANDOFF_DIRECTION = 41;
+// 其余方向只拍正面或前侧；背面照片留在分析档案中，避免视频模型把两张照片当成两件摆台。
+export function ornamentVideoNeedsBackReference(direction) {
+  return [2, 36, 39, 41].includes(Number(direction));
+}
 export const ORNAMENT_FRAMEWORKS = entries.map(([title, action], index) => {
   const directionNumber = index + 1;
   const shot = shotGroups.find(item => directionNumber <= item.end);
@@ -182,7 +187,8 @@ function ornamentDirectionPhysicalRules(profile, framework) {
   if (!framework.castType) return ornamentCommonPhysicalRules(profile);
   const p = normalizeOrnamentProfile(profile);
   const mode = ornamentMotionMode(framework);
-  const structure = mode === 'placement' ? ORNAMENT_STRUCTURE_RULE : ORNAMENT_STRUCTURE_RULE.replace('主体与支撑结构保持固定连接，搬放或转向时整件同步移动，站稳后才撤手。', mode === 'handoff' ? '主体与支撑结构始终固定连接，女儿向父亲交接时整件同步移动，父亲接稳后女儿撤手。' : '主体与支撑结构始终固定连接，摆台在首帧已站稳，直到结束位置和倾角保持不变。');
+  const structure = (mode === 'placement' ? ORNAMENT_STRUCTURE_RULE : ORNAMENT_STRUCTURE_RULE.replace('主体与支撑结构保持固定连接，搬放或转向时整件同步移动，站稳后才撤手。', mode === 'handoff' ? '主体与支撑结构始终固定连接，女儿向父亲交接时整件同步移动，父亲接稳后女儿撤手。' : '主体与支撑结构始终固定连接，摆台在首帧已站稳，直到结束位置和倾角保持不变。'))
+    .replace('严禁将图2背面支撑件画到正面或下边框前方。', '严禁在正面或下边框前方画出背面支撑件；背板及后撑属于同一件摆台，不得变成第二块竖立的黑色背板。');
   const size = mode === 'placement' || mode === 'handoff' ? ornamentSizeRule(p) : ornamentSizeRule(p).replace('按照真实尺寸呈现摆台与正常成人双手、身体、桌柜的比例，不放大为巨型摆件，不缩小人物或家具。', framework.castType === 'none' ? '按照真实尺寸呈现摆台与正常桌柜的比例，不放大摆台或缩小家具。' : '按照真实尺寸呈现摆台与正常成人及桌柜的比例，不放大摆台或缩小人物、家具。');
   const activity = framework.castType === 'none' ? '自然光线或本方向允许的窗帘微动' : '框架指定的背景活动';
   const continuity = mode === 'placement'
@@ -190,7 +196,7 @@ function ornamentDirectionPhysicalRules(profile, framework) {
     : mode === 'handoff'
       ? '【单镜头动作与收尾】女儿先走近，再完成一次腰侧交接；父亲接稳整件后女儿撤手，固定机位连续记录，末尾至少一秒展示完整产品，不追加其他动作。后撑始终固定连接且在正面不可见。'
       : `【单镜头动作与收尾】画面只执行本框架指定的摄影机运动及${activity}，按连续路径平稳起停、对焦自然，末尾清晰展示产品至少约一秒；摆台从首帧到结束为同一件，下边框与台面的接触位置连续，正面或前侧拍摄时后撑隐于背后，不凭空添加前置支架或底座。`;
-  return `${ORNAMENT_MARKER}\n${ornamentDirectionPresentationRule(framework)}\n产品档案：${JSON.stringify(p)}\n${structure}\n${size}\n${ornamentDirectionScaleRules(p, framework)}\n${continuity}\n主体与本款支撑保持固定连接。正面、背面和侧沿分别以本款对应参考图为准，已分析档案只描述可见细节，未知材质、厚度及尺寸不编造。不复制参考图的背景或字幕。产品不是墙贴、卷轴或独立装饰盘，不上墙、不揭膜、不卷展、不装配托架。图案和题字静止附着在产品上，不活化、不改字。摄影机运动不改变产品实体尺寸，结尾产品仍为视觉焦点。`;
+  return `${ORNAMENT_MARKER}\n${ornamentDirectionPresentationRule(framework)}\n【唯一产品实体】整段视频只有一件摆台，图1正面与产品档案所记背板、后撑组成同一件；不能在正面摆台后方另立黑色背板、第二块带边框的板或第二件摆台，也不能把两件产品背靠背摆放。\n产品档案：${JSON.stringify(p)}\n${structure}\n${size}\n${ornamentDirectionScaleRules(p, framework)}\n${continuity}\n主体与本款支撑保持固定连接。正面、背面和侧沿分别以本款对应参考图为准，已分析档案只描述可见细节，未知材质、厚度及尺寸不编造。不复制参考图的背景或字幕。产品不是墙贴、卷轴或独立装饰盘，不上墙、不揭膜、不卷展、不装配托架。图案和题字静止附着在产品上，不活化、不改字。摄影机运动不改变产品实体尺寸，结尾产品仍为视觉焦点。`;
 }
 export function ornamentPhysicalRules(profile, direction) {
   const f = ornamentPromptFramework(direction);
@@ -318,5 +324,5 @@ export function buildOrnamentVideoRequest(profile, idea, context, style) {
         : isEmptyScene
           ? '首帧摆台已经站稳，始终无人、无手、无产品位移；按本方向只描述场景陈设、摄影机运动或固定机位、光线与结尾展示。'
           : '摆台从首帧到结尾原位站稳；人物仅在指定后景完成本方向生活动作，不触碰摆台，镜头只沿本方向路径运动。';
-  return `输出可直接生成视频的中文完整提示词。${ornamentPhysicalRules(profile, f.directionNumber)}\n【已按风格展开的创意方案】标题：${idea.title || f.title}；核心创意：${idea.summary || f.action}\n继承方案中具体的空间布局、家具陈设、配色和光线，按本方向实际动作细化为连续时间轴；若旧摘要包含与人数或产品动作冲突的内容，保留其场景信息并舍弃冲突动作。当前固定动作、景别和运镜规则优先于旧方案；产品结构、真实厘米尺寸和参考图优先于任何描述。${f.castType ? `【本方向人数】${{ none: '无可见人物', single: '恰好一位可见人物', multi: '多人，严格按固定方向指定的身份与人数' }[f.castType]}；每个镜头遵守同一人数身份限制。` : ''}${f.directionNumber === 36 ? '' : '正面或前侧视角中支撑件完全位于产品背后，正面下边框直接贴合台面，严禁把图2的背面金属支架画到正面或下边框前方，严禁添加底座或前托脚。'}\n用户计划：${JSON.stringify(sceneContext)}\n${Number(context.elementVariationIndex) > 0 ? (isEmptyScene ? '【换元素】只变更环境家具、灯光和配色，摆台及可见人数保持本方向规定。' : '【换元素】更换环境、指定人物服装和空间配色，同一条视频内人物身份及产品物理信息保持一致。') : ''}${context.previousPrompt || context.avoidElements?.length ? '历史提示词仅供避重，不继承其中与本方向冲突的动作、人数或尺寸。' : ''}\n${ornamentSceneStyleRules({ style, scene: context.scene, character: isEmptyScene ? '' : context.character, variationIndex: context.elementVariationIndex }, f.directionNumber)}\n${actionInstruction}风格中的木材、石材和织物仅用于环境，不改变本款产品结构与材质。必须遵守固定框架，一镜到底；按本方向分时间段描述开场、唯一主动作或运镜、结尾稳定展示，不加额外剧情或动作。时长取${range.durationMin}至${range.durationMax}之间整数；以“总时长：X秒”结尾。`;
+  return `输出可直接生成视频的中文完整提示词。${ornamentPhysicalRules(profile, f.directionNumber)}\n【已按风格展开的创意方案】标题：${idea.title || f.title}；核心创意：${idea.summary || f.action}\n继承方案中具体的空间布局、家具陈设、配色和光线，按本方向实际动作细化为连续时间轴；若旧摘要包含与人数或产品动作冲突的内容，保留其场景信息并舍弃冲突动作。当前固定动作、景别和运镜规则优先于旧方案；产品结构、真实厘米尺寸和参考图优先于任何描述。${f.castType ? `【本方向人数】${{ none: '无可见人物', single: '恰好一位可见人物', multi: '多人，严格按固定方向指定的身份与人数' }[f.castType]}；每个镜头遵守同一人数身份限制。` : ''}${f.directionNumber === 36 ? '' : '正面或前侧视角中支撑件完全位于产品背后，正面下边框直接贴合台面，严禁把后撑画到正面或下边框前方，严禁添加底座、前托脚或第二块背板。'}\n用户计划：${JSON.stringify(sceneContext)}\n${Number(context.elementVariationIndex) > 0 ? (isEmptyScene ? '【换元素】只变更环境家具、灯光和配色，摆台及可见人数保持本方向规定。' : '【换元素】更换环境、指定人物服装和空间配色，同一条视频内人物身份及产品物理信息保持一致。') : ''}${context.previousPrompt || context.avoidElements?.length ? '历史提示词仅供避重，不继承其中与本方向冲突的动作、人数或尺寸。' : ''}\n${ornamentSceneStyleRules({ style, scene: context.scene, character: isEmptyScene ? '' : context.character, variationIndex: context.elementVariationIndex }, f.directionNumber)}\n${actionInstruction}风格中的木材、石材和织物仅用于环境，不改变本款产品结构与材质。必须遵守固定框架，一镜到底；按本方向分时间段描述开场、唯一主动作或运镜、结尾稳定展示，不加额外剧情或动作。时长取${range.durationMin}至${range.durationMax}之间整数；以“总时长：X秒”结尾。`;
 }

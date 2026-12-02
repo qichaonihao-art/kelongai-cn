@@ -6,7 +6,7 @@ import { mkdtempSync, writeFileSync, readFileSync } from 'node:fs';
 import { Readable } from 'node:stream';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ORNAMENT_FRAMEWORKS, ORNAMENT_MARKER, ORNAMENT_RED_CLOTH_DIRECTION, buildOrnamentVideoRequest, buildOrnamentIdeasRequest, normalizeOrnamentProfile, ornamentScaleRules, inspectOrnamentPromptIssues, inspectOrnamentMotionIssues, ensureOrnamentPrompt, ornamentProfileFromPrompt } from './ornament-creative.mjs';
+import { ORNAMENT_FRAMEWORKS, ORNAMENT_MARKER, ORNAMENT_RED_CLOTH_DIRECTION, ornamentVideoNeedsBackReference, buildOrnamentVideoRequest, buildOrnamentIdeasRequest, normalizeOrnamentProfile, ornamentScaleRules, inspectOrnamentPromptIssues, inspectOrnamentMotionIssues, ensureOrnamentPrompt, ornamentProfileFromPrompt } from './ornament-creative.mjs';
 import { productUsageHash } from './sticker-creative.mjs';
 process.env.RUNTIME_STATE_DIR = mkdtempSync(join(tmpdir(), 'kelong-ornament-test-'));
 process.env.KELONG_SKIP_LISTEN = '1';
@@ -88,6 +88,13 @@ const req = body => {
 };
 const res = () => ({ status: 0, body: '', writeHead(status, headers) { this.status = status; this.headers = headers; }, end(body) { this.body = String(body); } });
 assert.equal(ORNAMENT_FRAMEWORKS.length, 44);
+assert.deepEqual(ORNAMENT_FRAMEWORKS.filter(f => ornamentVideoNeedsBackReference(f.directionNumber)).map(f => f.directionNumber), [2, 36, 39, 41]);
+for (const direction of [1, 3, 4]) {
+ const physical = ensureOrnamentPrompt('摆台已在台面，镜头固定。', profile, direction);
+ assert.match(physical, /【唯一产品实体】整段视频只有一件摆台/);
+ assert.match(physical, /不得变成第二块竖立的黑色背板/);
+ assert.doesNotMatch(physical, /严禁将图2背面支撑件画到正面/);
+}
 for (const [limit, expected] of [[10, [3, 4, 3]], [20, [6, 7, 7]], [30, [8, 11, 11]], [42, [14, 14, 14]]]) {
  const actual = ['none', 'single', 'multi'].map(type => ORNAMENT_FRAMEWORKS.slice(0, limit).filter(f => f.castType === type).length);
  assert.deepEqual(actual, expected, `前${limit}个方向的无人/单人/多人分布`);
@@ -138,7 +145,7 @@ for (const f of ORNAMENT_FRAMEWORKS) {
 assert.deepEqual(ORNAMENT_FRAMEWORKS.filter(f => /传递|呈递|递给|交接/.test(f.action) && !/焦点交接/.test(f.title)).map(f => f.directionNumber), [41]);
 assert.match(ORNAMENT_FRAMEWORKS[40].action, /走近/);
 assert.match(ORNAMENT_FRAMEWORKS[40].action, /禁止两人原本贴身原地互递/);
-assert.match(buildOrnamentVideoRequest(profile, ORNAMENT_FRAMEWORKS[40], plan, {}), /严禁把图2的背面金属支架画到正面/);
+assert.match(buildOrnamentVideoRequest(profile, ORNAMENT_FRAMEWORKS[40], plan, {}), /严禁把后撑画到正面或下边框前方/);
 assert.doesNotMatch(buildOrnamentVideoRequest(profile, ORNAMENT_FRAMEWORKS[35], plan, {}), /本方向为正面或前侧视角/);
 const square25 = normalizeOrnamentProfile({ widthCm: 25, heightCm: 25 });
 for (const f of ORNAMENT_FRAMEWORKS.slice(5, 10)) {
@@ -327,7 +334,7 @@ for (const model of ['doubao-seedance-2-0-mini-260615', 'wan3.0-video', 'MiniMax
  assert.match(JSON.stringify(payloads.at(-1).payload), /摆台首帧已稳立在指定台面/);
  if (model === 'wan3.0-video') assert.equal(payloads.at(-1).payload.parameters.audio, true);
  if (model.startsWith('doubao')) assert.equal(payloads.at(-1).payload.generate_audio, true); assert.doesNotMatch(JSON.stringify(payloads.at(-1)), forbidden);
- assert.deepEqual(sentVideoImages(), [frontUrl, backUrl]);
+ assert.deepEqual(sentVideoImages(), [frontUrl]);
  await server.submitSeedanceTaskForBatchTask({ directionNumber: 30, prompt: ensureOrnamentPrompt('正面摆台原位不动，摄影机缓推。\n总时长：6秒', customProfile, 30), duration: 6 }, { model, profile: customProfile, imagePath, options: batchOptions, resolution: model === 'MiniMax-H3' ? '768p' : '480p', ratio: '9:16', generateAudio: true });
  assert.doesNotMatch(JSON.stringify(payloads.at(-1)), forbidden);
  const sent = payloads.at(-1).payload;
@@ -336,7 +343,20 @@ for (const model of ['doubao-seedance-2-0-mini-260615', 'wan3.0-video', 'MiniMax
  assert.match(JSON.stringify(sent), /每一镜均为0名真实人物/);
  if (model === 'wan3.0-video') assert.equal(sent.parameters.audio, true);
  if (model.startsWith('doubao')) assert.equal(sent.generate_audio, true);
- assert.deepEqual(sentVideoImages(), [frontUrl, backUrl]);
+ assert.deepEqual(sentVideoImages(), [frontUrl]);
+}
+for (const direction of [3, 4]) {
+ const response = res();
+ await server.handleSeedanceCreateTask(await ornamentReq({ model: 'wan3.0-video', prompt: ensureOrnamentPrompt('摆台原位站稳，后景依照框架。', profile, direction), productType: 'ornament', directionNumber: direction, duration: 6, resolution: '480p', ratio: '9:16' }, { front, back, side: sideView }), response);
+ assert.equal(response.status, 200, response.body);
+ assert.deepEqual(sentVideoImages(), [frontUrl], `方向${direction}只把正面图提交给视频模型`);
+ assert.match(JSON.stringify(payloads.at(-1).payload), /唯一上传的图1是整件摆台的正面/);
+}
+for (const direction of [2, 39]) {
+ const response = res();
+ await server.handleSeedanceCreateTask(await ornamentReq({ model: 'wan3.0-video', prompt: ensureOrnamentPrompt('依照本方向展示同一件摆台。', profile, direction), productType: 'ornament', directionNumber: direction, duration: 6, resolution: '480p', ratio: '9:16' }, { front, back, side: sideView }), response);
+ assert.equal(response.status, 200, response.body);
+ assert.deepEqual(sentVideoImages(), [frontUrl, backUrl, sideUrl], `方向${direction}保留真实背面和侧面参考`);
 }
 const rejectedCount = payloads.length;
 const rejected = res();
@@ -474,7 +494,7 @@ for (const type of ['hanging', 'sticker', 'ornament']) {
   assert.equal(response.status, 200, response.body);
   const sent = JSON.stringify(payloads.at(-1).payload);
   assert.doesNotMatch(sent, forbidden);
-  if (type === 'ornament') { assert.match(sent, /图2是同一款的背面/); assert.deepEqual(sentVideoImages(), [frontUrl, backUrl]); assert.doesNotMatch(sent, /双手整体落台/); }
+  if (type === 'ornament') { assert.match(sent, /图2是同一件摆台的背面结构资料/); assert.deepEqual(sentVideoImages(), [frontUrl, backUrl]); assert.doesNotMatch(sent, /双手整体落台/); }
   if (type === 'sticker') { assert.match(sent, /PVC/); assert.doesNotMatch(sent, /尺寸：宽180/); }
  }
 }
@@ -514,7 +534,7 @@ for (const [type, body] of [
  await server.handleSeedanceCreateTask(await (type === 'ornament' ? ornamentReq : body => ornamentReq(body, {}))({ model: 'wan3.0-video', resolution: '480p', duration: 7, prompt: `【产品元素替换：${type}】\n${body}` }), response);
  assert.equal(response.status, 200, response.body);
  const sent = JSON.stringify(payloads.at(-1).payload);
- if (type === 'ornament') { assert.match(sent, /图2是同一款的背面/); assert.deepEqual(sentVideoImages(), [frontUrl, backUrl]); }
+ if (type === 'ornament') { assert.match(sent, /图2是同一件摆台的背面结构资料/); assert.deepEqual(sentVideoImages(), [frontUrl, backUrl]); }
  if (type === 'sticker') assert.match(sent, /PVC柔性平面印刷膜/);
 }
 
