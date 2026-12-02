@@ -169,6 +169,65 @@ function formatSizeLabel(size: string) {
   return size === 'auto' ? '智能比例' : size;
 }
 
+const USD_TO_CNY = 7.2;
+const GPT_OUTPUT_TOKENS_BY_MODE: Record<GenerationMode, number> = {
+  quick: 1450,
+  standard: 3500,
+  fine: 10500,
+  print: 23800,
+};
+const KLING_CREDITS_BY_RES: Record<KlingResolution, number> = {
+  '2K': 0.5714,
+  '4K': 0.8571,
+  '8K': 1.4286,
+};
+
+function getGptAspectTokenFactor(size: string): number {
+  const [rw, rh] = size.split(':').map(Number);
+  if (!rw || !rh) return 1;
+  const ratio = Math.max(rw, rh) / Math.min(rw, rh);
+  if (ratio >= 2) return 1.2;
+  if (ratio >= 1.5) return 1.1;
+  return 1;
+}
+
+function estimateImageGenerationPrice(params: {
+  modelFamily: ImageModelFamily;
+  size: string;
+  generationMode: GenerationMode;
+  klingResolution: KlingResolution;
+  refImageCount: number;
+}) {
+  const { modelFamily, size, generationMode, klingResolution, refImageCount } = params;
+  if (modelFamily === 'kling') {
+    const baseCredits = KLING_CREDITS_BY_RES[klingResolution] ?? KLING_CREDITS_BY_RES['2K'];
+    const refCredits = refImageCount * 0.0286;
+    const credits = baseCredits + refCredits;
+    const usd = credits * 0.1;
+    const cny = usd * USD_TO_CNY;
+    return {
+      cny,
+      usd,
+      credits,
+      tooltip: `参考 APIMart 价格估算（约 $${usd.toFixed(3)} / ${credits.toFixed(2)} Credits${refImageCount > 0 ? `，含 ${refImageCount} 张参考图` : ''}），实际以平台账单为准`,
+    };
+  }
+
+  const baseTokens = GPT_OUTPUT_TOKENS_BY_MODE[generationMode] ?? GPT_OUTPUT_TOKENS_BY_MODE.quick;
+  const outputTokens = Math.round(baseTokens * getGptAspectTokenFactor(size));
+  const outputCredits = (outputTokens * 240) / 1_000_000;
+  const refCredits = refImageCount * 0.0768;
+  const credits = outputCredits + refCredits;
+  const usd = credits * 0.1;
+  const cny = usd * USD_TO_CNY;
+  return {
+    cny,
+    usd,
+    credits,
+    tooltip: `参考 APIMart 黄金会员价估算（约 $${usd.toFixed(3)} / ${credits.toFixed(2)} Credits，按 token 计费${refImageCount > 0 ? `，含 ${refImageCount} 张参考图` : ''}），实际以平台账单为准`,
+  };
+}
+
 function getRatioPreviewDims(ratio: string): { w: number; h: number } {
   const [rw, rh] = ratio.split(':').map(Number);
   if (!rw || !rh) return { w: 12, h: 12 };
@@ -1125,6 +1184,13 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
   const activeSizeOptions = isKlingModel ? KLING_SIZE_OPTIONS : GPT_SIZE_OPTIONS;
   const activeMaxRefImages = isKlingModel ? MAX_REFERENCE_IMAGES_KLING : MAX_REFERENCE_IMAGES_GPT;
   const activeRatioDims = getRatioPreviewDims(size);
+  const priceEstimate = estimateImageGenerationPrice({
+    modelFamily,
+    size,
+    generationMode,
+    klingResolution,
+    refImageCount: referenceImages.length,
+  });
 
   const inputArea = (
     <div className="shrink-0 border-t border-slate-200/80 bg-white/90 px-4 py-3.5 backdrop-blur-md">
@@ -1289,6 +1355,15 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
               })}
             </div>
           )}
+
+          {/* 预计单张价格 */}
+          <span
+            title={priceEstimate.tooltip}
+            className="inline-flex h-8 items-center gap-1 rounded-xl border border-amber-200/80 bg-amber-50/70 px-2.5 text-xs font-medium text-amber-800 tabular-nums"
+          >
+            <span className="text-[11px] text-amber-600/90">预计</span>
+            <span className="font-semibold">≈ ¥{priceEstimate.cny.toFixed(2)}/张</span>
+          </span>
 
           {/* 已选参考图预览 */}
           {referenceImages.length > 0 && (

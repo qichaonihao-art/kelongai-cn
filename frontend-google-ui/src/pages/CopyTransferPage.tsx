@@ -77,6 +77,9 @@ interface Row {
   detail?: string;
   progress?: number;
   startedAt?: number;
+  analyzeElapsedMs?: number;
+  renderElapsedMs?: number;
+  totalElapsedMs?: number;
   imageMode?: 'batch' | 'same' | 'custom';
   images?: PaintingImages;
   reviewImages?: PaintingImages;
@@ -119,6 +122,17 @@ function formatFileSize(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
   if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function formatElapsedDuration(ms?: number): string {
+  if (!Number.isFinite(ms) || !ms || ms < 0) return '';
+  const totalSeconds = ms / 1000;
+  if (totalSeconds < 60) {
+    return `${totalSeconds.toFixed(1)} 秒`;
+  }
+  const mins = Math.floor(totalSeconds / 60);
+  const secs = Math.round(totalSeconds % 60);
+  return secs > 0 ? `${mins} 分 ${secs} 秒` : `${mins} 分钟`;
 }
 
 function collectOnlineVideoCandidates(result: DouyinResolveResult) {
@@ -834,11 +848,12 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
         target: await imageDataUrl(images.target),
         ...(images.source ? { source: await imageDataUrl(images.source) } : {}),
       } : undefined;
+      const analyzeStartedAt = Date.now();
       let sourceId = row.sourceId;
       let sourceUrl = row.sourceUrl;
       if (!sourceId) {
         if (!row.file) throw new Error('缺少本地素材文件，请重新添加');
-        patch(row.key, { stage: '上传中', detail: '上传本地素材', progress: 0, startedAt: Date.now(), error: '' });
+        patch(row.key, { stage: '上传中', detail: '上传本地素材', progress: 0, startedAt: analyzeStartedAt, error: '' });
         const source = await uploadFile(row.file, (percent) => patch(row.key, { detail: percent === 100 ? '上传完成，服务端正在校验音轨' : `上传本地素材 · ${percent}%`, progress: percent }));
         sourceId = source.sourceId;
         sourceUrl = source.url || `/uploads/${source.sourceId}_vt_source`;
@@ -850,15 +865,18 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
         body: JSON.stringify({ sourceId, profile: currentProfile, painting }),
       }));
       const plan = await waitForJob(task.jobId, (detail, progress) => patch(row.key, { detail, progress }));
+      const analyzeElapsedMs = Math.max(0, Date.now() - analyzeStartedAt);
       const pauseForReview = shouldRequireConfirm;
       const reviewedRow: Row = {
         ...row, sourceId, sourceUrl, planId: plan.planId, sentences: plan.sentences, speakers: plan.speakers,
         revisions: plan.sentences.map((s: Sentence) => s.revised), needsReview: pauseForReview,
         approved: !pauseForReview, stage: pauseForReview ? '待确认' : '待生成', detail: pauseForReview ? '等待试听并核对文案' : '文案分析完成，自动生成 MP3', progress: 100,
+        analyzeElapsedMs,
       };
       patch(row.key, {
         planId: plan.planId, sentences: plan.sentences, speakers: plan.speakers, revisions: plan.sentences.map((s: Sentence) => s.revised), reviewImages: images?.target ? images : undefined,
         needsReview: pauseForReview, stage: pauseForReview ? '待确认' : '待生成', approved: !pauseForReview, detail: pauseForReview ? '等待试听并核对文案' : '文案分析完成，自动生成 MP3', progress: 100,
+        analyzeElapsedMs,
       });
       if (!pauseForReview) await renderOne(reviewedRow);
     } catch (error) {
@@ -898,14 +916,17 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
 
   async function renderOne(row: Row) {
     if (!row.planId || !row.revisions) return;
-    patch(row.key, { approved: true, stage: '生成中', detail: '准备阿里云配音', progress: 0, startedAt: Date.now(), error: '' });
+    const renderStartedAt = Date.now();
+    patch(row.key, { approved: true, stage: '生成中', detail: '准备阿里云配音', progress: 0, startedAt: renderStartedAt, error: '' });
     try {
       const task = await parseResponse(await fetch('/api/copy-transfer/render', {
         method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ planId: row.planId, revisions: row.revisions }),
       }));
       const result = await waitForJob(task.jobId, (detail, progress) => patch(row.key, { detail, progress }));
-      patch(row.key, { result, approved: true, stage: '已完成', detail: 'MP3 已就绪', progress: 100 });
+      const renderElapsedMs = Math.max(0, Date.now() - renderStartedAt);
+      const totalElapsedMs = (row.analyzeElapsedMs || 0) + renderElapsedMs;
+      patch(row.key, { result, approved: true, stage: '已完成', detail: 'MP3 已就绪', progress: 100, renderElapsedMs, totalElapsedMs });
     } catch (error) {
       patch(row.key, { stage: '失败', detail: '音频生成遇到问题', error: error instanceof Error ? error.message : '生成失败' });
     }
@@ -2028,6 +2049,23 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
                                 已确认
                               </span>
                             )}
+                            {row.stage === '已完成' && row.totalElapsedMs !== undefined && (
+                              <span
+                                title={
+                                  row.analyzeElapsedMs && row.renderElapsedMs
+                                    ? `分析 ${formatElapsedDuration(row.analyzeElapsedMs)} + 配音 ${formatElapsedDuration(row.renderElapsedMs)}`
+                                    : undefined
+                                }
+                                className="inline-flex shrink-0 items-center rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700 ring-1 ring-inset ring-indigo-200/70 tabular-nums"
+                              >
+                                耗时 {formatElapsedDuration(row.totalElapsedMs)}
+                              </span>
+                            )}
+                            {(row.stage === '待确认' || row.stage === '待生成') && row.analyzeElapsedMs !== undefined && (
+                              <span className="inline-flex shrink-0 items-center rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600 tabular-nums">
+                                分析耗时 {formatElapsedDuration(row.analyzeElapsedMs)}
+                              </span>
+                            )}
                           </div>
                           {row.detail && (
                             <p className={cn('mt-0.5 text-xs', row.stage === '失败' ? 'text-rose-600' : 'text-slate-500')}>
@@ -2136,7 +2174,21 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
                       <div className={cn('mt-3.5 grid gap-3', row.result && previewUrl ? 'md:grid-cols-2' : 'grid-cols-1')}>
                         {row.result && (
                           <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/40 p-3">
-                            <div className="mb-1.5 text-xs font-semibold text-emerald-800">生成的 MP3 试听</div>
+                            <div className="mb-1.5 flex items-center justify-between gap-2">
+                              <span className="text-xs font-semibold text-emerald-800">生成的 MP3 试听</span>
+                              {row.totalElapsedMs !== undefined && (
+                                <span
+                                  title={
+                                    row.analyzeElapsedMs && row.renderElapsedMs
+                                      ? `分析 ${formatElapsedDuration(row.analyzeElapsedMs)} + 配音 ${formatElapsedDuration(row.renderElapsedMs)}`
+                                      : undefined
+                                  }
+                                  className="rounded-md bg-white/90 px-2 py-0.5 text-[11px] font-medium text-emerald-700 ring-1 ring-emerald-200/70 tabular-nums"
+                                >
+                                  完成耗时 {formatElapsedDuration(row.totalElapsedMs)}
+                                </span>
+                              )}
+                            </div>
                             <audio className="h-8 w-full" controls src={row.result.audioUrl} />
                           </div>
                         )}

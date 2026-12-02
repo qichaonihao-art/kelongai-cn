@@ -68,6 +68,7 @@ interface SeparatedVocal {
   speakers: DetectedSpeaker[];
   requiresSpeakerSelection: boolean;
   cached: boolean;
+  elapsedMs?: number;
 }
 
 interface GeneratedResult {
@@ -78,6 +79,7 @@ interface GeneratedResult {
   reusedVoice: boolean;
   speakerLabel: string;
   textSnapshot: string;
+  elapsedMs?: number;
 }
 
 type SourceInputMode = 'link' | 'upload';
@@ -107,6 +109,17 @@ function formatFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function formatElapsedDuration(ms?: number): string {
+  if (!Number.isFinite(ms) || !ms || ms < 0) return '';
+  const totalSeconds = ms / 1000;
+  if (totalSeconds < 60) {
+    return `${totalSeconds.toFixed(1)} 秒`;
+  }
+  const mins = Math.floor(totalSeconds / 60);
+  const secs = Math.round(totalSeconds % 60);
+  return secs > 0 ? `${mins} 分 ${secs} 秒` : `${mins} 分钟`;
 }
 
 function collectOnlineVideoCandidates(result: DouyinResolveResult) {
@@ -497,6 +510,7 @@ export default function VoiceTransferPage({
     setNotice('');
     setStage('separating');
     setSeparationProgress({ stage: '准备音频', percent: 5 });
+    const separateStartedAt = Date.now();
     try {
       const response = await fetch('/api/voice-transfer/separate', {
         method: 'POST',
@@ -569,6 +583,7 @@ export default function VoiceTransferPage({
         speakers,
         requiresSpeakerSelection,
         cached: Boolean(data.cached),
+        elapsedMs: Math.max(0, Date.now() - separateStartedAt),
       };
       setVocal(extracted);
       setSelectedSpeakerVocalId(speakers[0].vocalId);
@@ -583,10 +598,11 @@ export default function VoiceTransferPage({
     }
   }
 
-  async function runSynthesizeWithVocal(targetVocalId: string, speakerLabel: string, trimmedText: string) {
+  async function runSynthesizeWithVocal(targetVocalId: string, speakerLabel: string, trimmedText: string, overallStartedAt?: number) {
     setError('');
     setNotice('');
     setStage('synthesizing');
+    const startedAt = overallStartedAt ?? Date.now();
     try {
       const response = await fetch('/api/voice-transfer/synthesize', {
         method: 'POST',
@@ -609,6 +625,7 @@ export default function VoiceTransferPage({
         reusedVoice: Boolean(data.reusedVoice),
         speakerLabel,
         textSnapshot: trimmedText,
+        elapsedMs: Math.max(0, Date.now() - startedAt),
       });
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : '音色克隆或 MP3 生成失败');
@@ -654,6 +671,7 @@ export default function VoiceTransferPage({
     setError('');
     setNotice('');
     stopRangePreview();
+    const taskStartedAt = Date.now();
 
     let activeVocal = vocalMatchesCurrentSelection ? vocal : null;
     if (!activeVocal) {
@@ -673,7 +691,7 @@ export default function VoiceTransferPage({
         setNotice(`检测到 ${activeVocal.speakers.length} 种音色，请先在左侧试听并点击「确认使用」后再生成 MP3。`);
         return;
       }
-      await runSynthesizeWithVocal(targetSpeaker.vocalId, targetSpeaker.label, trimmedText);
+      await runSynthesizeWithVocal(targetSpeaker.vocalId, targetSpeaker.label, trimmedText, taskStartedAt);
       return;
     }
 
@@ -681,7 +699,8 @@ export default function VoiceTransferPage({
     await runSynthesizeWithVocal(
       singleSpeaker?.vocalId || activeVocal.vocalId,
       singleSpeaker?.label || '音色 1',
-      trimmedText
+      trimmedText,
+      taskStartedAt
     );
   }
 
@@ -1312,9 +1331,16 @@ export default function VoiceTransferPage({
                       </div>
                     ) : (
                       <div className="mt-2.5 space-y-2">
-                        <div className="flex items-center gap-1.5 text-xs font-medium text-emerald-700 tabular-nums">
-                          <CheckCircle2 className="size-3.5" />
-                          纯人声已就绪（{vocal.durationSeconds.toFixed(1)} 秒）
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-medium text-emerald-700 tabular-nums">
+                          <span className="inline-flex items-center gap-1.5">
+                            <CheckCircle2 className="size-3.5" />
+                            纯人声已就绪（{vocal.durationSeconds.toFixed(1)} 秒）
+                          </span>
+                          {vocal.elapsedMs !== undefined && (
+                            <span className="rounded-md bg-white px-2 py-0.5 text-[11px] font-medium text-slate-600 ring-1 ring-slate-200/70">
+                              分离耗时 {formatElapsedDuration(vocal.elapsedMs)}
+                            </span>
+                          )}
                         </div>
                         <audio controls src={vocal.vocalUrl} className="h-8 w-full" />
                       </div>
@@ -1474,6 +1500,11 @@ export default function VoiceTransferPage({
                       {result.reusedVoice && (
                         <span className="rounded-md bg-emerald-100/80 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
                           已复用音色
+                        </span>
+                      )}
+                      {result.elapsedMs !== undefined && (
+                        <span className="rounded-md bg-white px-2 py-0.5 text-[11px] font-medium text-indigo-700 ring-1 ring-indigo-200/70 tabular-nums">
+                          完成耗时 {formatElapsedDuration(result.elapsedMs)}
                         </span>
                       )}
                     </div>

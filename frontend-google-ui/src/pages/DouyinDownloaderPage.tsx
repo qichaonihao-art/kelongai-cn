@@ -1210,17 +1210,149 @@ export default function DouyinDownloaderPage({ onBack, onNavigate }: DouyinDownl
     );
   }
 
-  return (
-    <div className="flex min-h-screen flex-col bg-[#f7f8fc] bg-[radial-gradient(ellipse_75%_40%_at_50%_-10%,rgba(99,102,241,0.09),transparent)] text-slate-900">
-      {/* Header */}
-      <header className="sticky top-0 z-30 flex min-h-14 shrink-0 items-center border-b border-slate-200/80 bg-white/90 px-4 py-2 backdrop-blur-md md:px-6">
-        <div className="flex min-w-0 items-center gap-3">
+  const videoParserTools = [
+    {
+      id: 'download' as const,
+      title: '在线视频下载',
+      icon: Download,
+      surface: 'border-[#b8d3e2] bg-[#dfedf5] hover:bg-[#d5e7f1]',
+      iconColor: 'bg-[#b4d5e6] text-[#275872]',
+      titleColor: 'text-[#2c5267]',
+      onClick: () => window.open('https://copy.aiqichao.xyz', '_blank', 'noopener,noreferrer'),
+    },
+    {
+      id: 'link' as const,
+      title: '在线文案提取',
+      icon: Link2,
+      surface: 'border-[#cfc1df] bg-[#ece5f4] hover:bg-[#e5daef]',
+      iconColor: 'bg-[#cdb9df] text-[#50396d]',
+      titleColor: 'text-[#55436a]',
+      onClick: () => setActiveMode('link'),
+    },
+    {
+      id: 'local' as const,
+      title: '本地文案提取',
+      icon: Upload,
+      surface: 'border-[#b1d3ca] bg-[#dceee9] hover:bg-[#d1e7e0]',
+      iconColor: 'bg-[#afd8cb] text-[#235d4e]',
+      titleColor: 'text-[#25594d]',
+      onClick: () => setActiveMode('local'),
+    },
+  ];
+
+  if (activeMode === 'menu') {
+    return (
+      <div className="min-h-screen bg-[#f7f8f6] px-4 py-5 text-[#253630] sm:px-6 sm:py-6">
+        <div className="mx-auto flex w-full max-w-[78rem] items-center gap-2">
           <HomeBackButton onClick={onBack} />
           <ModuleQuickNav current="douyin" onNavigate={onNavigate} />
         </div>
+
+        <main className="mx-auto w-full max-w-[58rem] pb-20 pt-14 sm:pt-20 lg:pt-24">
+          <motion.h1
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.35, ease: 'easeOut' }}
+            className="mb-8 border-b border-[#dbe4df] pb-5 text-[29px] font-semibold tracking-[-0.025em] text-[#213d34] sm:mb-9 sm:text-[32px]"
+          >
+            视频解析
+          </motion.h1>
+
+          <motion.div
+            className="grid gap-3.5 sm:grid-cols-3"
+            initial="hidden"
+            animate="visible"
+            variants={{
+              hidden: { opacity: 0 },
+              visible: {
+                opacity: 1,
+                transition: { staggerChildren: 0.08, delayChildren: 0.1 },
+              },
+            }}
+          >
+            {videoParserTools.map((tool) => {
+              const Icon = tool.icon;
+              return (
+                <motion.button
+                  key={tool.id}
+                  type="button"
+                  onClick={tool.onClick}
+                  variants={{
+                    hidden: { opacity: 0, y: 44, scale: 0.92, filter: 'blur(10px)' },
+                    visible: {
+                      opacity: 1,
+                      y: 0,
+                      scale: 1,
+                      filter: 'blur(0px)',
+                      transition: { type: 'spring', stiffness: 100, damping: 18, mass: 0.8 },
+                    },
+                  }}
+                  whileHover={{
+                    y: -6,
+                    scale: 1.02,
+                    transition: { type: 'spring', stiffness: 300, damping: 20 },
+                  }}
+                  whileTap={{ scale: 0.985 }}
+                  className={`flex min-h-[152px] cursor-pointer flex-col items-start justify-between rounded-[14px] border p-5 text-left shadow-[0_8px_18px_-14px_rgba(29,57,48,0.35)] transition-[background-color,box-shadow] duration-200 hover:shadow-[0_16px_28px_-18px_rgba(29,57,48,0.35)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3d8660] focus-visible:ring-offset-2 sm:min-h-[164px] sm:p-6 ${tool.surface}`}
+                >
+                  <span className={`flex size-11 items-center justify-center rounded-[11px] ${tool.iconColor}`}>
+                    <Icon className="size-[21px]" strokeWidth={1.75} />
+                  </span>
+                  <span className={`text-[18px] font-semibold tracking-[-0.018em] ${tool.titleColor}`}>
+                    {tool.title}
+                  </span>
+                </motion.button>
+              );
+            })}
+          </motion.div>
+        </main>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex min-h-screen flex-col bg-[#f7f8fc] bg-[radial-gradient(ellipse_75%_40%_at_50%_-10%,rgba(99,102,241,0.09),transparent)] text-slate-900">
+      {/* Header（对齐创意创作子页面顶栏 + 胶囊子导航） */}
+      <header className="sticky top-0 z-30 flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-white/90 px-4 py-2 backdrop-blur-md md:px-6">
+        <div className="flex min-w-0 flex-wrap items-center gap-3">
+          <HomeBackButton onClick={() => setActiveMode('menu')} />
+          <ModuleQuickNav current="douyin" onNavigate={onNavigate} />
+          <div className="flex max-w-full shrink-0 items-center gap-0.5 overflow-x-auto rounded-full border border-slate-200 bg-slate-100/80 p-0.5">
+            <button
+              type="button"
+              onClick={() => window.open('https://copy.aiqichao.xyz', '_blank', 'noopener,noreferrer')}
+              className="flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-3 text-xs font-bold text-slate-500 transition-all hover:text-slate-700"
+            >
+              <Download className="size-3.5" />
+              在线视频下载
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveMode('link')}
+              className={cn(
+                'flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-3 text-xs font-bold transition-all',
+                activeMode === 'link' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'
+              )}
+            >
+              <Link2 className="size-3.5" />
+              在线文案提取
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveMode('local')}
+              className={cn(
+                'flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-3 text-xs font-bold transition-all',
+                activeMode === 'local' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'
+              )}
+            >
+              <Upload className="size-3.5" />
+              本地文案提取
+            </button>
+          </div>
+        </div>
       </header>
 
-      <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col justify-center space-y-5 px-4 pb-20 pt-6 md:px-6">
+      <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col space-y-5 px-4 pb-20 pt-6 md:px-6">
         {/* 错误提示 */}
         <AnimatePresence>
           {error && (
@@ -1249,61 +1381,6 @@ export default function DouyinDownloaderPage({ onBack, onNavigate }: DouyinDownl
 
         {/* 工作区 */}
         <AnimatePresence mode="wait">
-          {activeMode === 'menu' && (
-            <motion.div
-              key="menu"
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -10 }}
-              transition={{ duration: 0.22 }}
-              className="mx-auto grid w-full max-w-4xl gap-4 sm:grid-cols-3"
-            >
-              {/* 在线视频下载 */}
-              <button
-                type="button"
-                onClick={() => window.open('https://copy.aiqichao.xyz', '_blank', 'noopener,noreferrer')}
-                className="group flex cursor-pointer flex-col items-center gap-4 rounded-2xl border border-slate-200/80 bg-white p-7 text-center shadow-[0_1px_2px_rgba(15,23,42,0.04),0_8px_24px_-12px_rgba(14,165,233,0.14)] transition-all duration-200 hover:-translate-y-0.5 hover:border-sky-300 hover:shadow-[0_12px_28px_-12px_rgba(14,165,233,0.28)]"
-              >
-                <span className="flex size-14 items-center justify-center rounded-2xl bg-gradient-to-br from-sky-500 to-cyan-500 text-white shadow-[0_6px_16px_-4px_rgba(14,165,233,0.45)] transition-transform group-hover:scale-105">
-                  <Sparkles className="size-6" />
-                </span>
-                <p className="text-base font-semibold text-slate-900">在线视频下载</p>
-                <span className="inline-flex items-center gap-1 text-xs font-medium text-sky-600">
-                  打开网站 <ArrowLeft className="size-3.5 rotate-180 transition-transform group-hover:translate-x-0.5" />
-                </span>
-              </button>
-
-              {/* 在线文案提取 */}
-              <button
-                type="button"
-                onClick={() => setActiveMode('link')}
-                className="group flex cursor-pointer flex-col items-center gap-4 rounded-2xl border border-slate-200/80 bg-white p-7 text-center shadow-[0_1px_2px_rgba(15,23,42,0.04),0_8px_24px_-12px_rgba(99,102,241,0.14)] transition-all duration-200 hover:-translate-y-0.5 hover:border-indigo-300 hover:shadow-[0_12px_28px_-12px_rgba(99,102,241,0.28)]"
-              >
-                <span className="flex size-14 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-600 to-violet-600 text-white shadow-[0_6px_16px_-4px_rgba(99,102,241,0.45)] transition-transform group-hover:scale-105">
-                  <Link2 className="size-6" />
-                </span>
-                <p className="text-base font-semibold text-slate-900">在线文案提取</p>
-                <span className="inline-flex items-center gap-1 text-xs font-medium text-indigo-600">
-                  开始使用 <ArrowLeft className="size-3.5 rotate-180 transition-transform group-hover:translate-x-0.5" />
-                </span>
-              </button>
-
-              {/* 本地文案提取 */}
-              <button
-                type="button"
-                onClick={() => setActiveMode('local')}
-                className="group flex cursor-pointer flex-col items-center gap-4 rounded-2xl border border-slate-200/80 bg-white p-7 text-center shadow-[0_1px_2px_rgba(15,23,42,0.04),0_8px_24px_-12px_rgba(16,185,129,0.14)] transition-all duration-200 hover:-translate-y-0.5 hover:border-emerald-300 hover:shadow-[0_12px_28px_-12px_rgba(16,185,129,0.28)]"
-              >
-                <span className="flex size-14 items-center justify-center rounded-2xl bg-gradient-to-br from-emerald-500 to-teal-500 text-white shadow-[0_6px_16px_-4px_rgba(16,185,129,0.45)] transition-transform group-hover:scale-105">
-                  <Upload className="size-6" />
-                </span>
-                <p className="text-base font-semibold text-slate-900">本地文案提取</p>
-                <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-600">
-                  开始使用 <ArrowLeft className="size-3.5 rotate-180 transition-transform group-hover:translate-x-0.5" />
-                </span>
-              </button>
-            </motion.div>
-          )}
 
           {activeMode === 'local' && (
             <motion.div
