@@ -28,6 +28,38 @@ export function normalizePaintingImages(painting) {
   return { source: normalize(painting.source), target };
 }
 
+const countSpokenChars = (text) => String(text || '').replace(/[\s，,。！？!?；;：:、“”"'‘’（）()【】[\]《》<>—\-…·]/g, '').length;
+
+// Match TTS delivery pace to the original speaker's actual cadence so cloned
+// sentences blend smoothly with surrounding unedited audio instead of sounding rushed.
+export function estimateCopySpeechRate(sentence, speakerSentences = []) {
+  const slot = Number(sentence?.end) - Number(sentence?.start);
+  const origChars = countSpokenChars(sentence?.original);
+  const revisedChars = countSpokenChars(sentence?.revised || sentence?.original);
+  let totalChars = 0;
+  let totalSeconds = 0;
+  for (const item of Array.isArray(speakerSentences) ? speakerSentences : []) {
+    const dur = Number(item?.end) - Number(item?.start);
+    const chars = countSpokenChars(item?.original);
+    if (Number.isFinite(dur) && dur >= 0.4 && chars > 0) {
+      totalChars += chars;
+      totalSeconds += dur;
+    }
+  }
+  const speakerRate = totalSeconds >= 1 ? totalChars / totalSeconds : 0;
+  const sentenceRate = Number.isFinite(slot) && slot >= 0.4 && origChars > 0 ? origChars / slot : 0;
+  const blendedCharsPerSec = sentenceRate && speakerRate
+    ? sentenceRate * 0.6 + speakerRate * 0.4
+    : (sentenceRate || speakerRate);
+  if (!blendedCharsPerSec) return 0.94;
+  // qwen-audio-3.1-tts-flash at rate=1.0 reads Chinese narration around ~4.3 chars/sec.
+  let rate = blendedCharsPerSec / 4.3;
+  if (origChars > 0 && revisedChars > origChars) {
+    rate *= Math.min(1.12, revisedChars / origChars);
+  }
+  return Math.round(Math.min(1.02, Math.max(0.82, rate)) * 100) / 100;
+}
+
 export function resolveReplacementTempo(length, slot, originalText = '') {
   if (!Number.isFinite(length) || length <= 0.2) {
     throw fail(`「${String(originalText).slice(0, 18)}」新生成的语音异常为空，请稍后重试`, 502);
@@ -45,10 +77,11 @@ export function resolveReplacementTempo(length, slot, originalText = '') {
       422
     );
   }
-  // When synthesized speech is noticeably shorter than the original slot (e.g. slower original
-  // delivery or natural pauses), keep natural speed (1.0x) and let BGM fill the trailing breath.
+  // When synthesized speech is noticeably shorter than the original slot, slow it
+  // gently to 0.90x rather than snapping back to 1.0x so it blends with calmer delivery.
   if (rawTempo < 0.88) {
-    return { tempo: 1.0, playedDuration: Math.min(slot, length) };
+    const gentleTempo = 0.9;
+    return { tempo: gentleTempo, playedDuration: Math.min(slot, length / gentleTempo) };
   }
   return { tempo: rawTempo, playedDuration: Math.min(slot, length / rawTempo) };
 }
@@ -103,6 +136,8 @@ const escapeSpeechXml = (value) => value.replace(/[&<>"']/g, (char) => ({ '&': '
 // spending a small fraction of the original sentence window on silence.
 export function buildCopySpeech(text, slotSeconds, hints = []) {
   if (!Number.isFinite(slotSeconds) || slotSeconds < 1.5) return { text, enableSsml: false };
+  // Skip extra pause injection on dense sentences so added silence does not force atempo speedup.
+  if (countSpokenChars(text) / slotSeconds > 4.3) return { text, enableSsml: false };
   const candidates = [];
   for (const match of text.matchAll(/[，,；;：:。！？!?]/g)) {
     const at = match.index + match[0].length;
@@ -226,8 +261,10 @@ export function createCopyTransferService({ uploadTempDir, voiceService, exec, e
       const speaker = plan.speakers.find((sp) => String(sp.speakerId) === sentence.speakerId);
       if (!speaker || speaker.durationSeconds < 3) throw fail('说话人样本不足 3 秒，请换一段清晰原声素材', 422);
       const slot = sentence.end - sentence.start;
+      const speakerSentences = plan.sentences.filter((item) => item.speakerId === sentence.speakerId);
+      const speechRate = estimateCopySpeechRate(sentence, speakerSentences);
       const speech = buildCopySpeech(sentence.revised, slot, sentence.pauses);
-      const generated = await voiceService.synthesizeMp3({ vocalId: speaker.vocalId, ...speech }, req);
+      const generated = await voiceService.synthesizeMp3({ vocalId: speaker.vocalId, rate: speechRate, ...speech }, req);
       const audioPath = path.join(uploadTempDir, path.basename(new URL(generated.audioUrl, 'http://localhost').pathname));
       const length = await probeDuration(audioPath);
       const { tempo, playedDuration } = resolveReplacementTempo(length, slot, sentence.original);

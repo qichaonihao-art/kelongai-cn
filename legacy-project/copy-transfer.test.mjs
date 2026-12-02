@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { applyCopyEdits, buildCopySpeech, createCopyTransferService, normalizeCopySentences, normalizePaintingImages } from './copy-transfer.mjs';
+import { applyCopyEdits, buildCopySpeech, createCopyTransferService, estimateCopySpeechRate, normalizeCopySentences, normalizePaintingImages, resolveReplacementTempo } from './copy-transfer.mjs';
 
 test('optional painting comparison validates the target and actual image bytes', () => {
   const jpg = `data:image/jpeg;base64,${Buffer.from([0xff, 0xd8, 0xff, 0xd9]).toString('base64')}`;
@@ -36,6 +36,25 @@ test('changed copy carries validated pauses into a time-bounded SSML payload wit
     text: '<speak>这个摆台，<break time="180ms"/>漂亮 &amp; 实用。</speak>', enableSsml: true,
   });
   assert.deepEqual(buildCopySpeech(sentence.revised, 1, sentence.pauses), { text: sentence.revised, enableSsml: false });
+  // Dense sentence (> 4.3 chars/sec) skips pause injection so atempo does not rush words
+  assert.deepEqual(buildCopySpeech('这款摆台，放在书桌客厅卧室都特别耐看百搭实用。', 3), {
+    text: '这款摆台，放在书桌客厅卧室都特别耐看百搭实用。', enableSsml: false,
+  });
+});
+
+test('speech rate estimation and replacement tempo keep cloned speech calm and natural', () => {
+  const calmSentence = { original: '这幅画放在客厅，很耐看。', revised: '这款摆台放书桌，很耐看。', start: 0, end: 3.2 };
+  const calmRate = estimateCopySpeechRate(calmSentence, [calmSentence]);
+  assert.ok(calmRate >= 0.82 && calmRate <= 0.88, `expected calm rate 0.82~0.88, got ${calmRate}`);
+
+  const briskSentence = { original: '一二三四五六七八九十十一十二', revised: '一二三四五六七八九十十一十二', start: 0, end: 3 };
+  const briskRate = estimateCopySpeechRate(briskSentence, [briskSentence]);
+  assert.ok(briskRate >= 0.98 && briskRate <= 1.02, `expected brisk rate 0.98~1.02, got ${briskRate}`);
+
+  // Noticeably shorter TTS output gently slows to 0.90x instead of snapping back to 1.0x
+  const gentle = resolveReplacementTempo(2.0, 3.0, '原句');
+  assert.equal(gentle.tempo, 0.9);
+  assert.ok(Math.abs(gentle.playedDuration - (2.0 / 0.9)) < 0.001);
 });
 
 test('ASR timestamps reject overlaps rather than losing speaker placement', () => {

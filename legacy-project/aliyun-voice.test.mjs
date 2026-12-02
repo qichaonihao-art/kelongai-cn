@@ -103,8 +103,9 @@ test('synthesis enables SSML only when the caller supplies a prepared speech pay
     return new Response(wav);
   } });
   await service.synthesize({ apiKey: 'test-key', model: ALIYUN_VOICE_MODEL, voice: 'new-voice',
-    text: '<speak>你好<break time="220ms"/>朋友</speak>', enableSsml: true });
+    text: '<speak>你好<break time="220ms"/>朋友</speak>', enableSsml: true, rate: 0.88 });
   assert.equal(JSON.parse(calls[1].options.body).input.enable_ssml, true);
+  assert.equal(JSON.parse(calls[1].options.body).input.rate, 0.88);
 });
 
 test('retired voices fail clearly without a paid request or automatic model relabeling', async () => {

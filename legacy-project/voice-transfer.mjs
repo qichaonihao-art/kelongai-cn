@@ -820,6 +820,7 @@ export function createVoiceTransferService({
             voice: cachedVoice.voiceId,
             text,
             enableSsml: body?.enableSsml === true,
+            rate: body?.rate,
           });
           break;
         } catch (error) {
