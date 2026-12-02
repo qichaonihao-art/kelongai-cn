@@ -24,6 +24,7 @@ import { cn } from "@/src/lib/utils";
 import "./copy-transfer.css";
 import {
   type ImageTask,
+  type DownloadProgress,
   createImageTask,
   getImageTaskStatus,
   getImageTasks,
@@ -33,8 +34,17 @@ import {
   saveImageTaskSnapshot,
   getImageTaskResultBlob,
   getImageTaskPreviewUrl,
+  readResponseBlobWithProgress,
 } from "@/src/lib/image";
-import { saveUploadHistory } from "@/src/lib/uploadHistory";
+import {
+  saveUploadHistory,
+  loadUploadHistorySummaries,
+  getUploadHistoryItem,
+  deleteUploadHistory,
+  blobToFile,
+  formatHistoryTime,
+  type UploadHistorySummaryItem,
+} from "@/src/lib/uploadHistory";
 import {
   clearSavedImageDirectory,
   formatResolutionFolderName,
@@ -169,6 +179,16 @@ function formatSizeLabel(size: string) {
   return size === 'auto' ? '智能比例' : size;
 }
 
+function formatByteSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+const IMAGE_REF_HISTORY_SCOPE = 'image-generation-ref' as const;
+
+type RefHistoryPreviewItem = UploadHistorySummaryItem & { previewUrl?: string };
+
 const USD_TO_CNY = 7.2;
 const GPT_OUTPUT_TOKENS_BY_MODE: Record<GenerationMode, number> = {
   quick: 1450,
@@ -255,11 +275,24 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
   const [saveDirHandle, setSaveDirHandle] = useState<FileSystemDirectoryHandle | null>(null);
   const [toastMessage, setToastMessage] = useState('');
   const [downloadingImageKey, setDownloadingImageKey] = useState<string | null>(null);
+  const [downloadProgress, setDownloadProgress] = useState<{
+    key: string;
+    label: string;
+    loaded: number;
+    total: number;
+    percent: number | null;
+  } | null>(null);
+  const [refHistoryOpen, setRefHistoryOpen] = useState(false);
+  const [refHistoryItems, setRefHistoryItems] = useState<RefHistoryPreviewItem[]>([]);
+  const [isLoadingRefHistory, setIsLoadingRefHistory] = useState(false);
+  const [reusingHistoryId, setReusingHistoryId] = useState<number | null>(null);
   const [pushingImageKey, setPushingImageKey] = useState<string | null>(null);
   const [pushedImageKeys, setPushedImageKeys] = useState<Set<string>>(() => new Set());
   const pollingRefs = useRef<Map<number, number>>(new Map());
   const fileInputRef = useRef<HTMLInputElement>(null);
   const ratioMenuRef = useRef<HTMLDivElement>(null);
+  const refHistoryMenuRef = useRef<HTMLDivElement>(null);
+  const refHistoryUrlsRef = useRef<string[]>([]);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
 
@@ -280,6 +313,55 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
       document.removeEventListener('keydown', onKey);
     };
   }, [ratioMenuOpen]);
+
+  useEffect(() => {
+    if (!refHistoryOpen) return;
+    const onOutside = (event: globalThis.MouseEvent) => {
+      if (refHistoryMenuRef.current && !refHistoryMenuRef.current.contains(event.target as Node)) {
+        setRefHistoryOpen(false);
+      }
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setRefHistoryOpen(false);
+    };
+    document.addEventListener('mousedown', onOutside);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onOutside);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [refHistoryOpen]);
+
+  async function refreshRefHistory() {
+    setIsLoadingRefHistory(true);
+    try {
+      const summaries = await loadUploadHistorySummaries('image', IMAGE_REF_HISTORY_SCOPE);
+      const nextUrls: string[] = [];
+      const mapped: RefHistoryPreviewItem[] = summaries.slice(0, 60).map((item) => {
+        if (item.previewBlob) {
+          const previewUrl = URL.createObjectURL(item.previewBlob);
+          nextUrls.push(previewUrl);
+          return { ...item, previewUrl };
+        }
+        return item;
+      });
+      refHistoryUrlsRef.current.forEach((url) => URL.revokeObjectURL(url));
+      refHistoryUrlsRef.current = nextUrls;
+      setRefHistoryItems(mapped);
+    } catch {
+      // Ignore IndexedDB load errors
+    } finally {
+      setIsLoadingRefHistory(false);
+    }
+  }
+
+  useEffect(() => {
+    void refreshRefHistory();
+    return () => {
+      refHistoryUrlsRef.current.forEach((url) => URL.revokeObjectURL(url));
+      refHistoryUrlsRef.current = [];
+    };
+  }, []);
 
   useEffect(() => {
     if (!previewItem) return;
@@ -466,10 +548,11 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
     }
   }
 
-  async function processReferenceFiles(selectedFiles: File[]) {
+  async function processReferenceFiles(selectedFiles: File[], options?: { saveToHistory?: boolean }) {
     if (selectedFiles.length === 0) return;
 
     setError('');
+    const shouldSaveToHistory = options?.saveToHistory !== false;
 
     const isKling = modelFamily === 'kling';
     const maxCount = isKling ? MAX_REFERENCE_IMAGES_KLING : MAX_REFERENCE_IMAGES_GPT;
@@ -505,6 +588,7 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
     setIsProcessingImages(true);
     try {
       const processedImages: string[] = [];
+      const acceptedFiles: File[] = [];
       for (const file of toProcess) {
         try {
           processedImages.push(
@@ -513,12 +597,18 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
               validateKlingDims: isKling,
             })
           );
+          acceptedFiles.push(file);
         } catch (fileErr) {
           rejectedMessages.push(fileErr instanceof Error ? fileErr.message : `${file.name} 处理失败`);
         }
       }
       if (processedImages.length > 0) {
         setReferenceImages((prev) => [...prev, ...processedImages]);
+      }
+      if (shouldSaveToHistory && acceptedFiles.length > 0) {
+        void Promise.all(
+          acceptedFiles.map((file) => saveUploadHistory(file, 'image', IMAGE_REF_HISTORY_SCOPE).catch(() => {}))
+        ).then(() => refreshRefHistory());
       }
       const processedLargeImage = toProcess.some((file) => file.size > LARGE_REFERENCE_IMAGE_BYTES);
       if (processedLargeImage) {
@@ -531,6 +621,37 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
       setError(e instanceof Error ? e.message : '图片处理失败');
     } finally {
       setIsProcessingImages(false);
+    }
+  }
+
+  async function handleReuseHistoryImage(item: RefHistoryPreviewItem) {
+    if (isProcessingImages || reusingHistoryId !== null) return;
+    setReusingHistoryId(item.id);
+    setError('');
+    try {
+      const fullItem = await getUploadHistoryItem(item.id);
+      if (!fullItem) {
+        setError('该历史图片已不存在，正在刷新列表');
+        await refreshRefHistory();
+        return;
+      }
+      const file = blobToFile(fullItem);
+      await processReferenceFiles([file], { saveToHistory: false });
+      setToastMessage(`已复用参考图：${item.name}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '复用历史参考图失败');
+    } finally {
+      setReusingHistoryId(null);
+    }
+  }
+
+  async function handleDeleteHistoryImage(id: number, e: MouseEvent<HTMLButtonElement>) {
+    e.stopPropagation();
+    try {
+      await deleteUploadHistory(id);
+      await refreshRefHistory();
+    } catch {
+      setError('删除历史参考图失败');
     }
   }
 
@@ -718,22 +839,40 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
         }
       }
 
-      const is8k = String(task?.resolution || '').toLowerCase() === '8k';
-      if (is8k) {
-        setToastMessage('正在下载 8K 原图（约 80-130MB），请稍候…');
-      }
+      const resUpper = String(task?.resolution || '').toUpperCase();
+      const progressLabel = resUpper ? `${resUpper} 原图` : '原图';
+      const handleProgress = (progress: DownloadProgress) => {
+        setDownloadProgress({
+          key: downloadKey,
+          label: progressLabel,
+          loaded: progress.loaded,
+          total: progress.total,
+          percent: progress.percent,
+        });
+      };
+
+      setDownloadProgress({
+        key: downloadKey,
+        label: progressLabel,
+        loaded: 0,
+        total: 0,
+        percent: null,
+      });
 
       let blob: Blob;
       if (task && typeof resultIndex === 'number' && task.id > 0) {
         try {
-          blob = await getImageTaskResultBlob(task.id, resultIndex, { download: true });
+          blob = await getImageTaskResultBlob(task.id, resultIndex, {
+            download: true,
+            onProgress: handleProgress,
+          });
         } catch {
           const response = await fetch(url);
-          blob = await response.blob();
+          blob = await readResponseBlobWithProgress(response, handleProgress);
         }
       } else {
         const response = await fetch(url);
-        blob = await response.blob();
+        blob = await readResponseBlobWithProgress(response, handleProgress);
       }
 
       const mimeType = blob.type.startsWith('image/') ? blob.type : 'image/png';
@@ -771,6 +910,7 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
       window.open(url, '_blank');
     } finally {
       setDownloadingImageKey((current) => (current === downloadKey ? null : current));
+      setDownloadProgress((current) => (current?.key === downloadKey ? null : current));
     }
   }
 
@@ -1053,6 +1193,7 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
                     const isPushing = pushingImageKey === imageKey;
                     const isPushed = pushedImageKeys.has(imageKey);
                     const isDownloading = downloadingImageKey === imageKey;
+                    const activeProgress = isDownloading && downloadProgress?.key === imageKey ? downloadProgress : null;
                     const displayUrl = getImageTaskPreviewUrl(task, idx, url);
                     const is8kImage = String(task.resolution || '').toLowerCase() === '8k';
                     const cardAspectRatio = task.size && task.size.includes(':') ? task.size.replace(':', '/') : '1/1';
@@ -1079,8 +1220,9 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
                               void handleDownload(url, task, idx);
                             }}
                             className={cn(
-                              'flex size-8 cursor-pointer items-center justify-center rounded-lg bg-white/95 text-slate-700 shadow-md backdrop-blur-sm transition-all hover:bg-white hover:text-indigo-600 focus-visible:opacity-100 disabled:cursor-wait',
-                              is8kImage || isDownloading ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+                              'inline-flex h-8 cursor-pointer items-center justify-center gap-1 rounded-lg bg-white/95 text-slate-700 shadow-md backdrop-blur-sm transition-all hover:bg-white hover:text-indigo-600 focus-visible:opacity-100 disabled:cursor-wait',
+                              isDownloading ? 'px-2.5 opacity-100 text-indigo-700' : 'w-8',
+                              !isDownloading && (is8kImage ? 'opacity-100' : 'opacity-0 group-hover:opacity-100')
                             )}
                             title={
                               isDownloading
@@ -1091,7 +1233,16 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
                             }
                           >
                             {isDownloading ? (
-                              <Loader2 className="size-3.5 animate-spin text-indigo-600 motion-reduce:animate-none" />
+                              <>
+                                <Loader2 className="size-3.5 shrink-0 animate-spin text-indigo-600 motion-reduce:animate-none" />
+                                <span className="text-[11px] font-semibold tabular-nums">
+                                  {activeProgress?.percent !== null && activeProgress?.percent !== undefined
+                                    ? `${activeProgress.percent}%`
+                                    : activeProgress && activeProgress.loaded > 0
+                                      ? formatByteSize(activeProgress.loaded)
+                                      : '下载中'}
+                                </span>
+                              </>
                             ) : (
                               <Download className="size-3.5" />
                             )}
@@ -1424,6 +1575,107 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
             className="min-h-[104px] max-h-56 flex-1 resize-y overflow-y-auto bg-transparent px-3.5 py-2.5 text-[15px] leading-relaxed text-slate-800 outline-none placeholder:text-slate-400"
           />
           <div className="flex items-center gap-1.5 pb-1 pr-0.5">
+            {/* 历史上传参考图复用 */}
+            <div ref={refHistoryMenuRef} className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  const nextOpen = !refHistoryOpen;
+                  setRefHistoryOpen(nextOpen);
+                  if (nextOpen) void refreshRefHistory();
+                }}
+                className={cn(
+                  'relative flex size-9 cursor-pointer items-center justify-center rounded-xl border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/30',
+                  refHistoryOpen
+                    ? 'border-indigo-300 bg-indigo-50 text-indigo-600'
+                    : 'border-slate-200/80 bg-white text-slate-500 hover:border-indigo-300 hover:bg-indigo-50/60 hover:text-indigo-600'
+                )}
+                title="历史上传参考图（点击可直接复用）"
+              >
+                <History className="size-4" />
+                {refHistoryItems.length > 0 && (
+                  <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-indigo-600 px-1 text-[9px] font-bold text-white tabular-nums">
+                    {refHistoryItems.length > 99 ? '99+' : refHistoryItems.length}
+                  </span>
+                )}
+              </button>
+
+              {refHistoryOpen && (
+                <div className="absolute bottom-full right-0 z-40 mb-2 w-80 sm:w-96 rounded-2xl border border-slate-200/90 bg-white p-3 shadow-[0_16px_40px_-10px_rgba(15,23,42,0.2)] ring-1 ring-slate-900/5">
+                  <div className="mb-2.5 flex items-center justify-between">
+                    <div className="flex items-center gap-1.5">
+                      <History className="size-3.5 text-indigo-600" />
+                      <span className="text-xs font-semibold text-slate-800">历史上传参考图</span>
+                      <span className="text-[11px] text-slate-400 tabular-nums">({refHistoryItems.length})</span>
+                    </div>
+                    <span className="text-[10px] text-slate-400">点击即可添加到参考图</span>
+                  </div>
+
+                  {isLoadingRefHistory && refHistoryItems.length === 0 ? (
+                    <div className="flex items-center justify-center py-8 text-slate-400">
+                      <Loader2 className="size-4 animate-spin" />
+                    </div>
+                  ) : refHistoryItems.length === 0 ? (
+                    <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/60 px-4 py-6 text-center text-xs text-slate-400">
+                      上传过的参考图会自动保存在这里，方便下次一键复用
+                    </div>
+                  ) : (
+                    <div className="grid max-h-72 grid-cols-4 gap-2 overflow-y-auto pr-0.5">
+                      {refHistoryItems.map((item) => {
+                        const isReusing = reusingHistoryId === item.id;
+                        return (
+                          <div
+                            key={item.id}
+                            role="button"
+                            tabIndex={0}
+                            onClick={() => void handleReuseHistoryImage(item)}
+                            onKeyDown={(event) => {
+                              if (event.key === 'Enter' || event.key === ' ') {
+                                event.preventDefault();
+                                void handleReuseHistoryImage(item);
+                              }
+                            }}
+                            title={`${item.name} · ${formatHistoryTime(item.timestamp)}（点击复用）`}
+                            className="group relative aspect-square cursor-pointer overflow-hidden rounded-xl border border-slate-200/80 bg-slate-100 transition-all hover:border-indigo-400 hover:ring-2 hover:ring-indigo-500/20"
+                          >
+                            {item.previewUrl ? (
+                              <img
+                                src={item.previewUrl}
+                                alt={item.name}
+                                className="h-full w-full object-cover"
+                                loading="lazy"
+                              />
+                            ) : (
+                              <div className="flex h-full w-full items-center justify-center text-[10px] text-slate-400">
+                                图片
+                              </div>
+                            )}
+                            {isReusing && (
+                              <div className="absolute inset-0 flex items-center justify-center bg-slate-900/50 text-white">
+                                <Loader2 className="size-4 animate-spin" />
+                              </div>
+                            )}
+                            <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-slate-950/75 via-slate-950/30 to-transparent px-1.5 pb-1 pt-3">
+                              <p className="truncate text-[9px] font-medium text-white">{formatHistoryTime(item.timestamp)}</p>
+                            </div>
+                            <button
+                              type="button"
+                              aria-label="删除历史参考图"
+                              title="从历史记录中删除"
+                              onClick={(e) => void handleDeleteHistoryImage(item.id, e)}
+                              className="absolute right-1 top-1 flex size-5 cursor-pointer items-center justify-center rounded-md bg-slate-900/70 text-white opacity-0 transition-opacity hover:bg-rose-600 group-hover:opacity-100 focus-visible:opacity-100"
+                            >
+                              <X className="size-3" />
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
@@ -1463,8 +1715,38 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
 
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-[#f7f8fc] text-slate-900">
+      {/* 下载进度悬浮条 */}
+      {downloadProgress && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed left-1/2 top-16 z-50 w-[min(92vw,420px)] -translate-x-1/2 rounded-2xl border border-indigo-200/80 bg-white/95 px-4 py-3 shadow-[0_14px_36px_-10px_rgba(15,23,42,0.28)] backdrop-blur-md"
+        >
+          <div className="flex items-center justify-between gap-3 text-xs">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800">
+              <Loader2 className="size-3.5 animate-spin text-indigo-600 motion-reduce:animate-none" />
+              正在下载 {downloadProgress.label}
+            </span>
+            <span className="font-semibold text-indigo-700 tabular-nums">
+              {downloadProgress.percent !== null ? `${downloadProgress.percent}%` : '传输中'}
+              {downloadProgress.total > 0
+                ? ` · ${formatByteSize(downloadProgress.loaded)} / ${formatByteSize(downloadProgress.total)}`
+                : downloadProgress.loaded > 0
+                  ? ` · ${formatByteSize(downloadProgress.loaded)}`
+                  : ''}
+            </span>
+          </div>
+          <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-indigo-100">
+            <div
+              className="h-full rounded-full bg-gradient-to-r from-indigo-600 via-violet-500 to-cyan-500 transition-[width] duration-150"
+              style={{ width: `${downloadProgress.percent !== null ? Math.max(3, downloadProgress.percent) : 35}%` }}
+            />
+          </div>
+        </div>
+      )}
+
       {/* 轻量悬浮 Toast */}
-      {toastMessage && (
+      {toastMessage && !downloadProgress && (
         <div
           role="status"
           aria-live="polite"
@@ -1605,13 +1887,27 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
               <button
                 type="button"
                 aria-label="下载原图"
+                disabled={Boolean(downloadingImageKey)}
                 onClick={(e) => {
                   e.stopPropagation();
                   void handleDownload(previewItem.originalUrl || previewItem.url, previewItem.task, previewItem.index);
                 }}
-                className="flex size-10 cursor-pointer items-center justify-center rounded-full bg-white/12 text-white backdrop-blur-md transition-colors hover:bg-white/25"
+                className="flex h-10 min-w-10 cursor-pointer items-center justify-center gap-1.5 rounded-full bg-white/12 px-3 text-white backdrop-blur-md transition-colors hover:bg-white/25 disabled:cursor-wait"
               >
-                <Download className="size-4.5" />
+                {downloadingImageKey ? (
+                  <>
+                    <Loader2 className="size-4 animate-spin" />
+                    <span className="text-xs font-semibold tabular-nums">
+                      {downloadProgress?.percent !== null && downloadProgress?.percent !== undefined
+                        ? `${downloadProgress.percent}%`
+                        : downloadProgress && downloadProgress.loaded > 0
+                          ? formatByteSize(downloadProgress.loaded)
+                          : '下载中'}
+                    </span>
+                  </>
+                ) : (
+                  <Download className="size-4.5" />
+                )}
               </button>
               <button
                 type="button"

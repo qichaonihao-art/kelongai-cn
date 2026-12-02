@@ -184,10 +184,61 @@ export function getImageTaskPreviewUrl(task: ImageTask, resultIndex: number, fal
   return fallbackUrl;
 }
 
+export interface DownloadProgress {
+  loaded: number;
+  total: number;
+  percent: number | null;
+}
+
+export async function readResponseBlobWithProgress(
+  response: Response,
+  onProgress?: (progress: DownloadProgress) => void
+): Promise<Blob> {
+  const contentType = response.headers.get('content-type') || 'application/octet-stream';
+  const totalHeader = Number(response.headers.get('content-length') || 0);
+  const total = Number.isFinite(totalHeader) && totalHeader > 0 ? totalHeader : 0;
+
+  if (!response.body || !onProgress) {
+    const blob = await response.blob();
+    if (onProgress) {
+      onProgress({ loaded: blob.size, total: total || blob.size, percent: 100 });
+    }
+    return blob;
+  }
+
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let loaded = 0;
+  let lastEmit = 0;
+
+  onProgress({ loaded: 0, total, percent: total > 0 ? 0 : null });
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (value) {
+      chunks.push(value);
+      loaded += value.byteLength;
+      const now = Date.now();
+      if (now - lastEmit >= 80) {
+        lastEmit = now;
+        onProgress({
+          loaded,
+          total,
+          percent: total > 0 ? Math.min(99, Math.round((loaded / total) * 100)) : null,
+        });
+      }
+    }
+  }
+
+  onProgress({ loaded, total: total || loaded, percent: 100 });
+  return new Blob(chunks as BlobPart[], { type: contentType });
+}
+
 export async function getImageTaskResultBlob(
   taskId: number,
   resultIndex: number,
-  options?: { download?: boolean }
+  options?: { download?: boolean; onProgress?: (progress: DownloadProgress) => void }
 ): Promise<Blob> {
   const query = options?.download ? '?download=1' : '';
   const response = await fetch(`/api/image/tasks/${taskId}/results/${resultIndex}${query}`, {
@@ -197,7 +248,7 @@ export async function getImageTaskResultBlob(
     const json = await parseJsonSafely(response);
     throw new Error(buildErrorMessage(json, '读取生成图片失败'));
   }
-  return response.blob();
+  return readResponseBlobWithProgress(response, options?.onProgress);
 }
 
 export async function getImageTasks(params?: {

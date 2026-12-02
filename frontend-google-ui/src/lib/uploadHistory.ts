@@ -16,7 +16,8 @@ export type UploadHistoryScope =
   | 'ornament-frame'
   | 'ornament-back'
   | 'copy-transfer-source'
-  | 'copy-transfer-target';
+  | 'copy-transfer-target'
+  | 'image-generation-ref';
 
 export interface UploadHistoryItem {
   id: number;
