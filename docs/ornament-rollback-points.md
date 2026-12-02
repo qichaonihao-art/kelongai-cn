@@ -12,6 +12,13 @@
 
 ## 后续修改记录
 
+### 2026-12-02 10:38（北京时间）· 用户指定的 10:37 前摆件基线备份
+
+- 基线：Git `f8add80`（提交时间 2026-12-02 10:16:50 +08:00），摆件固定一体共 44 个方向。核对时工作区干净，相关文件均无未提交修改；因此这份提交的文件内容就是 10:37 前可验证的版本。
+- 已把 `legacy-project/ornament-creative.mjs`、其直接依赖 `legacy-project/ornament-size.mjs`、`legacy-project/server.mjs`、`legacy-project/test-ornament-creative.mjs`、`frontend-google-ui/src/pages/CreativeCreationPage.tsx`、`frontend-google-ui/src/lib/creative.ts`、`docs/ornament-ai-material-frameworks.md` 原样存到 `docs/ornament-checkpoints/20261202-before-1037-f8add80/`，并保存 `SHA256SUMS` 供核对。备份包含共享文件，只用于比对摆件相关代码，不能整体覆盖未来的其他模块修改。
+- 用户指定的恢复口令：“把摆件固定一体的框架版本恢复到 2026 年 12 月 2 日 10:37 以前的版本”。执行时以此备份中的 `ornament-creative.mjs` 的 44 个框架为基线，按当时需要恢复的摆件相关范围处理；对 `server.mjs`、前端页面等共享文件只回退摆件相关差异，保留之后其他功能的改动。恢复后核对方向数与相关验证，不对整个仓库执行 `git reset`。
+- 当前仅创建基线备份与本条记录；未修改框架或生成逻辑。后续实际修改前仍需按本文件顶部流程记录该次修改前的状态。
+
 ### 2026-11-30 22:53（北京时间）· 修改前
 
 - 基线：Git `14a0247ae4571aa83ba2771ccd1bd60204fc5164`，摆件 44 个方向。计划只优化“元素替换”右侧视频生成失败、刷新后恢复提示词与正背面图的流程，不修改方向本体。
