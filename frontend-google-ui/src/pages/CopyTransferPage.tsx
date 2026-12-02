@@ -1927,53 +1927,6 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
             </div>
           </div>
 
-          {/* 正在执行的实时进度条 */}
-          {activeRows.length > 0 && (
-            <div className="space-y-2.5 border-b border-indigo-100/80 bg-gradient-to-r from-indigo-50/45 via-violet-50/35 to-cyan-50/35 px-5 py-4 sm:px-6">
-              {activeRows.map((row) => (
-                <div
-                  key={row.key}
-                  role="status"
-                  aria-live="polite"
-                  className="relative overflow-hidden rounded-xl border border-indigo-200/80 bg-white/95 p-4 shadow-[0_4px_16px_-8px_rgba(79,70,229,0.2)]"
-                >
-                  <div className="copy-transfer-scan pointer-events-none absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-indigo-200/35 to-transparent" />
-                  <div className="relative flex items-center justify-between gap-3">
-                    <div className="flex min-w-0 items-center gap-3">
-                      <span className="flex size-9 shrink-0 items-end justify-center gap-[2.5px] rounded-xl bg-gradient-to-br from-indigo-50 to-violet-50 pb-2.5 ring-1 ring-indigo-200/60">
-                        <span className="ai-wave-bar h-3.5 w-[2.5px] rounded-full bg-indigo-500" />
-                        <span className="ai-wave-bar h-4 w-[2.5px] rounded-full bg-violet-500" />
-                        <span className="ai-wave-bar h-3 w-[2.5px] rounded-full bg-indigo-500" />
-                        <span className="ai-wave-bar h-4 w-[2.5px] rounded-full bg-cyan-500" />
-                      </span>
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="inline-flex items-center rounded-md bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700">
-                            {row.stage}
-                          </span>
-                          <p className="truncate text-xs font-semibold text-slate-900">{row.fileName}</p>
-                        </div>
-                        <p className="mt-1 text-xs text-slate-500 tabular-nums">
-                          {row.detail || '正在准备'} · 已用时 {Math.floor(Math.max(0, now - (row.startedAt || now)) / 60000)}分
-                          {String(Math.floor(Math.max(0, now - (row.startedAt || now)) / 1000) % 60).padStart(2, '0')}秒
-                        </p>
-                      </div>
-                    </div>
-                    <span className="font-mono text-base font-bold tabular-nums text-indigo-600">{row.progress ?? 0}%</span>
-                  </div>
-                  <div className="relative mt-3 h-2 overflow-hidden rounded-full bg-indigo-100/80">
-                    <div
-                      className="relative h-full overflow-hidden rounded-full bg-gradient-to-r from-indigo-600 via-violet-500 to-cyan-500 transition-[width] duration-700"
-                      style={{ width: `${Math.max(4, row.progress ?? 0)}%` }}
-                    >
-                      <div className="ai-progress-shimmer absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-white/45 to-transparent" />
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-
           {/* 队列内容 */}
           {rows.length === 0 ? (
             <div className="flex flex-col items-center justify-center px-6 py-10 text-center">
@@ -2152,12 +2105,21 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
 
                     {/* 单条进度条 */}
                     {isRowActive && (
-                      <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-indigo-100/80">
-                        <div
-                          className="relative h-full overflow-hidden rounded-full bg-gradient-to-r from-indigo-600 via-violet-500 to-cyan-500 transition-[width] duration-700"
-                          style={{ width: `${Math.max(4, row.progress ?? 0)}%` }}
-                        >
-                          <div className="ai-progress-shimmer absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-white/45 to-transparent" />
+                      <div role="status" aria-live="polite" className="mt-3">
+                        <div className="mb-1.5 flex items-center justify-between gap-2 text-xs tabular-nums">
+                          <span className="text-slate-500">
+                            已用时 {Math.floor(Math.max(0, now - (row.startedAt || now)) / 60000)}分
+                            {String(Math.floor(Math.max(0, now - (row.startedAt || now)) / 1000) % 60).padStart(2, '0')}秒
+                          </span>
+                          <span className="font-mono font-bold text-indigo-600">{row.progress ?? 0}%</span>
+                        </div>
+                        <div className="h-2 overflow-hidden rounded-full bg-indigo-100/80">
+                          <div
+                            className="relative h-full overflow-hidden rounded-full bg-gradient-to-r from-indigo-600 via-violet-500 to-cyan-500 transition-[width] duration-700"
+                            style={{ width: `${Math.max(4, row.progress ?? 0)}%` }}
+                          >
+                            <div className="ai-progress-shimmer absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-white/45 to-transparent" />
+                          </div>
                         </div>
                       </div>
                     )}

@@ -638,7 +638,7 @@ export function createVoiceTransferService({
         if (typeof diarizeVocal === 'function') {
           try {
             reportProgress(forCopyTransfer ? '转写文案与识别说话人' : '检测说话人', 60);
-            const rawSentences = await diarizeVocal({ audioPath: cleanVocalPath });
+            const rawSentences = await diarizeVocal({ audioPath: cleanVocalPath, audioUrl: voiceUrl });
             if (forCopyTransfer) sentences = rawSentences;
             const grouped = groupSpeakerSegments(rawSentences, cleanDuration + 0.5);
             if (grouped.length >= 2) {

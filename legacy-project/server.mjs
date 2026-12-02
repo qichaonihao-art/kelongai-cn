@@ -10388,37 +10388,57 @@ function buildVolcAsrContext(text, contextText = '') {
   });
 }
 
-function normalizeVolcAsrSentences(payload) {
+function normalizeVolcAsrSentences(payload, { requireWords = true } = {}) {
   const utterances = payload?.result?.utterances;
   if (!Array.isArray(utterances) || !utterances.length) throw new Error('火山字幕识别结果为空');
-  const sentences = utterances.map((utterance) => ({
-    text: String(utterance?.text || ''),
-    begin_time: Number(utterance?.start_time),
-    end_time: Number(utterance?.end_time),
-    words: Array.isArray(utterance?.words) ? utterance.words.map((word) => ({
-      text: String(word?.text || ''),
-      begin_time: Number(word?.start_time),
-      end_time: Number(word?.end_time)
-    })).filter((word) => word.text) : []
-  })).filter((sentence) => sentence.text);
-  if (!sentences.length || sentences.some((sentence) => !sentence.words.length)) {
-    throw new Error('火山服务未返回完整的词级时间戳');
-  }
-  let previousEnd = -1;
-  for (const sentence of sentences) {
-    for (const word of sentence.words) {
-      if (!Number.isFinite(word.begin_time) || !Number.isFinite(word.end_time)
-        || word.begin_time < 0 || word.end_time <= word.begin_time
-        || word.begin_time < previousEnd) {
-        throw new Error('火山服务返回的词级时间戳无效');
-      }
-      previousEnd = word.end_time;
+  const sentences = utterances.map((utterance) => {
+    const rawSpeaker = utterance?.additions?.speaker ?? utterance?.speaker ?? utterance?.speaker_id;
+    return {
+      text: String(utterance?.text || ''),
+      ...(rawSpeaker !== undefined && rawSpeaker !== null && rawSpeaker !== '' ? { speaker_id: String(rawSpeaker) } : {}),
+      begin_time: Number(utterance?.start_time),
+      end_time: Number(utterance?.end_time),
+      words: Array.isArray(utterance?.words) ? utterance.words.map((word) => ({
+        text: String(word?.text || ''),
+        begin_time: Number(word?.start_time),
+        end_time: Number(word?.end_time)
+      })).filter((word) => word.text) : []
+    };
+  }).filter((sentence) => sentence.text);
+  if (!sentences.length) throw new Error('火山字幕识别结果为空');
+  if (requireWords) {
+    if (sentences.some((sentence) => !sentence.words.length)) {
+      throw new Error('火山服务未返回完整的词级时间戳');
     }
+    let previousEnd = -1;
+    for (const sentence of sentences) {
+      for (const word of sentence.words) {
+        if (!Number.isFinite(word.begin_time) || !Number.isFinite(word.end_time)
+          || word.begin_time < 0 || word.end_time <= word.begin_time
+          || word.begin_time < previousEnd) {
+          throw new Error('火山服务返回的词级时间戳无效');
+        }
+        previousEnd = word.end_time;
+      }
+    }
+  } else if (sentences.some((sentence) => !Number.isFinite(sentence.begin_time) || !Number.isFinite(sentence.end_time)
+    || sentence.begin_time < 0 || sentence.end_time <= sentence.begin_time)) {
+    throw new Error('火山服务返回的句级时间戳无效');
   }
   return sentences;
 }
 
-async function transcribeAudioWithVolcWordTimestamps({ audioUrl, text = '', contextText = '', parentDeadlineAt = 0 }) {
+async function transcribeAudioWithVolcWordTimestamps({
+  audioUrl,
+  text = '',
+  contextText = '',
+  parentDeadlineAt = 0,
+  diarizationEnabled = false,
+  enablePunc = false,
+  enableItn = false,
+  requireWords = true,
+  useDefaultWavParams = true,
+}) {
   const apiKey = readValue(SERVER_CONFIG.volcAsrApiKey);
   if (!apiKey) throw new Error('服务端未配置 VOLC_ASR_API_KEY');
   if (!audioUrl) throw new Error('当前环境没有可供火山识别访问的音频地址');
@@ -10447,20 +10467,23 @@ async function transcribeAudioWithVolcWordTimestamps({ audioUrl, text = '', cont
   const context = buildVolcAsrContext(text, contextText);
   const requestConfig = {
     model_name: 'bigmodel',
-    enable_itn: false,
-    enable_punc: false,
+    enable_itn: Boolean(enableItn),
+    enable_punc: Boolean(enablePunc),
     enable_ddc: false,
     show_utterances: true,
-    enable_speaker_info: false,
+    enable_speaker_info: Boolean(diarizationEnabled),
     vad_segment: false
   };
   if (context) requestConfig.corpus = { context };
+  const audioConfig = useDefaultWavParams
+    ? { url: audioUrl, format: 'wav', language: 'zh-CN', rate: 16000, bits: 16, channel: 1 }
+    : { url: audioUrl, format: 'wav', language: 'zh-CN' };
   const submitted = await readResponse(await request(VOLC_ASR_SUBMIT_URL, {
     method: 'POST',
     headers: { ...headers, 'X-Api-Sequence': '-1' },
     body: JSON.stringify({
       user: { uid: 'qingjian-local-editor' },
-      audio: { url: audioUrl, format: 'wav', language: 'zh-CN', rate: 16000, bits: 16, channel: 1 },
+      audio: audioConfig,
       request: requestConfig
     })
   }), '提交火山字幕识别');
@@ -10472,7 +10495,7 @@ async function transcribeAudioWithVolcWordTimestamps({ audioUrl, text = '', cont
     const queried = await readResponse(await request(VOLC_ASR_QUERY_URL, {
       method: 'POST', headers, body: '{}'
     }), '查询火山字幕识别');
-    if (queried.statusCode === '20000000') return normalizeVolcAsrSentences(queried.payload);
+    if (queried.statusCode === '20000000') return normalizeVolcAsrSentences(queried.payload, { requireWords });
     if (queried.statusCode === '20000003') throw new Error('火山字幕识别未检测到人声');
     if (!['20000001', '20000002'].includes(queried.statusCode)) {
       throw new Error(`火山字幕识别失败：${queried.message || queried.statusCode || '未知错误'}`);
@@ -21713,8 +21736,14 @@ const copyVoiceService = createVoiceTransferService({
     aliyunApiKey: readValue(SERVER_CONFIG.aliyunApiKey),
   }),
   aliyunVoiceService,
-  diarizeVocal: ({ audioPath }) => transcribeAudioWithAliyunWordTimestamps({
-    audioPath, diarizationEnabled: true, parentDeadlineAt: Date.now() + 4 * 60 * 1000,
+  diarizeVocal: ({ audioUrl }) => transcribeAudioWithVolcWordTimestamps({
+    audioUrl,
+    diarizationEnabled: true,
+    enablePunc: true,
+    enableItn: true,
+    requireWords: false,
+    useDefaultWavParams: false,
+    parentDeadlineAt: Date.now() + 4 * 60 * 1000,
   }),
   ensureTools: ensureVideoCompressionTools,
   scheduleCleanup: scheduleCopyTransferCleanup,

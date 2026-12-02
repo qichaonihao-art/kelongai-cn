@@ -72,4 +72,41 @@ assert.equal(submitBody.request.enable_punc, false);
 assert.match(submitBody.request.corpus.context, /静心挂画/);
 assert.match(submitBody.request.corpus.context, /一生茫/);
 
+// Copy-transfer diarization mode: punctuation + ITN + speaker_id, sentence-level timestamps without words
+const diarizedCalls = [];
+globalThis.fetch = async (url, init = {}) => {
+  diarizedCalls.push({ url: String(url), init });
+  const headers = { 'X-Api-Status-Code': '20000000', 'X-Api-Message': 'OK' };
+  if (String(url).endsWith('/submit')) return new Response('', { status: 200, headers });
+  return Response.json({
+    result: {
+      text: '这款挂画，挂在客厅很好看。',
+      utterances: [
+        { text: '这款挂画，', start_time: 100, end_time: 1200, additions: { speaker: '1' } },
+        { text: '挂在客厅很好看。', start_time: 1300, end_time: 2600, speaker: 2 },
+      ]
+    }
+  }, { headers });
+};
+const diarized = await transcribeAudioWithVolcWordTimestamps({
+  audioUrl: 'https://mediakit.example.test/voice.wav',
+  diarizationEnabled: true,
+  enablePunc: true,
+  enableItn: true,
+  requireWords: false,
+  useDefaultWavParams: false,
+  parentDeadlineAt: Date.now() + 10_000,
+});
+assert.equal(diarized.length, 2);
+assert.equal(diarized[0].speaker_id, '1');
+assert.equal(diarized[0].begin_time, 100);
+assert.equal(diarized[0].end_time, 1200);
+assert.equal(diarized[1].speaker_id, '2');
+const diarizedSubmit = JSON.parse(diarizedCalls[0].init.body);
+assert.equal(diarizedSubmit.request.enable_speaker_info, true);
+assert.equal(diarizedSubmit.request.enable_punc, true);
+assert.equal(diarizedSubmit.request.enable_itn, true);
+assert.equal(diarizedSubmit.audio.rate, undefined);
+assert.equal(diarizedSubmit.audio.channel, undefined);
+
 console.log('volc asr tests passed');
