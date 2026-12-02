@@ -85,6 +85,7 @@ const ornamentCastTypes = [
   'single', 'multi', 'single', 'single', 'none', 'none', 'none', 'none', 'none', 'none',
   'multi', 'multi',
 ];
+const ORNAMENT_TWO_PERSON_DIRECTIONS = new Set([5, 16, 23, 32, 41]);
 export const ORNAMENT_FRAMEWORKS = entries.map(([title, action], index) => {
   const directionNumber = index + 1;
   const shot = shotGroups.find(item => directionNumber <= item.end);
@@ -134,6 +135,14 @@ export function ornamentPhysicalRules(profile, direction) {
   const castRule = f.castType ? `\n【本方向可见人数】${{ none: '无人', single: '仅一人', multi: '多人，按固定动作框架指定的人数及家庭关系' }[f.castType]}；不因旧方案或用户通用偏好增加围观者。` : '';
   return `${ornamentCommonPhysicalRules(profile)}\n框架方向：${f.directionNumber}\n固定动作框架：${f.action}${castRule}${f.shotRule ? `\n【景别与构图要求】${f.shotRule}` : ''}${f.directionNumber === ORNAMENT_RED_CLOTH_DIRECTION ? `\n${ornamentRedClothRule()}` : ''}`;
 }
+function ornamentCrossShotCastRule(framework) {
+  if (!framework.castType) return '';
+  const prefix = '【跨镜头人数锁定】即使视频模型自行切出多个镜头，这条约束也适用于开头、中间和结尾的每一个镜头，不能只在最后一镜执行。';
+  if (framework.castType === 'none') return `${prefix}每一镜均为0名真实人物，不出现路人、手、背影、剪影或镜面中的人；只拍框架规定的原位摆台与环境，不因切镜补拍人物。产品原图中已有的图案不属于新增人物。`;
+  if (framework.castType === 'single') return `${prefix}全片只允许框架指定的同一位人物，外貌和服装前后一致；允许产品独立特写暂时拍不到此人，但不得出现第二人、路人或复制出的另一个人。`;
+  const count = ORNAMENT_TWO_PERSON_DIRECTIONS.has(framework.directionNumber) ? 2 : 3;
+  return `${prefix}全片人物总数严格为${count}位，仅限固定动作框架指定的这些身份与家庭关系；不同镜头可只拍到其中一部分人或仅拍产品，但不可增加第${count + 1}人、换人或复制人物，外貌服装跨镜头一致。`;
+}
 export function inspectOrnamentPromptIssues(prompt, direction = 0) {
   const text = String(prompt || ''); const issues = [];
   // 只检查肯定动作句，避免把物理锁定中的否定约束当成动作。
@@ -169,9 +178,14 @@ export function ensureOrnamentPrompt(prompt, profile, direction, sceneStyleConfi
   const text = String(prompt || '');
   const config = sceneStyleConfig ?? sceneStyleConfigFromPrompt(text);
   const rawBody = text.includes('【摆件创意正文】') ? text.split('【摆件创意正文】').at(-1).trim() : text.trim();
-  const body = rawBody.replace(/【摆台场景与服饰风格】[\s\S]*?【\/摆台场景与服饰风格】/g, '').trim();
+  const body = rawBody.replace(/【摆台场景与服饰风格】[\s\S]*?【\/摆台场景与服饰风格】/g, '').replace(/^【跨镜头人数锁定】[^\n]*\n?/gm, '').trim();
   const styleRule = ornamentSceneStyleRules(config, direction);
-  return `${ornamentPhysicalRules(profile, direction)}${styleRule ? `\n${styleRule}` : ''}\n\n【摆件创意正文】\n${body}`;
+  const castRule = ornamentCrossShotCastRule(ornamentFramework(direction));
+  const durationLine = body.match(/(?:^|\n)(总时长[:：]\s*\d+\s*秒)\s*$/);
+  const bodyWithCastRule = !castRule ? body : durationLine
+    ? `${body.slice(0, durationLine.index).trimEnd()}\n${castRule}\n${durationLine[1]}`
+    : `${body}\n${castRule}`;
+  return `${ornamentPhysicalRules(profile, direction)}${styleRule ? `\n${styleRule}` : ''}\n\n【摆件创意正文】\n${bodyWithCastRule}`;
 }
 export function ornamentProfileFromPrompt(prompt) {
   const text = String(prompt || '');

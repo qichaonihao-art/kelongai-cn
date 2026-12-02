@@ -17755,7 +17755,8 @@ function getPaintingBatchSubmitSemaphore(model) {
 
 function normalizePaintingPromptForCompare(text) {
   const rawSource = String(text || '');
-  const source = rawSource.includes('【摆件创意正文】') ? rawSource.split('【摆件创意正文】').slice(1).join('') : rawSource;
+  const source = (rawSource.includes('【摆件创意正文】') ? rawSource.split('【摆件创意正文】').slice(1).join('') : rawSource)
+    .replace(/^【跨镜头人数锁定】[^\n]*\n?/gm, '');
   // 贴画固定物理前缀不属于创意内容，避免所有贴画方向因共享前缀被反复重写。
   return (source.includes('【贴画创意正文】') ? source.split('【贴画创意正文】').slice(1).join('') : source)
     .toLowerCase()
@@ -17775,7 +17776,8 @@ function paintingPromptSimilarity(a, b) {
 
 function extractPaintingDiversitySummary(promptText) {
   const rawSource = String(promptText || '');
-  const source = rawSource.includes('【摆件创意正文】') ? rawSource.split('【摆件创意正文】').slice(1).join('') : rawSource;
+  const source = (rawSource.includes('【摆件创意正文】') ? rawSource.split('【摆件创意正文】').slice(1).join('') : rawSource)
+    .replace(/^【跨镜头人数锁定】[^\n]*\n?/gm, '');
   const text = source.includes('【贴画创意正文】') ? source.split('【贴画创意正文】').slice(1).join('') : source;
   const sceneMatch = text.match(/场景[：:]?\s*([^\n]{3,80})/);
   const furnitureMatches = text.match(/沙发|茶几|书架|绿植|地毯|落地灯|茶具|博古架|花瓶|文房摆件|餐桌|餐椅|玄关柜|书桌|边柜|床头柜|艺术灯具|电视柜|屏风|雕塑/g) || [];

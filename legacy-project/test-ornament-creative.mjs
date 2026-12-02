@@ -95,6 +95,12 @@ for (const direction of [4, 7, 12, 14, 15, 21, 24, 28, 42]) {
  assert.match(action, /父亲|母亲|女儿|女孩/);
 }
 assert.match(buildOrnamentVideoRequest(profile, { ...ORNAMENT_FRAMEWORKS[2], summary: '旧方案有人聊天' }, plan, {}), /【本方向人数】无可见人物/);
+for (const [direction, rule] of [[3, /每一镜均为0名真实人物/], [4, /全片人物总数严格为3位/], [5, /全片人物总数严格为2位/], [20, /不得出现第二人/]]) {
+ const wrapped = ensureOrnamentPrompt('0-6秒：固定展示。\n总时长：7秒', profile, direction);
+ assert.match(wrapped, rule);
+ assert.match(wrapped, /【跨镜头人数锁定】[^\n]+\n总时长：7秒$/);
+ assert.equal(ensureOrnamentPrompt(wrapped, profile, direction), wrapped, `方向${direction}重复包装不得叠加人数规则`);
+}
 
 assert.equal(ORNAMENT_FRAMEWORKS.filter(f => f.group === '场景纵深扫拍').length, 10);
 assert.equal(ORNAMENT_FRAMEWORKS.filter(f => f.group === '场景小弧环视').length, 8);
@@ -301,6 +307,7 @@ for (const model of ['doubao-seedance-2-0-mini-260615', 'wan3.0-video', 'MiniMax
  await server.submitSeedanceTaskForBatchTask({ directionNumber: 30, prompt, duration: 6 }, { model, profile: customProfile, imagePath, options: batchOptions, resolution: model === 'MiniMax-H3' ? '768p' : '480p', ratio: '9:16', generateAudio: true });
  assert.doesNotMatch(JSON.stringify(payloads.at(-1)), forbidden);
  const sent = payloads.at(-1).payload;
+ assert.match(JSON.stringify(sent), /【跨镜头人数锁定】/, `批量方向30须把跨镜头人数约束提交给${model}`);
  assert.match(JSON.stringify(sent), /外框宽25厘米、高30厘米/);
  assert.ok(JSON.stringify(sent).includes(JSON.stringify(customScale).slice(1, -1)));
  if (model === 'wan3.0-video') assert.equal(sent.parameters.audio, true);
