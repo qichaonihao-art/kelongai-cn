@@ -2,9 +2,22 @@ import { normalizeOrnamentSize, ornamentSizeRule } from './ornament-size.mjs';
 // 固定一体摆台：以32、33号马到成功镜头为主要动作参考。
 export const ORNAMENT_RED_CLOTH_DIRECTION = 29;
 export const ORNAMENT_STRUCTURE_VERSION = 'current-product-views-v1';
-export const ORNAMENT_STRUCTURE_RULE = '【本款固定一体摆台结构】主体与支撑结构保持固定连接，搬放或转向时整件同步移动，站稳后才撤手。支撑件仅位于产品背面并向后撑地；从正面及前侧角度拍摄时，支撑件完全被主体遮挡在背后、正面不可见，正面下边框直接贴合台面站立，正面无底座、无前托脚、无前伸支架，严禁将图2背面支撑件画到正面或下边框前方。保留本款参考图可见的边框轮廓、颜色、表面、背面和支撑结构。只描述图片能确认的细节；看不准的材质、厚度和连接方式保持未知。产品图案、题字和图内光影留在产品表面，不变为独立实物或动画。保持本款连接和摆放状态，不拆装支撑结构。';
+export const ORNAMENT_STRUCTURE_RULE = '【本款固定一体摆台结构】主体与支撑结构保持固定连接，搬放或转向时整件同步移动，站稳后才撤手。支撑件仅位于产品背面并向后撑地；从正面及前侧角度拍摄时，支撑件完全被主体遮挡在背后、正面不可见，正面下边框直接贴合台面站立，正面无底座、无前托脚、无前伸支架，严禁将背面实拍图的支撑件画到正面或下边框前方。保留本款参考图可见的边框轮廓、颜色、表面、背面和支撑结构。只描述图片能确认的细节；看不准的材质、厚度和连接方式保持未知。产品图案、题字和图内光影留在产品表面，不变为独立实物或动画。保持本款连接和摆放状态，不拆装支撑结构。';
 export function ornamentReferenceGuide(hasSide) {
   return `【本款摆件参考图】图1是本款正面，决定正面图案、题字、颜色及可见外形（正面下边框直接落台，正面无任何支架、托脚或底座）。图2是同一款的背面或侧后参考图，只决定该图实际可见的背板颜色、纹理、侧沿和后置支撑连接；仅当本方向实际拍到侧沿或背面时，按图2可见的形状、位置与连接呈现。该支撑件仅在背面并向后撑地，正面镜头中完全被挡在背后不可见，严禁把图2的背面支撑画到图1正面下方或前侧。${hasSide ? '图3是同一款的额外侧面照片，补充可确认的侧沿、厚度和后撑角度。' : '侧沿只展示图1或图2能确认的部分。'}参考图只决定同一产品在对应视角的外观，镜头路线和是否拍到背面严格由本方向框架决定；无需为了展示每张参考图而增加镜头或转动摆台。结合各角度保留本款实物外观，不复制图片里的背景、手或道具。`;
+}
+// 视频参考图按本框架实际可见的视角送入；上传与产品分析仍保留正背照片。
+export function ornamentVideoReferenceMode(direction) {
+  const number = ornamentFramework(direction).directionNumber;
+  if (number === 36) return 'rear';
+  // 小弧角、俯降、边框侧沿特写会有意露出侧沿；用第二张照片约束真实包边。
+  if ([21, 22, 23, 27, 35, 39].includes(number)) return 'front-and-rear';
+  return 'front';
+}
+export function ornamentVideoReferenceGuide(mode, hasSide = false) {
+  if (mode === 'rear') return '【本方向视频参考图】本次只发送背面或侧后实拍图，这张图是同一件摆台的真实背板、金色包边与固定后撑；以这张照片为准，从侧后方小幅移动摄影机，保持单个面板和一套连接在背面的支撑。正面产品档案仅用于维持同款身份，镜头不翻转到正面，也不额外摆放另一件产品。';
+  if (mode === 'front-and-rear') return `【本方向视频参考图】图1是同一件摆台的正面，图2是它的侧后方与背面${hasSide ? '，图3补充该件摆台的侧沿' : ''}。这几张照片对应同一块圆角面板的不同表面，只有一个外框和一套固定在背面的支撑。摄影机从图2可确认的侧沿小角度移动到图1正面，连续保持同一件摆台和同一处台面接触点；背板与支撑只在实际侧后视角可见，外形严格按背面实拍图。`;
+  return '【本方向视频参考图】本次视频只发送正面照片。镜头始终位于摆台正面半空间，只拍正面、包边正前侧和框架指定场景；侧移或小弧移只改变摄影机位置，保持完整正面可见，不绕到背面或单独展示支撑。摆台背板与后撑已通过上传照片分析成档案，但本方向不把它们拍成另一件物体。';
 }
 export const ORNAMENT_MARKER = '【固定一体摆件物理锁定】';
 export const isOrnamentProduct = (profile) => profile?.productType === 'ornament';
@@ -196,7 +209,7 @@ function ornamentDirectionPhysicalRules(profile, framework) {
     : mode === 'handoff'
       ? '【单镜头动作与收尾】女儿先走近，再完成一次腰侧交接；父亲接稳整件后女儿撤手，固定机位连续记录，末尾至少一秒展示完整产品，不追加其他动作。后撑始终固定连接且在正面不可见。'
       : `【单镜头动作与收尾】画面只执行本框架指定的摄影机运动及${activity}，按连续路径平稳起停、对焦自然，末尾清晰展示产品至少约一秒；摆台从首帧到结束为同一件，下边框与台面的接触位置连续，正面或前侧拍摄时后撑隐于背后，不凭空添加前置支架或底座。`;
-  return `${ORNAMENT_MARKER}\n${ornamentDirectionPresentationRule(framework)}\n${ornamentDirectionWorldRule(framework)}\n【唯一产品实体】全片只有一件完整摆台，图1正面、图2背面和固定后撑是这同一件产品的不同视角；按本方向指定机位拍摄。\n产品档案：${JSON.stringify(p)}\n${structure}\n${size}\n${ornamentDirectionScaleRules(p, framework)}\n${continuity}\n主体与本款支撑保持固定连接。正面、背面和侧沿分别以本款对应参考图为准，已分析档案只描述可见细节，未知材质、厚度及尺寸不编造。不复制参考图的背景或字幕。产品不是墙贴、卷轴或独立装饰盘，不上墙、不揭膜、不卷展、不装配托架。图案和题字静止附着在产品上，不活化、不改字。摄影机运动不改变产品实体尺寸，结尾产品仍为视觉焦点。`;
+  return `${ORNAMENT_MARKER}\n${ornamentDirectionPresentationRule(framework)}\n${ornamentDirectionWorldRule(framework)}\n【唯一产品实体】全片只有一件完整摆台，正面图案、背板和固定后撑属于这同一件产品；按本方向指定机位拍摄。\n产品档案：${JSON.stringify(p)}\n${structure}\n${size}\n${ornamentDirectionScaleRules(p, framework)}\n${continuity}\n主体与本款支撑保持固定连接。正面、背面和侧沿分别以本款对应实拍照片及已分析档案可确认的细节为准，未知材质、厚度及尺寸不编造。不复制参考图的背景或字幕。产品不是墙贴、卷轴或独立装饰盘，不上墙、不揭膜、不卷展、不装配托架。图案和题字静止附着在产品上，不活化、不改字。摄影机运动不改变产品实体尺寸，结尾产品仍为视觉焦点。`;
 }
 export function ornamentPhysicalRules(profile, direction) {
   const f = ornamentPromptFramework(direction);

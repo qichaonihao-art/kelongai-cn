@@ -497,7 +497,7 @@ console.log('\n[12] 批量估算接口：只接受 Mini 与 Wan，拒绝其他�
 
   const resWan = mockRes();
   await handleGetPaintingBatchRunEstimate(mockReq('/api/painting/batch-runs/estimate?model=wan3.0-video'), resWan);
-  assert(resWan._code === 200 && jsonBody(resWan).estimate?.resolution === '480p' && jsonBody(resWan).estimate?.ratePerSecond === 0.21, '千问 Wan默认使用480P并进入批量白名单', JSON.stringify(jsonBody(resWan)));
+  assert(resWan._code === 200 && jsonBody(resWan).estimate?.resolution === '480p' && jsonBody(resWan).estimate?.ratePerSecond === 0.3, '千问 Wan默认使用480P并进入批量白名单', JSON.stringify(jsonBody(resWan)));
 
   const resMini = mockRes();
   await handleGetPaintingBatchRunEstimate(mockReq('/api/painting/batch-runs/estimate?model=doubao-seedance-2-0-mini-260615'), resMini);
@@ -1325,7 +1325,7 @@ console.log('\n[38] Wan3.0 Video 手动任务适配');
 {
   assert(encodeWan3TaskId('task-wan-test') === 'wan3_task-wan-test', 'Wan任务编号带供应商前缀');
   assert(decodeWan3TaskId('wan3_task-wan-test') === 'task-wan-test', 'Wan查询前还原原始任务编号');
-  assert(getSeedanceRatePerSecond(WAN3_VIDEO_MODEL, '480p') === 0.21, 'Wan 480P活动估算价为0.21元/秒');
+  assert(getSeedanceRatePerSecond(WAN3_VIDEO_MODEL, '480p') === 0.3, 'Wan 480P估算价为0.30元/秒');
   assert(PAINTING_BATCH_MODELS.has(WAN3_VIDEO_MODEL), 'Wan已加入全自动批量模型白名单');
   const wanMotionLocked = ensureWan3CameraMotionLock('从左向右快速揭示挂画，镜头稳定但不能缓慢拖延，禁止数学式绝对匀速虚拟滑轨感。');
   assert(wanMotionLocked.includes('【千问 Wan3.0 专用·运镜速度强制锁定】'), 'Wan提示词固定加入专用运镜速度锁');

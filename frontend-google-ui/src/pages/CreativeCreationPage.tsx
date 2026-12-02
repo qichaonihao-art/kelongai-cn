@@ -7934,7 +7934,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
                     : "border-amber-200 bg-amber-50 text-amber-700"
                 )}>
                   {dashscopeApiConfigured
-                    ? 'Wan3.0 Video：默认480P，活动价约0.21元/秒；支持2-30秒，实际费用以阿里云账单为准。'
+                    ? 'Wan3.0 Video：默认480P，约0.30元/秒；支持2-30秒，实际费用以阿里云账单为准。'
                     : '需要先在服务端配置 DASHSCOPE_API_KEY，重启服务后才能提交 Wan3.0 任务。'}
                 </div>
               )}

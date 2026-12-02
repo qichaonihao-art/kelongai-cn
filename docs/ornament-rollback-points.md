@@ -12,6 +12,17 @@
 
 ## 后续修改记录
 
+### 2026-12-02 22:04（北京时间）· 按真实拍摄视角选择视频参考图修改前
+
+- Git 基线 `b47370a`，摆件 44 个方向；将修改 `legacy-project/ornament-creative.mjs`、`legacy-project/server.mjs`、`legacy-project/test-ornament-creative.mjs` 和本记录。前两项中只有共享 `server.mjs` 存在其他模块的未提交价格调整，先原样备份至 `docs/ornament-checkpoints/20261202-2204-before-view-routing/`；其余两个源码修改前干净。另有前端和批量测试的无关未提交改动，不触碰。
+- 用户新测试 01–05 中两条出现两个摆件背靠背。五条框架均为正面/前侧展示，不主动绕至背后；视频任务却都同时附两张参考照片。计划在实际视频输入层按方向控制视角：正面任务仅提供正面图并锁定正面机位，有意拍侧面/背面的任务仍附真实背面或侧后图；不改变上传校验、分析档案、元素替换、44 个动作和人数分配。
+
+### 2026-12-02 22:04（北京时间）· 按真实拍摄视角选择视频参考图修改后
+
+- 手动与批量视频方向 21、22、23、27、35、39 有意露出侧沿，送正面＋背面/侧后图，有第三张侧图时继续送第三张；36 背面支撑特写仅送用户上传的背面/侧后实拍图；其余方向仅送正面图，镜头约束保持在正面半空间。背图仍为所有方向的必传与产品分析依据；元素替换继续使用正背与可选侧图，因为其视角取决于原视频。方向数和动作、人物比例未改。
+- 共用提示词将图号依赖改成正面/背面实拍的结构描述，避免 36 仅发背图时误称它为“图2”；实际提交加入方向专属视角说明。测试以模拟上游覆盖 44 条手动/批量、三个视频模型及元素替换；`node legacy-project/test-ornament-creative.mjs`、两处 `node --check`、`git diff --check` 均通过。没有付费生成实片，镜头越界或模型自行复制的概率仍需线上验证。
+- 当前工作区未提交或部署。撤销本轮时仅还原本条涉及的摆件视角选择与说明、对应测试；共享 `server.mjs` 以 `20261202-2204-before-view-routing/server.mjs` 为修改前对照，保留当时已经存在的视频价格改动。10:37 前完整备份不变。
+
 ### 2026-12-02 21:23（北京时间）· 恢复 10:37 前正背参考图使用思路修改前
 
 - Git 基线 `24c4cca`；44 个方向，前 42 条无人、单人、多人各 14。`legacy-project/ornament-creative.mjs`、`legacy-project/server.mjs`、`legacy-project/test-ornament-creative.mjs`、`frontend-google-ui/src/pages/CreativeCreationPage.tsx` 及本记录在修改前均有上一轮未提交的按方向删图改动；先原样保存到 `docs/ornament-checkpoints/20261202-2123-before-dual-reference-restore/`，与 10:37 前备份分开。

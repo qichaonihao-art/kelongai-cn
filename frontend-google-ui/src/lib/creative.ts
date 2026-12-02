@@ -1424,7 +1424,7 @@ export function getSeedanceRatePerSecond(model: string, resolution = '720p'): nu
   if (model === 'doubao-seedance-2-0-fast-260128') return res === '480p' ? 0.278 : res === '720p' ? 0.598 : null;
   if (model === 'doubao-seedance-2-0-260128') return res === '480p' ? 0.46 : res === '720p' ? 1.0 : null;
   if (model === 'doubao-seedance-2-5-260628') return res === '720p' ? 1.5 : null;
-  if (model === 'wan3.0-video') return res === '480p' ? 0.21 : res === '720p' ? 0.42 : res === '1080p' ? 0.84 : null;
+  if (model === 'wan3.0-video') return res === '480p' ? 0.3 : res === '720p' ? 0.6 : res === '1080p' ? 1.2 : null;
   return null;
 }
 

@@ -22,7 +22,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { WebSocket } from 'ws';
 import { config as loadDotenv } from 'dotenv';
 import { tryHandleCopypilotRoute } from './copypilot-adapter.mjs';
-import { ORNAMENT_STRUCTURE_RULE, ornamentReferenceGuide, requireCurrentOrnamentProfile, isOrnamentProduct, normalizeOrnamentProfile, ORNAMENT_FRAMEWORKS, ornamentDuration, buildOrnamentVideoRequest, buildOrnamentIdeasRequest, ensureOrnamentPrompt, ornamentProfileFromPrompt, inspectOrnamentMotionIssues } from './ornament-creative.mjs';
+import { ORNAMENT_STRUCTURE_RULE, ornamentReferenceGuide, ornamentVideoReferenceMode, ornamentVideoReferenceGuide, requireCurrentOrnamentProfile, isOrnamentProduct, normalizeOrnamentProfile, ORNAMENT_FRAMEWORKS, ornamentDuration, buildOrnamentVideoRequest, buildOrnamentIdeasRequest, ensureOrnamentPrompt, ornamentProfileFromPrompt, inspectOrnamentMotionIssues } from './ornament-creative.mjs';
 import { isStickerProduct, normalizeStickerProfile, productUsageHash, STICKER_FRAMEWORKS, stickerDuration, buildStickerIdeasRequest, buildStickerVideoRequest, ensureStickerPrompt, stickerProfileFromPrompt } from './sticker-creative.mjs';
 import { setVideoLibraryShotRole } from './video-library-shot-role.mjs';
 import { deleteEmptyVideoLibraryFolder } from './video-library-folder-delete.mjs';
@@ -15630,7 +15630,7 @@ function getSeedanceRatePerSecond(model, resolution = '720p') {
   if (m === 'MiniMax-H3') return res === '768p' ? 0.5 : null;
   if (m === 'doubao-seedance-2-0-260128') return res === '480p' ? 0.46 : res === '720p' ? 1.0 : null;
   if (m === 'doubao-seedance-2-5-260628') return res === '720p' ? 1.5 : null;
-  if (m === 'wan3.0-video') return res === '480p' ? 0.21 : res === '720p' ? 0.42 : res === '1080p' ? 0.84 : null;
+  if (m === 'wan3.0-video') return res === '480p' ? 0.3 : res === '720p' ? 0.6 : res === '1080p' ? 1.2 : null;
   return null;
 }
 
@@ -17855,12 +17855,12 @@ function getPaintingBatchReferenceSpecs(task, batchRun) {
     if (side?.imagePath && !existsSync(side.imagePath)) {
       throw Object.assign(new Error('批次侧面图无法读取，请重新上传后创建新批次'), { statusCode: 400 });
     }
-    const specs = [
-      { imagePath: batchRun.imagePath || '', baseName: 'ornament-main', mimeType: batchRun.options?.ornamentFrontMimeType },
-      { imagePath: back.imagePath, baseName: 'ornament-back', mimeType: back.mimeType },
-    ];
-    if (side?.imagePath) specs.push({ imagePath: side.imagePath, baseName: 'ornament-side', mimeType: side.mimeType });
-    return specs;
+    const frontSpec = { imagePath: batchRun.imagePath || '', baseName: 'ornament-main', mimeType: batchRun.options?.ornamentFrontMimeType };
+    const backSpec = { imagePath: back.imagePath, baseName: 'ornament-back', mimeType: back.mimeType };
+    const mode = ornamentVideoReferenceMode(task?.directionNumber);
+    if (mode === 'front') return [frontSpec];
+    if (mode === 'rear') return [backSpec];
+    return side?.imagePath ? [frontSpec, backSpec, { imagePath: side.imagePath, baseName: 'ornament-side', mimeType: side.mimeType }] : [frontSpec, backSpec];
   }
   if (isStickerProduct(batchRun?.profile)) return [{ imagePath: batchRun.imagePath || '', baseName: 'sticker-main', label: 'PVC贴画完整正面位图参考：整张图片必须作为一个不可拆分的平面印刷纹理使用，图内任何颜色区域都不是独立物体，四周裁切线之外直接是墙面' }];
   const woodReferences = batchRun?.options?.woodReferences || {};
@@ -17899,7 +17899,7 @@ async function submitSeedanceTaskForBatchTask(task, batchRun, onSubmitting = () 
   const isSticker = isStickerProduct(batchRun.profile);
   const isWoodDetailDirection = !isSticker && !isOrnament && Number(task.directionNumber) === PAINTING_WOOD_DETAIL_DIRECTION;
   const referenceSpecs = getPaintingBatchReferenceSpecs(task, batchRun);
-  const referenceGuide = isOrnament ? `${ornamentReferenceGuide(referenceSpecs.length === 3)}\n\n` : isWoodDetailDirection
+  const referenceGuide = isOrnament ? `${ornamentVideoReferenceGuide(ornamentVideoReferenceMode(task.directionNumber), referenceSpecs.length === 3)}\n\n` : isWoodDetailDirection
     ? `【参考图职责强制区分】\n${referenceSpecs.map((item) => item.label).join('\n')}。木条特写图中的桌面、墙面、手、尺子、包装物或其他背景都不属于产品，严禁复制到生成视频。如细节图与正面主图的作用冲突，整体画面以主图为准，对应木条局部结构以高清细节图为准。\n\n`
     : '';
   let promptForSubmission = isOrnament ? ensureOrnamentPrompt(task.prompt, batchRun.profile, task.directionNumber) : isSticker ? ensureStickerPrompt(task.prompt, batchRun.profile, task.directionNumber) : ensurePaintingProductFocusedEnding(
@@ -20030,8 +20030,10 @@ async function handleSeedanceCreateTask(req, res) {
       if (uploadedFiles.some(file => file.type.startsWith('image/'))) {
         throw Object.assign(new Error('摆件图片请通过本款正面、背面与侧面上传位提交'), { statusCode: 400 });
       }
-      uploadedFiles.unshift(...views);
-      prompt += `\n${ornamentReferenceGuide(views.length === 3)}`;
+      const direction = manualDirection || Number(prompt.match(/框架方向：(\d+)/)?.[1]) || 1;
+      const referenceMode = replacementType === 'ornament' ? 'front-and-rear' : ornamentVideoReferenceMode(direction);
+      uploadedFiles.unshift(...(referenceMode === 'front' ? views.slice(0, 1) : referenceMode === 'rear' ? views.slice(1, 2) : views));
+      prompt += `\n${ornamentVideoReferenceGuide(referenceMode, referenceMode === 'front-and-rear' && views.length === 3)}`;
     } else if (body.ornamentFrontFile || body.ornamentBackFile || body.ornamentSideFile) {
       throw Object.assign(new Error('摆件参考图需与摆件分析生成的提示词一起提交'), { statusCode: 400 });
     }
