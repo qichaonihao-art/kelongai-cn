@@ -853,6 +853,9 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
     }
   }
 
+  const mapStageProgress = (raw: number, min: number, max: number) =>
+    Math.round(min + (Math.max(0, Math.min(100, Number(raw) || 0)) / 100) * (max - min));
+
   async function analyzeOne(row: Row, currentProfile: Profile, shouldRequireConfirm: boolean) {
     try {
       const images = row.imageMode === 'same' ? null : row.imageMode === 'custom' ? row.images : paintingChanged ? batchImages : null;
@@ -863,36 +866,53 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
         ...(images.source ? { source: await imageDataUrl(images.source) } : {}),
       } : undefined;
       const analyzeStartedAt = Date.now();
+      const autoRender = !shouldRequireConfirm;
+      const uploadMax = autoRender ? 10 : 15;
+      const analyzeMax = autoRender ? 55 : 100;
+      let highestProgress = 0;
+      const advanceProgress = (next: number) => {
+        highestProgress = Math.max(highestProgress, Math.max(0, Math.min(100, Math.round(next))));
+        return highestProgress;
+      };
       let sourceId = row.sourceId;
       let sourceUrl = row.sourceUrl;
-      if (!sourceId) {
+      const needsUpload = !sourceId;
+      if (needsUpload) {
         if (!row.file) throw new Error('缺少本地素材文件，请重新添加');
         patch(row.key, { stage: '上传中', detail: '上传本地素材', progress: 0, startedAt: analyzeStartedAt, error: '' });
-        const source = await uploadFile(row.file, (percent) => patch(row.key, { detail: percent === 100 ? '上传完成，服务端正在校验音轨' : `上传本地素材 · ${percent}%`, progress: percent }));
+        const source = await uploadFile(row.file, (percent) => patch(row.key, {
+          detail: percent === 100 ? '上传完成，服务端正在校验音轨' : `上传本地素材 · ${percent}%`,
+          progress: advanceProgress(mapStageProgress(percent, 0, uploadMax)),
+        }));
         sourceId = source.sourceId;
         sourceUrl = source.url || `/uploads/${source.sourceId}_vt_source`;
         patch(row.key, { sourceId, sourceUrl });
       }
-      patch(row.key, { stage: '分析中', detail: '进入分析队列', progress: 0, startedAt: Date.now(), error: '' });
+      const analyzeMin = needsUpload ? uploadMax : 0;
+      patch(row.key, { stage: '分析中', detail: '进入分析队列', progress: advanceProgress(analyzeMin), startedAt: Date.now(), error: '' });
       const task = await parseResponse(await fetch('/api/copy-transfer/analyze', {
         method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ sourceId, profile: currentProfile, painting }),
       }));
-      const plan = await waitForJob(task.jobId, (detail, progress) => patch(row.key, { detail, progress }));
+      const plan = await waitForJob(task.jobId, (detail, progress) => patch(row.key, {
+        detail,
+        progress: advanceProgress(mapStageProgress(progress, analyzeMin, analyzeMax)),
+      }));
       const analyzeElapsedMs = Math.max(0, Date.now() - analyzeStartedAt);
       const pauseForReview = shouldRequireConfirm;
+      const doneAnalyzeProgress = advanceProgress(analyzeMax);
       const reviewedRow: Row = {
         ...row, sourceId, sourceUrl, planId: plan.planId, sentences: plan.sentences, speakers: plan.speakers,
         revisions: plan.sentences.map((s: Sentence) => s.revised), needsReview: pauseForReview,
-        approved: !pauseForReview, stage: pauseForReview ? '待确认' : '待生成', detail: pauseForReview ? '等待试听并核对文案' : '文案分析完成，自动生成 MP3', progress: 100,
+        approved: !pauseForReview, stage: pauseForReview ? '待确认' : '待生成', detail: pauseForReview ? '等待试听并核对文案' : '文案分析完成，自动生成 MP3', progress: doneAnalyzeProgress,
         analyzeElapsedMs,
       };
       patch(row.key, {
         planId: plan.planId, sentences: plan.sentences, speakers: plan.speakers, revisions: plan.sentences.map((s: Sentence) => s.revised), reviewImages: images?.target ? images : undefined,
-        needsReview: pauseForReview, stage: pauseForReview ? '待确认' : '待生成', approved: !pauseForReview, detail: pauseForReview ? '等待试听并核对文案' : '文案分析完成，自动生成 MP3', progress: 100,
+        needsReview: pauseForReview, stage: pauseForReview ? '待确认' : '待生成', approved: !pauseForReview, detail: pauseForReview ? '等待试听并核对文案' : '文案分析完成，自动生成 MP3', progress: doneAnalyzeProgress,
         analyzeElapsedMs,
       });
-      if (!pauseForReview) await renderOne(reviewedRow);
+      if (!pauseForReview) await renderOne(reviewedRow, { progressStart: doneAnalyzeProgress });
     } catch (error) {
       patch(row.key, { stage: '失败', detail: '处理遇到问题', error: error instanceof Error ? error.message : '分析失败' });
     }
@@ -928,16 +948,21 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
     } finally { setBusy(false); }
   }
 
-  async function renderOne(row: Row) {
+  async function renderOne(row: Row, options: { progressStart?: number } = {}) {
     if (!row.planId || !row.revisions) return;
     const renderStartedAt = Date.now();
-    patch(row.key, { approved: true, stage: '生成中', detail: '准备阿里云配音', progress: 0, startedAt: renderStartedAt, error: '' });
+    const progressStart = Math.max(0, Math.min(95, Math.round(options.progressStart ?? 0)));
+    let highestProgress = progressStart;
+    patch(row.key, { approved: true, stage: '生成中', detail: '准备阿里云配音', progress: progressStart, startedAt: renderStartedAt, error: '' });
     try {
       const task = await parseResponse(await fetch('/api/copy-transfer/render', {
         method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ planId: row.planId, revisions: row.revisions }),
       }));
-      const result = await waitForJob(task.jobId, (detail, progress) => patch(row.key, { detail, progress }));
+      const result = await waitForJob(task.jobId, (detail, progress) => {
+        highestProgress = Math.max(highestProgress, mapStageProgress(progress, progressStart, 100));
+        patch(row.key, { detail, progress: highestProgress });
+      });
       const renderElapsedMs = Math.max(0, Date.now() - renderStartedAt);
       const totalElapsedMs = (row.analyzeElapsedMs || 0) + renderElapsedMs;
       patch(row.key, { result, approved: true, stage: '已完成', detail: 'MP3 已就绪', progress: 100, renderElapsedMs, totalElapsedMs });

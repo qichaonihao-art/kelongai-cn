@@ -706,7 +706,7 @@ export function createVoiceTransferService({
         }
         const requiresSpeakerSelection = speakers.length > 1;
 
-        reportProgress('整理音色样本', 90);
+        reportProgress('整理音色样本', forCopyTransfer ? 68 : 90);
         separationCache.set(cacheKey, {
           vocalId,
           vocalPath: cleanVocalPath,
