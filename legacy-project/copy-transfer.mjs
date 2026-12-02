@@ -60,6 +60,20 @@ export function estimateCopySpeechRate(sentence, speakerSentences = []) {
   return Math.round(Math.min(1.02, Math.max(0.82, rate)) * 100) / 100;
 }
 
+export function parseMeanVolumeDb(output) {
+  const match = /mean_volume:\s*(-?\d+(?:\.\d+)?)\s*dB/i.exec(String(output || ''));
+  if (!match) return null;
+  const db = Number(match[1]);
+  return Number.isFinite(db) && db > -60 ? db : null;
+}
+
+export function computeLoudnessGainDb(targetDb, sourceDb) {
+  if (!Number.isFinite(targetDb) || !Number.isFinite(sourceDb) || targetDb <= -60 || sourceDb <= -60) return 0;
+  const clamped = Math.min(12, Math.max(-18, targetDb - sourceDb));
+  const rounded = Math.round(clamped * 100) / 100;
+  return Math.abs(rounded) < 0.3 ? 0 : rounded;
+}
+
 export function resolveReplacementTempo(length, slot, originalText = '') {
   if (!Number.isFinite(length) || length <= 0.2) {
     throw fail(`「${String(originalText).slice(0, 18)}」新生成的语音异常为空，请稍后重试`, 502);
@@ -252,8 +266,26 @@ export function createCopyTransferService({ uploadTempDir, voiceService, exec, e
       }
       return { ...sentence, revised, pauses: revised === sentence.revised ? sentence.pauses : [] };
     });
+    const probeActiveVolumeDb = async (filePath, { start, end } = {}) => {
+      const args = ['-hide_banner'];
+      if (Number.isFinite(start) && Number.isFinite(end) && end > start) {
+        args.push('-ss', start.toFixed(3), '-t', (end - start).toFixed(3));
+      }
+      args.push(
+        '-i', filePath,
+        '-af', 'silenceremove=stop_periods=-1:stop_duration=0.15:stop_threshold=-45dB,volumedetect',
+        '-f', 'null', '-',
+      );
+      try {
+        const res = await exec('ffmpeg', args, { timeout: 30 * 1000, killSignal: 'SIGKILL', maxBuffer: 2 * 1024 * 1024 });
+        return parseMeanVolumeDb(res?.stderr || res?.stdout || '');
+      } catch {
+        return null;
+      }
+    };
     const replacements = [];
     const changedCount = edited.filter((sentence) => sentence.original !== sentence.revised).length;
+    const baseVocalDb = changedCount ? await probeActiveVolumeDb(vocalPath) : null;
     let completedCount = 0;
     onProgress(changedCount ? `阿里云音色配音 · 0/${changedCount} 句` : '保留原声并准备混音', 8);
     for (const sentence of edited) {
@@ -268,7 +300,15 @@ export function createCopyTransferService({ uploadTempDir, voiceService, exec, e
       const audioPath = path.join(uploadTempDir, path.basename(new URL(generated.audioUrl, 'http://localhost').pathname));
       const length = await probeDuration(audioPath);
       const { tempo, playedDuration } = resolveReplacementTempo(length, slot, sentence.original);
-      replacements.push({ ...sentence, audioPath, tempo, playedDuration });
+      const [slotVocalDb, ttsDb] = await Promise.all([
+        probeActiveVolumeDb(vocalPath, { start: sentence.start, end: sentence.end }),
+        probeActiveVolumeDb(audioPath),
+      ]);
+      const targetDb = slotVocalDb !== null && baseVocalDb !== null
+        ? slotVocalDb * 0.65 + baseVocalDb * 0.35
+        : (slotVocalDb ?? baseVocalDb);
+      const gainDb = computeLoudnessGainDb(targetDb, ttsDb);
+      replacements.push({ ...sentence, audioPath, tempo, playedDuration, gainDb });
       completedCount += 1;
       onProgress(`阿里云音色配音 · ${completedCount}/${changedCount} 句`, 8 + Math.round(completedCount / changedCount * 68));
     }
@@ -296,7 +336,8 @@ export function createCopyTransferService({ uploadTempDir, voiceService, exec, e
       const span = replacement.end - replacement.start;
       const fadeEnd = Math.max(0, Math.min(span, replacement.playedDuration || span) - 0.015);
       const tempoFilter = Math.abs(replacement.tempo - 1) < 0.005 ? '' : `,atempo=${replacement.tempo.toFixed(5)}`;
-      filters.push(`[${index + (musicPath ? 2 : 1)}:a]aresample=24000${tempoFilter},atrim=duration=${span.toFixed(3)},asetpts=PTS-STARTPTS,afade=t=in:st=0:d=0.015,afade=t=out:st=${fadeEnd.toFixed(3)}:d=0.015,adelay=${Math.round(replacement.start * 1000)}:all=1[${label}]`);
+      const volumeFilter = Math.abs(replacement.gainDb || 0) < 0.3 ? '' : `,volume=${replacement.gainDb.toFixed(2)}dB`;
+      filters.push(`[${index + (musicPath ? 2 : 1)}:a]aresample=24000${tempoFilter}${volumeFilter},atrim=duration=${span.toFixed(3)},asetpts=PTS-STARTPTS,afade=t=in:st=0:d=0.015,afade=t=out:st=${fadeEnd.toFixed(3)}:d=0.015,adelay=${Math.round(replacement.start * 1000)}:all=1[${label}]`);
       parts.push(`[${label}]`);
       cursor = replacement.end;
     });

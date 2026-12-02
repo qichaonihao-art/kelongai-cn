@@ -117,8 +117,17 @@ for (const [direction, rule] of [[3, /每一镜均为0名真实人物/], [4, /�
 for (const f of ORNAMENT_FRAMEWORKS) {
  const style = { style: { label: '东方轻奢雅居', direction: '深胡桃木柜体与暖灰台面。人物可穿改良中式服装。柔和侧窗光。', wardrobe: ['深咖'] }, character: '一位女主人' };
  const prefix = ensureOrnamentPrompt('摆台按方向展示。\n总时长：8秒', profile, f.directionNumber, style).split('【摆件创意正文】')[0];
+ const videoRequest = buildOrnamentVideoRequest(profile, f, plan, {});
+ assert.match(prefix, /【场景物理连续性】承托摆台的桌柜与台面、书架、墙面及其余固定陈设/);
+ assert.match(prefix, /运镜时由摄影机沿框架指定路径移动/);
+ assert.match(videoRequest, /【场景物理连续性】/);
+ if (f.directionNumber === 2) assert.match(prefix, /仅第02号由指定单人托扶摆台并一次落台/);
+ else if (f.directionNumber === 41) assert.match(prefix, /仅第41号由指定两人完成一次手持交接/);
+ else assert.match(prefix, /摆台与承托台面的接触位置、朝向从首帧到结束保持不变/);
+ if (f.directionNumber === 29) assert.match(prefix, /仅第29号由揭幕者移动红布/);
  if (f.castType === 'none' || f.directionNumber === 44) {
   assert.match(prefix, /【本方向摆台动作】首帧摆台已稳立|【本方向摆台动作】摆台首帧已稳立/);
+  assert.match(prefix, /全程无人操作物件/);
   assert.doesNotMatch(prefix, /人物搬运时|人物可穿|服装建议主色|第41号礼赠|落台后确认整件站稳再撤手|有人搬放时|双手只是轻扶|一位女主人/);
   assert.match(prefix, /场景的家具、墙面、织物、配色和光线/);
  } else if (f.directionNumber !== 2 && f.directionNumber !== 41) {
@@ -133,6 +142,12 @@ assert.deepEqual(inspectOrnamentMotionIssues(ensureOrnamentPrompt('0-8秒摆台�
 assert.match(inspectOrnamentMotionIssues(ensureOrnamentPrompt('0-2秒：一位女人把摆台拿起放到桌上。', profile, 3), 3).join(''), /摆台应从首帧原位站稳/);
 assert.match(inspectOrnamentMotionIssues(ensureOrnamentPrompt('0-2秒：一位女人在书房看书。', profile, 3), 3).join(''), /全程无人/);
 assert.deepEqual(inspectOrnamentMotionIssues(ensureOrnamentPrompt('0-2秒：一位女人把摆台拿起放到桌上。', profile, 2), 2), []);
+for (const direction of [2, 3, 4, 41, 44]) {
+ assert.match(inspectOrnamentMotionIssues(ensureOrnamentPrompt('0-2秒：桌子自行向左滑动，摆台留在画面中央。', profile, direction), direction).join(''), /固定的桌柜或背景自行运动/);
+}
+assert.match(inspectOrnamentMotionIssues(ensureOrnamentPrompt('0-2秒：书架向右缓慢移动，摆台不动。', profile, 3), 3).join(''), /固定的桌柜或背景自行运动/);
+assert.deepEqual(inspectOrnamentMotionIssues(ensureOrnamentPrompt('0-2秒：摄影机沿桌面缓缓移动，书架与摆台保持原位。', profile, 3), 3), []);
+assert.match(inspectOrnamentMotionIssues(ensureOrnamentPrompt('0-2秒：摄影机跟随桌子边缘移动，桌子自己向右滑动。', profile, 3), 3).join(''), /固定的桌柜或背景自行运动/);
 for (const direction of [15, 44]) assert.deepEqual(inspectOrnamentMotionIssues(ORNAMENT_FRAMEWORKS[direction - 1].action, direction), [], `方向${direction}的运镜或对焦不是摆台移动`);
 
 assert.equal(ORNAMENT_FRAMEWORKS.filter(f => f.group === '场景纵深扫拍').length, 10);

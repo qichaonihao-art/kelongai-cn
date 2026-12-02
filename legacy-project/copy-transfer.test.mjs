@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { applyCopyEdits, buildCopySpeech, createCopyTransferService, estimateCopySpeechRate, normalizeCopySentences, normalizePaintingImages, resolveReplacementTempo } from './copy-transfer.mjs';
+import { applyCopyEdits, buildCopySpeech, computeLoudnessGainDb, createCopyTransferService, estimateCopySpeechRate, normalizeCopySentences, normalizePaintingImages, parseMeanVolumeDb, resolveReplacementTempo } from './copy-transfer.mjs';
 
 test('optional painting comparison validates the target and actual image bytes', () => {
   const jpg = `data:image/jpeg;base64,${Buffer.from([0xff, 0xd8, 0xff, 0xd9]).toString('base64')}`;
@@ -55,6 +55,13 @@ test('speech rate estimation and replacement tempo keep cloned speech calm and n
   const gentle = resolveReplacementTempo(2.0, 3.0, '原句');
   assert.equal(gentle.tempo, 0.9);
   assert.ok(Math.abs(gentle.playedDuration - (2.0 / 0.9)) < 0.001);
+
+  assert.equal(parseMeanVolumeDb('[Parsed_volumedetect_1] mean_volume: -20.4 dB'), -20.4);
+  assert.equal(parseMeanVolumeDb('[Parsed_volumedetect_1] mean_volume: -91.0 dB'), null);
+  assert.equal(computeLoudnessGainDb(-20.0, -14.0), -6);
+  assert.equal(computeLoudnessGainDb(-18.0, -18.1), 0);
+  assert.equal(computeLoudnessGainDb(-30.0, -5.0), -18);
+  assert.equal(computeLoudnessGainDb(null, -14.0), 0);
 });
 
 test('ASR timestamps reject overlaps rather than losing speaker placement', () => {
@@ -108,6 +115,11 @@ test('render retains original vocal outside changed window and music at its sour
       probeDuration: async () => 2,
       exec: async (_cmd, args) => {
         if (_cmd === 'tar') { assert.match(args[1], /_copy_package\.tar\.gz$/); return; }
+        if (args.includes('null')) {
+          const inputPath = args[args.indexOf('-i') + 1] || '';
+          const db = inputPath.includes('_vt_output.mp3') ? -14.0 : -20.0;
+          return { stdout: '', stderr: `[Parsed_volumedetect_1] mean_volume: ${db.toFixed(1)} dB\n` };
+        }
         ffmpegArgs = args;
         await writeFile(args[args.length - 1], 'result');
       },
@@ -134,10 +146,10 @@ test('render retains original vocal outside changed window and music at its sour
     assert.ok(stages.some(({ stage }) => stage.includes('BGM')));
     assert.equal(output.duration, 10);
     const filter = ffmpegArgs[ffmpegArgs.indexOf('-filter_complex') + 1];
-    assert.match(filter, /\[1:a\]aresample=24000,volume=0.9\[bed\]/);
-    assert.match(filter, /atrim=start=0.000:end=4.000/);
-    assert.match(filter, /adelay=4000:all=1\[new0\]/);
-    assert.match(filter, /atrim=start=6.000:end=10.000/);
+    assert.match(filter, /\[1:a\]aresample=24000,volume=0\.9\[bed\]/);
+    assert.match(filter, /atrim=start=0\.000:end=4\.000/);
+    assert.match(filter, /aresample=24000,volume=-6\.00dB,atrim=duration=2\.000.*adelay=4000:all=1\[new0\]/);
+    assert.match(filter, /atrim=start=6\.000:end=10\.000/);
     const archive = await service.bundle({ outputIds: [output.outputId] });
     assert.match(archive.archiveUrl, /_copy_package\.tar\.gz$/);
   } finally { await rm(dir, { recursive: true, force: true }); }
