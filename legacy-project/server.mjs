@@ -22,7 +22,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { WebSocket } from 'ws';
 import { config as loadDotenv } from 'dotenv';
 import { tryHandleCopypilotRoute } from './copypilot-adapter.mjs';
-import { ORNAMENT_STRUCTURE_RULE, ornamentReferenceGuide, ornamentVideoNeedsBackReference, requireCurrentOrnamentProfile, isOrnamentProduct, normalizeOrnamentProfile, ORNAMENT_FRAMEWORKS, ornamentDuration, buildOrnamentVideoRequest, buildOrnamentIdeasRequest, ensureOrnamentPrompt, ornamentProfileFromPrompt, inspectOrnamentMotionIssues } from './ornament-creative.mjs';
+import { ORNAMENT_STRUCTURE_RULE, ornamentReferenceGuide, requireCurrentOrnamentProfile, isOrnamentProduct, normalizeOrnamentProfile, ORNAMENT_FRAMEWORKS, ornamentDuration, buildOrnamentVideoRequest, buildOrnamentIdeasRequest, ensureOrnamentPrompt, ornamentProfileFromPrompt, inspectOrnamentMotionIssues } from './ornament-creative.mjs';
 import { isStickerProduct, normalizeStickerProfile, productUsageHash, STICKER_FRAMEWORKS, stickerDuration, buildStickerIdeasRequest, buildStickerVideoRequest, ensureStickerPrompt, stickerProfileFromPrompt } from './sticker-creative.mjs';
 import { setVideoLibraryShotRole } from './video-library-shot-role.mjs';
 import { deleteEmptyVideoLibraryFolder } from './video-library-folder-delete.mjs';
@@ -17876,10 +17876,7 @@ async function submitSeedanceTaskForBatchTask(task, batchRun, onSubmitting = () 
   const isSticker = isStickerProduct(batchRun.profile);
   const isWoodDetailDirection = !isSticker && !isOrnament && Number(task.directionNumber) === PAINTING_WOOD_DETAIL_DIRECTION;
   const referenceSpecs = getPaintingBatchReferenceSpecs(task, batchRun);
-  const frontOnlyOrnament = isOrnament && !ornamentVideoNeedsBackReference(task.directionNumber);
-  const videoReferenceSpecs = frontOnlyOrnament ? referenceSpecs.slice(0, 1) : referenceSpecs;
-
-  const referenceGuide = isOrnament ? `${ornamentReferenceGuide(referenceSpecs.length === 3, frontOnlyOrnament)}\n\n` : isWoodDetailDirection
+  const referenceGuide = isOrnament ? `${ornamentReferenceGuide(referenceSpecs.length === 3)}\n\n` : isWoodDetailDirection
     ? `【参考图职责强制区分】\n${referenceSpecs.map((item) => item.label).join('\n')}。木条特写图中的桌面、墙面、手、尺子、包装物或其他背景都不属于产品，严禁复制到生成视频。如细节图与正面主图的作用冲突，整体画面以主图为准，对应木条局部结构以高清细节图为准。\n\n`
     : '';
   let promptForSubmission = isOrnament ? ensureOrnamentPrompt(task.prompt, batchRun.profile, task.directionNumber) : isSticker ? ensureStickerPrompt(task.prompt, batchRun.profile, task.directionNumber) : ensurePaintingProductFocusedEnding(
@@ -17896,7 +17893,7 @@ async function submitSeedanceTaskForBatchTask(task, batchRun, onSubmitting = () 
       : ensureWan3PaintingStructureLock(promptForSubmission, task.directionNumber);
   }
   const content = [{ type: 'text', text: `${referenceGuide}${promptForSubmission}` }];
-  for (const spec of videoReferenceSpecs) {
+  for (const spec of referenceSpecs) {
     const imageFile = await buildPaintingImageFileForSeedance(spec.imagePath, spec.baseName, spec.mimeType);
     const compressedFile = await compressMediaForArk(imageFile, 'image');
     const normalized = await normalizeUploadedMediaInput(compressedFile, 'image');
@@ -20010,10 +20007,8 @@ async function handleSeedanceCreateTask(req, res) {
       if (uploadedFiles.some(file => file.type.startsWith('image/'))) {
         throw Object.assign(new Error('摆件图片请通过本款正面、背面与侧面上传位提交'), { statusCode: 400 });
       }
-      const ornamentDirection = manualDirection || Number(prompt.match(/框架方向：(\d+)/)?.[1]) || 1;
-      const frontOnlyOrnament = Boolean(ornamentProfile) && !ornamentVideoNeedsBackReference(ornamentDirection);
-      uploadedFiles.unshift(...(frontOnlyOrnament ? views.slice(0, 1) : views));
-      prompt += `\n${ornamentReferenceGuide(views.length === 3, frontOnlyOrnament)}`;
+      uploadedFiles.unshift(...views);
+      prompt += `\n${ornamentReferenceGuide(views.length === 3)}`;
     } else if (body.ornamentFrontFile || body.ornamentBackFile || body.ornamentSideFile) {
       throw Object.assign(new Error('摆件参考图需与摆件分析生成的提示词一起提交'), { statusCode: 400 });
     }

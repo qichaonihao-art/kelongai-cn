@@ -6,7 +6,7 @@ import { mkdtempSync, writeFileSync, readFileSync } from 'node:fs';
 import { Readable } from 'node:stream';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ORNAMENT_FRAMEWORKS, ORNAMENT_MARKER, ORNAMENT_RED_CLOTH_DIRECTION, ornamentVideoNeedsBackReference, buildOrnamentVideoRequest, buildOrnamentIdeasRequest, normalizeOrnamentProfile, ornamentScaleRules, inspectOrnamentPromptIssues, inspectOrnamentMotionIssues, ensureOrnamentPrompt, ornamentProfileFromPrompt } from './ornament-creative.mjs';
+import { ORNAMENT_FRAMEWORKS, ORNAMENT_MARKER, ORNAMENT_RED_CLOTH_DIRECTION, buildOrnamentVideoRequest, buildOrnamentIdeasRequest, normalizeOrnamentProfile, ornamentScaleRules, inspectOrnamentPromptIssues, inspectOrnamentMotionIssues, ensureOrnamentPrompt, ornamentProfileFromPrompt } from './ornament-creative.mjs';
 import { productUsageHash } from './sticker-creative.mjs';
 process.env.RUNTIME_STATE_DIR = mkdtempSync(join(tmpdir(), 'kelong-ornament-test-'));
 process.env.KELONG_SKIP_LISTEN = '1';
@@ -88,7 +88,6 @@ const req = body => {
 };
 const res = () => ({ status: 0, body: '', writeHead(status, headers) { this.status = status; this.headers = headers; }, end(body) { this.body = String(body); } });
 assert.equal(ORNAMENT_FRAMEWORKS.length, 44);
-assert.deepEqual(ORNAMENT_FRAMEWORKS.filter(f => ornamentVideoNeedsBackReference(f.directionNumber)).map(f => f.directionNumber), [2, 36, 39, 41]);
 for (const direction of [1, 3, 4]) {
  const physical = ensureOrnamentPrompt('摆台已在台面，镜头固定。', profile, direction);
  assert.match(physical, /【唯一产品实体】整段视频只有一件摆台/);
@@ -334,7 +333,7 @@ for (const model of ['doubao-seedance-2-0-mini-260615', 'wan3.0-video', 'MiniMax
  assert.match(JSON.stringify(payloads.at(-1).payload), /摆台首帧已稳立在指定台面/);
  if (model === 'wan3.0-video') assert.equal(payloads.at(-1).payload.parameters.audio, true);
  if (model.startsWith('doubao')) assert.equal(payloads.at(-1).payload.generate_audio, true); assert.doesNotMatch(JSON.stringify(payloads.at(-1)), forbidden);
- assert.deepEqual(sentVideoImages(), [frontUrl]);
+ assert.deepEqual(sentVideoImages(), [frontUrl, backUrl]);
  await server.submitSeedanceTaskForBatchTask({ directionNumber: 30, prompt: ensureOrnamentPrompt('正面摆台原位不动，摄影机缓推。\n总时长：6秒', customProfile, 30), duration: 6 }, { model, profile: customProfile, imagePath, options: batchOptions, resolution: model === 'MiniMax-H3' ? '768p' : '480p', ratio: '9:16', generateAudio: true });
  assert.doesNotMatch(JSON.stringify(payloads.at(-1)), forbidden);
  const sent = payloads.at(-1).payload;
@@ -343,14 +342,14 @@ for (const model of ['doubao-seedance-2-0-mini-260615', 'wan3.0-video', 'MiniMax
  assert.match(JSON.stringify(sent), /每一镜均为0名真实人物/);
  if (model === 'wan3.0-video') assert.equal(sent.parameters.audio, true);
  if (model.startsWith('doubao')) assert.equal(sent.generate_audio, true);
- assert.deepEqual(sentVideoImages(), [frontUrl]);
+ assert.deepEqual(sentVideoImages(), [frontUrl, backUrl]);
 }
 for (const direction of [3, 4]) {
  const response = res();
  await server.handleSeedanceCreateTask(await ornamentReq({ model: 'wan3.0-video', prompt: ensureOrnamentPrompt('摆台原位站稳，后景依照框架。', profile, direction), productType: 'ornament', directionNumber: direction, duration: 6, resolution: '480p', ratio: '9:16' }, { front, back, side: sideView }), response);
  assert.equal(response.status, 200, response.body);
- assert.deepEqual(sentVideoImages(), [frontUrl], `方向${direction}只把正面图提交给视频模型`);
- assert.match(JSON.stringify(payloads.at(-1).payload), /唯一上传的图1是整件摆台的正面/);
+ assert.deepEqual(sentVideoImages(), [frontUrl, backUrl, sideUrl], `方向${direction}提交正背和侧面参考图`);
+ assert.match(JSON.stringify(payloads.at(-1).payload), /图2是同一件摆台的背面结构资料/);
 }
 for (const direction of [2, 39]) {
  const response = res();
