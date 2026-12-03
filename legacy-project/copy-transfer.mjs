@@ -74,6 +74,16 @@ export function computeLoudnessGainDb(targetDb, sourceDb) {
   return Math.abs(rounded) < 0.3 ? 0 : rounded;
 }
 
+export function computeRescueSpeechRate(currentRate, length, slot, { hadSsml = false } = {}) {
+  if (!Number.isFinite(length) || !Number.isFinite(slot) || slot <= 0.1) return null;
+  if (length / slot <= 1.3) return null;
+  const baseRate = Number.isFinite(Number(currentRate)) && Number(currentRate) > 0 ? Number(currentRate) : 1.0;
+  const targetRate = baseRate * (length / (slot * 1.12));
+  const nextRate = Math.round(Math.min(1.15, Math.max(Math.min(1.15, baseRate + 0.08), targetRate)) * 100) / 100;
+  if (!hadSsml && nextRate <= baseRate + 0.01) return null;
+  return nextRate;
+}
+
 export function resolveReplacementTempo(length, slot, originalText = '') {
   if (!Number.isFinite(length) || length <= 0.2) {
     throw fail(`「${String(originalText).slice(0, 18)}」新生成的语音异常为空，请稍后重试`, 502);
@@ -283,6 +293,24 @@ export function createCopyTransferService({ uploadTempDir, voiceService, exec, e
         return null;
       }
     };
+    const trimSpeechSilence = async (inputPath) => {
+      const trimmedPath = `${inputPath}.trimmed.wav`;
+      try {
+        await exec('ffmpeg', [
+          '-hide_banner', '-y', '-i', inputPath,
+          '-af', 'silenceremove=start_periods=1:start_duration=0.02:start_threshold=-45dB,areverse,silenceremove=start_periods=1:start_duration=0.02:start_threshold=-45dB,areverse',
+          '-ac', '1', '-ar', '24000', '-c:a', 'pcm_s16le',
+          trimmedPath,
+        ], { timeout: 30 * 1000, killSignal: 'SIGKILL', maxBuffer: 2 * 1024 * 1024 });
+        if (!existsSync(trimmedPath)) return inputPath;
+        const trimmedLength = await probeDuration(trimmedPath);
+        if (!Number.isFinite(trimmedLength) || trimmedLength <= 0.25) return inputPath;
+        scheduleCleanup(trimmedPath);
+        return trimmedPath;
+      } catch {
+        return inputPath;
+      }
+    };
     const replacements = [];
     const changedCount = edited.filter((sentence) => sentence.original !== sentence.revised).length;
     const baseVocalDb = changedCount ? await probeActiveVolumeDb(vocalPath) : null;
@@ -297,8 +325,20 @@ export function createCopyTransferService({ uploadTempDir, voiceService, exec, e
       const speechRate = estimateCopySpeechRate(sentence, speakerSentences);
       const speech = buildCopySpeech(sentence.revised, slot, sentence.pauses);
       const generated = await voiceService.synthesizeMp3({ vocalId: speaker.vocalId, rate: speechRate, ...speech }, req);
-      const audioPath = path.join(uploadTempDir, path.basename(new URL(generated.audioUrl, 'http://localhost').pathname));
-      const length = await probeDuration(audioPath);
+      const rawAudioPath = path.join(uploadTempDir, path.basename(new URL(generated.audioUrl, 'http://localhost').pathname));
+      let audioPath = await trimSpeechSilence(rawAudioPath);
+      let length = await probeDuration(audioPath);
+      const rescueRate = computeRescueSpeechRate(speechRate, length, slot, { hadSsml: speech.enableSsml });
+      if (rescueRate !== null) {
+        const rescued = await voiceService.synthesizeMp3({ vocalId: speaker.vocalId, rate: rescueRate, text: sentence.revised, enableSsml: false }, req);
+        const rawRescuedPath = path.join(uploadTempDir, path.basename(new URL(rescued.audioUrl, 'http://localhost').pathname));
+        const trimmedRescuedPath = await trimSpeechSilence(rawRescuedPath);
+        const rescuedLength = await probeDuration(trimmedRescuedPath);
+        if (Number.isFinite(rescuedLength) && rescuedLength > 0.2 && rescuedLength < length) {
+          audioPath = trimmedRescuedPath;
+          length = rescuedLength;
+        }
+      }
       const { tempo, playedDuration } = resolveReplacementTempo(length, slot, sentence.original);
       const [slotVocalDb, ttsDb] = await Promise.all([
         probeActiveVolumeDb(vocalPath, { start: sentence.start, end: sentence.end }),

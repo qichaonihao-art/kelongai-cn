@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { applyCopyEdits, buildCopySpeech, computeLoudnessGainDb, createCopyTransferService, estimateCopySpeechRate, normalizeCopySentences, normalizePaintingImages, parseMeanVolumeDb, resolveReplacementTempo } from './copy-transfer.mjs';
+import { applyCopyEdits, buildCopySpeech, computeLoudnessGainDb, computeRescueSpeechRate, createCopyTransferService, estimateCopySpeechRate, normalizeCopySentences, normalizePaintingImages, parseMeanVolumeDb, resolveReplacementTempo } from './copy-transfer.mjs';
 
 test('optional painting comparison validates the target and actual image bytes', () => {
   const jpg = `data:image/jpeg;base64,${Buffer.from([0xff, 0xd8, 0xff, 0xd9]).toString('base64')}`;
@@ -62,6 +62,11 @@ test('speech rate estimation and replacement tempo keep cloned speech calm and n
   assert.equal(computeLoudnessGainDb(-18.0, -18.1), 0);
   assert.equal(computeLoudnessGainDb(-30.0, -5.0), -18);
   assert.equal(computeLoudnessGainDb(null, -14.0), 0);
+
+  // Auto-rescue only triggers when trimmed audio exceeds 1.30x of slot
+  assert.equal(computeRescueSpeechRate(0.88, 3.2, 2.9, { hadSsml: true }), null);
+  const rescuedRate = computeRescueSpeechRate(0.88, 4.4, 2.9, { hadSsml: true });
+  assert.ok(rescuedRate !== null && rescuedRate > 1.0 && rescuedRate <= 1.15, `unexpected rescue rate: ${rescuedRate}`);
 });
 
 test('ASR timestamps reject overlaps rather than losing speaker placement', () => {
@@ -120,8 +125,13 @@ test('render retains original vocal outside changed window and music at its sour
           const db = inputPath.includes('_vt_output.mp3') ? -14.0 : -20.0;
           return { stdout: '', stderr: `[Parsed_volumedetect_1] mean_volume: ${db.toFixed(1)} dB\n` };
         }
+        const outFile = args[args.length - 1];
+        if (String(outFile).endsWith('.trimmed.wav')) {
+          await writeFile(outFile, 'trimmed');
+          return;
+        }
         ffmpegArgs = args;
-        await writeFile(args[args.length - 1], 'result');
+        await writeFile(outFile, 'result');
       },
       scheduleCleanup: () => {},
     });
@@ -152,5 +162,55 @@ test('render retains original vocal outside changed window and music at its sour
     assert.match(filter, /atrim=start=6\.000:end=10\.000/);
     const archive = await service.bundle({ outputIds: [output.outputId] });
     assert.match(archive.archiveUrl, /_copy_package\.tar\.gz$/);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('render auto-rescues oversized TTS once without SSML breaks and with calibrated rate', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'copy-transfer-rescue-'));
+  const sourceId = 'd'.repeat(24);
+  const vocalId = 'e'.repeat(24);
+  const synth1 = 'f'.repeat(24);
+  const synth2 = '1'.repeat(24);
+  const ttsCalls = [];
+  try {
+    await Promise.all([
+      writeFile(path.join(dir, `${vocalId}_vt_vocal.wav`), 'vocal'),
+      writeFile(path.join(dir, `${vocalId}_vt_music.wav`), 'music'),
+      writeFile(path.join(dir, `${synth1}_vt_output.mp3`), 'tts-slow'),
+      writeFile(path.join(dir, `${synth2}_vt_output.mp3`), 'tts-rescued'),
+    ]);
+    const service = createCopyTransferService({
+      uploadTempDir: dir,
+      voiceService: {
+        async separateForCopy() {
+          return {
+            vocalId, musicId: vocalId, endSeconds: 5,
+            sentences: [{ text: '有颜值，有寓意，还自带支架。', speaker_id: 1, begin_time: 1000, end_time: 3900 }],
+            speakers: [{ speakerId: 1, vocalId, durationSeconds: 5 }],
+          };
+        },
+        async synthesizeMp3(params) {
+          ttsCalls.push(params);
+          return { audioUrl: `/uploads/${ttsCalls.length === 1 ? synth1 : synth2}_vt_output.mp3` };
+        },
+      },
+      editText: async () => [{ index: 0, patches: [{ from: '还自带支架', to: '还带金边' }] }],
+      probeDuration: async (filePath) => (filePath.includes(synth1) ? 4.4 : 3.0),
+      exec: async (_cmd, args) => {
+        if (args.includes('null')) return { stdout: '', stderr: '[Parsed_volumedetect_1] mean_volume: -18.0 dB\n' };
+        await writeFile(args[args.length - 1], 'audio');
+      },
+      scheduleCleanup: () => {},
+    });
+    const plan = await service.analyze({ sourceId, profile: {
+      source: { name: '摆件', usage: '摆在桌上' },
+      target: { name: '金边摆件', usage: '摆在桌上' },
+    } });
+    const output = await service.render({ planId: plan.planId, revisions: plan.sentences.map((s) => s.revised) }, {});
+    assert.equal(ttsCalls.length, 2);
+    assert.equal(ttsCalls[0].enableSsml, true);
+    assert.equal(ttsCalls[1].enableSsml, false);
+    assert.ok(ttsCalls[1].rate > ttsCalls[0].rate && ttsCalls[1].rate <= 1.15);
+    assert.equal(output.duration, 5);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });

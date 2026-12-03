@@ -40,7 +40,7 @@ const fetchImpl = async (url, options = {}) => {
   }
   return Response.json({ output: { task_id: 'official' } });
 };
-const make = () => createApimartWanRuntime({ getDb: () => db, baseUrl, getToken: () => 'test-token', fetchImpl, limit: 2, now: () => time });
+const make = () => createApimartWanRuntime({ getDb: () => db, baseUrl, getToken: () => 'test-token', fetchImpl, now: () => time });
 const submit = (runtime, owner) => runtime.request(`${baseUrl}/videos/generations`, {
   method: 'POST', body: JSON.stringify({ model: 'wan3.0-video', prompt: 'test' }),
 }, owner);
@@ -128,18 +128,18 @@ upgraded.release('batch:2');
 await submit(upgraded, 'batch:3');
 assert.equal(legacy.prepare('SELECT phase FROM apimart_wan_admissions WHERE owner=?').get('batch:3').phase, 'active');
 legacy.close();
-// Production default admits four globally; lowering back to two drains existing work.
+// Explicit four-task configuration can safely return to the restored default of two.
 const fourDb = new DatabaseSync(':memory:');
-const makeFour = (options = {}) => createApimartWanRuntime({ getDb: () => fourDb, baseUrl, getToken: () => 'test-token', fetchImpl, now: () => time, ...options });
+const makeFour = (options = {}) => createApimartWanRuntime({ getDb: () => fourDb, baseUrl, getToken: () => 'test-token', fetchImpl, now: () => time, limit: 4, ...options });
 const four = makeFour();
 const fourOther = makeFour();
 const beforeFour = posts;
 const fourResults = await Promise.allSettled(Array.from({length: 10}, (_, i) => submit(i % 2 ? four : fourOther, `four:${i}`)));
 assert.equal(fourResults.filter(r => r.status === 'fulfilled').length, 4);
-assert.equal(posts - beforeFour, 4, 'default is four across runtimes/devices, never ten');
+assert.equal(posts - beforeFour, 4, 'explicit four-task configuration is shared across runtimes/devices');
 assert.equal(fourResults.filter(r => r.status === 'rejected' && r.reason.apimartCapacity).length, 6);
 await assert.rejects(submit(makeFour(), 'four:restart'), error => error.apimartCapacity);
-const lowered = makeFour({limit: 2});
+const lowered = makeFour({limit: undefined});
 await assert.rejects(submit(lowered, 'lowered:new'), error => error.apimartCapacity);
 const activeIds = fourDb.prepare("SELECT task_id FROM apimart_wan_admissions WHERE phase='active'").all().map(row => row.task_id);
 for (const id of activeIds.slice(0, 2)) {
@@ -152,5 +152,5 @@ await lowered.request(`${baseUrl}/tasks/${activeIds[2]}`);
 await submit(lowered, 'lowered:new');
 assert.equal(fourDb.prepare("SELECT COUNT(*) n FROM apimart_wan_admissions WHERE phase <> 'done'").get().n, 2);
 fourDb.close();
-console.log('PASS: default four-task admission across devices/restart, safe rollback to two drains existing jobs');
+console.log('PASS: restored default two-task admission and safe rollback from four drains existing jobs');
 console.log('PASS: relay global admission, restart safety, original-task reconciliation, unknown outcomes, official isolation, serialized cached image hosting');
