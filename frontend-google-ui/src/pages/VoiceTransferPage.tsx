@@ -206,12 +206,16 @@ export default function VoiceTransferPage({
     return () => window.clearInterval(timer);
   }, [onlineLoading]);
 
+  const isPipelineRunning = stage !== 'idle';
+
   useEffect(() => {
-    if (stage === 'idle') return;
-    setStageStartedAt(Date.now());
+    if (!isPipelineRunning) return;
+    const start = Date.now();
+    setStageStartedAt(start);
+    setStageNow(start);
     const timer = window.setInterval(() => setStageNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
-  }, [stage]);
+  }, [isPipelineRunning]);
 
   useEffect(() => {
     return () => {

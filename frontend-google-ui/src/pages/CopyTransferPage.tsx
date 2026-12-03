@@ -560,6 +560,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
   const [onlyChangedByRow, setOnlyChangedByRow] = useState<Record<string, boolean>>({});
   const [isDragging, setIsDragging] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [batchStartedAt, setBatchStartedAt] = useState<number | null>(null);
   const [now, setNow] = useState(Date.now());
   const [message, setMessage] = useState('');
   const [archive, setArchive] = useState<{ archiveUrl: string; fileName: string } | null>(null);
@@ -708,7 +709,13 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
   }, []);
 
   useEffect(() => {
-    if (!busy) return;
+    if (!busy) {
+      setBatchStartedAt(null);
+      return;
+    }
+    const start = Date.now();
+    setBatchStartedAt(start);
+    setNow(start);
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, [busy]);
@@ -889,7 +896,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
         patch(row.key, { sourceId, sourceUrl });
       }
       const analyzeMin = needsUpload ? uploadMax : 0;
-      patch(row.key, { stage: '分析中', detail: '进入分析队列', progress: advanceProgress(analyzeMin), startedAt: Date.now(), error: '' });
+      patch(row.key, { stage: '分析中', detail: '进入分析队列', progress: advanceProgress(analyzeMin), startedAt: analyzeStartedAt, error: '' });
       const task = await parseResponse(await fetch('/api/copy-transfer/analyze', {
         method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ sourceId, profile: currentProfile, painting }),
@@ -1765,7 +1772,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
                         </p>
                         <p className="mt-0.5 text-xs text-slate-500 tabular-nums">
                           {activeRow
-                            ? `${activeRow.stage} · ${activeRow.detail || '处理中'} · 已用时 ${Math.floor(Math.max(0, now - (activeRow.startedAt || now)) / 60000)}分${String(Math.floor(Math.max(0, now - (activeRow.startedAt || now)) / 1000) % 60).padStart(2, '0')}秒`
+                            ? `${activeRow.stage} · ${activeRow.detail || '处理中'} · 总耗时 ${Math.floor(Math.max(0, now - (batchStartedAt || now)) / 60000)}分${String(Math.floor(Math.max(0, now - (batchStartedAt || now)) / 1000) % 60).padStart(2, '0')}秒`
                             : '请保持页面打开，完成后自动恢复上传区'}
                         </p>
                       </div>
@@ -2317,8 +2324,17 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
                       <div role="status" aria-live="polite" className="mt-3">
                         <div className="mb-1.5 flex items-center justify-between gap-2 text-xs tabular-nums">
                           <span className="text-slate-500">
-                            已用时 {Math.floor(Math.max(0, now - (row.startedAt || now)) / 60000)}分
-                            {String(Math.floor(Math.max(0, now - (row.startedAt || now)) / 1000) % 60).padStart(2, '0')}秒
+                            {(() => {
+                              const liveElapsedMs =
+                                (row.stage === '生成中' ? row.analyzeElapsedMs || 0 : 0) +
+                                Math.max(0, now - (row.startedAt || now));
+                              return (
+                                <>
+                                  已用时 {Math.floor(liveElapsedMs / 60000)}分
+                                  {String(Math.floor(liveElapsedMs / 1000) % 60).padStart(2, '0')}秒
+                                </>
+                              );
+                            })()}
                           </span>
                           <span className="font-mono font-bold text-indigo-600">{row.progress ?? 0}%</span>
                         </div>

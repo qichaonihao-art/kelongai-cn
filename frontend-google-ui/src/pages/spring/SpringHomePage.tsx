@@ -366,7 +366,7 @@ export default function SpringHomePage({ onNavigate, onLogout }: HomePageProps) 
 
             <p className="spring-home-sub">新岁启封 · 灵感常新</p>
             <p className="spring-home-sub-en">
-              Professional AI Workspace · Unleash Your Imagination
+              操作AI化，思考开阔化
             </p>
           </motion.div>
 

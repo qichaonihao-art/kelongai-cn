@@ -1487,10 +1487,9 @@ body:has(.spring-home) {
 .spring-home-sub-en {
   margin-top: 7px;
   color: var(--cny-gold-700);
-  font-size: 9.5px;
+  font-size: 11px;
   font-weight: 600;
-  letter-spacing: 0.3em;
-  text-transform: uppercase;
+  letter-spacing: 0.16em;
 }
 
 .spring-home-grid {
@@ -1867,8 +1866,8 @@ body:has(.spring-home) {
   }
 
   .spring-home-sub-en {
-    font-size: 8.5px;
-    letter-spacing: 0.2em;
+    font-size: 10px;
+    letter-spacing: 0.12em;
   }
 
   .spring-module-card {

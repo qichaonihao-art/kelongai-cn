@@ -448,9 +448,9 @@ export default function HomePage({ onNavigate, onLogout }: HomePageProps) {
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           transition={{ delay: 1 }}
-          className="mt-4 text-slate-400 font-bold uppercase tracking-[0.3em] text-xs"
+          className="mt-4 text-slate-400 font-bold tracking-[0.16em] text-xs"
         >
-          Professional AI Workspace • Unleash Your Imagination
+          操作AI化，思考开阔化
         </motion.p>
       </motion.div>
 
