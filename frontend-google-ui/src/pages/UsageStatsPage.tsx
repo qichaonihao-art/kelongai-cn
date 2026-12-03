@@ -290,7 +290,7 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
               </div>
               <div>
                 <h1 className="text-base font-bold tracking-tight text-[#1E3A8A]">动态统计</h1>
-                <p className="text-xs text-slate-500">全平台 AI 模型实时产出与消费估算看板</p>
+                <p className="text-xs text-slate-500">模型消耗估算与模块异常报错监控</p>
               </div>
             </div>
           </div>

@@ -61,7 +61,7 @@ const modules = [
   {
     id: 'collection' as const,
     title: '动态统计',
-    desc: '全平台 AI 模型每日消费估算、视频/图片/语音产出实时统计',
+    desc: '模型消耗估算与模块异常报错监控',
     icon: BarChart3,
     color: 'blue',
     gradient: 'from-blue-600 to-indigo-700',
