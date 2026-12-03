@@ -7,7 +7,7 @@ import {
   Image,
   LogOut,
   Mic2,
-  Network,
+  BarChart3,
   Video,
   Wand2,
 } from "lucide-react";
@@ -66,10 +66,10 @@ const modules = [
   },
   {
     id: "collection" as const,
-    title: "店铺总览",
-    desc: "店铺、商品、视频号、ADQ 与发货商家关系图谱",
-    icon: Network,
-    accent: "#3B5B6B",
+    title: "动态统计",
+    desc: "全平台 AI 模型每日消费估算与视频/图片/语音实时产出统计",
+    icon: BarChart3,
+    accent: "#1E40AF",
   },
   {
     id: "topmodel" as const,

@@ -8,6 +8,7 @@ import { createPersonReplacementService } from './person-replacement.mjs';
 import { createVoiceTransferService } from './voice-transfer.mjs';
 import { createCopyTransferService } from './copy-transfer.mjs';
 import { createCopyTransferTemplateStore } from './copy-transfer-templates.mjs';
+import { createUsageStatsService, estimateTokensFromText } from './usage-stats.mjs';
 import { replacementProductFromPrompt, validateReplacementPrompt, replacementStructureRule } from './product-replacement.mjs';
 import { createServer } from 'node:http';
 import { execFile, spawn } from 'node:child_process';
@@ -53,6 +54,9 @@ const MAX_VIDEO_ORIGINAL_UPLOAD_BYTES = 45 * 1024 * 1024;
 const MAX_COMPRESSED_VIDEO_BYTES = 49 * 1024 * 1024;
 const DEFAULT_DOUBAO_MULTIMODAL_MODEL = 'doubao-seed-2-1-pro-260628';
 const DOUBAO_MULTIMODAL_TIMEOUT_MS = 8 * 60 * 1000;
+const DOUBAO_MULTIMODAL_HEADER_TIMEOUT_MS = 2 * 60 * 1000;
+const DOUBAO_MULTIMODAL_RETRY_DELAYS_MS = [1500, 3000];
+const DOUBAO_MULTIMODAL_RETRIABLE_STATUSES = new Set([408, 429, 500, 502, 503, 504]);
 // 文案创作走单条小请求，单条 350 字档十几秒内应返回；用较短超时让卡住的请求快速失败并重试，
 // 避免单条卡住 8 分钟把整批推到 nginx 代理超时（504）。
 const DOUBAO_COPY_TEXT_TIMEOUT_MS = 3 * 60 * 1000;
@@ -1956,6 +1960,18 @@ function parseJsonString(value, fallback = null) {
 
 // --- Collection Module Database ---
 
+const usageStatsService = createUsageStatsService({ getDb: getCollectionDb });
+const videoTaskUsageMeta = new Map();
+function rememberVideoTaskUsageMeta(taskId, meta) {
+  const id = String(taskId || '').trim();
+  if (!id) return;
+  videoTaskUsageMeta.set(id, { ...meta, createdAt: Date.now() });
+  if (videoTaskUsageMeta.size > 5000) {
+    const oldestKey = videoTaskUsageMeta.keys().next().value;
+    if (oldestKey) videoTaskUsageMeta.delete(oldestKey);
+  }
+}
+
 function getCollectionDb() {
   if (!collectionDb) {
     collectionDb = new DatabaseSync(COLLECTION_DB_PATH);
@@ -2531,6 +2547,28 @@ function dbUpdateImageTaskStatus(id, { status, externalTaskId, resultUrls, error
   values.push(id);
   const stmt = db.prepare(`UPDATE image_generation_tasks SET ${fields.join(', ')} WHERE id = ?`);
   stmt.run(...values);
+  if (status === 'completed' || status === 'succeeded' || status === 'failed') {
+    const row = dbGetImageTaskById(id);
+    if (row) {
+      const isOk = status !== 'failed';
+      const urls = Array.isArray(row.result_urls) ? row.result_urls : [];
+      const refCount = Array.isArray(row.reference_images) ? row.reference_images.length : 0;
+      const model = String(row.model || APIMART_IMAGE_TEXT_MODEL);
+      const isKling = model.includes('kling');
+      usageStatsService.recordUsage({
+        eventKey: `${isOk ? 'image' : 'image_fail'}:${id}`,
+        category: 'image',
+        subType: isKling ? 'kling' : 'gpt_image',
+        provider: 'apimart',
+        model,
+        status: isOk ? 'succeeded' : 'failed',
+        quantity: isOk ? Math.max(1, urls.length || Number(row.n) || 1) : 1,
+        unit: 'image',
+        resolution: String(row.resolution || row.size || ''),
+        meta: { generationMode: row.quality || 'standard', klingResolution: row.resolution || '2K', refImageCount: refCount },
+      });
+    }
+  }
 }
 
 function dbGetImageTaskById(id) {
@@ -2950,7 +2988,21 @@ function dbUpdateVideoEnhancementTask(id, updates = {}) {
   fields.push('updated_at = unixepoch()');
   values.push(Number(id));
   getCollectionDb().prepare(`UPDATE video_enhancement_tasks SET ${fields.join(', ')} WHERE id = ?`).run(...values);
-  return dbGetVideoEnhancementTask(id);
+  const updated = dbGetVideoEnhancementTask(id);
+  if (updated && (updates.status === 'completed' || updates.status === 'failed')) {
+    const isOk = updates.status === 'completed';
+    usageStatsService.recordUsage({
+      eventKey: `${isOk ? 'enhance' : 'enhance_fail'}:${id}`,
+      category: 'media',
+      subType: 'video_enhance',
+      provider: 'volcengine',
+      model: 'mediakit-enhance-video',
+      status: isOk ? 'succeeded' : 'failed',
+      durationSeconds: Number(updated.sourceDurationSeconds || updated.durationSeconds || 10) || 10,
+      unit: 'second',
+    });
+  }
+  return updated;
 }
 
 function getPendingVideoEnhancementTasks(limit = MEDIAKIT_ENHANCEMENT_CLOUD_CONCURRENCY * 4, downloads = false) {
@@ -10499,7 +10551,20 @@ async function transcribeAudioWithVolcWordTimestamps({
     const queried = await readResponse(await request(VOLC_ASR_QUERY_URL, {
       method: 'POST', headers, body: '{}'
     }), '查询火山字幕识别');
-    if (queried.statusCode === '20000000') return normalizeVolcAsrSentences(queried.payload, { requireWords });
+    if (queried.statusCode === '20000000') {
+      const result = normalizeVolcAsrSentences(queried.payload, { requireWords });
+      const lastEndMs = result.reduce((max, item) => Math.max(max, Number(item.end_time) || 0), 0);
+      usageStatsService.recordUsage({
+        category: 'audio',
+        subType: 'asr',
+        provider: 'volcengine',
+        model: VOLC_ASR_RESOURCE_ID,
+        status: 'succeeded',
+        durationSeconds: Math.max(1, lastEndMs / 1000),
+        unit: 'second',
+      });
+      return result;
+    }
     if (queried.statusCode === '20000003') throw new Error('火山字幕识别未检测到人声');
     if (!['20000001', '20000002'].includes(queried.statusCode)) {
       throw new Error(`火山字幕识别失败：${queried.message || queried.statusCode || '未知错误'}`);
@@ -10639,6 +10704,16 @@ async function transcribeAudioWithAliyunWordTimestamps({ audioPath, contextText 
       const sentences = data.transcripts?.[0]?.sentences;
       if (!Array.isArray(sentences) || !sentences.length) throw new Error('字幕识别结果为空');
       if (!diarizationEnabled && sentences.some((sentence) => !sentence.words?.length)) throw new Error('服务未返回词级时间戳');
+      const lastEndMs = sentences.reduce((max, item) => Math.max(max, Number(item.end_time) || 0), 0);
+      usageStatsService.recordUsage({
+        category: 'audio',
+        subType: 'asr',
+        provider: 'aliyun',
+        model: ALIYUN_SUBTITLE_MODEL,
+        status: 'succeeded',
+        durationSeconds: Math.max(1, lastEndMs / 1000),
+        unit: 'second',
+      });
       return sentences;
     }
     if (!['PENDING', 'RUNNING'].includes(status.output?.task_status)) throw new Error(`字幕识别未完成：${status.output?.task_status || '无效状态'}`);
@@ -13126,6 +13201,22 @@ async function proxySseStreamToClient(upstreamRes, req, res, options = {}) {
   let accumulatedAnswer = '';
   let finalTextCandidate = '';
   let sentDone = false;
+  let capturedUsage = null;
+  const captureUsageFromPayload = (payload) => {
+    const rawUsage = payload?.response?.usage || payload?.usage;
+    if (!rawUsage || typeof rawUsage !== 'object') return;
+    const inTok = Number(rawUsage.input_tokens ?? rawUsage.prompt_tokens);
+    const outTok = Number(rawUsage.output_tokens ?? rawUsage.completion_tokens);
+    const cachedTok = Number(rawUsage.input_tokens_details?.cached_tokens ?? rawUsage.prompt_tokens_details?.cached_tokens ?? 0);
+    if (Number.isFinite(inTok) || Number.isFinite(outTok)) {
+      capturedUsage = {
+        inputTokens: Number.isFinite(inTok) ? Math.max(0, Math.round(inTok)) : 0,
+        outputTokens: Number.isFinite(outTok) ? Math.max(0, Math.round(outTok)) : 0,
+        cachedTokens: Number.isFinite(cachedTok) ? Math.max(0, Math.round(cachedTok)) : 0,
+        exact: true,
+      };
+    }
+  };
 
   const abortStream = async () => {
     if (closedByClient) return;
@@ -13151,6 +13242,7 @@ async function proxySseStreamToClient(upstreamRes, req, res, options = {}) {
           if (!parsed) continue;
 
           const payload = parsed.payload;
+          captureUsageFromPayload(payload);
           const errorMessage = payload?.error?.message || payload?.error || (payload?.type === 'error' ? (payload?.message || '流式响应失败') : '');
           if (errorMessage) {
             console.log('[doubao multimodal] upstream sse error event', { requestId, event: parsed.event, errorMessage, raw: block.slice(0, 500) });
@@ -13230,6 +13322,10 @@ async function proxySseStreamToClient(upstreamRes, req, res, options = {}) {
       });
     }
     if (!closedByClient) res.end();
+    return {
+      usage: capturedUsage,
+      answer: normalizeDoubaoDisplayText(readValue(accumulatedAnswer) || finalTextCandidate || ''),
+    };
   } catch (error) {
     if (!closedByClient) {
       writeSseEvent(res, 'error', { error: error.message || '流式转发失败' });
@@ -13480,12 +13576,78 @@ function parseVolcFrame(buffer) {
   };
 }
 
-const aliyunVoiceService = createAliyunVoiceService({
+const rawAliyunVoiceService = createAliyunVoiceService({
   apiBase: process.env.ALIYUN_VOICE_API_BASE_URL || process.env.DASHSCOPE_API_BASE_URL || undefined,
   publishSample: async (sample, req) => createPublicMediaUrl({
     file: new File([sample.buffer], sample.name, { type: sample.mimeType }), req,
   }),
+  onUsage: ({ model, usage, textLength }) => {
+    const inTok = Number(usage?.input_tokens ?? usage?.input_tokens_details?.text_tokens ?? 0) || 0;
+    const outTok = Number(usage?.output_tokens ?? usage?.output_tokens_details?.audio_tokens ?? 0) || 0;
+    const chars = Number(usage?.characters) || textLength || 0;
+    usageStatsService.recordUsage({
+      category: 'audio',
+      subType: 'tts',
+      provider: 'aliyun',
+      model: String(model || ALIYUN_VOICE_MODEL),
+      status: 'succeeded',
+      quantity: chars,
+      unit: 'char',
+      inputTokens: Math.max(0, Math.round(inTok)),
+      outputTokens: Math.max(0, Math.round(outTok)),
+      meta: { exactUsage: Boolean(usage) },
+    });
+  },
 });
+
+const aliyunVoiceService = {
+  async create(args) {
+    try {
+      const result = await rawAliyunVoiceService.create(args);
+      usageStatsService.recordUsage({
+        category: 'audio',
+        subType: 'voice_clone',
+        provider: 'aliyun',
+        model: 'voice-enrollment',
+        status: 'succeeded',
+        quantity: 1,
+        unit: 'count',
+        meta: { targetModel: result?.engineModel || args?.targetModel || ALIYUN_VOICE_MODEL },
+      });
+      return result;
+    } catch (err) {
+      usageStatsService.recordUsage({
+        category: 'audio',
+        subType: 'voice_clone',
+        provider: 'aliyun',
+        model: 'voice-enrollment',
+        status: 'failed',
+        quantity: 1,
+        unit: 'count',
+      });
+      throw err;
+    }
+  },
+  async synthesize(args) {
+    const cleanChars = String(args?.text || '').replace(/<[^>]+>/g, '').length;
+    try {
+      return await rawAliyunVoiceService.synthesize(args);
+    } catch (err) {
+      if (Number(err?.statusCode) !== 409) {
+        usageStatsService.recordUsage({
+          category: 'audio',
+          subType: 'tts',
+          provider: 'aliyun',
+          model: String(args?.model || ALIYUN_VOICE_MODEL),
+          status: 'failed',
+          quantity: cleanChars,
+          unit: 'char',
+        });
+      }
+      throw err;
+    }
+  },
+};
 
 async function handleAliyunTts(req, res) {
   try {
@@ -15135,14 +15297,10 @@ async function handleDoubaoMultimodal(req, res) {
     if (!enableThinking) {
       requestPayload.thinking = { type: 'disabled' };
     }
-    const requestInit = {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${resolvedApiKey}`,
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify(requestPayload),
-      signal: AbortSignal.timeout(DOUBAO_MULTIMODAL_TIMEOUT_MS)
+    const requestBodyJson = JSON.stringify(requestPayload);
+    const requestHeaders = {
+      Authorization: `Bearer ${resolvedApiKey}`,
+      'Content-Type': 'application/json'
     };
 
     console.log('[doubao multimodal] request payload', {
@@ -15171,8 +15329,92 @@ async function handleDoubaoMultimodal(req, res) {
       }, 15000);
     }
 
+    const fetchUpstreamOnce = async () => {
+      const controller = new AbortController();
+      const headerTimer = setTimeout(() => {
+        controller.abort(Object.assign(new Error('豆包上游首包响应超时'), { name: 'TimeoutError' }));
+      }, DOUBAO_MULTIMODAL_HEADER_TIMEOUT_MS);
+      const totalTimer = setTimeout(() => {
+        controller.abort(Object.assign(new Error('豆包上游请求总耗时超时'), { name: 'TimeoutError' }));
+      }, DOUBAO_MULTIMODAL_TIMEOUT_MS);
+      const onClientClose = () => {
+        if (!res.writableEnded) controller.abort(Object.assign(new Error('客户端已断开连接'), { name: 'ClientAbortError' }));
+      };
+      req.once('close', onClientClose);
+      try {
+        const upstream = await fetch(upstreamUrl, {
+          method: 'POST',
+          headers: requestHeaders,
+          body: requestBodyJson,
+          signal: controller.signal
+        });
+        clearTimeout(headerTimer);
+        // Release totalTimer & client listener once the response finishes or errors downstream
+        res.once('close', () => {
+          clearTimeout(totalTimer);
+          req.off('close', onClientClose);
+        });
+        return upstream;
+      } catch (err) {
+        clearTimeout(headerTimer);
+        clearTimeout(totalTimer);
+        req.off('close', onClientClose);
+        throw err;
+      }
+    };
+
+    const isRetriableFetchError = (err) => {
+      if (err?.name === 'ClientAbortError') return false;
+      if (req.destroyed || res.writableEnded || res.destroyed) return false;
+      return err?.name === 'TimeoutError'
+        || err?.name === 'AbortError'
+        || /network|fetch failed|terminated|socket|connection|econn|etimedout|timeout|timed out|aborted|und_err/i.test(String(err?.message || err?.cause?.message || ''));
+    };
+
     stage = 'request_upstream';
-    const upstreamRes = await fetch(upstreamUrl, requestInit);
+    let upstreamRes = null;
+    const maxAttempts = 1 + DOUBAO_MULTIMODAL_RETRY_DELAYS_MS.length;
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      try {
+        upstreamRes = await fetchUpstreamOnce();
+        if (DOUBAO_MULTIMODAL_RETRIABLE_STATUSES.has(upstreamRes.status) && attempt < maxAttempts - 1 && !req.destroyed && !res.writableEnded) {
+          const retryDelayMs = DOUBAO_MULTIMODAL_RETRY_DELAYS_MS[attempt];
+          console.warn('[doubao multimodal] upstream transient status, retrying', {
+            requestId,
+            attempt: attempt + 1,
+            maxAttempts,
+            status: upstreamRes.status,
+            retryDelayMs,
+            elapsedMs: Date.now() - requestStartedAt
+          });
+          await upstreamRes.body?.cancel?.().catch(() => {});
+          if (shouldStream) {
+            writeSseEvent(res, 'status', { stage: 'retrying_upstream', attempt: attempt + 1, maxAttempts });
+          }
+          await sleep(retryDelayMs);
+          continue;
+        }
+        break;
+      } catch (err) {
+        if (attempt < maxAttempts - 1 && isRetriableFetchError(err)) {
+          const retryDelayMs = DOUBAO_MULTIMODAL_RETRY_DELAYS_MS[attempt];
+          console.warn('[doubao multimodal] upstream fetch error, retrying', {
+            requestId,
+            attempt: attempt + 1,
+            maxAttempts,
+            error: err?.message || String(err),
+            retryDelayMs,
+            elapsedMs: Date.now() - requestStartedAt
+          });
+          if (shouldStream) {
+            writeSseEvent(res, 'status', { stage: 'retrying_upstream', attempt: attempt + 1, maxAttempts });
+          }
+          await sleep(retryDelayMs);
+          continue;
+        }
+        throw err;
+      }
+    }
 
     if (waitingHeartbeat) {
       clearInterval(waitingHeartbeat);
@@ -15196,7 +15438,21 @@ async function handleDoubaoMultimodal(req, res) {
         elapsedMs: Date.now() - requestStartedAt
       });
       writeSseEvent(res, 'status', { stage: 'streaming_response' });
-      await proxySseStreamToClient(upstreamRes, req, res, { skipInitialHeaders: true, requestId });
+      const streamResult = await proxySseStreamToClient(upstreamRes, req, res, { skipInitialHeaders: true, requestId });
+      usageStatsService.recordUsage({
+        category: 'text',
+        subType: 'multimodal',
+        provider: 'volcengine',
+        model: resolvedModel,
+        status: 'succeeded',
+        inputTokens: streamResult?.usage?.inputTokens ?? 0,
+        outputTokens: streamResult?.usage?.outputTokens ?? 0,
+        unit: 'token',
+        meta: {
+          exactUsage: Boolean(streamResult?.usage?.exact),
+          cachedTokens: streamResult?.usage?.cachedTokens || 0,
+        },
+      });
       return;
     }
 
@@ -15264,6 +15520,21 @@ async function handleDoubaoMultimodal(req, res) {
     }
 
     const extractedAnswer = extractResponsesText(json);
+    const rawUsage = json?.usage || {};
+    usageStatsService.recordUsage({
+      category: 'text',
+      subType: 'multimodal',
+      provider: 'volcengine',
+      model: resolvedModel,
+      status: 'succeeded',
+      inputTokens: Number(rawUsage.input_tokens ?? rawUsage.prompt_tokens) || 0,
+      outputTokens: Number(rawUsage.output_tokens ?? rawUsage.completion_tokens) || 0,
+      unit: 'token',
+      meta: {
+        exactUsage: Boolean(rawUsage.input_tokens || rawUsage.output_tokens || rawUsage.prompt_tokens),
+        cachedTokens: Number(rawUsage.input_tokens_details?.cached_tokens ?? rawUsage.prompt_tokens_details?.cached_tokens ?? 0) || 0,
+      },
+    });
     console.log('[doubao multimodal] request complete', {
       requestId,
       stage,
@@ -15476,6 +15747,18 @@ async function callDoubaoArkText({ apiKey, model, content, timeoutMs }) {
   if (!answer) {
     throw new Error('豆包返回为空，请稍后重试。');
   }
+  const usage = json?.usage || {};
+  const inputTextLen = Array.isArray(content) ? content.map((c) => String(c?.text || '')).join('').length : 0;
+  usageStatsService.recordUsage({
+    category: 'text',
+    subType: 'ark_text',
+    provider: 'volcengine',
+    model: model || DEFAULT_DOUBAO_MULTIMODAL_MODEL,
+    status: 'succeeded',
+    inputTokens: Number(usage.input_tokens ?? usage.prompt_tokens) || estimateTokensFromText('x'.repeat(inputTextLen)),
+    outputTokens: Number(usage.output_tokens ?? usage.completion_tokens) || estimateTokensFromText(answer),
+    unit: 'token',
+  });
   return answer;
 }
 
@@ -18036,6 +18319,12 @@ async function submitSeedanceTaskForBatchTask(task, batchRun, onSubmitting = () 
   if (!seedanceTaskId) {
     throw new Error('上游响应未返回任务编号');
   }
+  rememberVideoTaskUsageMeta(seedanceTaskId, {
+    model,
+    resolution: String(resolution || '').toLowerCase(),
+    duration: Number(duration) || 8,
+    subType: 'batch',
+  });
 
   console.log('[painting batch] video submit done', {
     model,
@@ -19942,7 +20231,7 @@ async function fetchManualVideoGenerationTask(taskId) {
     payload?.message,
     payload?.error?.message,
   );
-  return {
+  const resultObj = {
     provider: isMiniMaxH3 ? 'minimax-h3' : isWan3 ? 'wan3' : 'seedance',
     providerLabel,
     taskId: normalizedTaskId,
@@ -19953,6 +20242,26 @@ async function fetchManualVideoGenerationTask(taskId) {
     errorMessage,
     payload,
   };
+  const normalizedSt = String(resultObj.status || '').toLowerCase();
+  if (['succeeded', 'completed', 'success', 'failed', 'error', 'expired', 'canceled', 'cancelled'].includes(normalizedSt)) {
+    const isOk = ['succeeded', 'completed', 'success'].includes(normalizedSt);
+    const meta = videoTaskUsageMeta.get(normalizedTaskId) || {};
+    const inferredModel = meta.model || readValue(payload?.model, taskPayload?.model) || (isMiniMaxH3 ? MINIMAX_H3_MODEL : isWan3 ? WAN3_VIDEO_MODEL : 'doubao-seedance-2-0-260128');
+    const inferredRes = (meta.resolution || readValue(payload?.resolution, taskPayload?.resolution) || (isMiniMaxH3 ? '768p' : isWan3 ? '480p' : '720p')).toLowerCase();
+    const inferredDur = Number(meta.duration || payload?.duration || taskPayload?.duration || payload?.usage?.video_duration || 8) || 8;
+    usageStatsService.recordUsage({
+      eventKey: `${isOk ? 'video' : 'video_fail'}:${normalizedTaskId}`,
+      category: 'video',
+      subType: meta.subType || 'generate',
+      provider: isMiniMaxH3 ? 'minimax' : isWan3 ? 'aliyun' : 'volcengine',
+      model: inferredModel,
+      status: isOk ? 'succeeded' : 'failed',
+      durationSeconds: inferredDur,
+      resolution: inferredRes,
+      unit: 'second',
+    });
+  }
+  return resultObj;
 }
 
 async function handleSeedanceGetTask(req, res, taskId) {
@@ -20423,6 +20732,12 @@ async function handleSeedanceCreateTask(req, res) {
     const upstreamTaskId = readValue(json?.data?.[0]?.task_id, json?.id, json?.data?.id, json?.task_id, json?.taskId, json?.output?.task_id);
     const taskId = isApimartWan && upstreamTaskId ? encodeApimartWanTaskId(upstreamTaskId) : isMiniMaxH3 && upstreamTaskId ? encodeMiniMaxH3TaskId(upstreamTaskId) : isWan3 && upstreamTaskId ? encodeWan3TaskId(upstreamTaskId) : upstreamTaskId;
     if (!taskId) throw new Error('上游响应未返回任务编号，请核对平台记录后再提交');
+    rememberVideoTaskUsageMeta(taskId, {
+      model,
+      resolution: String(resolution || '').toLowerCase(),
+      duration: Number(duration) || 5,
+      subType: taskMode || 'generate',
+    });
     console.log('[seedance create task] request complete', {
       requestId,
       taskId,
@@ -21788,6 +22103,11 @@ const voiceTransferService = createVoiceTransferService({
     parentDeadlineAt: Date.now() + 90 * 1000,
   }),
   ensureTools: ensureVideoCompressionTools,
+  onSeparationUsage: ({ durationSeconds }) => usageStatsService.recordUsage({
+    category: 'media', subType: 'voice_separate', provider: 'volcengine',
+    model: 'mediakit-separate-voice', status: 'succeeded',
+    durationSeconds: Number(durationSeconds) || 0, unit: 'second',
+  }),
   scheduleCleanup: scheduleClipMediaCleanup,
   registerMimeType: (storedFileName, mimeType) => {
     clipSourceMimeTypes.set(storedFileName, mimeType);
@@ -21822,6 +22142,11 @@ const copyVoiceService = createVoiceTransferService({
     parentDeadlineAt: Date.now() + 4 * 60 * 1000,
   }),
   ensureTools: ensureVideoCompressionTools,
+  onSeparationUsage: ({ durationSeconds }) => usageStatsService.recordUsage({
+    category: 'media', subType: 'voice_separate', provider: 'volcengine',
+    model: 'mediakit-separate-voice', status: 'succeeded',
+    durationSeconds: Number(durationSeconds) || 0, unit: 'second',
+  }),
   scheduleCleanup: scheduleCopyTransferCleanup,
   separatePollTimeoutMs: 8 * 60 * 1000,
   registerMimeType: (name, mime) => { clipSourceMimeTypes.set(name, mime); markCopyTransferMedia(name); },
@@ -21860,6 +22185,17 @@ const copyTransferService = createCopyTransferService({
     });
     if (!response.ok) throw Object.assign(new Error(`DeepSeek 文案编辑失败（HTTP ${response.status}）`), { statusCode: 502 });
     const json = await response.json();
+    const usage = json?.usage || {};
+    usageStatsService.recordUsage({
+      category: 'text',
+      subType: 'copy_edit',
+      provider: 'deepseek',
+      model: 'deepseek-flash',
+      status: 'succeeded',
+      inputTokens: Number(usage.prompt_tokens) || estimateTokensFromText(JSON.stringify(sentences)),
+      outputTokens: Number(usage.completion_tokens) || estimateTokensFromText(json?.choices?.[0]?.message?.content || ''),
+      unit: 'token',
+    });
     try { return JSON.parse(json.choices[0].message.content).edits; }
     catch { throw Object.assign(new Error('模型未返回可核验的修改列表，请重试'), { statusCode: 502 }); }
   },
@@ -22233,6 +22569,38 @@ const server = createServer(async (req, res) => {
 
   if (url.pathname.startsWith('/api/copy-transfer/')) {
     await handleCopyTransferRoute(req, res, url);
+    return;
+  }
+
+  if (req.method === 'GET' && url.pathname === '/api/usage-stats') {
+    try {
+      const range = url.searchParams.get('range') || 'today';
+      const from = url.searchParams.get('from') || '';
+      const to = url.searchParams.get('to') || '';
+      sendJson(res, 200, { ok: true, ...usageStatsService.getUsageStats({ range, from, to }) });
+    } catch (error) {
+      sendJson(res, 500, { error: error?.message || '读取动态统计失败' });
+    }
+    return;
+  }
+
+  if (req.method === 'GET' && url.pathname === '/api/usage-stats/pricing') {
+    try {
+      sendJson(res, 200, { ok: true, items: usageStatsService.getPricingConfig() });
+    } catch (error) {
+      sendJson(res, 500, { error: error?.message || '读取单价配置失败' });
+    }
+    return;
+  }
+
+  if (req.method === 'PUT' && url.pathname === '/api/usage-stats/pricing') {
+    try {
+      const body = await readRequestBody(req);
+      const items = usageStatsService.savePricingOverrides(body?.overrides || body || {});
+      sendJson(res, 200, { ok: true, items });
+    } catch (error) {
+      sendJson(res, 500, { error: error?.message || '保存单价配置失败' });
+    }
     return;
   }
 

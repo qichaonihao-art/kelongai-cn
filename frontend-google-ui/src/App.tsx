@@ -15,7 +15,7 @@ import VoiceTransferPage from './pages/VoiceTransferPage';
 import CopyTransferPage from './pages/CopyTransferPage';
 import type { IncomingCreativeClip } from './lib/clipCreative';
 import DouyinDownloaderPage from './pages/DouyinDownloaderPage';
-import StoreOverviewPage from './pages/StoreOverviewPage';
+import UsageStatsPage from './pages/UsageStatsPage';
 import ImageGenerationPage from './pages/ImageGenerationPage';
 import TopModelPage from './pages/TopModelPage';
 import UniversalExtractorPage from './pages/UniversalExtractorPage';
@@ -351,7 +351,7 @@ export default function App() {
         />
       )}
       {currentPage === 'collection' && (
-        <StoreOverviewPage
+        <UsageStatsPage
           onBack={handleBackToHome}
           onNavigate={handleNavigate}
         />

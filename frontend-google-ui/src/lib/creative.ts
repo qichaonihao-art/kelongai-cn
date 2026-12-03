@@ -747,7 +747,7 @@ export async function sendCreativeMessage(options: {
 
   const isRetriableNetworkError = (error: unknown) => {
     const message = error instanceof Error ? error.message : String(error || '');
-    return /network|fetch|failed|timeout|timed out|abort|terminated|connection|econn|socket|网络|连接|中断|超时/i.test(message);
+    return /network|fetch|failed|timeout|timed out|abort|terminated|connection|econn|socket|网络|连接|中断|超时|408|429|500|502|503|504|SSE 流无内容|answer 为空/i.test(message);
   };
 
   const runRequest = async (stream: boolean) => {
@@ -819,13 +819,15 @@ export async function sendCreativeMessage(options: {
     if (!isRetriableNetworkError(error)) {
       throw error;
     }
-    console.warn('[creative] stream request failed, retrying once with non-stream mode:', error);
+    console.warn('[creative] stream request failed, retrying once in stream mode after backoff:', error);
+    await new Promise((resolve) => setTimeout(resolve, 1500));
     try {
-      return await runRequest(false);
+      return await runRequest(true);
     } catch (retryError) {
       if (isRetriableNetworkError(retryError)) {
         const providerLabel = options.provider === 'qwen' ? '千问' : '豆包';
-        throw new Error(`${providerLabel}连接偶发中断，已自动重试一次但仍未成功。请稍后再试。`);
+        const detail = retryError instanceof Error && retryError.message ? `（${retryError.message.slice(0, 160)}）` : '';
+        throw new Error(`${providerLabel}连接偶发中断，已自动重试但仍未成功${detail}。请稍后再试。`);
       }
       throw retryError;
     }

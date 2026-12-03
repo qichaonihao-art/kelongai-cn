@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ALIYUN_VOICE_MODEL, LEGACY_ALIYUN_VOICE_MODEL, createAliyunVoiceService, normalizeAliyunVoiceBase, parseAliyunVoiceSample, canReuseAliyunShotVoice } from './aliyun-voice.mjs';
+import { ALIYUN_VOICE_MODEL, ALIYUN_VOICE_PLUS_MODEL, LEGACY_ALIYUN_VOICE_MODEL, createAliyunVoiceService, normalizeAliyunVoiceBase, parseAliyunVoiceSample, canReuseAliyunShotVoice } from './aliyun-voice.mjs';
 
 const wav = Buffer.alloc(48);
 wav.write('RIFF'); wav.write('WAVE', 8);
@@ -106,6 +106,23 @@ test('synthesis enables SSML only when the caller supplies a prepared speech pay
     text: '<speak>你好<break time="220ms"/>朋友</speak>', enableSsml: true, rate: 0.88 });
   assert.equal(JSON.parse(calls[1].options.body).input.enable_ssml, true);
   assert.equal(JSON.parse(calls[1].options.body).input.rate, 0.88);
+});
+
+test('enrollment and synthesis support qwen-audio-3.1-tts-plus when explicitly targeted', async () => {
+  const calls = [];
+  const service = createAliyunVoiceService({ publishSample: publicSample, fetchImpl: async (url, options) => {
+    calls.push({ url, options });
+    if (calls.length === 1) return asJson({ output: { voice_id: 'plus-voice' } });
+    if (calls.length === 2) return asJson({ output: { status: 'OK', target_model: ALIYUN_VOICE_PLUS_MODEL } });
+    if (calls.length === 3) return asJson({ output: { audio: { url: 'https://result.oss-cn-beijing.aliyuncs.com/plus.wav' } } });
+    return new Response(wav);
+  } });
+  const created = await service.create({ ...createArgs, targetModel: ALIYUN_VOICE_PLUS_MODEL });
+  assert.equal(created.engineModel, ALIYUN_VOICE_PLUS_MODEL);
+  assert.equal(JSON.parse(calls[0].options.body).input.target_model, ALIYUN_VOICE_PLUS_MODEL);
+  const audio = await service.synthesize({ apiKey: 'test-key', model: ALIYUN_VOICE_PLUS_MODEL, voice: 'plus-voice', text: '测试音质' });
+  assert.deepEqual(audio, wav);
+  assert.equal(JSON.parse(calls[2].options.body).model, ALIYUN_VOICE_PLUS_MODEL);
 });
 
 test('retired voices fail clearly without a paid request or automatic model relabeling', async () => {

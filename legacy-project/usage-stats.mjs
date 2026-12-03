@@ -1,0 +1,581 @@
+const SHANGHAI_OFFSET_MS = 8 * 60 * 60 * 1000;
+
+export function toBeijingDateString(timestampMs = Date.now()) {
+  const d = new Date(Number(timestampMs) + SHANGHAI_OFFSET_MS);
+  const y = d.getUTCFullYear();
+  const m = String(d.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(d.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+export function resolveDateRange(range = 'today', customFrom = '', customTo = '', nowMs = Date.now()) {
+  const today = toBeijingDateString(nowMs);
+  const shiftDate = (days) => toBeijingDateString(nowMs + days * 24 * 60 * 60 * 1000);
+  if (range === 'yesterday') {
+    const d = shiftDate(-1);
+    return { range: 'yesterday', from: d, to: d };
+  }
+  if (range === '7d') {
+    return { range: '7d', from: shiftDate(-6), to: today };
+  }
+  if (range === '30d') {
+    return { range: '30d', from: shiftDate(-29), to: today };
+  }
+  if (range === 'month') {
+    return { range: 'month', from: `${today.slice(0, 7)}-01`, to: today };
+  }
+  if (range === 'custom' && /^\d{4}-\d{2}-\d{2}$/.test(customFrom) && /^\d{4}-\d{2}-\d{2}$/.test(customTo)) {
+    return customFrom <= customTo
+      ? { range: 'custom', from: customFrom, to: customTo }
+      : { range: 'custom', from: customTo, to: customFrom };
+  }
+  return { range: 'today', from: today, to: today };
+}
+
+export const USAGE_CATEGORIES = [
+  { id: 'video', label: '视频制作', unitLabel: '条' },
+  { id: 'image', label: '图片生成', unitLabel: '张' },
+  { id: 'audio', label: '声音与语音', unitLabel: '次' },
+  { id: 'text', label: '文字与反推', unitLabel: '次' },
+  { id: 'media', label: '媒体处理工具', unitLabel: '次' },
+];
+
+export const DEFAULT_PRICING_CATALOG = [
+  // 视频制作（元/秒）
+  { key: 'video:doubao-seedance-2-0-mini-260615:480p', category: 'video', provider: '火山引擎', label: 'Seedance 2.0 Mini (480P)', unitLabel: '元/秒', defaultPrice: 0.1 },
+  { key: 'video:doubao-seedance-2-0-mini-260615:720p', category: 'video', provider: '火山引擎', label: 'Seedance 2.0 Mini (720P)', unitLabel: '元/秒', defaultPrice: 0.2 },
+  { key: 'video:doubao-seedance-2-0-fast-260128:480p', category: 'video', provider: '火山引擎', label: 'Seedance 2.0 Fast (480P)', unitLabel: '元/秒', defaultPrice: 0.278 },
+  { key: 'video:doubao-seedance-2-0-fast-260128:720p', category: 'video', provider: '火山引擎', label: 'Seedance 2.0 Fast (720P)', unitLabel: '元/秒', defaultPrice: 0.598 },
+  { key: 'video:doubao-seedance-2-0-260128:480p', category: 'video', provider: '火山引擎', label: 'Seedance 2.0 稳定版 (480P)', unitLabel: '元/秒', defaultPrice: 0.46 },
+  { key: 'video:doubao-seedance-2-0-260128:720p', category: 'video', provider: '火山引擎', label: 'Seedance 2.0 稳定版 (720P)', unitLabel: '元/秒', defaultPrice: 1.0 },
+  { key: 'video:doubao-seedance-2-5-260628:720p', category: 'video', provider: '火山引擎', label: 'Seedance 2.5 (720P)', unitLabel: '元/秒', defaultPrice: 1.5 },
+  { key: 'video:wan3.0-video:480p', category: 'video', provider: '阿里云千问', label: '万相 3.0 (480P)', unitLabel: '元/秒', defaultPrice: 0.3 },
+  { key: 'video:wan3.0-video:720p', category: 'video', provider: '阿里云千问', label: '万相 3.0 (720P)', unitLabel: '元/秒', defaultPrice: 0.6 },
+  { key: 'video:wan3.0-video:1080p', category: 'video', provider: '阿里云千问', label: '万相 3.0 (1080P)', unitLabel: '元/秒', defaultPrice: 1.2 },
+  { key: 'video:MiniMax-H3:768p', category: 'video', provider: 'MiniMax', label: 'MiniMax H3 (768P)', unitLabel: '元/秒', defaultPrice: 0.5 },
+
+  // 图片生成（元/张，默认值对齐 ImageGenerationPage 的 APIMart 估算公式）
+  { key: 'image:gpt-image:quick', category: 'image', provider: 'APIMart', label: 'GPT Image 极速版', unitLabel: '元/张', defaultPrice: 0.25 },
+  { key: 'image:gpt-image:standard', category: 'image', provider: 'APIMart', label: 'GPT Image 标准版', unitLabel: '元/张', defaultPrice: 0.6 },
+  { key: 'image:gpt-image:fine', category: 'image', provider: 'APIMart', label: 'GPT Image 精修版', unitLabel: '元/张', defaultPrice: 1.81 },
+  { key: 'image:gpt-image:print', category: 'image', provider: 'APIMart', label: 'GPT Image 印刷级', unitLabel: '元/张', defaultPrice: 4.11 },
+  { key: 'image:kling-v4-image:2K', category: 'image', provider: 'APIMart', label: 'Kling v4 生图 (2K)', unitLabel: '元/张', defaultPrice: 0.41 },
+  { key: 'image:kling-v4-image:4K', category: 'image', provider: 'APIMart', label: 'Kling v4 生图 (4K)', unitLabel: '元/张', defaultPrice: 0.62 },
+  { key: 'image:kling-v4-image:8K', category: 'image', provider: 'APIMart', label: 'Kling v4 生图 (8K)', unitLabel: '元/张', defaultPrice: 1.03 },
+
+  // 声音与语音（TTS 元/万字符 或 元/百万tok，ASR 元/小时）
+  { key: 'audio:qwen-audio-3.1-tts-plus:per_10k_chars', category: 'audio', provider: '阿里云千问', label: '千问语音 3.1 Plus 配音', unitLabel: '元/万字', defaultPrice: 1.4 },
+  { key: 'audio:qwen-audio-3.1-tts-flash:input_1m', category: 'audio', provider: '阿里云千问', label: '千问语音 3.1 Flash 输入', unitLabel: '元/百万tok', defaultPrice: 1.5 },
+  { key: 'audio:qwen-audio-3.1-tts-flash:output_1m', category: 'audio', provider: '阿里云千问', label: '千问语音 3.1 Flash 输出', unitLabel: '元/百万tok', defaultPrice: 12.0 },
+  { key: 'audio:seed-icl-2.0:per_10k_chars', category: 'audio', provider: '火山引擎', label: '豆包声音复刻 2.0 配音', unitLabel: '元/万字', defaultPrice: 3.0 },
+  { key: 'audio:glm-tts:per_10k_chars', category: 'audio', provider: '智谱', label: 'GLM TTS 配音', unitLabel: '元/万字', defaultPrice: 1.0 },
+  { key: 'audio:CosyVoice2-0.5B:per_10k_chars', category: 'audio', provider: '硅基流动', label: 'CosyVoice2 配音', unitLabel: '元/万字', defaultPrice: 0.5 },
+  { key: 'audio:volc.seedasr.auc:per_hour', category: 'audio', provider: '火山引擎', label: '豆包录音识别 2.0 (ASR)', unitLabel: '元/小时', defaultPrice: 0.8 },
+  { key: 'audio:paraformer-v2:per_hour', category: 'audio', provider: '阿里云千问', label: 'Paraformer v2 (ASR)', unitLabel: '元/小时', defaultPrice: 0.288 },
+  { key: 'audio:qwen3-asr-flash:per_hour', category: 'audio', provider: '阿里云千问', label: 'Qwen3 ASR Flash', unitLabel: '元/小时', defaultPrice: 0.792 },
+  { key: 'audio:SenseVoiceSmall:per_hour', category: 'audio', provider: '硅基流动', label: 'SenseVoiceSmall (ASR)', unitLabel: '元/小时', defaultPrice: 0.3 },
+
+  // 文字与多模态理解（元/百万 tokens）
+  { key: 'text:doubao-seed-2-1-pro-260628:input_1m', category: 'text', provider: '火山引擎', label: '豆包 Seed 2.1 Pro 输入', unitLabel: '元/百万tok', defaultPrice: 6.0 },
+  { key: 'text:doubao-seed-2-1-pro-260628:cache_read_1m', category: 'text', provider: '火山引擎', label: '豆包 Seed 2.1 Pro 缓存命中', unitLabel: '元/百万tok', defaultPrice: 1.2 },
+  { key: 'text:doubao-seed-2-1-pro-260628:output_1m', category: 'text', provider: '火山引擎', label: '豆包 Seed 2.1 Pro 输出', unitLabel: '元/百万tok', defaultPrice: 30.0 },
+  { key: 'text:qwen3.8-max:input_1m', category: 'text', provider: '阿里云千问', label: '千问 Qwen3.8-Max 输入', unitLabel: '元/百万tok', defaultPrice: 12.0 },
+  { key: 'text:qwen3.8-max:cache_read_1m', category: 'text', provider: '阿里云千问', label: '千问 Qwen3.8-Max 缓存读取', unitLabel: '元/百万tok', defaultPrice: 1.0 },
+  { key: 'text:qwen3.8-max:output_1m', category: 'text', provider: '阿里云千问', label: '千问 Qwen3.8-Max 输出', unitLabel: '元/百万tok', defaultPrice: 36.0 },
+  { key: 'text:deepseek-v4-pro:input_1m', category: 'text', provider: 'DeepSeek', label: 'DeepSeek V4 Pro 输入', unitLabel: '元/百万tok', defaultPrice: 2.0 },
+  { key: 'text:deepseek-v4-pro:output_1m', category: 'text', provider: 'DeepSeek', label: 'DeepSeek V4 Pro 输出', unitLabel: '元/百万tok', defaultPrice: 8.0 },
+  { key: 'text:deepseek-flash:input_1m', category: 'text', provider: 'DeepSeek', label: 'DeepSeek Flash 输入', unitLabel: '元/百万tok', defaultPrice: 0.5 },
+  { key: 'text:deepseek-flash:output_1m', category: 'text', provider: 'DeepSeek', label: 'DeepSeek Flash 输出', unitLabel: '元/百万tok', defaultPrice: 2.0 },
+
+  // 媒体处理工具（元/分钟）
+  { key: 'media:mediakit-separate-voice:per_minute', category: 'media', provider: '火山引擎', label: 'AI MediaKit 人声分离', unitLabel: '元/分钟', defaultPrice: 0.06 },
+  { key: 'media:mediakit-enhance-video:per_minute', category: 'media', provider: '火山引擎', label: 'AI MediaKit 480P→1080P 增强', unitLabel: '元/分钟', defaultPrice: 0.15 },
+];
+
+const DEFAULT_PRICE_MAP = new Map(DEFAULT_PRICING_CATALOG.map((item) => [item.key, item.defaultPrice]));
+
+export function estimateTokensFromText(text) {
+  const s = String(text || '');
+  if (!s) return 0;
+  // Rough mixed Chinese/English estimate (~1.5 chars per token for Chinese-dominant copy)
+  return Math.max(1, Math.ceil(s.length / 1.5));
+}
+
+export function getModelDisplayName(model) {
+  const m = String(model || '').trim();
+  const map = {
+    'doubao-seedance-2-0-mini-260615': 'Seedance 2.0 Mini',
+    'doubao-seedance-2-0-fast-260128': 'Seedance 2.0 Fast',
+    'doubao-seedance-2-0-260128': 'Seedance 2.0 稳定版',
+    'doubao-seedance-2-5-260628': 'Seedance 2.5',
+    'wan3.0-video': '万相 3.0 (Wan3.0)',
+    'MiniMax-H3': 'MiniMax H3',
+    'doubao-seed-2-1-pro-260628': '豆包 Seed 2.1 Pro',
+    'qwen3.8-max': '千问 Qwen3.8-Max',
+    'deepseek-v4-pro': 'DeepSeek V4 Pro',
+    'deepseek-flash': 'DeepSeek Flash',
+    'qwen-audio-3.1-tts-plus': '千问语音 3.1 Plus',
+    'qwen-audio-3.1-tts-flash': '千问语音 3.1 Flash',
+    'voice-enrollment': '阿里云声音克隆',
+    'seed-icl-2.0': '豆包声音复刻 2.0',
+    'seed-icl-1.0': '豆包声音复刻 1.0',
+    'glm-tts': '智谱 GLM TTS',
+    'glm-tts-clone': '智谱声音克隆',
+    'FunAudioLLM/CosyVoice2-0.5B': '硅基流动 CosyVoice2',
+    'volc.seedasr.auc': '豆包录音识别 2.0',
+    'paraformer-v2': '阿里云 Paraformer v2',
+    'qwen3-asr-flash': '千问 ASR Flash',
+    'FunAudioLLM/SenseVoiceSmall': '硅基流动 SenseVoiceSmall',
+    'mediakit-separate-voice': 'AI MediaKit 人声分离',
+    'mediakit-enhance-video': 'AI MediaKit 画质增强',
+    'kling-v4-image': 'Kling v4 生图',
+    'gpt-image-2.6-sunburst': 'GPT Image 2.6',
+    'gpt-image-2': 'GPT Image 2',
+  };
+  return map[m] || m || '未知模型';
+}
+
+export function getProviderDisplayName(provider) {
+  const p = String(provider || '').trim().toLowerCase();
+  const map = {
+    volcengine: '火山引擎',
+    aliyun: '阿里云千问',
+    deepseek: 'DeepSeek',
+    minimax: 'MiniMax',
+    apimart: 'APIMart',
+    zhipu: '智谱',
+    siliconflow: '硅基流动',
+  };
+  return map[p] || provider || '其他';
+}
+
+export function computeRecordCostCny(record, priceLookup) {
+  if (record.status === 'failed') return 0;
+  const priceOf = (key, fallback = 0) => {
+    const v = priceLookup(key);
+    return Number.isFinite(v) && v >= 0 ? v : fallback;
+  };
+  const cat = record.category;
+  const model = String(record.model || '').trim();
+  const res = String(record.resolution || '').trim().toLowerCase();
+  const dur = Math.max(0, Number(record.duration_seconds ?? record.durationSeconds ?? 0) || 0);
+  const qty = Math.max(0, Number(record.quantity ?? 0) || 0);
+  const inTok = Math.max(0, Number(record.input_tokens ?? record.inputTokens ?? 0) || 0);
+  const outTok = Math.max(0, Number(record.output_tokens ?? record.outputTokens ?? 0) || 0);
+  let meta = {};
+  if (record.meta && typeof record.meta === 'object') meta = record.meta;
+  else if (typeof record.meta_json === 'string' && record.meta_json) {
+    try { meta = JSON.parse(record.meta_json); } catch {}
+  }
+
+  if (cat === 'video') {
+    const rate = priceOf(`video:${model}:${res}`, 0);
+    const seconds = dur > 0 ? dur : qty;
+    const multiplier = record.sub_type === 'person_replace' && model === 'wan3.0-video' ? 2 : 1;
+    return Math.round(rate * seconds * multiplier * 10000) / 10000;
+  }
+
+  if (cat === 'image') {
+    const count = Math.max(1, qty || 1);
+    const refCount = Math.max(0, Number(meta.refImageCount || 0) || 0);
+    if (model.includes('kling')) {
+      const kRes = String(record.resolution || meta.klingResolution || '2K').toUpperCase();
+      const base = priceOf(`image:kling-v4-image:${kRes}`, priceOf('image:kling-v4-image:2K', 0.41));
+      const refSurcharge = refCount * 0.0286 * 0.1 * 7.2;
+      return Math.round((base + refSurcharge) * count * 10000) / 10000;
+    }
+    const mode = String(meta.generationMode || record.resolution || 'standard').toLowerCase();
+    const base = priceOf(`image:gpt-image:${mode}`, priceOf('image:gpt-image:standard', 0.6));
+    const refSurcharge = refCount * 0.0768 * 0.1 * 7.2;
+    return Math.round((base + refSurcharge) * count * 10000) / 10000;
+  }
+
+  if (cat === 'audio') {
+    if (record.sub_type === 'asr' || record.unit === 'second') {
+      const hours = (dur > 0 ? dur : qty) / 3600;
+      const perHour = priceOf(`audio:${model}:per_hour`, 0);
+      return Math.round(hours * perHour * 10000) / 10000;
+    }
+    if (record.sub_type === 'tts' || record.unit === 'char') {
+      if (model === 'qwen-audio-3.1-tts-flash') {
+        const inRate = priceOf('audio:qwen-audio-3.1-tts-flash:input_1m', 1.5);
+        const outRate = priceOf('audio:qwen-audio-3.1-tts-flash:output_1m', 12.0);
+        if (inTok > 0 || outTok > 0) {
+          return Math.round(((inTok / 1_000_000) * inRate + (outTok / 1_000_000) * outRate) * 10000) / 10000;
+        }
+        return 0;
+      }
+      const normalizedModel = model.includes('CosyVoice2') ? 'CosyVoice2-0.5B' : model.startsWith('seed-icl') ? 'seed-icl-2.0' : model;
+      const per10k = priceOf(`audio:${normalizedModel}:per_10k_chars`, 0);
+      return Math.round((qty / 10000) * per10k * 10000) / 10000;
+    }
+    return 0;
+  }
+
+  if (cat === 'text') {
+    const inRate = priceOf(`text:${model}:input_1m`, 0);
+    const cacheRate = priceOf(`text:${model}:cache_read_1m`, inRate);
+    const outRate = priceOf(`text:${model}:output_1m`, 0);
+    const cachedTok = Math.min(inTok, Math.max(0, Number(meta.cachedTokens || 0) || 0));
+    const uncachedInTok = Math.max(0, inTok - cachedTok);
+    return Math.round((((uncachedInTok / 1_000_000) * inRate) + ((cachedTok / 1_000_000) * cacheRate) + ((outTok / 1_000_000) * outRate)) * 10000) / 10000;
+  }
+
+  if (cat === 'media') {
+    const minutes = (dur > 0 ? dur : qty) / 60;
+    const perMin = priceOf(`media:${model}:per_minute`, 0);
+    return Math.round(minutes * perMin * 10000) / 10000;
+  }
+
+  return 0;
+}
+
+export function createUsageStatsService({ getDb }) {
+  let initialized = false;
+
+  function ensureSchema() {
+    if (initialized) return;
+    const db = getDb();
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS ai_usage_ledger (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        event_key TEXT UNIQUE,
+        created_at INTEGER NOT NULL,
+        created_date TEXT NOT NULL,
+        category TEXT NOT NULL,
+        sub_type TEXT NOT NULL DEFAULT '',
+        provider TEXT NOT NULL DEFAULT '',
+        model TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'succeeded',
+        quantity REAL NOT NULL DEFAULT 0,
+        unit TEXT NOT NULL DEFAULT 'count',
+        input_tokens INTEGER NOT NULL DEFAULT 0,
+        output_tokens INTEGER NOT NULL DEFAULT 0,
+        duration_seconds REAL NOT NULL DEFAULT 0,
+        resolution TEXT NOT NULL DEFAULT '',
+        cost_cny REAL NOT NULL DEFAULT 0,
+        meta_json TEXT NOT NULL DEFAULT '{}'
+      );
+      CREATE INDEX IF NOT EXISTS idx_ai_usage_ledger_date ON ai_usage_ledger(created_date);
+      CREATE INDEX IF NOT EXISTS idx_ai_usage_ledger_cat ON ai_usage_ledger(created_date, category);
+      CREATE INDEX IF NOT EXISTS idx_ai_usage_ledger_model ON ai_usage_ledger(created_date, model);
+      CREATE TABLE IF NOT EXISTS ai_usage_pricing_overrides (
+        price_key TEXT PRIMARY KEY,
+        unit_price REAL NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+    `);
+    initialized = true;
+  }
+
+  function loadOverridesMap() {
+    ensureSchema();
+    const rows = getDb().prepare('SELECT price_key, unit_price FROM ai_usage_pricing_overrides').all();
+    const map = new Map();
+    for (const row of rows) {
+      const val = Number(row.unit_price);
+      if (Number.isFinite(val) && val >= 0) map.set(String(row.price_key), val);
+    }
+    return map;
+  }
+
+  function getEffectivePriceLookup() {
+    const overrides = loadOverridesMap();
+    return (key) => (overrides.has(key) ? overrides.get(key) : DEFAULT_PRICE_MAP.get(key));
+  }
+
+  function recordUsage(entry) {
+    try {
+      ensureSchema();
+      const now = Number(entry?.createdAt) || Date.now();
+      const createdDate = toBeijingDateString(now);
+      const status = entry?.status === 'failed' ? 'failed' : 'succeeded';
+      const normalized = {
+        event_key: entry?.eventKey ? String(entry.eventKey).slice(0, 180) : null,
+        created_at: now,
+        created_date: createdDate,
+        category: String(entry?.category || 'text'),
+        sub_type: String(entry?.subType || ''),
+        provider: String(entry?.provider || ''),
+        model: String(entry?.model || ''),
+        status,
+        quantity: Math.max(0, Number(entry?.quantity) || 0),
+        unit: String(entry?.unit || 'count'),
+        input_tokens: Math.max(0, Math.round(Number(entry?.inputTokens) || 0)),
+        output_tokens: Math.max(0, Math.round(Number(entry?.outputTokens) || 0)),
+        duration_seconds: Math.max(0, Number(entry?.durationSeconds) || 0),
+        resolution: String(entry?.resolution || ''),
+        meta: entry?.meta && typeof entry.meta === 'object' ? entry.meta : {},
+      };
+      const costCny = computeRecordCostCny(normalized, getEffectivePriceLookup());
+      const stmt = getDb().prepare(`
+        INSERT OR IGNORE INTO ai_usage_ledger (
+          event_key, created_at, created_date, category, sub_type, provider, model,
+          status, quantity, unit, input_tokens, output_tokens, duration_seconds,
+          resolution, cost_cny, meta_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      stmt.run(
+        normalized.event_key,
+        normalized.created_at,
+        normalized.created_date,
+        normalized.category,
+        normalized.sub_type,
+        normalized.provider,
+        normalized.model,
+        normalized.status,
+        normalized.quantity,
+        normalized.unit,
+        normalized.input_tokens,
+        normalized.output_tokens,
+        normalized.duration_seconds,
+        normalized.resolution,
+        costCny,
+        JSON.stringify(normalized.meta),
+      );
+    } catch (error) {
+      console.warn('[usage-stats] recordUsage failed (non-blocking):', error?.message || error);
+    }
+  }
+
+  function getPricingConfig() {
+    const overrides = loadOverridesMap();
+    return DEFAULT_PRICING_CATALOG.map((item) => ({
+      ...item,
+      currentPrice: overrides.has(item.key) ? overrides.get(item.key) : item.defaultPrice,
+      isOverridden: overrides.has(item.key),
+    }));
+  }
+
+  function savePricingOverrides(updates = {}) {
+    ensureSchema();
+    const db = getDb();
+    const now = Date.now();
+    const upsert = db.prepare(`
+      INSERT INTO ai_usage_pricing_overrides (price_key, unit_price, updated_at)
+      VALUES (?, ?, ?)
+      ON CONFLICT(price_key) DO UPDATE SET unit_price = excluded.unit_price, updated_at = excluded.updated_at
+    `);
+    const remove = db.prepare('DELETE FROM ai_usage_pricing_overrides WHERE price_key = ?');
+    for (const [key, value] of Object.entries(updates || {})) {
+      if (!DEFAULT_PRICE_MAP.has(key)) continue;
+      if (value === null || value === '' || value === undefined) {
+        remove.run(key);
+        continue;
+      }
+      const num = Number(value);
+      if (!Number.isFinite(num) || num < 0 || num > 10000) continue;
+      if (Math.abs(num - DEFAULT_PRICE_MAP.get(key)) < 1e-6) {
+        remove.run(key);
+      } else {
+        upsert.run(key, Math.round(num * 10000) / 10000, now);
+      }
+    }
+    return getPricingConfig();
+  }
+
+  function getUsageStats({ range = 'today', from = '', to = '', nowMs = Date.now() } = {}) {
+    ensureSchema();
+    const resolved = resolveDateRange(range, from, to, nowMs);
+    const priceLookup = getEffectivePriceLookup();
+    const rows = getDb().prepare(`
+      SELECT id, created_at, created_date, category, sub_type, provider, model,
+             status, quantity, unit, input_tokens, output_tokens,
+             duration_seconds, resolution, meta_json
+      FROM ai_usage_ledger
+      WHERE created_date >= ? AND created_date <= ?
+      ORDER BY created_at DESC
+    `).all(resolved.from, resolved.to);
+
+    const categoryMap = new Map(USAGE_CATEGORIES.map((c) => [c.id, {
+      id: c.id,
+      label: c.label,
+      unitLabel: c.unitLabel,
+      successCount: 0,
+      failedCount: 0,
+      totalCostCny: 0,
+      totalDurationSeconds: 0,
+      totalChars: 0,
+      totalTokens: 0,
+      totalImages: 0,
+    }]));
+
+    const modelMap = new Map();
+    const dailyMap = new Map();
+
+    // Seed daily trend dates across the selected range (capped at 60 days)
+    const startMs = Date.parse(`${resolved.from}T00:00:00+08:00`);
+    const endMs = Date.parse(`${resolved.to}T00:00:00+08:00`);
+    if (Number.isFinite(startMs) && Number.isFinite(endMs) && endMs >= startMs) {
+      const spanDays = Math.min(60, Math.round((endMs - startMs) / (24 * 60 * 60 * 1000)) + 1);
+      for (let i = 0; i < spanDays; i += 1) {
+        const dStr = toBeijingDateString(startMs + i * 24 * 60 * 60 * 1000);
+        dailyMap.set(dStr, { date: dStr, totalCostCny: 0, videoCount: 0, imageCount: 0, audioCount: 0, textCount: 0, mediaCount: 0 });
+      }
+    }
+
+    let totalCostCny = 0;
+    let totalSuccessCount = 0;
+    let totalFailedCount = 0;
+    let totalVideos = 0;
+    let totalVideoSeconds = 0;
+    let totalImages = 0;
+    let totalAudioCalls = 0;
+    let totalTextCalls = 0;
+    let totalMediaCalls = 0;
+
+    for (const row of rows) {
+      const cost = computeRecordCostCny(row, priceLookup);
+      const isOk = row.status !== 'failed';
+      const cat = categoryMap.get(row.category) || categoryMap.get('text');
+
+      if (isOk) {
+        totalCostCny += cost;
+        totalSuccessCount += 1;
+        cat.successCount += 1;
+        cat.totalCostCny += cost;
+        if (row.category === 'video') {
+          totalVideos += 1;
+          totalVideoSeconds += Number(row.duration_seconds) || 0;
+          cat.totalDurationSeconds += Number(row.duration_seconds) || 0;
+        } else if (row.category === 'image') {
+          const imgs = Math.max(1, Math.round(Number(row.quantity) || 1));
+          totalImages += imgs;
+          cat.totalImages += imgs;
+        } else if (row.category === 'audio') {
+          totalAudioCalls += 1;
+          cat.totalDurationSeconds += Number(row.duration_seconds) || 0;
+          if (row.unit === 'char') cat.totalChars += Number(row.quantity) || 0;
+        } else if (row.category === 'text') {
+          totalTextCalls += 1;
+          cat.totalTokens += (Number(row.input_tokens) || 0) + (Number(row.output_tokens) || 0);
+        } else if (row.category === 'media') {
+          totalMediaCalls += 1;
+          cat.totalDurationSeconds += Number(row.duration_seconds) || 0;
+        }
+      } else {
+        totalFailedCount += 1;
+        cat.failedCount += 1;
+      }
+
+      const modelKey = `${row.category}:${row.provider}:${row.model}`;
+      if (!modelMap.has(modelKey)) {
+        modelMap.set(modelKey, {
+          category: row.category,
+          categoryLabel: cat.label,
+          provider: row.provider,
+          providerLabel: getProviderDisplayName(row.provider),
+          model: row.model,
+          modelLabel: getModelDisplayName(row.model),
+          successCount: 0,
+          failedCount: 0,
+          totalCostCny: 0,
+          totalDurationSeconds: 0,
+          totalImages: 0,
+          totalChars: 0,
+          totalInputTokens: 0,
+          totalOutputTokens: 0,
+          resolutions: {},
+        });
+      }
+      const mEntry = modelMap.get(modelKey);
+      if (isOk) {
+        mEntry.successCount += 1;
+        mEntry.totalCostCny += cost;
+        mEntry.totalDurationSeconds += Number(row.duration_seconds) || 0;
+        if (row.category === 'image') mEntry.totalImages += Math.max(1, Math.round(Number(row.quantity) || 1));
+        if (row.unit === 'char') mEntry.totalChars += Number(row.quantity) || 0;
+        mEntry.totalInputTokens += Number(row.input_tokens) || 0;
+        mEntry.totalOutputTokens += Number(row.output_tokens) || 0;
+        if (row.resolution) {
+          mEntry.resolutions[row.resolution] = (mEntry.resolutions[row.resolution] || 0) + 1;
+        }
+      } else {
+        mEntry.failedCount += 1;
+      }
+
+      if (isOk) {
+        if (!dailyMap.has(row.created_date)) {
+          dailyMap.set(row.created_date, { date: row.created_date, totalCostCny: 0, videoCount: 0, imageCount: 0, audioCount: 0, textCount: 0, mediaCount: 0 });
+        }
+        const day = dailyMap.get(row.created_date);
+        day.totalCostCny += cost;
+        if (row.category === 'video') day.videoCount += 1;
+        else if (row.category === 'image') day.imageCount += Math.max(1, Math.round(Number(row.quantity) || 1));
+        else if (row.category === 'audio') day.audioCount += 1;
+        else if (row.category === 'text') day.textCount += 1;
+        else if (row.category === 'media') day.mediaCount += 1;
+      }
+    }
+
+    const round2 = (n) => Math.round(n * 100) / 100;
+    const round4 = (n) => Math.round(n * 10000) / 10000;
+
+    const categories = [...categoryMap.values()].map((c) => ({
+      ...c,
+      totalCostCny: round4(c.totalCostCny),
+      totalDurationSeconds: round2(c.totalDurationSeconds),
+      sharePct: totalCostCny > 0 ? round2((c.totalCostCny / totalCostCny) * 100) : 0,
+    }));
+
+    const models = [...modelMap.values()]
+      .map((m) => ({
+        ...m,
+        totalCostCny: round4(m.totalCostCny),
+        totalDurationSeconds: round2(m.totalDurationSeconds),
+      }))
+      .sort((a, b) => b.totalCostCny - a.totalCostCny || b.successCount - a.successCount);
+
+    const dailyTrend = [...dailyMap.values()]
+      .sort((a, b) => a.date.localeCompare(b.date))
+      .map((d) => ({ ...d, totalCostCny: round4(d.totalCostCny) }));
+
+    const recentEvents = rows.slice(0, 40).map((row) => ({
+      id: row.id,
+      createdAt: row.created_at,
+      createdDate: row.created_date,
+      category: row.category,
+      categoryLabel: categoryMap.get(row.category)?.label || row.category,
+      subType: row.sub_type,
+      provider: row.provider,
+      providerLabel: getProviderDisplayName(row.provider),
+      model: row.model,
+      modelLabel: getModelDisplayName(row.model),
+      status: row.status,
+      quantity: row.quantity,
+      unit: row.unit,
+      durationSeconds: round2(Number(row.duration_seconds) || 0),
+      inputTokens: Number(row.input_tokens) || 0,
+      outputTokens: Number(row.output_tokens) || 0,
+      resolution: row.resolution,
+      costCny: round4(computeRecordCostCny(row, priceLookup)),
+    }));
+
+    return {
+      range: resolved,
+      summary: {
+        totalCostCny: round4(totalCostCny),
+        totalSuccessCount,
+        totalFailedCount,
+        totalVideos,
+        totalVideoSeconds: round2(totalVideoSeconds),
+        totalImages,
+        totalAudioCalls,
+        totalTextCalls,
+        totalMediaCalls,
+      },
+      categories,
+      models,
+      dailyTrend,
+      recentEvents,
+    };
+  }
+
+  return {
+    ensureSchema,
+    recordUsage,
+    getUsageStats,
+    getPricingConfig,
+    savePricingOverrides,
+  };
+}

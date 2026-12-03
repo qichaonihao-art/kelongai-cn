@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { BookOpenText, Mic2, Wand2, LogOut, Download, Network, Image, Crown, CalendarRange, Video } from "lucide-react";
+import { BookOpenText, Mic2, Wand2, LogOut, Download, BarChart3, Image, Crown, CalendarRange, Video } from "lucide-react";
 import SiteFooter from "@/src/components/SiteFooter";
 import { cn } from "@/src/lib/utils";
 import { motion } from "motion/react";
@@ -60,13 +60,13 @@ const modules = [
   },
   {
     id: 'collection' as const,
-    title: '店铺总览',
-    desc: '店铺、商品、视频号、ADQ 与发货商家关系图谱',
-    icon: Network,
-    color: 'rose',
-    gradient: 'from-emerald-500 to-cyan-600',
-    bgLight: 'bg-emerald-50/50',
-    borderHover: 'hover:border-emerald-300/60',
+    title: '动态统计',
+    desc: '全平台 AI 模型每日消费估算、视频/图片/语音产出实时统计',
+    icon: BarChart3,
+    color: 'blue',
+    gradient: 'from-blue-600 to-indigo-700',
+    bgLight: 'bg-blue-50/50',
+    borderHover: 'hover:border-blue-300/60',
   },
   {
     id: 'topmodel' as const,

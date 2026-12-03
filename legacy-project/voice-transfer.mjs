@@ -4,7 +4,7 @@ import { readFile, stat, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { ALIYUN_VOICE_MODEL } from './aliyun-voice.mjs';
+import { ALIYUN_VOICE_PLUS_MODEL } from './aliyun-voice.mjs';
 
 export const VOICE_TRANSFER_MAX_SOURCE_BYTES = 500 * 1024 * 1024;
 export const VOICE_TRANSFER_MIN_DURATION_SECONDS = 1;
@@ -163,6 +163,8 @@ export function createVoiceTransferService({
   separatePollTimeoutMs = SEPARATE_POLL_TIMEOUT_MS,
   voiceDeployPollIntervalMs = VOICE_DEPLOY_POLL_INTERVAL_MS,
   voiceDeployMaxAttempts = VOICE_DEPLOY_MAX_ATTEMPTS,
+  voiceModel = ALIYUN_VOICE_PLUS_MODEL,
+  onSeparationUsage = null,
   sleepImpl = sleep,
 }) {
   // In-memory only: never writes to voice-archive.json.
@@ -601,6 +603,7 @@ export function createVoiceTransferService({
 
         reportProgress('分离人声与 BGM', 25);
         const { voiceUrl, musicUrl, retried } = await separateVoiceWithMediaKit(sliceWavPath, scene, mediaKey, mediaBase, () => reportProgress('分离服务请求波动，自动重试一次', 30));
+        try { onSeparationUsage?.({ durationSeconds: range.duration, scene, forCopyTransfer }); } catch {}
         if (forCopyTransfer) {
           if (!musicUrl) {
             throw fail(`${scene} 场景分离已完成，但服务未返回 music_audio_url，无法保留原 BGM；请检查上游结果`, 502);
@@ -781,7 +784,8 @@ export function createVoiceTransferService({
       }
 
       const vocalFingerprint = createHash('sha256').update(vocalBuffer).digest('hex');
-      let cachedVoice = tempVoiceCache.get(vocalFingerprint);
+      const voiceCacheKey = `${voiceModel}:${vocalFingerprint}`;
+      let cachedVoice = tempVoiceCache.get(voiceCacheKey);
       let reusedVoice = false;
 
       if (cachedVoice && cachedVoice.expiresAt > Date.now() && cachedVoice.voiceId) {
@@ -793,6 +797,7 @@ export function createVoiceTransferService({
           preferredName: `vt${vocalFingerprint.slice(0, 8)}`,
           audioData,
           req,
+          targetModel: voiceModel,
         });
         const voiceId = String(created?.output?.voice_id || created?.output?.voice || '').trim();
         if (!voiceId) {
@@ -800,10 +805,10 @@ export function createVoiceTransferService({
         }
         cachedVoice = {
           voiceId,
-          engineModel: created.engineModel || ALIYUN_VOICE_MODEL,
+          engineModel: created.engineModel || voiceModel,
           expiresAt: Date.now() + TEMP_VOICE_CACHE_TTL_MS,
         };
-        tempVoiceCache.set(vocalFingerprint, cachedVoice);
+        tempVoiceCache.set(voiceCacheKey, cachedVoice);
       }
 
       // Poll automatically when freshly enrolled voice is still DEPLOYING (409),
