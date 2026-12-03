@@ -12,6 +12,33 @@
 
 ## 后续修改记录
 
+### 2026-12-03 15:36（北京时间）· 运镜误杀修正与生成期自动纠偏修改前
+
+- Git 基线仍为 `16b5fa4`；摆件方向数 44。`legacy-project/ornament-creative.mjs`、`legacy-project/test-ornament-creative.mjs` 与本记录含有上一轮（15:32）未提交的绕背/局部溶解修复改动，`legacy-project/server.mjs` 修改前干净；四个文件修改前原样快照已存入 `docs/ornament-checkpoints/20261203-1536-before-motion-check-and-retry/`。
+- 用户反馈批量 10 条任务中 3 条（如 27、28）在提交收费视频前触发“本方向摆台应从首帧原位站稳，创意正文却要求移动或重新放置摆台”报错。排查确认 `inspectOrnamentMotionIssues` 只豁免了“摄影机…移动…摆台”，未豁免“摄影机沿/在/面向摆台…小弧线移动”这类以摆台为参照物的合法运镜句；且 `generateOrnamentIdeaPromptCore` 生成完提示词后未在免费文本阶段自检并自动纠偏 1 次。
+- 计划：保留收费提交前硬拦截，不改动视频提示词模板、参考图或 44 框架动作；仅补充“摄影机以摆台为参照物移动（且不含人手拿起/转动动词）”的精准豁免，并在 `generateOrnamentIdeaPromptCore` 触发动作冲突时自动重写 1 次。
+
+### 2026-12-03 15:38（北京时间）· 运镜误杀修正与生成期自动纠偏修改后
+
+- `inspectOrnamentMotionIssues` 新增 `cameraAroundProduct` 精准豁免：仅当分句主语为摄影机/镜头以摆台为参照物移动且不含人手拿起/搬放/转动动词时放行，避免误杀 27、28 等方向的合法小弧移/斜扫句；真正写错人手拿起/转动摆台或摆台自行运动的句子仍 100% 拦截。
+- `server.mjs` 的 `generateOrnamentIdeaPromptCore` 在包装完整提示词后自动运行一次 `inspectOrnamentMotionIssues`，若触发动作冲突则携带具体冲突原因自动请求文本模型重写 1 次再返回；手动与批量付费提交前的硬拦截继续保留。
+- 44 个方向动作、正背参考图提交逻辑、防背靠背、后撑实拍一致、无外力摆件不动及上一轮防绕背/防局部溶解规则均未改动。
+- 验证：`node legacy-project/test-ornament-creative.mjs`（新增 27/28 合法运镜句放行、含摄影机的人手拿起句仍拦截、`generatePaintingIdeaPromptCore` 动作冲突自动重写 1 次用例）、`node --check legacy-project/ornament-creative.mjs`、`node --check legacy-project/server.mjs`、`git diff --check` 全部通过。当前工作区未提交或部署；仅回撤本轮时以 `docs/ornament-checkpoints/20261203-1536-before-motion-check-and-retry/` 恢复上述四个文件，可保留 15:32 的绕背/局部溶解修复。
+
+### 2026-12-03 15:30（北京时间）· 运镜绕背与摆台局部溶解修复前
+
+- Git 基线 `16b5fa4`；摆件方向数 44，修改前工作区干净（`legacy-project/ornament-creative.mjs`、`legacy-project/test-ornament-creative.mjs`、本记录均无未提交改动；仍已留存基线副本至 `docs/ornament-checkpoints/20261203-1529-before-orbit-dissolve-fix/`）。
+- 用户复测 20 余条成片：背靠背及后撑瞎编基本消失，但 22、24、34 等运镜方向出现摄影机大角度绕至背面后，环境保持连续移动而仅摆台原地从背面溶解回正面的异常。根因为 `ornamentWanVideoMotionLock` 对 06–40 全部写明“允许侧拍及框架指定的侧后视角”，`ORNAMENT_SAME_OBJECT_RULE` 在纯正面方向也反复提及露出图 2 背板/固定座/支撑，加上 21–28 的“环视”词与 33–34 缓退后余时长，诱发镜头绕背并在“一镜到底 + 结尾回正面 + 摆台不自转”约束下触发局部溶解。
+- 计划按用户确认的方案 1 修改：保留 44 个方向正背实拍双图输入、`【唯一产品实体】` 与 `【正背同体连续性】` 防背靠背/防支架失真核心逻辑；仅对 36、39 保留侧后视角许可，33 个正面运镜方向锁定正前方视域不绕背；将 21/22/27 明确为单程小弧线移回正面，24 明确仅垂直升起不绕行，33/34 明确仅正面中轴直线缓退不绕行；全 44 方向补加严禁环境不变时摆台原地溶解/翻面的约束与提交前检查。
+
+### 2026-12-03 15:32（北京时间）· 运镜绕背与摆台局部溶解修复后
+
+- 44 个方向数量、前 42 个方向的 14/14/14 人数配比、所有方向继续发送正背（及可选侧）实拍参考图、`【唯一产品实体】`、`【正背同体连续性】` 防背靠背/后撑实拍一致及无外力摆件不动约束全部保持不变；未修改 `server.mjs` 或前端页面。
+- 新增 `ORNAMENT_SIDE_OR_BACK_DIRECTIONS`（`36, 39`）：`ornamentWanVideoMotionLock` 仅对 36、39 保留侧沿/侧后视角许可，其余 33 个正面运镜方向锁定“全程保持在摆台正前方视域内，绝不绕行至摆台侧后方或背面，不为展示图2而增加大角度环绕”；非 `2, 36, 39, 41` 的纯正面方向收敛 `ORNAMENT_SAME_OBJECT_RULE` 中主动描写图 2 背板/固定座/支撑形状的诱发句，同时保留单件同体及轻微露侧自然衔接图 2 实拍结构的兜底。
+- 21、22、27 保留弧线运镜感并改为“单程小弧线平稳移回正面、不绕至背面”（去除 22 号“环视”强触发词）；24 明确“仅在正前方缓慢垂直升起、不左右绕行”；33、34 明确“仅沿正面中轴平稳直线后退、不左右绕行、退到位后稳定停留”；21–28 组 `shotRule` 同步收紧为单程小弧移/垂直高度变化/侧移不绕背。
+- 全 44 个方向在 `ornamentDirectionWorldRule`（所有视频模型共用）及 `ornamentWanVideoMotionLock` 补加“严禁在环境保持连续时让摆台原地溶解、淡入淡出或凭空翻面”，`inspectOrnamentMotionIssues` 同步拦截正面正文中的原地溶解/翻面描述。
+- 验证：`node legacy-project/test-ornament-creative.mjs`（含 44 方向全量跨层自检：33 个正面运镜不带侧后许可、36/39 保留侧后许可、纯正面不含诱发图 2 细节句、全 44 方向禁止原地溶解且保留正背同体连续性）、`node --check legacy-project/ornament-creative.mjs`、`node --check legacy-project/server.mjs`、`git diff --check` 全部通过。未调用收费模型生成实片，需新生成 22、24、34（不要复用旧最终提示词）实测验证。当前工作区未提交或部署；回滚仅对照 `16b5fa4`（或 `docs/ornament-checkpoints/20261203-1529-before-orbit-dissolve-fix/`）撤回上述两个源码文件及本条记录。
+
 ### 2026-12-02 23:55（北京时间）· 摆台自行转动排查修改前
 
 - Git 基线 `c11fcc5`；摆件方向数 44。拟涉及 `legacy-project/ornament-creative.mjs`、`legacy-project/server.mjs`、`legacy-project/test-ornament-creative.mjs` 和本记录；这些文件修改前均无未提交内容，可从该 Git 基线恢复。

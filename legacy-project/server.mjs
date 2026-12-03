@@ -17220,8 +17220,18 @@ async function generateOrnamentIdeaPromptCore(apiKey, profile, idea, context) {
   const call = (text) => callDoubaoArkText({ apiKey, model: DEFAULT_DOUBAO_MULTIMODAL_MODEL, content: [{ type: 'input_text', text }], timeoutMs: 75 * 1000 });
   const prompt = String(await call(request) || '').trim();
   if (!prompt) throw new Error('模型返回的提示词为空');
-  const duration = resolveMaterialPromptDuration(prompt, range);
-  return { prompt: ensureOrnamentPrompt(normalizeMaterialPromptDuration(prompt, duration), normalized, idea.directionNumber, { style, scene: context.scene, character: context.character, variationIndex: context.elementVariationIndex }), duration };
+  const styleConfig = { style, scene: context.scene, character: context.character, variationIndex: context.elementVariationIndex };
+  const wrapPrompt = (rawText) => {
+    const duration = resolveMaterialPromptDuration(rawText, range);
+    return { prompt: ensureOrnamentPrompt(normalizeMaterialPromptDuration(rawText, duration), normalized, idea.directionNumber, styleConfig), duration };
+  };
+  let result = wrapPrompt(prompt);
+  const motionIssues = inspectOrnamentMotionIssues(result.prompt, idea.directionNumber);
+  if (motionIssues.length) {
+    const retryPrompt = String(await call(`${request}\n\n【上一次生成的提示词触发动作冲突，请重写】\n冲突原因：${motionIssues.join('；')}\n请保持场景风格、人物配置和本方向固定框架不变，修正上述动作冲突后重新输出完整中文视频提示词，以“总时长：X秒”结尾。`) || '').trim();
+    if (retryPrompt) result = wrapPrompt(retryPrompt);
+  }
+  return result;
 }
 
 function assertMaterialProductType(productType, ...sources) {
