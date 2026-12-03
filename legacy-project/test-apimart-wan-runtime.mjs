@@ -40,7 +40,7 @@ const fetchImpl = async (url, options = {}) => {
   }
   return Response.json({ output: { task_id: 'official' } });
 };
-const make = () => createApimartWanRuntime({ getDb: () => db, baseUrl, getToken: () => 'test-token', fetchImpl, now: () => time });
+const make = () => createApimartWanRuntime({ getDb: () => db, baseUrl, getToken: () => 'test-token', fetchImpl, limit: 2, now: () => time });
 const submit = (runtime, owner) => runtime.request(`${baseUrl}/videos/generations`, {
   method: 'POST', body: JSON.stringify({ model: 'wan3.0-video', prompt: 'test' }),
 }, owner);
@@ -121,11 +121,36 @@ legacy.exec(`CREATE TABLE painting_batch_runs(batch_run_id TEXT, model TEXT);
   INSERT INTO painting_batch_tasks VALUES (1, 'old', 'apimart-wan3_old-active', 'rendering');
   INSERT INTO painting_batch_tasks VALUES (2, 'old', '', 'needs_review');
   INSERT INTO painting_batch_tasks VALUES (3, 'old', '', 'prompt_ready');`);
-const upgraded = createApimartWanRuntime({ getDb: () => legacy, baseUrl, getToken: () => 'test-token', fetchImpl });
+const upgraded = createApimartWanRuntime({ getDb: () => legacy, baseUrl, getToken: () => 'test-token', fetchImpl, limit: 2 });
 await assert.rejects(submit(upgraded, 'batch:3'), error => error.apimartCapacity);
 assert.equal(legacy.prepare('SELECT COUNT(*) n FROM apimart_wan_admissions').get().n, 2);
 upgraded.release('batch:2');
 await submit(upgraded, 'batch:3');
 assert.equal(legacy.prepare('SELECT phase FROM apimart_wan_admissions WHERE owner=?').get('batch:3').phase, 'active');
 legacy.close();
+// Production default admits four globally; lowering back to two drains existing work.
+const fourDb = new DatabaseSync(':memory:');
+const makeFour = (options = {}) => createApimartWanRuntime({ getDb: () => fourDb, baseUrl, getToken: () => 'test-token', fetchImpl, now: () => time, ...options });
+const four = makeFour();
+const fourOther = makeFour();
+const beforeFour = posts;
+const fourResults = await Promise.allSettled(Array.from({length: 10}, (_, i) => submit(i % 2 ? four : fourOther, `four:${i}`)));
+assert.equal(fourResults.filter(r => r.status === 'fulfilled').length, 4);
+assert.equal(posts - beforeFour, 4, 'default is four across runtimes/devices, never ten');
+assert.equal(fourResults.filter(r => r.status === 'rejected' && r.reason.apimartCapacity).length, 6);
+await assert.rejects(submit(makeFour(), 'four:restart'), error => error.apimartCapacity);
+const lowered = makeFour({limit: 2});
+await assert.rejects(submit(lowered, 'lowered:new'), error => error.apimartCapacity);
+const activeIds = fourDb.prepare("SELECT task_id FROM apimart_wan_admissions WHERE phase='active'").all().map(row => row.task_id);
+for (const id of activeIds.slice(0, 2)) {
+  status.set(id, 'completed');
+  await lowered.request(`${baseUrl}/tasks/${id}`);
+}
+await assert.rejects(submit(lowered, 'lowered:new'), error => error.apimartCapacity, 'two remaining jobs fill the restored limit');
+status.set(activeIds[2], 'completed');
+await lowered.request(`${baseUrl}/tasks/${activeIds[2]}`);
+await submit(lowered, 'lowered:new');
+assert.equal(fourDb.prepare("SELECT COUNT(*) n FROM apimart_wan_admissions WHERE phase <> 'done'").get().n, 2);
+fourDb.close();
+console.log('PASS: default four-task admission across devices/restart, safe rollback to two drains existing jobs');
 console.log('PASS: relay global admission, restart safety, original-task reconciliation, unknown outcomes, official isolation, serialized cached image hosting');

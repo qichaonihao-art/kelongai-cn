@@ -77,6 +77,8 @@ try {
   const gateDb=server.getCollectionDb();
   gateDb.prepare("INSERT INTO apimart_wan_admissions VALUES (?, ?, 'active', ?)").run('busy-1','busy-1',Date.now());
   gateDb.prepare("INSERT INTO apimart_wan_admissions VALUES (?, ?, 'active', ?)").run('busy-2','busy-2',Date.now());
+  gateDb.prepare("INSERT INTO apimart_wan_admissions VALUES (?, ?, 'active', ?)").run('busy-3','busy-3',Date.now());
+  gateDb.prepare("INSERT INTO apimart_wan_admissions VALUES (?, ?, 'active', ?)").run('busy-4','busy-4',Date.now());
   const beforeQueue=calls.length;
   await server.processBatchTask(retryTask.id);
   retryTask=server.dbGetPaintingBatchTask(retryTask.id);

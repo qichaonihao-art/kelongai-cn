@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 const terminal = status => ['completed', 'succeeded', 'success', 'failed', 'cancelled', 'canceled', 'expired'].includes(String(status).toLowerCase());
 
 // Only the relay uses this service. Reservations survive restarts and cover all devices.
-export function createApimartWanRuntime({ getDb, baseUrl, getToken, fetchImpl = (...args) => fetch(...args), limit = 2, now = Date.now }) {
+export function createApimartWanRuntime({ getDb, baseUrl, getToken, fetchImpl = (...args) => fetch(...args), limit = 4, now = Date.now }) {
   let initialized = false;
   let reconciliation;
   let checkedAt = -Infinity;
