@@ -1672,55 +1672,164 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
           )}
         </section>
 
-        {/* Step 2: 导入音视频素材 */}
+        {/* Step 2: 空闲时导入素材，批量处理时自动切换为全局任务总览看板，完成后自动恢复 */}
         <section className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_8px_24px_-12px_rgba(79,70,229,0.08)] sm:p-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2.5">
               <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-indigo-50 text-[11px] font-bold text-indigo-700 ring-1 ring-indigo-200/70 tabular-nums">
                 2
               </span>
-              <h2 className="text-sm font-semibold text-slate-900">导入素材</h2>
+              <h2 className="text-sm font-semibold text-slate-900">
+                {busy && rows.length > 0 ? '全局任务进度' : '导入素材'}
+              </h2>
             </div>
 
-            {/* 统一克制的分段切换 */}
-            <div className="inline-flex rounded-xl bg-slate-100/90 p-1 ring-1 ring-slate-200/60" role="tablist" aria-label="素材来源">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={sourceMode === 'upload'}
-                disabled={busy || onlineLoading}
-                onClick={() => setSourceMode('upload')}
-                className={cn(
-                  'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-3.5 text-xs font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 disabled:cursor-not-allowed disabled:opacity-50',
-                  sourceMode === 'upload'
-                    ? 'bg-white text-indigo-700 shadow-2xs ring-1 ring-indigo-100'
-                    : 'text-slate-500 hover:text-slate-800'
-                )}
-              >
-                <Upload className="size-3.5" />
-                本地上传
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={sourceMode === 'link'}
-                disabled={busy || onlineLoading}
-                onClick={() => setSourceMode('link')}
-                className={cn(
-                  'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-3.5 text-xs font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 disabled:cursor-not-allowed disabled:opacity-50',
-                  sourceMode === 'link'
-                    ? 'bg-white text-indigo-700 shadow-2xs ring-1 ring-indigo-100'
-                    : 'text-slate-500 hover:text-slate-800'
-                )}
-              >
-                <Link2 className="size-3.5" />
-                在线链接
-              </button>
-            </div>
+            {busy && rows.length > 0 ? (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-indigo-200/80 bg-indigo-50/80 px-3 py-1 text-xs font-semibold text-indigo-700">
+                <span className="size-1.5 animate-pulse rounded-full bg-indigo-500 motion-reduce:animate-none" />
+                批量运行中
+              </span>
+            ) : (
+              /* 统一克制的分段切换 */
+              <div className="inline-flex rounded-xl bg-slate-100/90 p-1 ring-1 ring-slate-200/60" role="tablist" aria-label="素材来源">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={sourceMode === 'upload'}
+                  disabled={busy || onlineLoading}
+                  onClick={() => setSourceMode('upload')}
+                  className={cn(
+                    'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-3.5 text-xs font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 disabled:cursor-not-allowed disabled:opacity-50',
+                    sourceMode === 'upload'
+                      ? 'bg-white text-indigo-700 shadow-2xs ring-1 ring-indigo-100'
+                      : 'text-slate-500 hover:text-slate-800'
+                  )}
+                >
+                  <Upload className="size-3.5" />
+                  本地上传
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={sourceMode === 'link'}
+                  disabled={busy || onlineLoading}
+                  onClick={() => setSourceMode('link')}
+                  className={cn(
+                    'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-3.5 text-xs font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 disabled:cursor-not-allowed disabled:opacity-50',
+                    sourceMode === 'link'
+                      ? 'bg-white text-indigo-700 shadow-2xs ring-1 ring-indigo-100'
+                      : 'text-slate-500 hover:text-slate-800'
+                  )}
+                >
+                  <Link2 className="size-3.5" />
+                  在线链接
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="mt-4">
-            {sourceMode === 'upload' ? (
+            {busy && rows.length > 0 ? (() => {
+              const totalCount = rows.length;
+              const settledUnits = rows.reduce((sum, r) => {
+                if (r.stage === '已完成' || r.stage === '待确认' || r.stage === '待生成' || r.stage === '失败') return sum + 100;
+                if (['上传中', '分析中', '生成中'].includes(r.stage)) return sum + Math.max(5, Math.min(99, r.progress ?? 0));
+                return sum;
+              }, 0);
+              const overallPercent = Math.round(settledUnits / Math.max(1, totalCount));
+              const activeNames = activeRows.map((r) => r.fileName).slice(0, 2).join('、');
+
+              return (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  aria-atomic="true"
+                  className="relative overflow-hidden rounded-xl border border-indigo-200/80 bg-gradient-to-br from-indigo-50/55 via-white to-violet-50/45 p-4 shadow-[0_4px_18px_-10px_rgba(79,70,229,0.22)] sm:p-5"
+                >
+                  <div className="copy-transfer-scan pointer-events-none absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-indigo-200/35 to-transparent" />
+
+                  {/* 顶部实时动态 + 全局百分比 */}
+                  <div className="relative flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <span className="flex size-10 shrink-0 items-end justify-center gap-[2.5px] rounded-xl bg-gradient-to-br from-indigo-50 to-violet-50 pb-2.5 ring-1 ring-indigo-200/70">
+                        <span className="ai-wave-bar h-3.5 w-[2.5px] rounded-full bg-indigo-500" />
+                        <span className="ai-wave-bar h-4 w-[2.5px] rounded-full bg-violet-500" />
+                        <span className="ai-wave-bar h-3 w-[2.5px] rounded-full bg-indigo-500" />
+                        <span className="ai-wave-bar h-4 w-[2.5px] rounded-full bg-cyan-500" />
+                      </span>
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-semibold text-slate-900">
+                          {activeRows.length > 0
+                            ? `正在处理 ${activeRows.length} 条任务${activeNames ? ` · ${activeNames}` : ''}`
+                            : '正在推进批量任务…'}
+                        </p>
+                        <p className="mt-0.5 text-xs text-slate-500 tabular-nums">
+                          {activeRow
+                            ? `${activeRow.stage} · ${activeRow.detail || '处理中'} · 已用时 ${Math.floor(Math.max(0, now - (activeRow.startedAt || now)) / 60000)}分${String(Math.floor(Math.max(0, now - (activeRow.startedAt || now)) / 1000) % 60).padStart(2, '0')}秒`
+                            : '请保持页面打开，完成后自动恢复上传区'}
+                        </p>
+                      </div>
+                    </div>
+                    <span className="font-mono text-2xl font-bold tracking-tight tabular-nums text-indigo-600">
+                      {overallPercent}%
+                    </span>
+                  </div>
+
+                  {/* 全局总进度条 */}
+                  <div className="relative mt-4 h-2 overflow-hidden rounded-full bg-indigo-100/80">
+                    <div
+                      className="relative h-full overflow-hidden rounded-full bg-gradient-to-r from-indigo-600 via-violet-500 to-cyan-500 transition-[width] duration-700"
+                      style={{ width: `${Math.max(4, overallPercent)}%` }}
+                    >
+                      <div className="ai-progress-shimmer absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-white/45 to-transparent" />
+                    </div>
+                  </div>
+
+                  {/* 全局状态指标卡 */}
+                  <div className="relative mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                    <div className="rounded-xl border border-slate-200/80 bg-white/90 px-3.5 py-2.5">
+                      <span className="text-[11px] font-medium text-slate-400">总任务</span>
+                      <p className="mt-0.5 font-mono text-lg font-bold tabular-nums text-slate-900">{totalCount}</p>
+                    </div>
+                    <div className="rounded-xl border border-indigo-200/80 bg-indigo-50/50 px-3.5 py-2.5">
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-indigo-600">
+                        <span className="size-1.5 animate-pulse rounded-full bg-indigo-500 motion-reduce:animate-none" />
+                        进行中
+                      </span>
+                      <p className="mt-0.5 font-mono text-lg font-bold tabular-nums text-indigo-700">{activeRows.length}</p>
+                    </div>
+                    <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/45 px-3.5 py-2.5">
+                      <span className="text-[11px] font-medium text-emerald-700">
+                        {reviewCount > 0 && doneCount === 0 ? '待确认' : '已完成'}
+                      </span>
+                      <div className="mt-0.5 flex items-baseline gap-1.5">
+                        <p className="font-mono text-lg font-bold tabular-nums text-emerald-700">
+                          {reviewCount > 0 && doneCount === 0 ? reviewCount : doneCount}
+                        </p>
+                        {reviewCount > 0 && doneCount > 0 && (
+                          <span className="text-[11px] font-medium text-amber-600 tabular-nums">待确认 {reviewCount}</span>
+                        )}
+                      </div>
+                    </div>
+                    <div
+                      className={cn(
+                        'rounded-xl border px-3.5 py-2.5',
+                        failedCount > 0
+                          ? 'border-rose-200/90 bg-rose-50/60'
+                          : 'border-slate-200/80 bg-white/90'
+                      )}
+                    >
+                      <span className={cn('text-[11px] font-medium', failedCount > 0 ? 'text-rose-600' : 'text-slate-400')}>
+                        失败
+                      </span>
+                      <p className={cn('mt-0.5 font-mono text-lg font-bold tabular-nums', failedCount > 0 ? 'text-rose-600' : 'text-slate-400')}>
+                        {failedCount}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              );
+            })() : sourceMode === 'upload' ? (
               <label
                 onDragOver={handleDragOver}
                 onDragLeave={handleDragLeave}
