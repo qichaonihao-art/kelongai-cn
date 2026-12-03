@@ -198,6 +198,45 @@ export function buildCopySpeech(text, slotSeconds, hints = []) {
   return { text: `<speak>${fragments.join('')}</speak>`, enableSsml: true };
 }
 
+// Build exact original-vocal windows covering ONLY unchanged sentences so gaps between
+// replaced sentences never leak chopped half-syllables from ASR timestamp drift.
+export function computeKeptOriginalWindows(edited, duration) {
+  const safeDuration = Math.max(0, Number(duration) || 0);
+  if (!safeDuration) return [];
+  const list = Array.isArray(edited) ? edited : [];
+  const replaced = list.filter((s) => s.original !== s.revised);
+  const kept = list.filter((s) => s.original === s.revised);
+  if (!replaced.length) return [{ start: 0, end: safeDuration }];
+  if (!kept.length) return [];
+
+  const windows = [];
+  for (const item of kept) {
+    let start = Math.max(0, item.start - 0.06);
+    let end = Math.min(safeDuration, item.end + 0.08);
+    // Never encroach within 40ms of any replaced sentence boundary.
+    for (const rep of replaced) {
+      if (rep.end <= item.start + 0.05) {
+        start = Math.max(start, Math.min(item.start, rep.end + 0.04));
+      }
+      if (rep.start >= item.end - 0.05) {
+        end = Math.min(end, Math.max(item.end, rep.start - 0.04));
+      }
+    }
+    if (end - start < 0.04) continue;
+    const prev = windows[windows.length - 1];
+    const hasReplacedBetween = prev && replaced.some((rep) => rep.start >= prev.end - 0.05 && rep.end <= start + 0.05);
+    if (prev && !hasReplacedBetween && start - prev.end <= 0.35) {
+      prev.end = Math.max(prev.end, end);
+    } else {
+      windows.push({
+        start: Math.round(start * 1000) / 1000,
+        end: Math.round(end * 1000) / 1000,
+      });
+    }
+  }
+  return windows;
+}
+
 export function normalizeCopySentences(raw, duration) {
   if (!Array.isArray(raw) || raw.length > MAX_SENTENCES) throw fail('语音句子过多，请先截短素材', 422);
   const result = raw.map((s) => ({
@@ -354,35 +393,56 @@ export function createCopyTransferService({ uploadTempDir, voiceService, exec, e
     }
     const outputId = randomBytes(12).toString('hex');
     const outputPath = path.join(uploadTempDir, `${outputId}_copy_transfer.mp3`);
-    // Keep the source music on its original timeline. Unchanged vocal windows are
-    // copied exactly; only revised sentence windows use synthesized voice.
+    // Keep the source music on its original timeline. Only unchanged sentence windows
+    // are copied from the original vocal track so gaps between replaced sentences never
+    // leak chopped half-syllables; both original and cloned clips pass through a shared
+    // vocal glue bus before mixing with BGM so tone and loudness match seamlessly.
     const inputs = ['-i', vocalPath];
     if (musicPath) inputs.push('-i', musicPath);
     for (const replacement of replacements) inputs.push('-i', replacement.audioPath);
     const filters = [musicPath ? '[1:a]aresample=24000,volume=0.9[bed]' : `anullsrc=r=24000:cl=mono,atrim=duration=${plan.duration.toFixed(3)}[bed]`];
-    const parts = ['[bed]'];
-    let cursor = 0;
-    let clipIndex = 0;
-    const addOriginal = (start, end) => {
-      if (end - start < 0.025) return;
-      const label = `orig${clipIndex++}`;
-      const span = end - start;
-      filters.push(`[0:a]atrim=start=${start.toFixed(3)}:end=${end.toFixed(3)},asetpts=PTS-STARTPTS,afade=t=in:st=0:d=0.015,afade=t=out:st=${Math.max(0, span - 0.015).toFixed(3)}:d=0.015,adelay=${Math.round(start * 1000)}:all=1[${label}]`);
-      parts.push(`[${label}]`);
-    };
+    const vocalParts = [];
+    const keptWindows = computeKeptOriginalWindows(edited, plan.duration);
+    const origToneFilter = 'aresample=24000,highpass=f=85,equalizer=f=3000:t=q:w=1.2:g=1.4,highshelf=f=6000:g=1.5';
+    const newToneFilter = 'highpass=f=85,equalizer=f=3200:t=q:w=1.2:g=-1.5,highshelf=f=6200:g=-4.0,lowpass=f=8500,aecho=0.85:0.88:16:0.06';
+
+    keptWindows.forEach((win, clipIndex) => {
+      const span = win.end - win.start;
+      if (span < 0.04) return;
+      const label = `orig${clipIndex}`;
+      const fadeDur = Math.min(0.025, span / 3);
+      filters.push(
+        `[0:a]atrim=start=${win.start.toFixed(3)}:end=${win.end.toFixed(3)},asetpts=PTS-STARTPTS,${origToneFilter},afade=t=in:st=0:d=${fadeDur.toFixed(3)},afade=t=out:st=${Math.max(0, span - fadeDur).toFixed(3)}:d=${fadeDur.toFixed(3)},adelay=${Math.round(win.start * 1000)}:all=1[${label}]`
+      );
+      vocalParts.push(`[${label}]`);
+    });
+
     replacements.forEach((replacement, index) => {
-      addOriginal(cursor, replacement.start);
       const label = `new${index}`;
       const span = replacement.end - replacement.start;
-      const fadeEnd = Math.max(0, Math.min(span, replacement.playedDuration || span) - 0.015);
+      const effectiveDur = Math.min(span, replacement.playedDuration || span);
+      const fadeIn = Math.min(0.02, effectiveDur / 4);
+      const fadeOut = Math.min(0.025, effectiveDur / 4);
+      const fadeEnd = Math.max(0, effectiveDur - fadeOut);
       const tempoFilter = Math.abs(replacement.tempo - 1) < 0.005 ? '' : `,atempo=${replacement.tempo.toFixed(5)}`;
       const volumeFilter = Math.abs(replacement.gainDb || 0) < 0.3 ? '' : `,volume=${replacement.gainDb.toFixed(2)}dB`;
-      filters.push(`[${index + (musicPath ? 2 : 1)}:a]aresample=24000${tempoFilter}${volumeFilter},atrim=duration=${span.toFixed(3)},asetpts=PTS-STARTPTS,afade=t=in:st=0:d=0.015,afade=t=out:st=${fadeEnd.toFixed(3)}:d=0.015,adelay=${Math.round(replacement.start * 1000)}:all=1[${label}]`);
-      parts.push(`[${label}]`);
-      cursor = replacement.end;
+      filters.push(
+        `[${index + (musicPath ? 2 : 1)}:a]aresample=24000${tempoFilter},${newToneFilter}${volumeFilter},atrim=duration=${span.toFixed(3)},asetpts=PTS-STARTPTS,afade=t=in:st=0:d=${fadeIn.toFixed(3)},afade=t=out:st=${fadeEnd.toFixed(3)}:d=${fadeOut.toFixed(3)},adelay=${Math.round(replacement.start * 1000)}:all=1[${label}]`
+      );
+      vocalParts.push(`[${label}]`);
     });
-    addOriginal(cursor, plan.duration);
-    filters.push(`${parts.join('')}amix=inputs=${parts.length}:duration=longest:normalize=0,apad,atrim=duration=${plan.duration.toFixed(3)},alimiter=limit=0.95[out]`);
+
+    if (vocalParts.length > 0) {
+      const vocalGlue = 'acompressor=threshold=-20dB:ratio=2.2:attack=12:release=120:makeup=1.2dB,alimiter=limit=0.92';
+      if (vocalParts.length === 1) {
+        filters.push(`${vocalParts[0]}${vocalGlue}[vocals]`);
+      } else {
+        filters.push(`${vocalParts.join('')}amix=inputs=${vocalParts.length}:duration=longest:normalize=0,${vocalGlue}[vocals]`);
+      }
+      filters.push(`[bed][vocals]amix=inputs=2:duration=longest:normalize=0,apad,atrim=duration=${plan.duration.toFixed(3)},alimiter=limit=0.95[out]`);
+    } else {
+      filters.push(`[bed]apad,atrim=duration=${plan.duration.toFixed(3)},alimiter=limit=0.95[out]`);
+    }
     onProgress('按原时间轴混合人声与 BGM', 85);
     await exec('ffmpeg', [
       '-y', ...inputs, '-filter_complex', filters.join(';'), '-map', '[out]',

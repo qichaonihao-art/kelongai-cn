@@ -1,17 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { resolveReplacementTempo } from './copy-transfer.mjs';
+import { computeKeptOriginalWindows, createCopyTransferService, resolveReplacementTempo } from './copy-transfer.mjs';
 import { createCopyTransferTemplateStore } from './copy-transfer-templates.mjs';
 
-test('resolveReplacementTempo keeps natural speed when synthesized audio is shorter than slot', () => {
+const execFileAsync = promisify(execFile);
+
+test('resolveReplacementTempo gently slows to 0.90x when synthesized audio is shorter than slot', () => {
   // 12-char sentence in a 3.4s slow original slot, TTS takes 2.3s (ratio 0.676)
   const result = resolveReplacementTempo(2.3, 3.4, '一个人的家应该挂哪两句话？');
-  assert.equal(result.tempo, 1.0);
-  assert.equal(result.playedDuration, 2.3);
+  assert.equal(result.tempo, 0.9);
+  assert.ok(Math.abs(result.playedDuration - 2.3 / 0.9) < 0.01);
 });
 
 test('resolveReplacementTempo gently aligns close durations and allows up to 1.35x speedup', () => {
@@ -71,6 +75,84 @@ test('createCopyTransferTemplateStore persists templates with 1 or 2 painting im
     assert.equal(removed.templates.length, 0);
     assert.equal(existsSync(srcImg.filePath), false);
     assert.equal(existsSync(tgtImg.filePath), false);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('computeKeptOriginalWindows skips gaps between adjacent replaced sentences to prevent half-syllable leaks', () => {
+  const edited = [
+    { original: '第一句挂画', revised: '第一句摆台', start: 0.2, end: 3.1 },
+    { original: '第二句保留', revised: '第二句保留', start: 3.2, end: 6.0 },
+    { original: '第三句也保留', revised: '第三句也保留', start: 6.2, end: 8.8 },
+    { original: '第四句挂画', revised: '第四句摆台', start: 9.0, end: 10.75 },
+    // 0.35s gap between two replaced sentences (10.75 -> 11.10): MUST NOT be copied from original vocal!
+    { original: '第五句锦鲤挂画', revised: '第五句锦鲤摆台', start: 11.1, end: 15.0 },
+  ];
+  const windows = computeKeptOriginalWindows(edited, 15.5);
+  assert.equal(windows.length, 1);
+  assert.ok(windows[0].start >= 3.14 && windows[0].start <= 3.2);
+  assert.ok(windows[0].end >= 8.8 && windows[0].end <= 8.96);
+});
+
+test('render executes real ffmpeg vocal-glue + tone-match filter graph without errors', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'ct-ffmpeg-'));
+  try {
+    const vocalId = 'aaaaaaaaaaaaaaaaaaaaaaaa';
+    const musicId = 'bbbbbbbbbbbbbbbbbbbbbbbb';
+    const vocalPath = path.join(dir, `${vocalId}_vt_vocal.wav`);
+    const musicPath = path.join(dir, `${musicId}_vt_music.wav`);
+    const ttsPath = path.join(dir, 'tts_rep.mp3');
+
+    await execFileAsync('ffmpeg', ['-y', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=8', '-ac', '1', '-ar', '24000', vocalPath]);
+    await execFileAsync('ffmpeg', ['-y', '-f', 'lavfi', '-i', 'sine=frequency=220:duration=8', '-ac', '2', '-ar', '24000', musicPath]);
+    await execFileAsync('ffmpeg', ['-y', '-f', 'lavfi', '-i', 'sine=frequency=520:duration=2.4', '-ac', '1', '-ar', '24000', '-c:a', 'libmp3lame', ttsPath]);
+
+    const service = createCopyTransferService({
+      uploadTempDir: dir,
+      exec: execFileAsync,
+      scheduleCleanup: () => {},
+      probeDuration: async (p) => {
+        const { stdout } = await execFileAsync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=noprint_wrappers=1:nokey=1', p]);
+        return Number(stdout.trim());
+      },
+      editText: async () => ([
+        { index: 0, patches: [{ from: '挂画', to: '摆台' }] },
+        { index: 2, patches: [{ from: '挂在墙上', to: '摆在桌上' }] },
+      ]),
+      voiceService: {
+        async separateForCopy() {
+          return {
+            vocalId,
+            musicId,
+            endSeconds: 8,
+            speakers: [{ speakerId: '0', label: '音色 1', durationSeconds: 8, vocalId, vocalUrl: `/uploads/${vocalId}_vt_vocal.wav` }],
+            sentences: [
+              { text: '这款挂画很好看', speaker_id: 0, begin_time: 200, end_time: 2800 },
+              { text: '今年非常适合入手', speaker_id: 0, begin_time: 3000, end_time: 5200 },
+              { text: '直接挂在墙上就行', speaker_id: 0, begin_time: 5500, end_time: 7800 },
+            ],
+          };
+        },
+        async synthesizeMp3() {
+          return { audioUrl: `/uploads/${path.basename(ttsPath)}` };
+        },
+      },
+    });
+
+    const analyzed = await service.analyze({
+      sourceId: 'cccccccccccccccccccccccc',
+      profile: {
+        source: { name: '挂画', usage: '挂墙' },
+        target: { name: '摆台', usage: '摆桌' },
+      },
+    });
+    const rendered = await service.render({
+      planId: analyzed.planId,
+      revisions: analyzed.sentences.map((s) => s.revised),
+    }, {});
+    assert.ok(rendered.audioUrl.endsWith('.mp3'));
+    assert.ok(rendered.size > 1000);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
