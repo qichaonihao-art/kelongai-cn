@@ -1,3 +1,4 @@
+import { isWanVideoModel } from '../lib/creative';
 import { useEffect, useRef, useState } from 'react';
 import { Loader2, History, X, Download, RefreshCw, UserRound, Check, Upload, Film, FolderOpen, Play, ZoomIn, Image as ImageIcon } from 'lucide-react';
 import VideoEditElapsed, { formatVideoEditElapsed } from '@/src/components/VideoEditElapsed';
@@ -7,7 +8,7 @@ import HistoryVideoThumbnail from '@/src/components/HistoryVideoThumbnail';
 import { getKelongDeviceId, getSeedanceRatePerSecond } from '@/src/lib/creative';
 import { blobToFile, getUploadHistoryItem, loadUploadHistorySummaries, saveUploadHistory, formatHistoryTime, type UploadHistoryItem, type UploadHistorySummaryItem } from '@/src/lib/uploadHistory';
 
-type Model = 'doubao-seedance-2-0-260128' | 'doubao-seedance-2-5-260628' | 'wan3.0-video';
+type Model = 'doubao-seedance-2-0-260128' | 'doubao-seedance-2-5-260628' | 'wan3.0-video' | 'apimart-wan3.0-video';
 type PersonMode = 'keep' | 'generate';
 type FaceMode = 'mask' | 'no-visible-face';
 type AudioMode = 'preserve' | 'rewrite' | 'new-voice' | 'silent' | 'generate';
@@ -46,8 +47,8 @@ const STAGES: Record<string, string> = {
   awaiting_confirmation: '提交待确认，请核对上游任务',
   finalizing: '正在处理声音并保存成片', completed: '视频编辑完成', failed: '处理未完成',
 };
-const modelLabel = (model: Model) => model === 'wan3.0-video' ? '万相 3.0（千问）' : model.includes('2-5') ? 'Seedance 2.5' : 'Seedance 2.0';
-const providerLabel = (model: Model) => model === 'wan3.0-video' ? '阿里云' : '火山';
+const modelLabel = (model: Model) => model === 'apimart-wan3.0-video' ? '万相3（第三方测试）' : isWanVideoModel(model) ? '万相 3.0（千问）' : model.includes('2-5') ? 'Seedance 2.5' : 'Seedance 2.0';
+const providerLabel = (model: Model) => model === 'apimart-wan3.0-video' ? 'APIMart' : isWanVideoModel(model) ? '阿里云' : '火山';
 const busyTask = (task: PersonTask | null) => !!task && !['completed', 'failed'].includes(task.stage);
 function deviceIdForRequest() {
   const deviceId = getKelongDeviceId();
@@ -408,10 +409,10 @@ export default function PersonReplacementPanel({ onSaveToLibrary, incomingClip }
       </div>
       <div className="grid grid-cols-2 gap-3">
         <label className="text-xs font-bold">生成模型<select aria-label="视频编辑模型" value={model} onChange={event => { const next = event.target.value as Model; setModel(next); setResolution('480p'); }} className={`${inputClass} mt-2`}>
-          <option value="doubao-seedance-2-0-260128">Seedance 2.0</option><option value="doubao-seedance-2-5-260628">Seedance 2.5</option><option value="wan3.0-video">万相 3.0（千问）</option>
+          <option value="doubao-seedance-2-0-260128">Seedance 2.0</option><option value="doubao-seedance-2-5-260628">Seedance 2.5</option><option value="wan3.0-video">万相 3.0（官方）</option><option value="apimart-wan3.0-video">万相3（第三方测试）</option>
         </select></label>
         <label className="text-xs font-bold">分辨率<select aria-label="视频编辑分辨率" value={resolution} onChange={event => setResolution(event.target.value)} className={`${inputClass} mt-2`}>
-          <option value="480p">480P</option><option value="720p">720P</option>{model === 'wan3.0-video' && <option value="1080p">1080P</option>}
+          <option value="480p">480P</option><option value="720p">720P</option>{isWanVideoModel(model) && <option value="1080p">1080P</option>}
         </select></label>
       </div>
       <label className="block text-xs font-bold">声音<select aria-label="视频编辑声音" value={audioMode} onChange={event => setAudioMode(event.target.value as AudioMode)} className={`${inputClass} mt-2`}>
@@ -419,7 +420,7 @@ export default function PersonReplacementPanel({ onSaveToLibrary, incomingClip }
       </select></label>
       {audioMode === 'new-voice' && <label className="block text-xs font-bold">目标音色描述（选填）<input aria-label="人物替换目标音色" value={voiceDescription} onChange={event => setVoiceDescription(event.target.value)} maxLength={500} className={`${inputClass} mt-2`} placeholder="例如：自然亲切的成年女声，普通话，语速适中" /><span className="mt-1 block text-[11px] font-normal leading-5 text-slate-500">不填时按人物要求匹配新声音，不沿用原人物音色。</span></label>}
       {['rewrite', 'new-voice'].includes(audioMode) ? <label className="block text-xs font-bold">新台词<textarea aria-label="人物替换新台词" value={dialogue} onChange={event => setDialogue(event.target.value)} maxLength={2000} rows={4} className={`${inputClass} mt-2`} placeholder="填写希望人物说的完整台词，口型将跟随新台词。" /><span className="mt-1 block text-[11px] font-normal leading-5 text-slate-500">{audioMode === 'rewrite' ? '原视频需要有清晰人声，用于参考原音色。' : '使用新音色，不要求原视频有人声。'}台词长度尽量适合原视频时长，声音与新口型由模型一同处理。</span></label> : audioMode === 'preserve' ? <p className="text-[11px] leading-5 text-slate-500">默认保留原台词、音色、背景音乐与环境声，口型由视频编辑模型同步处理。</p> : null}
-      <p className="text-[11px] leading-5 text-slate-500">支持4–{maxDuration}秒，尽量保留原片比例和动作。{estimate ? `视频生成预估 ¥${estimate}` : duration ? '当前分辨率暂无费用估算' : '上传视频后显示可用的生成费用估算'}{model === 'wan3.0-video' && '（按输入与输出等长估算，阿里云合计计费）'}；{faceMode === 'mask' ? '首次打码另计费用，可复用时不重复打码，' : '已选择跳过人脸打码，'}实际费用以平台账单为准。</p>
+      <p className="text-[11px] leading-5 text-slate-500">支持4–{maxDuration}秒，尽量保留原片比例和动作。{estimate ? `视频生成预估 ¥${estimate}` : duration ? '当前分辨率暂无费用估算' : '上传视频后显示可用的生成费用估算'}{model === 'wan3.0-video' && '（按输入与输出等长估算，阿里云合计计费）'}{model === 'apimart-wan3.0-video' && '（按输出时长及充值折算七折估算）'}；{faceMode === 'mask' ? '首次打码另计费用，可复用时不重复打码，' : '已选择跳过人脸打码，'}实际费用以平台账单为准。</p>
     </fieldset>
     <button type="button" disabled={locked || !!pendingRequest || !video || (['rewrite', 'new-voice'].includes(audioMode) && !dialogue.trim())} onClick={() => void submit()} className="inline-flex items-center gap-2 rounded-full bg-violet-600 px-5 py-3 text-xs font-bold text-white disabled:opacity-50">
       {locked ? <Loader2 size={16} className="animate-spin" /> : <UserRound size={16} />}{uploading ? `正在上传 ${uploadProgress}%` : '开始视频编辑'}

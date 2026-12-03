@@ -96,6 +96,7 @@ import {
   extractDialogueLines,
   stripReverseMarkers,
   resolveAutoAudioSetting,
+  isWanVideoModel,
   sha256File,
   type CreativeReverseModel,
   type CreativeHistoryItem,
@@ -715,7 +716,7 @@ const WAN3_RESOLUTIONS = ['480p', '720p', '1080p'] as const;
 const SEEDANCE_DURATIONS = Array.from({ length: 12 }, (_, index) => index + 4);
 const SEEDANCE_DURATIONS_2_5 = Array.from({ length: 27 }, (_, index) => index + 4);
 const WAN3_DURATIONS = Array.from({ length: 29 }, (_, index) => index + 2);
-type SeedanceModelId = 'doubao-seedance-2-0-260128' | 'doubao-seedance-2-0-fast-260128' | 'doubao-seedance-2-0-mini-260615' | 'doubao-seedance-2-5-260628' | 'MiniMax-H3' | 'wan3.0-video';
+type SeedanceModelId = 'doubao-seedance-2-0-260128' | 'doubao-seedance-2-0-fast-260128' | 'doubao-seedance-2-0-mini-260615' | 'doubao-seedance-2-5-260628' | 'MiniMax-H3' | 'wan3.0-video' | 'apimart-wan3.0-video';
 // Temporarily retired; retain existing task playback, polling and library saving.
 const VIDEO_DIRECT_PAINTING_ENABLED = false;
 type SeedanceTaskMode = 'generate' | 'video-edit-painting';
@@ -803,7 +804,8 @@ function appendClipAudioDirective(prompt: string, mode: ClipAudioMode, dialogueL
 
 function getSeedanceModelLabel(model: SeedanceModelId) {
   if (model === 'MiniMax-H3') return 'MiniMax H3 试验版';
-  if (model === 'wan3.0-video') return '千问 Wan3.0 Video';
+  if (model === 'apimart-wan3.0-video') return '万相3（第三方测试）';
+  if (isWanVideoModel(model)) return '千问 Wan3.0 Video（官方）';
   if (model === 'doubao-seedance-2-5-260628') return 'Seedance 2.5 测试版';
   if (model === 'doubao-seedance-2-0-mini-260615') return 'Seedance 2.0 mini';
   if (model === 'doubao-seedance-2-0-fast-260128') return 'Seedance 2.0 Fast';
@@ -812,7 +814,7 @@ function getSeedanceModelLabel(model: SeedanceModelId) {
 
 function getSeedanceResolutions(model: SeedanceModelId) {
   if (model === 'MiniMax-H3') return MINIMAX_H3_RESOLUTIONS;
-  if (model === 'wan3.0-video') return WAN3_RESOLUTIONS;
+  if (isWanVideoModel(model)) return WAN3_RESOLUTIONS;
   if (model === 'doubao-seedance-2-5-260628') return SEEDANCE_RESOLUTIONS_2_5;
   if (model === 'doubao-seedance-2-0-mini-260615' || model === 'doubao-seedance-2-0-fast-260128') return SEEDANCE_RESOLUTIONS_2_0_MINI;
   return SEEDANCE_RESOLUTIONS_2_0;
@@ -820,7 +822,7 @@ function getSeedanceResolutions(model: SeedanceModelId) {
 
 function getDefaultSeedanceResolution(model: SeedanceModelId): SeedanceResolution {
   if (model === 'MiniMax-H3') return '768p';
-  if (model === 'wan3.0-video') return '480p';
+  if (isWanVideoModel(model)) return '480p';
   return '720p';
 }
 
@@ -832,6 +834,7 @@ function isSeedanceModelId(value: unknown): value is SeedanceModelId {
     'doubao-seedance-2-5-260628',
     'MiniMax-H3',
     'wan3.0-video',
+    'apimart-wan3.0-video',
   ].includes(String(value));
 }
 
@@ -1326,7 +1329,7 @@ function loadSeedanceHistory() {
       .map((item) => ({
         ...item,
         // Records created before model switching were all Seedance 2.0.
-        model: item.model === 'doubao-seedance-2-5-260628' || item.model === 'doubao-seedance-2-0-fast-260128' || item.model === 'doubao-seedance-2-0-mini-260615' || item.model === 'MiniMax-H3' || item.model === 'wan3.0-video'
+        model: item.model === 'doubao-seedance-2-5-260628' || item.model === 'doubao-seedance-2-0-fast-260128' || item.model === 'doubao-seedance-2-0-mini-260615' || item.model === 'MiniMax-H3' || isWanVideoModel(item.model)
           ? item.model as SeedanceModelId
           : 'doubao-seedance-2-0-260128' as SeedanceModelId,
         taskMode: item.taskMode === 'video-edit-painting'
@@ -1741,6 +1744,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
   const [dashscopeApiConfigured, setDashscopeApiConfigured] = useState(true);
   const [seedanceApiConfigured, setSeedanceApiConfigured] = useState(true);
   const [minimaxApiConfigured, setMinimaxApiConfigured] = useState(true);
+  const [apimartApiConfigured, setApimartApiConfigured] = useState(true);
   const [publicBaseUrlConfigured, setPublicBaseUrlConfigured] = useState(false);
   const [doubaoMultimodalModel, setDoubaoMultimodalModel] = useState('doubao-seed-2-1-pro-260628');
   const [qwenMultimodalModel, setQwenMultimodalModel] = useState('qwen3.8-max');
@@ -2516,6 +2520,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
       setDashscopeApiConfigured(status.dashscopeApiKey);
       setSeedanceApiConfigured(status.seedanceApiKey);
       setMinimaxApiConfigured(status.minimaxApiKey);
+      setApimartApiConfigured(status.gptImageApiKey);
       setPublicBaseUrlConfigured(status.publicBaseUrl);
       setDoubaoMultimodalModel(status.doubaoMultimodalModel || '');
       setQwenMultimodalModel(status.qwenMultimodalModel || 'qwen3.8-max');
@@ -3150,7 +3155,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
     // 用户的全局默认永久改成「开声音」。
     // nextGenerateAudio 为 null 表示不表态（历史记录、AI 未按格式输出、该模式不适用、H3 模型），
     // 保持用户设置；false 是明确的「关」。所以这里必须判 !== null，不能简写成 if (x)。
-    const nextGenerateAudio = resolveAutoAudioSetting({ hasSpeech, explicitPreference: explicitAudio ?? (seedanceModel === 'wan3.0-video' ? extractExplicitAudioPreference(latestAssistantText) : null), mode: activeMode, model: seedanceModel });
+    const nextGenerateAudio = resolveAutoAudioSetting({ hasSpeech, explicitPreference: explicitAudio ?? (isWanVideoModel(seedanceModel) ? extractExplicitAudioPreference(latestAssistantText) : null), mode: activeMode, model: seedanceModel });
     if (activeClipAudioMode !== 'none') {
       setSeedanceGenerateAudio(true);
     } else if (nextGenerateAudio !== null) {
@@ -3313,7 +3318,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
   function handleSeedancePromptChange(event: { target: { value: string; selectionStart: number | null } }) {
     const value = event.target.value;
     setSeedancePrompt(value);
-    if (seedanceModel === 'wan3.0-video' && paintingSeedanceSourceRef.current?.prompt.trim() !== seedancePrompt.trim()) {
+    if (isWanVideoModel(seedanceModel) && paintingSeedanceSourceRef.current?.prompt.trim() !== seedancePrompt.trim()) {
       const audio = extractExplicitAudioPreference(value);
       if (audio !== null) setSeedanceGenerateAudio(audio);
     }
@@ -3564,7 +3569,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
     const generationModel: SeedanceModelId = isVideoEdit ? 'doubao-seedance-2-5-260628' : seedanceModel;
     const generationResolution: SeedanceResolution = isVideoEdit ? '720p' : seedanceResolution;
     const isMiniMaxH3 = !isVideoEdit && generationModel === 'MiniMax-H3';
-    const isWan3 = !isVideoEdit && generationModel === 'wan3.0-video';
+    const isWan3 = !isVideoEdit && isWanVideoModel(generationModel);
     const prompt = isVideoEdit
       ? buildVideoEditPaintingPrompt(videoEditTarget, videoEditAdjustments)
       : (overrides?.prompt ?? seedancePrompt.trim());
@@ -3615,8 +3620,8 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
       setSeedanceError('服务端尚未配置 MINIMAX_API_KEY，暂时不能测试 MiniMax H3。');
       return;
     }
-    if (isWan3 && !dashscopeApiConfigured) {
-      setSeedanceError('服务端尚未配置 DASHSCOPE_API_KEY，暂时不能使用 Wan3.0 Video。');
+    if (isWan3 && !(generationModel === 'apimart-wan3.0-video' ? apimartApiConfigured : dashscopeApiConfigured)) {
+      setSeedanceError(generationModel === 'apimart-wan3.0-video' ? '服务端尚未配置图片API凭证，暂时不能使用第三方万相3。' : '服务端尚未配置 DASHSCOPE_API_KEY，暂时不能使用 Wan3.0 Video。');
       return;
     }
     if (isMiniMaxH3 && references.some((item) => item.kind !== 'image')) {
@@ -3999,7 +4004,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
     let videoCount = seedanceReferences.filter((item) => item.kind === 'video').length;
     let audioCount = seedanceReferences.filter((item) => item.kind === 'audio').length;
     const isSeedance25 = seedanceModel === 'doubao-seedance-2-5-260628';
-    const isWan3 = seedanceModel === 'wan3.0-video';
+    const isWan3 = isWanVideoModel(seedanceModel);
     const maxImageCount = isWan3 ? 10 : isSeedance25 ? 30 : 9;
     const maxVideoCount = isWan3 ? 5 : isSeedance25 ? 10 : 3;
     const maxAudioCount = isWan3 ? 5 : isSeedance25 ? 10 : 3;
@@ -4630,7 +4635,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
       const maxDuration = seedanceModel === 'doubao-seedance-2-5-260628' ? 30 : 15;
       const durationSeconds = Math.min(maxDuration, Math.max(4, Math.round(duration)));
       setSeedancePrompt(prompt.trim());
-      if (seedanceModel === 'wan3.0-video') setSeedanceGenerateAudio(paintingWanGenerateAudio);
+      if (isWanVideoModel(seedanceModel)) setSeedanceGenerateAudio(paintingWanGenerateAudio);
       clearSeedanceDialogueReview();
       setSeedanceRatio(ratio);
       setSeedanceDuration(durationSeconds);
@@ -5060,7 +5065,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
       ratio: paintingPlan.ratio || seedanceRatio,
       variationRound: paintingVariationRound,
       creativeSessionId: paintingCreativeSessionId,
-      generateAudio: paintingBatchModel === 'wan3.0-video' ? paintingWanGenerateAudio : seedanceGenerateAudio,
+      generateAudio: isWanVideoModel(paintingBatchModel) ? paintingWanGenerateAudio : seedanceGenerateAudio,
       watermark: seedanceWatermark,
       stylePreset: paintingPlan.stylePreset,
       uploadHistoryId: paintingUploadHistoryId,
@@ -6544,7 +6549,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
                           const audio = !paintingWanGenerateAudio;
                           setPaintingWanGenerateAudio(audio);
                           batchCreationRequestIdRef.current = null;
-                          if (seedanceModel === 'wan3.0-video' && paintingSeedanceSourceRef.current?.prompt.trim() === seedancePrompt.trim()) setSeedanceGenerateAudio(audio);
+                          if (isWanVideoModel(seedanceModel) && paintingSeedanceSourceRef.current?.prompt.trim() === seedancePrompt.trim()) setSeedanceGenerateAudio(audio);
                         }} className="rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 text-left text-xs font-bold text-indigo-700 sm:col-span-2">千问3素材声音：{paintingWanGenerateAudio ? '开启' : '关闭'}（默认关闭，点击切换；手动与全自动共用）</button>
                         <label className="text-[11px] font-semibold text-slate-500 sm:col-span-2">
                           声音/音乐偏好（可选）
@@ -7851,19 +7856,20 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
                     onChange={(event) => {
                       const nextModel = event.target.value as SeedanceModelId;
                       setSeedanceModel(nextModel);
-                      if (nextModel === 'wan3.0-video') {
+                      if (nextModel === 'apimart-wan3.0-video') setSeedanceResolution('480p');
+                      if (isWanVideoModel(nextModel)) {
                         const fromMaterial = paintingSeedanceSourceRef.current?.prompt.trim() === seedancePrompt.trim();
                         const audio = fromMaterial ? paintingWanGenerateAudio : extractExplicitAudioPreference(seedancePrompt);
                         if (audio !== null) setSeedanceGenerateAudio(audio);
                       }
-                      rememberManualSeedancePreference({ model: nextModel });
+                      rememberManualSeedancePreference({ model: nextModel, ...(nextModel === 'apimart-wan3.0-video' ? { resolution: '480p' } : {}) });
                     }}
                     disabled={isSeedanceLoading || seedanceTaskMode === 'video-edit-painting'}
                     className={cn(
                       "rounded-full border px-3 py-1 text-[10px] font-black outline-none transition-colors disabled:opacity-60",
                       seedanceModel === 'MiniMax-H3'
                         ? "border-sky-600 bg-sky-600 text-white shadow-[0_5px_14px_rgba(2,132,199,0.28)]"
-                      : seedanceModel === 'wan3.0-video'
+                      : isWanVideoModel(seedanceModel)
                         ? "border-indigo-600 bg-indigo-600 text-white shadow-[0_5px_14px_rgba(79,70,229,0.28)]"
                       : seedanceModel === 'doubao-seedance-2-5-260628'
                         ? "border-violet-600 bg-violet-600 text-white shadow-[0_5px_14px_rgba(124,58,237,0.28)]"
@@ -7880,7 +7886,8 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
                     <option className="bg-white text-slate-800" value="doubao-seedance-2-0-mini-260615">Seedance 2.0 mini</option>
                     <option className="bg-white text-slate-800" value="doubao-seedance-2-5-260628">Seedance 2.5 测试版</option>
                     <option className="bg-white text-slate-800" value="MiniMax-H3">MiniMax H3 768P（试验）</option>
-                    <option className="bg-white text-slate-800" value="wan3.0-video">千问 Wan3.0 Video</option>
+                    <option className="bg-white text-slate-800" value="wan3.0-video">千问 Wan3.0 Video（官方）</option>
+                    <option className="bg-white text-slate-800" value="apimart-wan3.0-video">万相3（第三方测试）</option>
                   </select>
                   <span className="rounded-full bg-slate-50 px-2.5 py-0.5 text-[10px] font-semibold text-slate-500">
                     今日 ¥{seedanceCostStats.daily} / 本月 ¥{seedanceCostStats.monthly} / 本年 ¥{seedanceCostStats.yearly}
@@ -7926,16 +7933,16 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
                     : '需要先在服务端配置 MINIMAX_API_KEY，重启服务后才能提交H3测试任务。'}
                 </div>
               )}
-              {seedanceTaskMode === 'generate' && seedanceModel === 'wan3.0-video' && (
+              {seedanceTaskMode === 'generate' && isWanVideoModel(seedanceModel) && (
                 <div className={cn(
                   "mb-4 rounded-xl border px-3 py-2 text-[11px] font-semibold leading-5",
-                  dashscopeApiConfigured
+                  (seedanceModel === 'apimart-wan3.0-video' ? apimartApiConfigured : dashscopeApiConfigured)
                     ? "border-indigo-200 bg-indigo-50 text-indigo-700"
                     : "border-amber-200 bg-amber-50 text-amber-700"
                 )}>
-                  {dashscopeApiConfigured
-                    ? 'Wan3.0 Video：默认480P，约0.30元/秒；支持2-30秒，实际费用以阿里云账单为准。'
-                    : '需要先在服务端配置 DASHSCOPE_API_KEY，重启服务后才能提交 Wan3.0 任务。'}
+                  {(seedanceModel === 'apimart-wan3.0-video' ? apimartApiConfigured : dashscopeApiConfigured)
+                    ? seedanceModel === 'apimart-wan3.0-video' ? '第三方万相3测试：480P预估0.21元/秒，各分辨率按充值折算七折估算；声音开关同价，实际以平台账单为准。' : 'Wan3.0 Video：默认480P，约0.30元/秒；支持2-30秒，实际费用以阿里云账单为准。'
+                    : seedanceModel === 'apimart-wan3.0-video' ? '需要先在服务端配置图片API凭证。' : '需要先在服务端配置 DASHSCOPE_API_KEY，重启服务后才能提交 Wan3.0 任务。'}
                 </div>
               )}
 
@@ -8361,7 +8368,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
                         {seedanceTaskMode === 'generate' && <div className="mt-4">
                           <div className="mb-2 text-xs font-black text-slate-700">视频时长</div>
                           <div className="grid grid-cols-4 gap-2 sm:grid-cols-7">
-                            {(seedanceModel === 'wan3.0-video' ? WAN3_DURATIONS : seedanceModel === 'doubao-seedance-2-5-260628' ? SEEDANCE_DURATIONS_2_5 : SEEDANCE_DURATIONS).map((duration) => (
+                            {(isWanVideoModel(seedanceModel) ? WAN3_DURATIONS : seedanceModel === 'doubao-seedance-2-5-260628' ? SEEDANCE_DURATIONS_2_5 : SEEDANCE_DURATIONS).map((duration) => (
                               <button
                                 key={duration}
                                 type="button"
@@ -8393,7 +8400,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
                             type="button"
                             onClick={() => setSeedanceGenerateAudio((value) => {
                               const nextValue = !value;
-                              if (seedanceModel === 'wan3.0-video' && paintingSeedanceSourceRef.current?.prompt.trim() === seedancePrompt.trim()) setPaintingWanGenerateAudio(nextValue);
+                              if (isWanVideoModel(seedanceModel) && paintingSeedanceSourceRef.current?.prompt.trim() === seedancePrompt.trim()) setPaintingWanGenerateAudio(nextValue);
                               rememberManualSeedancePreference({ generateAudio: nextValue });
                               return nextValue;
                             })}
@@ -8449,7 +8456,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
                     (!VIDEO_DIRECT_PAINTING_ENABLED && seedanceTaskMode === 'video-edit-painting')
                     || !seedancePrompt.trim()
                     || isSeedanceLoading
-                    || (seedanceModel === 'MiniMax-H3' ? !minimaxApiConfigured : seedanceModel === 'wan3.0-video' ? !dashscopeApiConfigured : !seedanceApiConfigured)
+                    || (seedanceModel === 'MiniMax-H3' ? !minimaxApiConfigured : isWanVideoModel(seedanceModel) ? !(seedanceModel === 'apimart-wan3.0-video' ? apimartApiConfigured : dashscopeApiConfigured) : !seedanceApiConfigured)
                     || (seedanceTaskMode === 'video-edit-painting' && (
                       !videoEditTarget.trim()
                       || !videoEditSourceDuration
@@ -9149,7 +9156,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
               </label>
             </div>
 
-            {paintingBatchModel === 'wan3.0-video' && <button type="button" disabled={paintingBatchCreating || paintingBatchConfirming} onClick={() => { setPaintingWanGenerateAudio(value => !value); batchCreationRequestIdRef.current = null; }} className="mt-3 w-full rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-3 text-sm font-bold text-indigo-700">千问3声音：{paintingWanGenerateAudio ? '开启' : '关闭'}（点击切换，默认关闭）</button>}
+            {isWanVideoModel(paintingBatchModel) && <button type="button" disabled={paintingBatchCreating || paintingBatchConfirming} onClick={() => { setPaintingWanGenerateAudio(value => !value); batchCreationRequestIdRef.current = null; }} className="mt-3 w-full rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-3 text-sm font-bold text-indigo-700">千问3声音：{paintingWanGenerateAudio ? '开启' : '关闭'}（点击切换，默认关闭）</button>}
 
             <div className="mt-3 grid grid-cols-2 gap-3">
               <label className="block">
@@ -9206,7 +9213,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
                 ['画面比例', paintingPlan.ratio || seedanceRatio],
                 ['单条时长', `${paintingPlan.durationMin}-${paintingPlan.durationMax} 秒`],
                 ['本轮风格', paintingPlan.stylePreset === 'new-year' ? `新年主题 · ${getPaintingStyleLabel(paintingPlan.newYearBaseStyle || 'modern-minimal')}` : getPaintingStyleLabel(paintingPlan.stylePreset)],
-                ['生成声音', (paintingBatchModel === 'wan3.0-video' ? paintingWanGenerateAudio : seedanceGenerateAudio) ? '开启' : '关闭'],
+                ['生成声音', (isWanVideoModel(paintingBatchModel) ? paintingWanGenerateAudio : seedanceGenerateAudio) ? '开启' : '关闭'],
               ].map(([label, value]) => (
                 <div key={label} className="rounded-xl bg-slate-50 px-3 py-2">
                   <div className="text-[10px] font-bold text-slate-400">{label}</div>
@@ -9308,7 +9315,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
                     ) : (
                       <>
                         {' '}· 预计总时长 {sameRange ? <b>{totalMaxSeconds} 秒</b> : <b>{totalMinSeconds}～{totalMaxSeconds} 秒</b>}
-                        {' '}· {getSeedanceModelLabel(paintingBatchModel as SeedanceModelId)} <b>¥{ratePerSecond.toFixed(2)}/秒</b>
+                        {' '}· {getSeedanceModelLabel(paintingBatchModel as SeedanceModelId)} <b>¥{ratePerSecond.toFixed(2)}/秒</b>{paintingBatchModel === 'apimart-wan3.0-video' && '（按充值折算七折估算）'}
                         {' '}· 预计费用 {sameRange ? <b>¥{costMax.toFixed(2)}</b> : <b>¥{costMin.toFixed(2)}～¥{costMax.toFixed(2)}</b>}
                       </>
                     )}

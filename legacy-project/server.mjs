@@ -1,3 +1,4 @@
+import { APIMART_WAN_MODEL, isWanVideoModel, encodeApimartWanTaskId, isApimartWanTaskId, decodeApimartWanTaskId, buildApimartWanPayload, normalizeApimartWanTask } from './apimart-video.mjs';
 import { createMediaProcessExecutor } from './media-process-queue.mjs';
 import { diagnoseCreativeFailure, sampleHostPressure } from './request-failure-diagnostics.mjs';
 import { createClipSceneDetectionService, getClipEndBeforeDetectedCut } from './clip-scene-detection.mjs';
@@ -4154,6 +4155,7 @@ function getVideoLibraryModelLabel(model, provider = '') {
   const normalizedModel = readValue(model);
   const normalizedProvider = readValue(provider);
   if (normalizedProvider === 'minimax-h3' || normalizedModel === 'MiniMax-H3') return 'MiniMax H3';
+  if (normalizedProvider === 'apimart-wan3' || normalizedModel === APIMART_WAN_MODEL) return '万相3（第三方测试）';
   if (normalizedProvider === 'wan3' || normalizedModel === 'wan3.0-video') return '千问 Wan3.0 Video';
   if (normalizedModel === 'doubao-seedance-2-5-260628') return 'Seedance 2.5';
   if (normalizedModel === 'doubao-seedance-2-0-mini-260615') return 'Seedance 2.0 Mini';
@@ -15587,16 +15589,18 @@ function handlePaintingTaskStatus(req, res, taskId) {
 }
 
 // ===== 挂画全自动批量：模型与费用 =====
-// 全自动批量只开放日常使用的两个模型；其他模型仍保留在手动视频生成入口。
+// 全自动批量开放日常模型与第三方测试渠道；其他模型仍保留在手动视频生成入口。
 const PAINTING_BATCH_MODEL = 'doubao-seedance-2-0-mini-260615';
 const PAINTING_BATCH_MODELS = new Set([
   'doubao-seedance-2-0-mini-260615',
   'wan3.0-video',
+  APIMART_WAN_MODEL,
 ]);
 const PAINTING_BATCH_RESOLUTIONS = new Set(['480p', '720p']);
-const PAINTING_BATCH_MODEL_REJECT_MESSAGE = '全自动批量生成仅支持 Seedance 2.0 Mini 或千问 Wan3.0 Video。';
+const PAINTING_BATCH_MODEL_REJECT_MESSAGE = '全自动批量生成仅支持 Seedance 2.0 Mini、千问 Wan3.0 Video 或万相3（第三方测试）。';
 
 function getPaintingBatchProviderLabel(model) {
+  if (model === APIMART_WAN_MODEL) return '万相3（第三方测试）';
   if (model === WAN3_VIDEO_MODEL) return '千问 3（Wan3.0 Video）';
   if (model === MINIMAX_H3_MODEL) return 'MiniMax H3';
   return 'Seedance';
@@ -15614,7 +15618,7 @@ function getPaintingBatchSupportedResolutions(model) {
 }
 
 function getPaintingBatchDefaultResolution(model) {
-  return String(model || '') === 'wan3.0-video' ? '480p' : '720p';
+  return isWanVideoModel(String(model || '')) ? '480p' : '720p';
 }
 
 function isPaintingBatchResolutionSupported(model, resolution) {
@@ -15630,6 +15634,7 @@ function getSeedanceRatePerSecond(model, resolution = '720p') {
   if (m === 'MiniMax-H3') return res === '768p' ? 0.5 : null;
   if (m === 'doubao-seedance-2-0-260128') return res === '480p' ? 0.46 : res === '720p' ? 1.0 : null;
   if (m === 'doubao-seedance-2-5-260628') return res === '720p' ? 1.5 : null;
+  if (m === APIMART_WAN_MODEL) return res === '480p' ? 0.21 : res === '720p' ? 0.42 : res === '1080p' ? 0.84 : null;
   if (m === 'wan3.0-video') return res === '480p' ? 0.3 : res === '720p' ? 0.6 : res === '1080p' ? 1.2 : null;
   return null;
 }
@@ -15659,7 +15664,7 @@ function computePaintingBatchCostEstimate(selectedIdeas, plan, model, resolution
     estimatedCostMin: ratePerSecond == null ? null : roundMoney(totalMinSeconds * ratePerSecond),
     estimatedCostMax: ratePerSecond == null ? null : roundMoney(totalMaxSeconds * ratePerSecond),
     currency: 'CNY',
-    pricingNote: '费用按所选模型、分辨率与时长估算，实际以平台账单为准。',
+    pricingNote: model === APIMART_WAN_MODEL ? '第三方费用按刊例价与充值折算七折估算，实际以平台账单为准。' : '费用按所选模型、分辨率与时长估算，实际以平台账单为准。',
     estimatedAt: Math.floor(Date.now() / 1000),
   };
 }
@@ -15821,13 +15826,13 @@ async function handleCreatePaintingBatchRun(req, res) {
       return;
     }
     const model = requestedModel;
-    const modelApiKey = model === 'MiniMax-H3'
+    const modelApiKey = model === APIMART_WAN_MODEL ? readValue(SERVER_CONFIG.gptImageApiKey) : model === 'MiniMax-H3'
       ? readValue(SERVER_CONFIG.minimaxApiKey)
       : model === 'wan3.0-video'
         ? readValue(SERVER_CONFIG.dashscopeApiKey)
         : seedanceApiKey;
     if (!modelApiKey) {
-      sendJson(res, 500, { error: `服务端未配置 ${model === 'MiniMax-H3' ? 'MINIMAX_API_KEY' : model === 'wan3.0-video' ? 'DASHSCOPE_API_KEY' : 'SEEDANCE_API_KEY'}` });
+      sendJson(res, 500, { error: `服务端未配置 ${model === APIMART_WAN_MODEL ? 'GPT_IMAGE_API_KEY' : model === 'MiniMax-H3' ? 'MINIMAX_API_KEY' : model === 'wan3.0-video' ? 'DASHSCOPE_API_KEY' : 'SEEDANCE_API_KEY'}` });
       return;
     }
     const resolution = String(readValue(body.resolution) || getPaintingBatchDefaultResolution(model)).toLowerCase();
@@ -15847,7 +15852,7 @@ async function handleCreatePaintingBatchRun(req, res) {
     const onlyUnused = body.onlyUnused === 'true' || body.onlyUnused === true;
     // 全自动批量入库同样固定检测并增强480P视频。
     const autoEnhance480p = true;
-    const generateAudio = body.generateAudio === 'true' || body.generateAudio === true || (model !== WAN3_VIDEO_MODEL && body.generateAudio !== 'false' && body.generateAudio !== false);
+    const generateAudio = body.generateAudio === 'true' || body.generateAudio === true || (!isWanVideoModel(model) && body.generateAudio !== 'false' && body.generateAudio !== false);
     const watermark = body.watermark === 'true' || body.watermark === true;
     const stylePreset = readValue(body.stylePreset) || plan.stylePreset || 'modern-minimal';
     const uploadHistoryId = Number(body.uploadHistoryId) || null;
@@ -16453,7 +16458,7 @@ async function handleGetPaintingBatchRunEstimate(req, res) {
         resolution,
         ratePerSecond,
         currency: 'CNY',
-        pricingNote: '费用按所选模型、分辨率与时长估算，实际以平台账单为准。',
+        pricingNote: model === APIMART_WAN_MODEL ? '第三方费用按刊例价与充值折算七折估算，实际以平台账单为准。' : '费用按所选模型、分辨率与时长估算，实际以平台账单为准。',
       },
     });
   } catch (error) {
@@ -17771,7 +17776,7 @@ const paintingBatchSubmitSemaphores = new Map();
 const paintingBatchRenderSemaphore = new PaintingBatchSemaphore(PAINTING_BATCH_MAX_RENDERING_TASKS);
 
 function getPaintingBatchSubmitSemaphore(model) {
-  const key = model === WAN3_VIDEO_MODEL ? 'wan3' : model === MINIMAX_H3_MODEL ? 'minimax-h3' : 'seedance';
+  const key = model === APIMART_WAN_MODEL ? 'apimart-wan3' : model === WAN3_VIDEO_MODEL ? 'wan3' : model === MINIMAX_H3_MODEL ? 'minimax-h3' : 'seedance';
   if (!paintingBatchSubmitSemaphores.has(key)) paintingBatchSubmitSemaphores.set(key, new PaintingBatchSemaphore(1));
   return paintingBatchSubmitSemaphores.get(key);
 }
@@ -17881,15 +17886,16 @@ async function submitSeedanceTaskForBatchTask(task, batchRun, onSubmitting = () 
   const requestId = randomBytes(6).toString('hex');
   const model = batchRun.model || PAINTING_BATCH_MODEL;
   const isMiniMaxH3 = model === MINIMAX_H3_MODEL;
-  const isWan3 = model === WAN3_VIDEO_MODEL;
+  const isApimartWan = model === APIMART_WAN_MODEL;
+  const isWan3 = isWanVideoModel(model);
   const providerLabel = getPaintingBatchProviderLabel(model);
-  const apiKey = isMiniMaxH3
+  const apiKey = isApimartWan ? readValue(SERVER_CONFIG.gptImageApiKey) : isMiniMaxH3
     ? readValue(SERVER_CONFIG.minimaxApiKey)
     : isWan3
       ? readValue(SERVER_CONFIG.dashscopeApiKey)
       : readValue(SERVER_CONFIG.seedanceApiKey);
   if (!apiKey) {
-    throw new Error(`服务端未配置 ${isMiniMaxH3 ? 'MINIMAX_API_KEY' : isWan3 ? 'DASHSCOPE_API_KEY' : 'SEEDANCE_API_KEY'}`);
+    throw new Error(`服务端未配置 ${isApimartWan ? 'GPT_IMAGE_API_KEY' : isMiniMaxH3 ? 'MINIMAX_API_KEY' : isWan3 ? 'DASHSCOPE_API_KEY' : 'SEEDANCE_API_KEY'}`);
   }
   if (!task.prompt) {
     throw new Error('缺少视频生成提示词 prompt');
@@ -17921,8 +17927,10 @@ async function submitSeedanceTaskForBatchTask(task, batchRun, onSubmitting = () 
   for (const spec of referenceSpecs) {
     const imageFile = await buildPaintingImageFileForSeedance(spec.imagePath, spec.baseName, spec.mimeType);
     const compressedFile = await compressMediaForArk(imageFile, 'image');
-    const normalized = await normalizeUploadedMediaInput(compressedFile, 'image');
-    content.push({ type: 'image_url', image_url: { url: normalized.imageUrl }, role: 'reference_image' });
+    const normalized = isApimartWan ? null : await normalizeUploadedMediaInput(compressedFile, 'image');
+    const publicImage = isApimartWan ? await createPublicMediaUrl({ file: compressedFile, req: { headers: {} } }) : null;
+    if (isApimartWan && !publicImage.ok) throw new Error(publicImage.error);
+    content.push({ type: 'image_url', image_url: { url: isApimartWan ? publicImage.url : normalized.imageUrl }, role: 'reference_image' });
   }
 
   const isSeedance25 = model === 'doubao-seedance-2-5-260628';
@@ -17932,12 +17940,12 @@ async function submitSeedanceTaskForBatchTask(task, batchRun, onSubmitting = () 
   const generateAudio = batchRun.generateAudio !== false;
   const watermark = batchRun.watermark === true;
 
-  const upstreamUrl = isMiniMaxH3
+  const upstreamUrl = isApimartWan ? `${APIMART_API_BASE_URL}/videos/generations` : isMiniMaxH3
     ? 'https://api.minimaxi.com/v2/video_generation'
     : isWan3
       ? `${DASHSCOPE_VIDEO_BASE_URL}/api/v1/services/aigc/video-generation/video-synthesis`
       : 'https://ark.cn-beijing.volces.com/api/v3/contents/generations/tasks';
-  const requestPayload = isMiniMaxH3 ? {
+  const requestPayload = isApimartWan ? buildApimartWanPayload({ prompt: content[0].text, media: content.slice(1).map(item => ({ type: 'reference_image', url: item.image_url.url })), resolution, ratio, duration, audio: generateAudio, watermark }) : isMiniMaxH3 ? {
     model: MINIMAX_H3_MODEL,
     content,
     resolution: '768P',
@@ -17985,7 +17993,7 @@ async function submitSeedanceTaskForBatchTask(task, batchRun, onSubmitting = () 
     headers: {
       Authorization: `Bearer ${apiKey}`,
       'Content-Type': 'application/json',
-      ...(isWan3 ? { 'X-DashScope-Async': 'enable' } : {}),
+      ...(isWan3 && !isApimartWan ? { 'X-DashScope-Async': 'enable' } : {}),
     },
     body,
     signal: AbortSignal.timeout(isWan3 ? PAINTING_BATCH_WAN3_SUBMIT_TIMEOUT_MS : 60 * 1000),
@@ -17999,15 +18007,15 @@ async function submitSeedanceTaskForBatchTask(task, batchRun, onSubmitting = () 
     json = responseText ? JSON.parse(responseText) : null;
   } catch {}
 
-  if (!upstreamRes.ok) {
+  if (!upstreamRes.ok || (isApimartWan && (json?.error || (json?.code && json.code !== 200)))) {
     const rawError = json?.error?.message || json?.message || json?.code || '';
     const error = new Error(translateUpstreamError(rawError, `${providerLabel} 创建任务失败（状态码 ${upstreamRes.status}）`));
-    error.statusCode = upstreamRes.status;
+    error.statusCode = upstreamRes.ok ? 502 : upstreamRes.status;
     throw error;
   }
 
-  const rawTaskId = readValue(json?.id, json?.data?.id, json?.task_id, json?.taskId, json?.output?.task_id);
-  const seedanceTaskId = isMiniMaxH3 && rawTaskId
+  const rawTaskId = readValue(json?.data?.[0]?.task_id, json?.id, json?.data?.id, json?.task_id, json?.taskId, json?.output?.task_id);
+  const seedanceTaskId = isApimartWan && rawTaskId ? encodeApimartWanTaskId(rawTaskId) : isMiniMaxH3 && rawTaskId
     ? encodeMiniMaxH3TaskId(rawTaskId)
     : isWan3 && rawTaskId
       ? encodeWan3TaskId(rawTaskId)
@@ -19844,6 +19852,18 @@ function decodeMiniMaxH3TaskId(taskId) {
 
 async function fetchManualVideoGenerationTask(taskId) {
   const normalizedTaskId = readValue(taskId);
+  if (isApimartWanTaskId(normalizedTaskId)) {
+    const key = readValue(SERVER_CONFIG.gptImageApiKey);
+    if (!key) throw new Error('服务端未配置 GPT_IMAGE_API_KEY');
+    const response = await fetch(`${APIMART_API_BASE_URL}/tasks/${encodeURIComponent(decodeApimartWanTaskId(normalizedTaskId))}?language=zh`, {
+      headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(60000),
+    });
+    const payload = await response.json().catch(() => null);
+    if (!response.ok || payload?.error || (payload?.code && payload.code !== 200)) {
+      throw Object.assign(new Error(payload?.error?.message || payload?.message || `第三方万相3查询失败（HTTP ${response.status}）`), { statusCode: response.ok ? 502 : response.status });
+    }
+    return { ...normalizeApimartWanTask(payload), provider: 'apimart-wan3', providerLabel: '万相3（第三方测试）', taskId: normalizedTaskId };
+  }
   const isMiniMaxH3 = isMiniMaxH3TaskId(normalizedTaskId);
   const isWan3 = isWan3TaskId(normalizedTaskId);
   const providerLabel = isMiniMaxH3 ? 'MiniMax H3' : isWan3 ? 'Wan3.0 Video' : 'Seedance';
@@ -19964,14 +19984,15 @@ async function handleSeedanceCreateTask(req, res) {
     stage = 'prepare_media';
     const model = readValue(body?.model) || 'doubao-seedance-2-0-260128';
     const taskMode = readValue(body?.taskMode) || 'generate';
-    const resolution = readValue(body?.resolution) || '720p';
+    const resolution = readValue(body?.resolution) || (model === APIMART_WAN_MODEL ? '480p' : '720p');
     const ratio = readValue(body?.ratio) || '16:9';
     const duration = Number.parseInt(String(body?.duration || 5), 10);
     const isSeedance25 = model === 'doubao-seedance-2-5-260628';
     const isSeedanceMini = model === 'doubao-seedance-2-0-mini-260615';
     const isSeedanceFast = model === 'doubao-seedance-2-0-fast-260128';
     const isMiniMaxH3 = model === MINIMAX_H3_MODEL;
-    const isWan3 = model === WAN3_VIDEO_MODEL;
+    const isApimartWan = model === APIMART_WAN_MODEL;
+    const isWan3 = isWanVideoModel(model);
     const manualDirection = Number(body?.directionNumber) || 0;
     const replacementType = replacementProductFromPrompt(body?.prompt);
     const replacementIssues = validateReplacementPrompt(body?.prompt, replacementType);
@@ -20022,8 +20043,8 @@ async function handleSeedanceCreateTask(req, res) {
       if (stickerProfile) prompt = ensureWan3StickerCoplanarLock(prompt);
     }
     if (replacementType && replacementType !== 'generic') prompt += `\n${replacementStructureRule(replacementType, body.prompt)}`;
-    const modelLabel = isMiniMaxH3 ? 'MiniMax H3' : isWan3 ? 'Wan3.0 Video' : isSeedance25 ? 'Seedance 2.5' : isSeedanceMini ? 'Seedance 2.0 mini' : isSeedanceFast ? 'Seedance 2.0 Fast' : 'Seedance 2.0';
-    const resolvedApiKey = isMiniMaxH3
+    const modelLabel = isApimartWan ? '万相3（第三方测试）' : isMiniMaxH3 ? 'MiniMax H3' : isWan3 ? 'Wan3.0 Video' : isSeedance25 ? 'Seedance 2.5' : isSeedanceMini ? 'Seedance 2.0 mini' : isSeedanceFast ? 'Seedance 2.0 Fast' : 'Seedance 2.0';
+    const resolvedApiKey = isApimartWan ? readValue(SERVER_CONFIG.gptImageApiKey) : isMiniMaxH3
       ? readValue(SERVER_CONFIG.minimaxApiKey)
       : isWan3
         ? readValue(SERVER_CONFIG.dashscopeApiKey)
@@ -20058,7 +20079,7 @@ async function handleSeedanceCreateTask(req, res) {
     });
 
     if (!resolvedApiKey) {
-      sendJson(res, 500, { error: `服务端未配置 ${isMiniMaxH3 ? 'MINIMAX_API_KEY' : isWan3 ? 'DASHSCOPE_API_KEY' : 'SEEDANCE_API_KEY'}` });
+      sendJson(res, 500, { error: `服务端未配置 ${isApimartWan ? 'GPT_IMAGE_API_KEY' : isMiniMaxH3 ? 'MINIMAX_API_KEY' : isWan3 ? 'DASHSCOPE_API_KEY' : 'SEEDANCE_API_KEY'}` });
       return;
     }
 
@@ -20067,7 +20088,7 @@ async function handleSeedanceCreateTask(req, res) {
       return;
     }
 
-    if (!['doubao-seedance-2-0-260128', 'doubao-seedance-2-0-fast-260128', 'doubao-seedance-2-0-mini-260615', 'doubao-seedance-2-5-260628', MINIMAX_H3_MODEL, WAN3_VIDEO_MODEL].includes(model)) {
+    if (!['doubao-seedance-2-0-260128', 'doubao-seedance-2-0-fast-260128', 'doubao-seedance-2-0-mini-260615', 'doubao-seedance-2-5-260628', MINIMAX_H3_MODEL, WAN3_VIDEO_MODEL, APIMART_WAN_MODEL].includes(model)) {
       sendJson(res, 400, { error: '不支持的视频生成模型' });
       return;
     }
@@ -20128,6 +20149,8 @@ async function handleSeedanceCreateTask(req, res) {
     let imageCount = 0;
     let videoCount = 0;
     let audioCount = 0;
+    let relayVideoSeconds = 0;
+    let relayAudioSeconds = 0;
     const content = [
       {
         type: 'text',
@@ -20145,11 +20168,13 @@ async function handleSeedanceCreateTask(req, res) {
           return;
         }
         const compressedFile = await compressMediaForArk(file, 'image');
-        const normalized = await normalizeUploadedMediaInput(compressedFile, 'image');
+        const normalized = isApimartWan ? null : await normalizeUploadedMediaInput(compressedFile, 'image');
+        const publicImage = isApimartWan ? await createPublicMediaUrl({ file: compressedFile, req }) : null;
+        if (isApimartWan && !publicImage.ok) throw Object.assign(new Error(publicImage.error), { statusCode: 400 });
         content.push({
           type: 'image_url',
           image_url: {
-            url: normalized.imageUrl
+            url: isApimartWan ? publicImage.url : normalized.imageUrl
           },
           role: 'reference_image'
         });
@@ -20180,6 +20205,13 @@ async function handleSeedanceCreateTask(req, res) {
           sendJson(res, 400, { error: mediaResult.error || '视频参考上传失败，请检查 PUBLIC_BASE_URL 配置。' });
           return;
         }
+        if (isApimartWan) {
+          const seconds = await getVideoDurationSeconds(mediaResult.filePath);
+          relayVideoSeconds += seconds;
+          if (!(seconds >= 1 && seconds <= 15) || relayVideoSeconds > 15 || relayVideoSeconds + duration > 30) {
+            throw Object.assign(new Error('第三方万相3参考视频每段1–15秒、合计不超过15秒，且输入与输出合计不超过30秒。'), { statusCode: 400 });
+          }
+        }
         content.push({
           type: 'video_url',
           video_url: {
@@ -20209,6 +20241,13 @@ async function handleSeedanceCreateTask(req, res) {
         if (isWan3 && !mediaResult?.ok) {
           sendJson(res, 400, { error: mediaResult?.error || '音频参考上传失败，请检查 PUBLIC_BASE_URL 配置。' });
           return;
+        }
+        if (isApimartWan) {
+          const seconds = await getVideoDurationSeconds(mediaResult.filePath);
+          relayAudioSeconds += seconds;
+          if (!(seconds >= 1 && seconds <= 15) || relayAudioSeconds > 15) {
+            throw Object.assign(new Error('第三方万相3参考音频每段1–15秒、合计不超过15秒。'), { statusCode: 400 });
+          }
         }
         content.push({
           type: 'audio_url',
@@ -20280,12 +20319,12 @@ async function handleSeedanceCreateTask(req, res) {
       type: item.type === 'image_url' ? 'reference_image' : item.type === 'video_url' ? 'reference_video' : 'reference_audio',
       url: item.image_url?.url || item.video_url?.url || item.audio_url?.url,
     })) : [];
-    const upstreamUrl = isMiniMaxH3
+    const upstreamUrl = isApimartWan ? `${APIMART_API_BASE_URL}/videos/generations` : isMiniMaxH3
       ? 'https://api.minimaxi.com/v2/video_generation'
       : isWan3
         ? `${DASHSCOPE_VIDEO_BASE_URL}/api/v1/services/aigc/video-generation/video-synthesis`
       : 'https://ark.cn-beijing.volces.com/api/v3/contents/generations/tasks';
-    const requestPayload = isMiniMaxH3
+    const requestPayload = isApimartWan ? buildApimartWanPayload({ prompt, media: wanMedia, resolution, ratio, duration, audio: generateAudio, watermark }) : isMiniMaxH3
       ? {
           model: MINIMAX_H3_MODEL,
           content,
@@ -20328,7 +20367,7 @@ async function handleSeedanceCreateTask(req, res) {
       headers: {
         Authorization: `Bearer ${resolvedApiKey}`,
         'Content-Type': 'application/json',
-        ...(isWan3 ? { 'X-DashScope-Async': 'enable' } : {}),
+        ...(isWan3 && !isApimartWan ? { 'X-DashScope-Async': 'enable' } : {}),
       },
       body: JSON.stringify(requestPayload),
       signal: AbortSignal.timeout(60 * 1000)
@@ -20340,7 +20379,7 @@ async function handleSeedanceCreateTask(req, res) {
       json = responseText ? JSON.parse(responseText) : null;
     } catch {}
 
-    if (!upstreamRes.ok) {
+    if (!upstreamRes.ok || (isApimartWan && (json?.error || (json?.code && json.code !== 200)))) {
       console.error('[seedance create task] upstream non-200 response', {
         requestId,
         status: upstreamRes.status,
@@ -20349,7 +20388,7 @@ async function handleSeedanceCreateTask(req, res) {
       });
       const rawError = json?.error?.message || json?.message || json?.code || '';
       const diagnostic = diagnoseCreativeFailure({ source: 'video', stage, upstreamStatus: upstreamRes.status, pressure: sampleHostPressure(), requestId });
-      sendJson(res, upstreamRes.status, {
+      sendJson(res, upstreamRes.ok ? 502 : upstreamRes.status, {
         error: translateUpstreamError(rawError, `${modelLabel} 创建任务失败（状态码 ${upstreamRes.status}）`),
         upstream: json || responseText,
         diagnostic,
@@ -20357,8 +20396,9 @@ async function handleSeedanceCreateTask(req, res) {
       return;
     }
 
-    const upstreamTaskId = readValue(json?.id, json?.data?.id, json?.task_id, json?.taskId, json?.output?.task_id);
-    const taskId = isMiniMaxH3 && upstreamTaskId ? encodeMiniMaxH3TaskId(upstreamTaskId) : isWan3 && upstreamTaskId ? encodeWan3TaskId(upstreamTaskId) : upstreamTaskId;
+    const upstreamTaskId = readValue(json?.data?.[0]?.task_id, json?.id, json?.data?.id, json?.task_id, json?.taskId, json?.output?.task_id);
+    const taskId = isApimartWan && upstreamTaskId ? encodeApimartWanTaskId(upstreamTaskId) : isMiniMaxH3 && upstreamTaskId ? encodeMiniMaxH3TaskId(upstreamTaskId) : isWan3 && upstreamTaskId ? encodeWan3TaskId(upstreamTaskId) : upstreamTaskId;
+    if (!taskId) throw new Error('上游响应未返回任务编号，请核对平台记录后再提交');
     console.log('[seedance create task] request complete', {
       requestId,
       taskId,
@@ -20375,7 +20415,7 @@ async function handleSeedanceCreateTask(req, res) {
     sendJson(res, 200, {
       ok: true,
       taskId,
-      provider: isMiniMaxH3 ? 'minimax-h3' : isWan3 ? 'wan3' : 'seedance',
+      provider: isApimartWan ? 'apimart-wan3' : isMiniMaxH3 ? 'minimax-h3' : isWan3 ? 'wan3' : 'seedance',
       response: json
     });
   } catch (error) {
@@ -21701,7 +21741,7 @@ const personReplacement = createPersonReplacementService({
   root: path.join(RUNTIME_STATE_DIR, 'person-replacement'),
   probe: probeVideoMetadata,
   exec: execFileAsync,
-  getConfig: () => ({ mediaKey: readValue(SERVER_CONFIG.mediakitApiKey), seedanceKey: readValue(SERVER_CONFIG.seedanceApiKey), mediaBase: MEDIAKIT_API_BASE_URL, wanKey: readValue(SERVER_CONFIG.dashscopeApiKey), wanBase: DASHSCOPE_VIDEO_BASE_URL }),
+  getConfig: () => ({ mediaKey: readValue(SERVER_CONFIG.mediakitApiKey), seedanceKey: readValue(SERVER_CONFIG.seedanceApiKey), mediaBase: MEDIAKIT_API_BASE_URL, wanKey: readValue(SERVER_CONFIG.dashscopeApiKey), wanBase: DASHSCOPE_VIDEO_BASE_URL, apimartKey: readValue(SERVER_CONFIG.gptImageApiKey), apimartBase: APIMART_API_BASE_URL }),
   fetchTask: fetchManualVideoGenerationTask,
 });
 

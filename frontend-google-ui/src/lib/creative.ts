@@ -36,6 +36,7 @@ interface CreativeConfigStatus {
   dashscopeApiKey: boolean;
   seedanceApiKey: boolean;
   minimaxApiKey: boolean;
+  gptImageApiKey: boolean;
   publicBaseUrl: boolean;
   doubaoMultimodalModel?: string;
   qwenMultimodalModel?: string;
@@ -43,8 +44,10 @@ interface CreativeConfigStatus {
 
 export type CreativeReverseModel = 'doubao' | 'qwen';
 
+export const isWanVideoModel = (model: unknown) => model === 'wan3.0-video' || model === 'apimart-wan3.0-video';
+
 export function getVideoGenerationDurationLimits(model: string) {
-  return model === 'wan3.0-video'
+  return isWanVideoModel(model)
     ? { min: 2, max: 30 }
     : model === 'doubao-seedance-2-5-260628'
       ? { min: 4, max: 30 }
@@ -656,6 +659,7 @@ export async function getCreativeConfigStatus(): Promise<CreativeConfigStatus> {
       dashscopeApiKey: !!json?.serverManaged?.dashscopeApiKey,
       seedanceApiKey: !!json?.serverManaged?.seedanceApiKey,
       minimaxApiKey: !!json?.serverManaged?.minimaxApiKey,
+      gptImageApiKey: !!json?.serverManaged?.gptImageApiKey,
       publicBaseUrl: !!json?.serverManaged?.publicBaseUrl,
       doubaoMultimodalModel: json?.serverManaged?.doubaoMultimodalModel || '',
       qwenMultimodalModel: json?.serverManaged?.qwenMultimodalModel || '',
@@ -667,6 +671,7 @@ export async function getCreativeConfigStatus(): Promise<CreativeConfigStatus> {
       dashscopeApiKey: false,
       seedanceApiKey: false,
       minimaxApiKey: false,
+      gptImageApiKey: false,
       publicBaseUrl: false,
     };
   }
@@ -829,7 +834,7 @@ export async function sendCreativeMessage(options: {
 
 export async function createSeedanceTask(options: {
   productType?: PaintingProductType;
-  model: 'doubao-seedance-2-0-260128' | 'doubao-seedance-2-0-fast-260128' | 'doubao-seedance-2-0-mini-260615' | 'doubao-seedance-2-5-260628' | 'MiniMax-H3' | 'wan3.0-video';
+  model: 'doubao-seedance-2-0-260128' | 'doubao-seedance-2-0-fast-260128' | 'doubao-seedance-2-0-mini-260615' | 'doubao-seedance-2-5-260628' | 'MiniMax-H3' | 'wan3.0-video' | 'apimart-wan3.0-video';
   taskMode?: 'generate' | 'video_edit';
   prompt: string;
   resolution: '480p' | '720p' | '768p' | '1080p' | '4k';
@@ -901,7 +906,7 @@ export async function createSeedanceTask(options: {
 
   const json = await response.json().catch(() => null);
   if (!response.ok) {
-    const providerLabel = options.model === 'MiniMax-H3' ? 'MiniMax H3' : options.model === 'wan3.0-video' ? 'Wan3.0 Video' : 'Seedance';
+    const providerLabel = options.model === 'MiniMax-H3' ? 'MiniMax H3' : options.model === 'apimart-wan3.0-video' ? '万相3（第三方测试）' : options.model === 'wan3.0-video' ? 'Wan3.0 Video' : 'Seedance';
     let message = `${providerLabel} 创建任务失败（HTTP ${response.status}）`;
     if (json?.error) {
       message = String(json.error);
@@ -918,7 +923,7 @@ export async function createSeedanceTask(options: {
 
   const taskId = String(json?.taskId || json?.id || '');
   if (!taskId) {
-    const providerLabel = options.model === 'MiniMax-H3' ? 'MiniMax H3' : options.model === 'wan3.0-video' ? 'Wan3.0 Video' : 'Seedance';
+    const providerLabel = options.model === 'MiniMax-H3' ? 'MiniMax H3' : options.model === 'apimart-wan3.0-video' ? '万相3（第三方测试）' : options.model === 'wan3.0-video' ? 'Wan3.0 Video' : 'Seedance';
     throw new Error(`${providerLabel} 创建任务失败：服务端未返回任务编号。`);
   }
 
@@ -1278,7 +1283,7 @@ export async function querySeedanceTask(taskId: string): Promise<SeedanceTaskRes
 
   const json = await response.json().catch(() => null);
   if (!response.ok) {
-    const providerLabel = taskId.startsWith('minimax-h3_') ? 'MiniMax H3' : taskId.startsWith('wan3_') ? 'Wan3.0 Video' : 'Seedance';
+    const providerLabel = taskId.startsWith('minimax-h3_') ? 'MiniMax H3' : taskId.startsWith('apimart-wan3_') ? '万相3（第三方测试）' : taskId.startsWith('wan3_') ? 'Wan3.0 Video' : 'Seedance';
     let message = `${providerLabel} 查询任务失败（HTTP ${response.status}）`;
     if (json?.error) {
       message = String(json.error);
@@ -1401,18 +1406,19 @@ export interface PaintingBatchRunEstimate {
   pricingNote: string;
 }
 
-// 全自动批量只开放日常使用的两个模型；其他模型仍保留在手动视频生成入口。
+// 全自动批量开放日常模型与第三方测试渠道；其他模型仍保留在手动视频生成入口。
 export const SEEDANCE_BATCH_MODEL = 'doubao-seedance-2-0-mini-260615';
 export const SEEDANCE_BATCH_RESOLUTION = '720p';
 export const SEEDANCE_BATCH_MODEL_OPTIONS = [
-  { value: 'wan3.0-video', label: '千问 Wan3.0 Video' },
+  { value: 'wan3.0-video', label: '千问 Wan3.0 Video（官方）' },
+  { value: 'apimart-wan3.0-video', label: '万相3（第三方测试）' },
   { value: 'doubao-seedance-2-0-mini-260615', label: 'Seedance 2.0 Mini' },
 ] as const;
 export function getPaintingBatchResolutionOptions(_model: string): readonly string[] {
   return ['480p', '720p'];
 }
 export function getPaintingBatchDefaultResolution(model: string): '480p' | '720p' {
-  return model === 'wan3.0-video' ? '480p' : '720p';
+  return isWanVideoModel(model) ? '480p' : '720p';
 }
 export const SEEDANCE_PRICING_NOTE = '费用按所选模型、分辨率与时长估算，实际以平台账单为准。';
 
@@ -1424,6 +1430,7 @@ export function getSeedanceRatePerSecond(model: string, resolution = '720p'): nu
   if (model === 'doubao-seedance-2-0-fast-260128') return res === '480p' ? 0.278 : res === '720p' ? 0.598 : null;
   if (model === 'doubao-seedance-2-0-260128') return res === '480p' ? 0.46 : res === '720p' ? 1.0 : null;
   if (model === 'doubao-seedance-2-5-260628') return res === '720p' ? 1.5 : null;
+  if (model === 'apimart-wan3.0-video') return res === '480p' ? 0.21 : res === '720p' ? 0.42 : res === '1080p' ? 0.84 : null;
   if (model === 'wan3.0-video') return res === '480p' ? 0.3 : res === '720p' ? 0.6 : res === '1080p' ? 1.2 : null;
   return null;
 }

@@ -1,3 +1,4 @@
+import { APIMART_WAN_MODEL, normalizeApimartWanTask } from './apimart-video.mjs';
 import path from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
 import { mkdir, writeFile, copyFile, rename, stat, rm } from 'node:fs/promises';
@@ -10,7 +11,7 @@ import { observeMediaTransfer } from './media-transfer-diagnostics.mjs';
 
 const MASK_PROFILE = 'face-mosaic-medium-v1';
 export const PERSON_GENERATION_SUBMIT_TIMEOUT_MS = 180000;
-export const PERSON_MODELS = ['doubao-seedance-2-0-260128', 'doubao-seedance-2-5-260628', WAN_EDIT_MODEL];
+export const PERSON_MODELS = ['doubao-seedance-2-0-260128', 'doubao-seedance-2-5-260628', WAN_EDIT_MODEL, APIMART_WAN_MODEL];
 export function validatePersonOptions(body) {
   const edit = validateSceneEditOptions(body);
   const model = String(body.model || PERSON_MODELS[0]);
@@ -21,7 +22,7 @@ export function validatePersonOptions(body) {
   const voiceDescription = audioMode === 'new-voice' ? String(body.voiceDescription || '').trim() : '';
   const requestId = String(body.creationRequestId || '');
   if (!PERSON_MODELS.includes(model)) throw new Error('视频编辑请选择 Seedance 2.0、2.5 或万相 3.0');
-  if (!(model === WAN_EDIT_MODEL ? ['480p', '720p', '1080p'] : ['480p', '720p']).includes(resolution)) throw new Error('所选模型不支持此分辨率');
+  if (!(isWanEdit({ model }) ? ['480p', '720p', '1080p'] : ['480p', '720p']).includes(resolution)) throw new Error('所选模型不支持此分辨率');
   if (!['preserve', 'rewrite', 'new-voice', 'silent', 'generate'].includes(audioMode)) throw new Error('请选择有效的声音模式');
   if (['rewrite', 'new-voice'].includes(audioMode) && (!dialogue || dialogue.length > 2000)) throw new Error('请填写新台词，最多2000字');
   if (voiceDescription.length > 500) throw new Error('音色描述最多500字');
@@ -140,7 +141,7 @@ export function createPersonReplacementService(deps) {
       return view(previous);
     }
     const config = getConfig();
-    if (!(isWanEdit(options) ? config.wanKey : config.seedanceKey) || (options.faceMode !== 'no-visible-face' && !config.mediaKey)) throw new Error(`服务端需要配置所选流程的 AI MediaKit 和 ${editModelLabel(options)} 访问凭证`);
+    if (!(options.model === APIMART_WAN_MODEL ? config.apimartKey : isWanEdit(options) ? config.wanKey : config.seedanceKey) || (options.faceMode !== 'no-visible-face' && !config.mediaKey)) throw new Error(`服务端需要配置所选流程的 AI MediaKit 和 ${editModelLabel(options)} 访问凭证`);
     if (!/^https?:\/\//.test(baseUrl || '')) throw new Error('请先配置可公网访问的素材地址 PUBLIC_BASE_URL');
     const files = Array.isArray(body.files) ? body.files : [];
     const videos = files.filter(file => file.type?.startsWith('video/'));
@@ -149,7 +150,7 @@ export function createPersonReplacementService(deps) {
     const video = videos[0];
     if (!/\.(mp4|mov)$/i.test(video.name) || video.size > 50 * 1024 * 1024) throw new Error('原视频请使用50MB以内的MP4或MOV');
     if (images[0] && (!['image/jpeg', 'image/png', 'image/webp'].includes(images[0].type) || images[0].size > 10 * 1024 * 1024)) throw new Error('参考图请使用10MB以内的JPG、PNG或WebP');
-    const job = { ...options, ...(isWanEdit(options) ? { wanBase: (config.wanBase || 'https://dashscope.aliyuncs.com').replace(/\/$/, '') } : {}), audioVersion: 2, id: randomUUID(), mediaToken: randomUUID(), baseUrl: baseUrl.replace(/\/$/, ''), stage: 'uploading',
+    const job = { ...options, ...(isWanEdit(options) ? { wanBase: (options.model === APIMART_WAN_MODEL ? config.apimartBase || 'https://api.apimart.ai/v1' : config.wanBase || 'https://dashscope.aliyuncs.com').replace(/\/$/, '') } : {}), audioVersion: 2, id: randomUUID(), mediaToken: randomUUID(), baseUrl: baseUrl.replace(/\/$/, ''), stage: 'uploading',
       startedAt: Math.min(Date.now(), requestStartedAt), createdAt: Date.now(), updatedAt: Date.now(), hasPortrait: !options.editVersion && !!images[0], hasProductReference: options.editVersion === 2 && !!images[0], sourceName: video.name, error: '', notice: '' };
     // Reserve before asynchronous file writes, so repeated clicks cannot create duplicate jobs.
     db().prepare('INSERT INTO person_replacement_jobs (id, request_id, data, device_id) VALUES (?, ?, ?, ?)').run(job.id, job.requestId, JSON.stringify(job), deviceId || '');
@@ -213,7 +214,7 @@ export function createPersonReplacementService(deps) {
     const { timeoutMs = 60000, rejectCode = false, ...fetchOptions } = options;
     const response = await fetcher(url, { ...fetchOptions, signal: AbortSignal.timeout(timeoutMs) });
     const json = await response.json().catch(() => null);
-    if (!response.ok || json?.success === false || (rejectCode && json?.code && !json?.output?.task_id)) {
+    if (!response.ok || json?.success === false || (rejectCode && json?.error) || (rejectCode && json?.code && json.code !== 200 && !json?.output?.task_id)) {
       const error = new Error(json?.error?.message || json?.error || json?.message || `服务请求失败（HTTP ${response.status}）`);
       // A 4xx definitively rejected the request; 5xx or missing/malformed success is ambiguous.
       error.definite = (response.status >= 400 && response.status < 500) || (response.ok && rejectCode && !!json?.code);
@@ -249,12 +250,12 @@ export function createPersonReplacementService(deps) {
   async function submit(job, kind, url, payload, key) {
     const stage = kind === 'blur' ? 'submitting_blur' : 'submitting_generation';
     const callbackToken = kind === 'generation' && !isWanEdit(job) ? randomUUID() : '';
-    save(job, { stage, ...(kind === 'generation' ? { callbackToken, generationSubmittedAt: Date.now(), generationPrompt: isWanEdit(job) ? payload.input.prompt : payload.content[0].text } : {}) });
+    save(job, { stage, ...(kind === 'generation' ? { callbackToken, generationSubmittedAt: Date.now(), generationPrompt: isWanEdit(job) ? (payload.input?.prompt || payload.prompt) : payload.content[0].text } : {}) });
     const requestPayload = callbackToken ? { ...payload, callback_url: `${job.baseUrl}/api/person-replacement/callback/${job.id}/${callbackToken}` } : payload;
     try {
       const result = await jsonRequest(url, { method: 'POST', rejectCode: kind === 'generation' && isWanEdit(job), timeoutMs: kind === 'generation' ? PERSON_GENERATION_SUBMIT_TIMEOUT_MS : 60000,
-        headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json', ...(kind === 'generation' && isWanEdit(job) ? { 'X-DashScope-Async': 'enable' } : {}) }, body: JSON.stringify(requestPayload) });
-      const externalId = kind === 'blur' ? result.task_id : result.output?.task_id || result.id || result.data?.id || result.task_id;
+        headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json', ...(kind === 'generation' && isWanEdit(job) && job.model !== APIMART_WAN_MODEL ? { 'X-DashScope-Async': 'enable' } : {}) }, body: JSON.stringify(requestPayload) });
+      const externalId = kind === 'blur' ? result.task_id : result.data?.[0]?.task_id || result.output?.task_id || result.id || result.data?.id || result.task_id;
       if (!externalId) throw new Error('服务未返回任务编号');
       const current = get(job.id);
       // A callback may have arrived while the POST response was still in flight.
@@ -281,7 +282,7 @@ export function createPersonReplacementService(deps) {
   function ensureTaskIdAvailable(id, job) {
     if (!/^[a-zA-Z0-9_-]{1,160}$/.test(id)) throw new Error(`请填写有效的${editProviderLabel(job)}视频任务编号`);
     const used = db().prepare('SELECT id, data FROM person_replacement_jobs WHERE id <> ?').all(job.id)
-      .some(row => isWanEdit(JSON.parse(row.data)) === isWanEdit(job) && JSON.parse(row.data).generationTaskId === id);
+      .some(row => editProviderLabel(JSON.parse(row.data)) === editProviderLabel(job) && JSON.parse(row.data).generationTaskId === id);
     if (used) throw new Error('这个视频任务编号已经关联其他编辑记录，请核对');
   }
   function acceptCallback(id, token, payload) {
@@ -363,6 +364,11 @@ export function createPersonReplacementService(deps) {
   }
   async function queryGeneration(job, id) {
     if (!isWanEdit(job)) return fetchTask(id);
+    if (job.model === APIMART_WAN_MODEL) {
+      const result = await jsonRequest(`${job.wanBase}/tasks/${encodeURIComponent(id)}?language=zh`, { rejectCode: true, headers: { Authorization: `Bearer ${getConfig().apimartKey}` } });
+      if (result.data?.id !== id) throw new Error('第三方万相3未返回匹配的任务编号');
+      return normalizeApimartWanTask(result);
+    }
     const result = await jsonRequest(`${job.wanBase}/api/v1/tasks/${encodeURIComponent(id)}`, { rejectCode: true, headers: { Authorization: `Bearer ${getConfig().wanKey}` } });
     if (!result.output?.task_status || result.output.task_id !== id) throw new Error('阿里云未返回匹配任务的有效状态');
     return normalizeWanEditTask(result);
@@ -408,8 +414,8 @@ export function createPersonReplacementService(deps) {
     }
     if (job.stage === 'ready') {
       if (isWanEdit(job)) {
-        return submit(job, 'generation', `${job.wanBase}/api/v1/services/aigc/video-generation/video-synthesis`,
-          buildWanEditPayload(job, buildPersonPrompt(job), assetUrl(job, 'masked.mp4'), job.hasProductReference ? assetUrl(job, job.productImageName) : job.hasPortrait ? assetUrl(job, job.portraitName) : ''), config.wanKey);
+        return submit(job, 'generation', (job.model === APIMART_WAN_MODEL ? `${job.wanBase}/videos/generations` : `${job.wanBase}/api/v1/services/aigc/video-generation/video-synthesis`),
+          buildWanEditPayload(job, buildPersonPrompt(job), assetUrl(job, 'masked.mp4'), job.hasProductReference ? assetUrl(job, job.productImageName) : job.hasPortrait ? assetUrl(job, job.portraitName) : ''), job.model === APIMART_WAN_MODEL ? config.apimartKey : config.wanKey);
       }
       const productImage = job.hasProductReference && job.model === PERSON_MODELS[1]
         ? await prepareSeedanceEditImage(job)
