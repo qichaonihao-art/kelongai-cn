@@ -450,7 +450,7 @@ export default function HomePage({ onNavigate, onLogout }: HomePageProps) {
           transition={{ delay: 1 }}
           className="mt-4 text-slate-400 font-bold tracking-[0.16em] text-xs"
         >
-          操作AI化，思考开阔化
+          操作AI化，思考差异化
         </motion.p>
       </motion.div>
 
