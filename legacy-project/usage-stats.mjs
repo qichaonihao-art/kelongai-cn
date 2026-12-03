@@ -40,6 +40,68 @@ export const USAGE_CATEGORIES = [
   { id: 'media', label: '媒体处理工具', unitLabel: '次' },
 ];
 
+export const ERROR_MODULE_LABELS = {
+  creative_reverse: '创意反推（豆包/千问）',
+  video_generate: '视频生成（单条）',
+  video_batch: '视频生成（全自动批量）',
+  copy_transfer: '文案转移',
+  voice_transfer: '音色转移',
+  voice_clone: '声音克隆',
+  image_generate: '图片生成',
+  video_enhance: '480P→1080P 画质增强',
+  douyin_parse: '视频解析',
+  other: '其他模块',
+};
+
+export function getErrorModuleLabel(moduleId) {
+  return ERROR_MODULE_LABELS[String(moduleId || '')] || String(moduleId || '其他模块');
+}
+
+export function sanitizeErrorMessage(message) {
+  return String(message || '未知错误')
+    .replace(/Bearer\s+[A-Za-z0-9._-]+/gi, 'Bearer ***')
+    .replace(/\bsk-[A-Za-z0-9_-]{8,}\b/gi, 'sk-***')
+    .replace(/https?:\/\/[^\s]+/g, '[URL]')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 280);
+}
+
+export function normalizeErrorSignature(message, httpStatus = 0) {
+  const clean = sanitizeErrorMessage(message);
+  if (/首包.*超时|等待响应.*超时|timeout|timed out|504/i.test(clean) || Number(httpStatus) === 504) {
+    return '上游响应超时 (Timeout / 504)';
+  }
+  if (/连接.*中断|econnreset|socket|fetch failed|terminated|网络中断/i.test(clean)) {
+    return '上游网络/连接偶发中断';
+  }
+  if (/429|限流|rate limit|too many requests|quota/i.test(clean) || Number(httpStatus) === 429) {
+    return '接口限流或并发超限 (429)';
+  }
+  if (/502|503|bad gateway|service unavailable/i.test(clean) || [502, 503].includes(Number(httpStatus))) {
+    return `上游网关临时故障 (HTTP ${Number(httpStatus) || '502/503'})`;
+  }
+  if (/长太多|长度不适合|精简几个字/i.test(clean)) {
+    return '文案转移配音时长超出原句时间窗';
+  }
+  if (/时间轴缺失|多人同时说话/i.test(clean)) {
+    return '语音转写时间轴异常或重叠';
+  }
+  if (/未配置|缺少.*API_KEY|鉴权|401|403/i.test(clean) || [401, 403].includes(Number(httpStatus))) {
+    return 'API Key 缺失或鉴权失败';
+  }
+  // Strip dynamic IDs/numbers/quotes to group recurring errors cleanly
+  const normalized = clean
+    .replace(/「[^」]{1,30}」/g, '「…」')
+    .replace(/（请求编号：[^）]+）/g, '')
+    .replace(/\b[a-f0-9]{12,}\b/gi, '<id>')
+    .replace(/\d+(?:\.\d+)?秒/g, '<N>秒')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 64);
+  return normalized || '未知异常';
+}
+
 export const DEFAULT_PRICING_CATALOG = [
   // 视频制作（元/秒）
   { key: 'video:doubao-seedance-2-0-mini-260615:480p', category: 'video', provider: '火山引擎', label: 'Seedance 2.0 Mini (480P)', unitLabel: '元/秒', defaultPrice: 0.1 },
@@ -264,6 +326,21 @@ export function createUsageStatsService({ getDb }) {
         unit_price REAL NOT NULL,
         updated_at INTEGER NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS ai_error_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        created_at INTEGER NOT NULL,
+        created_date TEXT NOT NULL,
+        module TEXT NOT NULL DEFAULT 'other',
+        provider TEXT NOT NULL DEFAULT '',
+        model TEXT NOT NULL DEFAULT '',
+        stage TEXT NOT NULL DEFAULT '',
+        http_status INTEGER NOT NULL DEFAULT 0,
+        error_signature TEXT NOT NULL DEFAULT '',
+        error_message TEXT NOT NULL DEFAULT ''
+      );
+      CREATE INDEX IF NOT EXISTS idx_ai_error_logs_date ON ai_error_logs(created_date);
+      CREATE INDEX IF NOT EXISTS idx_ai_error_logs_module ON ai_error_logs(created_date, module);
+      CREATE INDEX IF NOT EXISTS idx_ai_error_logs_sig ON ai_error_logs(created_date, error_signature);
     `);
     initialized = true;
   }
@@ -571,10 +648,143 @@ export function createUsageStatsService({ getDb }) {
     };
   }
 
+  function recordError(entry) {
+    try {
+      ensureSchema();
+      const now = Number(entry?.createdAt) || Date.now();
+      const createdDate = toBeijingDateString(now);
+      const httpStatus = Math.max(0, Math.round(Number(entry?.httpStatus) || 0));
+      const cleanMessage = sanitizeErrorMessage(entry?.message || entry?.error || '未知错误');
+      const signature = String(entry?.signature || '').trim() || normalizeErrorSignature(cleanMessage, httpStatus);
+      getDb().prepare(`
+        INSERT INTO ai_error_logs (
+          created_at, created_date, module, provider, model, stage, http_status, error_signature, error_message
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        now,
+        createdDate,
+        String(entry?.module || 'other'),
+        String(entry?.provider || ''),
+        String(entry?.model || ''),
+        String(entry?.stage || ''),
+        httpStatus,
+        signature,
+        cleanMessage,
+      );
+    } catch (error) {
+      console.warn('[usage-stats] recordError failed (non-blocking):', error?.message || error);
+    }
+  }
+
+  function getErrorStats({ range = 'today', from = '', to = '', nowMs = Date.now() } = {}) {
+    ensureSchema();
+    const resolved = resolveDateRange(range, from, to, nowMs);
+    const rows = getDb().prepare(`
+      SELECT id, created_at, created_date, module, provider, model, stage, http_status, error_signature, error_message
+      FROM ai_error_logs
+      WHERE created_date >= ? AND created_date <= ?
+      ORDER BY created_at DESC
+    `).all(resolved.from, resolved.to);
+
+    const moduleMap = new Map();
+    const sigMap = new Map();
+
+    for (const row of rows) {
+      const modKey = row.module || 'other';
+      if (!moduleMap.has(modKey)) {
+        moduleMap.set(modKey, {
+          module: modKey,
+          moduleLabel: getErrorModuleLabel(modKey),
+          count: 0,
+          latestAt: row.created_at,
+        });
+      }
+      const modEntry = moduleMap.get(modKey);
+      modEntry.count += 1;
+      if (row.created_at > modEntry.latestAt) modEntry.latestAt = row.created_at;
+
+      const sigKey = row.error_signature || '未知异常';
+      if (!sigMap.has(sigKey)) {
+        sigMap.set(sigKey, {
+          signature: sigKey,
+          count: 0,
+          modules: new Set(),
+          models: new Set(),
+          httpStatus: row.http_status || 0,
+          latestMessage: row.error_message,
+          latestAt: row.created_at,
+        });
+      }
+      const sigEntry = sigMap.get(sigKey);
+      sigEntry.count += 1;
+      sigEntry.modules.add(getErrorModuleLabel(modKey));
+      if (row.model) sigEntry.models.add(getModelDisplayName(row.model));
+      if (row.created_at > sigEntry.latestAt) {
+        sigEntry.latestAt = row.created_at;
+        sigEntry.latestMessage = row.error_message;
+        if (row.http_status) sigEntry.httpStatus = row.http_status;
+      }
+    }
+
+    const totalErrors = rows.length;
+    const byModule = [...moduleMap.values()]
+      .map((m) => ({
+        ...m,
+        sharePct: totalErrors > 0 ? Math.round((m.count / totalErrors) * 1000) / 10 : 0,
+      }))
+      .sort((a, b) => b.count - a.count);
+
+    const topSignatures = [...sigMap.values()]
+      .map((s) => ({
+        signature: s.signature,
+        count: s.count,
+        modules: [...s.modules],
+        models: [...s.models],
+        httpStatus: s.httpStatus,
+        latestMessage: s.latestMessage,
+        latestAt: s.latestAt,
+      }))
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 15);
+
+    const recentErrors = rows.slice(0, 50).map((row) => ({
+      id: row.id,
+      createdAt: row.created_at,
+      createdDate: row.created_date,
+      module: row.module,
+      moduleLabel: getErrorModuleLabel(row.module),
+      provider: row.provider,
+      providerLabel: getProviderDisplayName(row.provider),
+      model: row.model,
+      modelLabel: row.model ? getModelDisplayName(row.model) : '',
+      stage: row.stage,
+      httpStatus: row.http_status,
+      signature: row.error_signature,
+      message: row.error_message,
+    }));
+
+    return {
+      range: resolved,
+      summary: {
+        totalErrors,
+        affectedModules: byModule.length,
+        topModuleLabel: byModule[0]?.moduleLabel || '无',
+        topModuleCount: byModule[0]?.count || 0,
+        topSignature: topSignatures[0]?.signature || '无',
+        topSignatureCount: topSignatures[0]?.count || 0,
+      },
+      byModule,
+      topSignatures,
+      recentErrors,
+    };
+  }
+
   return {
     ensureSchema,
     recordUsage,
     getUsageStats,
+    recordError,
+    getErrorStats,
     getPricingConfig,
     savePricingOverrides,
   };

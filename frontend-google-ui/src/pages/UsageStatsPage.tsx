@@ -4,13 +4,16 @@ import {
   AlertTriangle,
   ArrowLeft,
   BarChart3,
+  Check,
   CheckCircle2,
   Clock,
+  Copy,
   FileText,
   Image as ImageIcon,
   Mic,
   RefreshCw,
   RotateCcw,
+  ShieldAlert,
   SlidersHorizontal,
   Video,
   Wrench,
@@ -19,9 +22,11 @@ import {
 } from 'lucide-react';
 import ModuleQuickNav, { type ModuleId } from '../components/ModuleQuickNav';
 import {
+  fetchErrorStats,
   fetchPricingConfig,
   fetchUsageStats,
   savePricingOverrides,
+  type ErrorStatsResponse,
   type PricingConfigItem,
   type UsageCategoryId,
   type UsageRange,
@@ -120,11 +125,15 @@ function formatTimeHm(ts: number): string {
 }
 
 export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPageProps) {
+  const [activeTab, setActiveTab] = useState<'usage' | 'errors'>('usage');
   const [range, setRange] = useState<UsageRange>('today');
   const [customFrom, setCustomFrom] = useState(() => new Date().toISOString().slice(0, 10));
   const [customTo, setCustomTo] = useState(() => new Date().toISOString().slice(0, 10));
   const [selectedCategory, setSelectedCategory] = useState<UsageCategoryId | 'all'>('all');
+  const [selectedErrorModule, setSelectedErrorModule] = useState<string>('all');
+  const [copiedId, setCopiedId] = useState<string>('');
   const [stats, setStats] = useState<UsageStatsResponse | null>(null);
+  const [errorStats, setErrorStats] = useState<ErrorStatsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [lastUpdated, setLastUpdated] = useState<number>(Date.now());
@@ -141,8 +150,12 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
       if (!silent) setLoading(true);
       setError('');
       try {
-        const data = await fetchUsageStats({ range, from: customFrom, to: customTo });
-        setStats(data);
+        const [usageData, errData] = await Promise.all([
+          fetchUsageStats({ range, from: customFrom, to: customTo }),
+          fetchErrorStats({ range, from: customFrom, to: customTo }),
+        ]);
+        setStats(usageData);
+        setErrorStats(errData);
         setLastUpdated(Date.now());
       } catch (err) {
         setError(err instanceof Error ? err.message : '加载动态统计失败');
@@ -152,6 +165,14 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
     },
     [range, customFrom, customTo],
   );
+
+  const handleCopyText = async (key: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedId(key);
+      window.setTimeout(() => setCopiedId((cur) => (cur === key ? '' : cur)), 1800);
+    } catch {}
+  };
 
   useEffect(() => {
     void loadStats(false);
@@ -298,43 +319,73 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
       </header>
 
       <main className="mx-auto max-w-7xl space-y-5 px-4 py-5 sm:px-6">
-        {/* Range Filter Bar */}
+        {/* Primary View Tabs + Range Filter Bar */}
         <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#DBEAFE] bg-white px-4 py-3 shadow-xs">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {RANGE_OPTIONS.map((opt) => {
-              const active = range === opt.id;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => setRange(opt.id)}
-                  className={`cursor-pointer rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors duration-150 focus:outline-none focus:ring-2 focus:ring-[#1E40AF]/30 ${
-                    active
-                      ? 'bg-[#1E40AF] text-white shadow-xs'
-                      : 'bg-slate-100 text-slate-700 hover:bg-blue-50 hover:text-[#1E40AF]'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              );
-            })}
-            {range === 'custom' && (
-              <div className="ml-1 flex items-center gap-1.5">
-                <input
-                  type="date"
-                  value={customFrom}
-                  onChange={(e) => setCustomFrom(e.target.value)}
-                  className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-mono text-slate-800 focus:border-[#1E40AF] focus:outline-none"
-                />
-                <span className="text-xs text-slate-400">至</span>
-                <input
-                  type="date"
-                  value={customTo}
-                  onChange={(e) => setCustomTo(e.target.value)}
-                  className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-mono text-slate-800 focus:border-[#1E40AF] focus:outline-none"
-                />
-              </div>
-            )}
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex rounded-lg bg-slate-100 p-0.5">
+              <button
+                type="button"
+                onClick={() => setActiveTab('usage')}
+                className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
+                  activeTab === 'usage' ? 'bg-white text-[#1E40AF] shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <BarChart3 className="h-3.5 w-3.5" />
+                消费与产出
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('errors')}
+                className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
+                  activeTab === 'errors' ? 'bg-white text-[#DC2626] shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <ShieldAlert className="h-3.5 w-3.5" />
+                异常与报错监控
+                {(errorStats?.summary.totalErrors || 0) > 0 && (
+                  <span className="rounded-full bg-red-100 px-1.5 py-0.2 font-mono text-[10px] font-bold text-[#DC2626]">
+                    {errorStats?.summary.totalErrors}
+                  </span>
+                )}
+              </button>
+            </div>
+            <span className="hidden h-4 w-px bg-slate-200 sm:inline-block" />
+            <div className="flex flex-wrap items-center gap-1.5">
+              {RANGE_OPTIONS.map((opt) => {
+                const active = range === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setRange(opt.id)}
+                    className={`cursor-pointer rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors duration-150 focus:outline-none focus:ring-2 focus:ring-[#1E40AF]/30 ${
+                      active
+                        ? 'bg-[#1E40AF] text-white shadow-xs'
+                        : 'bg-slate-100 text-slate-700 hover:bg-blue-50 hover:text-[#1E40AF]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+              {range === 'custom' && (
+                <div className="ml-1 flex items-center gap-1.5">
+                  <input
+                    type="date"
+                    value={customFrom}
+                    onChange={(e) => setCustomFrom(e.target.value)}
+                    className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-mono text-slate-800 focus:border-[#1E40AF] focus:outline-none"
+                  />
+                  <span className="text-xs text-slate-400">至</span>
+                  <input
+                    type="date"
+                    value={customTo}
+                    onChange={(e) => setCustomTo(e.target.value)}
+                    className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-mono text-slate-800 focus:border-[#1E40AF] focus:outline-none"
+                  />
+                </div>
+              )}
+            </div>
           </div>
 
           <div className="flex items-center gap-3 text-xs text-slate-500">
@@ -357,6 +408,8 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
           </div>
         )}
 
+        {activeTab === 'usage' ? (
+        <>
         {/* Top Hero KPI Cards */}
         <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <div className="rounded-xl border border-[#DBEAFE] bg-white p-4 shadow-xs">
@@ -681,6 +734,189 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
             </div>
           )}
         </section>
+        </>
+        ) : (
+        <>
+        {/* Error Monitoring View */}
+        <section className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          <div className="rounded-xl border border-red-200 bg-white p-4 shadow-xs">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-slate-500">区间总报错次数</span>
+              <ShieldAlert className="h-4 w-4 text-[#DC2626]" />
+            </div>
+            <div className="mt-2 font-mono text-3xl font-bold text-[#DC2626] tabular-nums">
+              {errorStats?.summary.totalErrors || 0}
+            </div>
+            <p className="mt-1 text-[11px] text-slate-500">
+              涉及 {errorStats?.summary.affectedModules || 0} 个工作模块
+            </p>
+          </div>
+          <div className="rounded-xl border border-[#DBEAFE] bg-white p-4 shadow-xs">
+            <div className="text-xs font-semibold text-slate-500">最高频报错模块</div>
+            <div className="mt-2 truncate text-lg font-bold text-slate-900">
+              {errorStats?.summary.topModuleLabel || '无'}
+            </div>
+            <p className="mt-1 font-mono text-xs text-slate-500 tabular-nums">
+              共 {errorStats?.summary.topModuleCount || 0} 次异常
+            </p>
+          </div>
+          <div className="rounded-xl border border-[#DBEAFE] bg-white p-4 shadow-xs">
+            <div className="text-xs font-semibold text-slate-500">头号共性问题</div>
+            <div className="mt-2 truncate text-sm font-bold text-slate-900" title={errorStats?.summary.topSignature || '无'}>
+              {errorStats?.summary.topSignature || '无'}
+            </div>
+            <p className="mt-1 font-mono text-xs text-slate-500 tabular-nums">
+              出现 {errorStats?.summary.topSignatureCount || 0} 次
+            </p>
+          </div>
+        </section>
+
+        {/* By Module Error Counts */}
+        <section className="rounded-xl border border-[#DBEAFE] bg-white p-4 shadow-xs">
+          <div className="mb-3 flex items-center justify-between">
+            <h2 className="text-sm font-bold text-[#1E3A8A]">各工作模块报错分布（点击筛选明细）</h2>
+            {selectedErrorModule !== 'all' && (
+              <button
+                type="button"
+                onClick={() => setSelectedErrorModule('all')}
+                className="cursor-pointer text-xs font-semibold text-[#1E40AF] hover:underline"
+              >
+                显示全部模块
+              </button>
+            )}
+          </div>
+          {(errorStats?.byModule?.length || 0) === 0 ? (
+            <div className="py-6 text-center text-xs text-slate-500">当前时间范围内暂无模块报错记录，系统运行平稳。</div>
+          ) : (
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+              {errorStats!.byModule.map((mod) => {
+                const active = selectedErrorModule === mod.module;
+                return (
+                  <button
+                    key={mod.module}
+                    type="button"
+                    onClick={() => setSelectedErrorModule(active ? 'all' : mod.module)}
+                    className={`cursor-pointer rounded-lg border p-3 text-left transition-colors ${
+                      active ? 'border-[#DC2626] bg-red-50/40 ring-1 ring-[#DC2626]/30' : 'border-slate-200 hover:border-red-300'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-semibold text-slate-800">{mod.moduleLabel}</span>
+                      <span className="font-mono font-bold text-[#DC2626] tabular-nums">{mod.count} 次</span>
+                    </div>
+                    <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                      <div className="h-full rounded-full bg-[#DC2626]" style={{ width: `${Math.max(6, mod.sharePct)}%` }} />
+                    </div>
+                    <div className="mt-1.5 flex items-center justify-between font-mono text-[10px] text-slate-500">
+                      <span>占比 {mod.sharePct}%</span>
+                      <span>最近 {formatTimeHm(mod.latestAt)}</span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </section>
+
+        {/* Top Recurring Signatures */}
+        <section className="rounded-xl border border-[#DBEAFE] bg-white shadow-xs">
+          <div className="border-b border-slate-100 px-4 py-3">
+            <h2 className="text-sm font-bold text-[#1E3A8A]">高频共性问题排行（Top 15）</h2>
+            <p className="text-xs text-slate-500">自动归类相同根因，方便优先优化最高频的故障点</p>
+          </div>
+          {(errorStats?.topSignatures?.length || 0) === 0 ? (
+            <div className="px-4 py-8 text-center text-xs text-slate-500">暂无高频共性报错</div>
+          ) : (
+            <div className="divide-y divide-slate-100">
+              {errorStats!.topSignatures.map((sig, idx) => {
+                const copyKey = `sig-${idx}`;
+                const diagText = `【高频报错】${sig.signature}\n出现次数：${sig.count}\n涉及模块：${sig.modules.join('、')}\n涉及模型：${sig.models.join('、') || '无'}\n最新报错：${sig.latestMessage}`;
+                return (
+                  <div key={sig.signature} className="flex flex-wrap items-start justify-between gap-3 px-4 py-3 text-xs hover:bg-slate-50">
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="inline-flex h-5 w-5 items-center justify-center rounded bg-red-50 font-mono text-[11px] font-bold text-[#DC2626]">
+                          {idx + 1}
+                        </span>
+                        <span className="font-bold text-slate-900">{sig.signature}</span>
+                        <span className="rounded-full bg-red-100 px-2 py-0.5 font-mono text-[11px] font-bold text-[#DC2626]">
+                          {sig.count} 次
+                        </span>
+                        {sig.modules.map((m) => (
+                          <span key={m} className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
+                            {m}
+                          </span>
+                        ))}
+                      </div>
+                      <p className="truncate font-mono text-[11px] text-slate-500" title={sig.latestMessage}>
+                        示例：{sig.latestMessage}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyText(copyKey, diagText)}
+                      className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-600 hover:border-[#1E40AF] hover:text-[#1E40AF]"
+                    >
+                      {copiedId === copyKey ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+                      {copiedId === copyKey ? '已复制' : '复制排查'}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+
+        {/* Recent Error Logs */}
+        <section className="rounded-xl border border-[#DBEAFE] bg-white shadow-xs">
+          <div className="border-b border-slate-100 px-4 py-3">
+            <h2 className="text-sm font-bold text-[#1E3A8A]">最近错误记录明细（最新 50 条）</h2>
+          </div>
+          {((errorStats?.recentErrors || []).filter((e) => selectedErrorModule === 'all' || e.module === selectedErrorModule)).length === 0 ? (
+            <div className="px-4 py-8 text-center text-xs text-slate-500">暂无错误明细</div>
+          ) : (
+            <div className="max-h-80 overflow-y-auto divide-y divide-slate-100">
+              {(errorStats?.recentErrors || [])
+                .filter((e) => selectedErrorModule === 'all' || e.module === selectedErrorModule)
+                .map((item) => {
+                  const copyKey = `err-${item.id}`;
+                  const diagText = `时间：${item.createdDate} ${formatTimeHm(item.createdAt)}\n模块：${item.moduleLabel}\n模型：${item.modelLabel || item.model || '无'}\n阶段：${item.stage || '无'}\nHTTP：${item.httpStatus || '无'}\n错误：${item.message}`;
+                  return (
+                    <div key={item.id} className="flex flex-wrap items-start justify-between gap-2 px-4 py-2.5 text-xs hover:bg-slate-50">
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono text-[11px] text-slate-400">
+                            {item.createdDate.slice(5)} {formatTimeHm(item.createdAt)}
+                          </span>
+                          <span className="rounded bg-red-50 px-1.5 py-0.5 text-[10px] font-semibold text-[#DC2626]">
+                            {item.moduleLabel}
+                          </span>
+                          {item.modelLabel && <span className="font-semibold text-slate-700">{item.modelLabel}</span>}
+                          {item.httpStatus > 0 && (
+                            <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-600">
+                              HTTP {item.httpStatus}
+                            </span>
+                          )}
+                          {item.stage && <span className="font-mono text-[10px] text-slate-400">stage: {item.stage}</span>}
+                        </div>
+                        <div className="break-all font-mono text-[11px] text-slate-600">{item.message}</div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyText(copyKey, diagText)}
+                        className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded border border-slate-200 px-2 py-0.5 text-[10px] font-semibold text-slate-500 hover:border-[#1E40AF] hover:text-[#1E40AF]"
+                      >
+                        {copiedId === copyKey ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+                        {copiedId === copyKey ? '已复制' : '复制'}
+                      </button>
+                    </div>
+                  );
+                })}
+            </div>
+          )}
+        </section>
+        </>
+        )}
       </main>
 
       {/* Pricing Configuration Modal */}

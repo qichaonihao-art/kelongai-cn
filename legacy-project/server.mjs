@@ -2567,6 +2567,15 @@ function dbUpdateImageTaskStatus(id, { status, externalTaskId, resultUrls, error
         resolution: String(row.resolution || row.size || ''),
         meta: { generationMode: row.quality || 'standard', klingResolution: row.resolution || '2K', refImageCount: refCount },
       });
+      if (!isOk) {
+        usageStatsService.recordError({
+          module: 'image_generate',
+          provider: 'apimart',
+          model,
+          stage: 'image_task',
+          message: errorMessage || row.error_message || '图片生成失败',
+        });
+      }
     }
   }
 }
@@ -3001,6 +3010,15 @@ function dbUpdateVideoEnhancementTask(id, updates = {}) {
       durationSeconds: Number(updated.sourceDurationSeconds || updated.durationSeconds || 10) || 10,
       unit: 'second',
     });
+    if (!isOk) {
+      usageStatsService.recordError({
+        module: 'video_enhance',
+        provider: 'volcengine',
+        model: 'mediakit-enhance-video',
+        stage: 'enhance_video',
+        message: updates.errorMessage || updated.errorMessage || '480P 画质增强失败',
+      });
+    }
   }
   return updated;
 }
@@ -13643,6 +13661,14 @@ const aliyunVoiceService = {
           quantity: cleanChars,
           unit: 'char',
         });
+        usageStatsService.recordError({
+          module: 'voice_clone',
+          provider: 'aliyun',
+          model: String(args?.model || ALIYUN_VOICE_MODEL),
+          stage: 'tts_synthesize',
+          httpStatus: Number(err?.statusCode) || 0,
+          message: err?.message || '阿里云语音合成失败',
+        });
       }
       throw err;
     }
@@ -15491,6 +15517,14 @@ async function handleDoubaoMultimodal(req, res) {
       const rawError = json?.error?.message || json?.message || json?.code || '';
       const zhError = translateUpstreamError(rawError, `方舟 API 请求失败（状态码 ${upstreamRes.status}）`);
       const diagnostic = diagnoseCreativeFailure({ source: 'doubao', stage, upstreamStatus: upstreamRes.status, pressure: sampleHostPressure(), requestId });
+      usageStatsService.recordError({
+        module: 'creative_reverse',
+        provider: 'volcengine',
+        model: resolvedModel,
+        stage,
+        httpStatus: upstreamRes.status,
+        message: rawError || zhError,
+      });
       if (shouldStream) {
         writeSseEvent(res, 'error', { error: `${diagnostic.message} ${zhError}（请求编号：${requestId}）`, upstream: json || responseText, diagnostic });
         res.end();
@@ -15587,6 +15621,16 @@ async function handleDoubaoMultimodal(req, res) {
     const diagnostic = !isBodyParseOrSizeError
       ? diagnoseCreativeFailure({ source: 'doubao', stage, timeout: timedOut, networkError: isNetworkOrTimeoutError && !timedOut, pressure: sampleHostPressure(), requestId })
       : null;
+    if (!isBodyParseOrSizeError && error?.name !== 'ClientAbortError') {
+      usageStatsService.recordError({
+        module: 'creative_reverse',
+        provider: 'volcengine',
+        model: DEFAULT_DOUBAO_MULTIMODAL_MODEL,
+        stage,
+        httpStatus: isNetworkOrTimeoutError ? 504 : 500,
+        message: error?.message || zhError,
+      });
+    }
 
     if (shouldStream) {
       writeSseEvent(res, 'error', { error: diagnostic ? `${diagnostic.message}（请求编号：${requestId}）` : zhError, diagnostic, debug: { originalMessage: error?.message || '', stage } });
@@ -20260,6 +20304,15 @@ async function fetchManualVideoGenerationTask(taskId) {
       resolution: inferredRes,
       unit: 'second',
     });
+    if (!isOk) {
+      usageStatsService.recordError({
+        module: meta.subType === 'batch' ? 'video_batch' : 'video_generate',
+        provider: isMiniMaxH3 ? 'minimax' : isWan3 ? 'aliyun' : 'volcengine',
+        model: inferredModel,
+        stage: 'video_task',
+        message: resultObj.errorMessage || `视频任务状态异常：${normalizedSt}`,
+      });
+    }
   }
   return resultObj;
 }
@@ -22226,6 +22279,14 @@ function enqueueVoiceSeparation(body) {
   }).catch((error) => {
     job.error = error?.message || '人声与 BGM 分离失败';
     job.status = 'failed';
+    usageStatsService.recordError({
+      module: 'voice_transfer',
+      provider: 'volcengine',
+      model: 'mediakit-separate-voice',
+      stage: job.stage,
+      httpStatus: Number(error?.statusCode) || 0,
+      message: job.error,
+    });
   }).finally(() => activeVoiceSeparations.delete(key));
   setTimeout(() => voiceSeparationJobs.delete(id), 2 * 60 * 60 * 1000).unref?.();
   return { jobId: id, status: job.status };
@@ -22266,6 +22327,14 @@ function enqueueCopyTransferJob(task, { analysis = false } = {}) {
       job.error = message.startsWith(`${job.stage}：`) ? message : `${job.stage === '排队等待' ? '处理任务' : job.stage}：${message}`;
       job.status = 'failed';
       console.warn('[copy-transfer] task failed', { jobId: id, stage: job.stage, elapsedMs: Date.now() - job.createdAt, error: job.error });
+      usageStatsService.recordError({
+        module: 'copy_transfer',
+        provider: job.stage.includes('阿里云') ? 'aliyun' : job.stage.includes('Flash') ? 'deepseek' : 'volcengine',
+        model: job.stage.includes('阿里云') ? 'qwen-audio-3.1-tts-plus' : job.stage.includes('Flash') ? 'deepseek-flash' : 'mediakit-separate-voice',
+        stage: job.stage,
+        httpStatus: Number(error?.statusCode) || 0,
+        message: job.error,
+      });
     } finally {
       setTimeout(() => copyTransferJobs.delete(id), 2 * 60 * 60 * 1000).unref?.();
     }
@@ -22580,6 +22649,18 @@ const server = createServer(async (req, res) => {
       sendJson(res, 200, { ok: true, ...usageStatsService.getUsageStats({ range, from, to }) });
     } catch (error) {
       sendJson(res, 500, { error: error?.message || '读取动态统计失败' });
+    }
+    return;
+  }
+
+  if (req.method === 'GET' && url.pathname === '/api/usage-stats/errors') {
+    try {
+      const range = url.searchParams.get('range') || 'today';
+      const from = url.searchParams.get('from') || '';
+      const to = url.searchParams.get('to') || '';
+      sendJson(res, 200, { ok: true, ...usageStatsService.getErrorStats({ range, from, to }) });
+    } catch (error) {
+      sendJson(res, 500, { error: error?.message || '读取异常报错统计失败' });
     }
     return;
   }

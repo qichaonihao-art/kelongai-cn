@@ -116,4 +116,41 @@ test('usage stats records deduplicated events, aggregates 5 categories, and supp
   const r7 = resolveDateRange('7d', '', '', now);
   assert.equal(r7.from, '2026-11-27');
   assert.equal(r7.to, '2026-12-03');
+
+  // Error tracking, sanitization, and recurring signature aggregation
+  stats.recordError({
+    createdAt: now,
+    module: 'creative_reverse',
+    provider: 'volcengine',
+    model: 'doubao-seed-2-1-pro-260628',
+    stage: 'request_upstream',
+    httpStatus: 504,
+    message: '豆包上游首包响应超时 Bearer sk-secret1234567890',
+  });
+  stats.recordError({
+    createdAt: now + 5000,
+    module: 'creative_reverse',
+    provider: 'volcengine',
+    model: 'doubao-seed-2-1-pro-260628',
+    stage: 'request_upstream',
+    httpStatus: 504,
+    message: 'request timed out after 120s',
+  });
+  stats.recordError({
+    createdAt: now + 9000,
+    module: 'copy_transfer',
+    provider: 'aliyun',
+    model: 'qwen-audio-3.1-tts-plus',
+    stage: '阿里云音色配音',
+    httpStatus: 422,
+    message: '「有颜值」新语音（4.4秒）比原句（2.9秒）长太多，请精简几个字后重试',
+  });
+  const errReport = stats.getErrorStats({ range: 'today', nowMs: now });
+  assert.equal(errReport.summary.totalErrors, 3);
+  assert.equal(errReport.summary.affectedModules, 2);
+  assert.equal(errReport.byModule[0].module, 'creative_reverse');
+  assert.equal(errReport.byModule[0].count, 2);
+  assert.equal(errReport.topSignatures[0].count, 2);
+  assert.equal(errReport.topSignatures[0].signature, '上游响应超时 (Timeout / 504)');
+  assert.ok(!errReport.recentErrors.some((e) => e.message.includes('sk-secret1234567890')));
 });

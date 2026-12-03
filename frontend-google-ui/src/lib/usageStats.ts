@@ -110,6 +110,70 @@ export async function fetchUsageStats(params: { range: UsageRange; from?: string
   return json as UsageStatsResponse;
 }
 
+export interface ErrorModuleBreakdown {
+  module: string;
+  moduleLabel: string;
+  count: number;
+  sharePct: number;
+  latestAt: number;
+}
+
+export interface ErrorSignatureItem {
+  signature: string;
+  count: number;
+  modules: string[];
+  models: string[];
+  httpStatus: number;
+  latestMessage: string;
+  latestAt: number;
+}
+
+export interface ErrorRecentItem {
+  id: number;
+  createdAt: number;
+  createdDate: string;
+  module: string;
+  moduleLabel: string;
+  provider: string;
+  providerLabel: string;
+  model: string;
+  modelLabel: string;
+  stage: string;
+  httpStatus: number;
+  signature: string;
+  message: string;
+}
+
+export interface ErrorStatsResponse {
+  ok: boolean;
+  range: { range: UsageRange; from: string; to: string };
+  summary: {
+    totalErrors: number;
+    affectedModules: number;
+    topModuleLabel: string;
+    topModuleCount: number;
+    topSignature: string;
+    topSignatureCount: number;
+  };
+  byModule: ErrorModuleBreakdown[];
+  topSignatures: ErrorSignatureItem[];
+  recentErrors: ErrorRecentItem[];
+}
+
+export async function fetchErrorStats(params: { range: UsageRange; from?: string; to?: string }): Promise<ErrorStatsResponse> {
+  const query = new URLSearchParams({ range: params.range });
+  if (params.range === 'custom' && params.from && params.to) {
+    query.set('from', params.from);
+    query.set('to', params.to);
+  }
+  const response = await fetch(`/api/usage-stats/errors?${query.toString()}`, { credentials: 'include' });
+  const json = await response.json().catch(() => null);
+  if (!response.ok || !json?.ok) {
+    throw new Error(json?.error || `读取异常报错统计失败（HTTP ${response.status}）`);
+  }
+  return json as ErrorStatsResponse;
+}
+
 export async function fetchPricingConfig(): Promise<PricingConfigItem[]> {
   const response = await fetch('/api/usage-stats/pricing', { credentials: 'include' });
   const json = await response.json().catch(() => null);
