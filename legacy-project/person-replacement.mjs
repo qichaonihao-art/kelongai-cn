@@ -1,7 +1,7 @@
 import { APIMART_WAN_MODEL, normalizeApimartWanTask } from './apimart-video.mjs';
 import path from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
-import { mkdir, writeFile, copyFile, rename, stat, rm } from 'node:fs/promises';
+import { mkdir, readFile, writeFile, copyFile, rename, stat, rm } from 'node:fs/promises';
 import { createReadStream, createWriteStream } from 'node:fs';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -254,6 +254,7 @@ export function createPersonReplacementService(deps) {
     const requestPayload = callbackToken ? { ...payload, callback_url: `${job.baseUrl}/api/person-replacement/callback/${job.id}/${callbackToken}` } : payload;
     try {
       const result = await jsonRequest(url, { method: 'POST', rejectCode: kind === 'generation' && isWanEdit(job), timeoutMs: kind === 'generation' ? PERSON_GENERATION_SUBMIT_TIMEOUT_MS : 60000,
+        ...(job.model === APIMART_WAN_MODEL && kind === 'generation' ? { apimartOwner: `edit:${job.id}` } : {}),
         headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json', ...(kind === 'generation' && isWanEdit(job) && job.model !== APIMART_WAN_MODEL ? { 'X-DashScope-Async': 'enable' } : {}) }, body: JSON.stringify(requestPayload) });
       const externalId = kind === 'blur' ? result.task_id : result.data?.[0]?.task_id || result.output?.task_id || result.id || result.data?.id || result.task_id;
       if (!externalId) throw new Error('服务未返回任务编号');
@@ -266,6 +267,10 @@ export function createPersonReplacementService(deps) {
       }
       save(job, kind === 'blur' ? { stage: 'blurring', blurTaskId: externalId } : { stage: 'generating', generationTaskId: externalId, ambiguous: false, error: '', notice: '' });
     } catch (error) {
+      if (job.model === APIMART_WAN_MODEL && error.apimartCapacity) {
+        save(job, { stage: 'ready', ambiguous: false, notice: error.message });
+        return;
+      }
       const current = get(job.id);
       if (kind === 'generation' && current.generationTaskId) { Object.assign(job, current); return; }
       const timedOut = error?.name === 'TimeoutError' || /timeout|timed out|超时/i.test(error.message || '');
@@ -318,6 +323,7 @@ export function createPersonReplacementService(deps) {
       if (current.generationTaskId && current.generationTaskId !== normalizedId) throw new Error('这条记录已找回另一个任务编号，请刷新查看');
       return view(current);
     }
+    if (current.model === APIMART_WAN_MODEL) deps.bindApimartTask?.(`edit:${current.id}`, normalizedId);
     save(current, { stage: 'generating', generationTaskId: normalizedId, ambiguous: false, error: '', notice: '已找回原任务，正在继续查询结果，无需重新提交。' });
     schedule(10);
     return view(current);
@@ -414,8 +420,15 @@ export function createPersonReplacementService(deps) {
     }
     if (job.stage === 'ready') {
       if (isWanEdit(job)) {
+        if (job.model === APIMART_WAN_MODEL) await deps.prepareApimart?.();
+        let referenceUrl = job.hasProductReference ? assetUrl(job, job.productImageName) : job.hasPortrait ? assetUrl(job, job.portraitName) : '';
+        if (job.model === APIMART_WAN_MODEL && referenceUrl && deps.uploadApimartImage) {
+          const name = job.hasProductReference ? job.productImageName : job.portraitName;
+          const type = /\.png$/i.test(name) ? 'image/png' : /\.webp$/i.test(name) ? 'image/webp' : 'image/jpeg';
+          referenceUrl = await deps.uploadApimartImage(new File([await readFile(filePath(job, name))], name, { type }));
+        }
         return submit(job, 'generation', (job.model === APIMART_WAN_MODEL ? `${job.wanBase}/videos/generations` : `${job.wanBase}/api/v1/services/aigc/video-generation/video-synthesis`),
-          buildWanEditPayload(job, buildPersonPrompt(job), assetUrl(job, 'masked.mp4'), job.hasProductReference ? assetUrl(job, job.productImageName) : job.hasPortrait ? assetUrl(job, job.portraitName) : ''), job.model === APIMART_WAN_MODEL ? config.apimartKey : config.wanKey);
+          buildWanEditPayload(job, buildPersonPrompt(job), assetUrl(job, 'masked.mp4'), referenceUrl), job.model === APIMART_WAN_MODEL ? config.apimartKey : config.wanKey);
       }
       const productImage = job.hasProductReference && job.model === PERSON_MODELS[1]
         ? await prepareSeedanceEditImage(job)

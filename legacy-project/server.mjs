@@ -1,3 +1,4 @@
+import { createApimartWanRuntime } from './apimart-wan-runtime.mjs';
 import { APIMART_WAN_MODEL, isWanVideoModel, encodeApimartWanTaskId, isApimartWanTaskId, decodeApimartWanTaskId, buildApimartWanPayload, normalizeApimartWanTask } from './apimart-video.mjs';
 import { createMediaProcessExecutor } from './media-process-queue.mjs';
 import { diagnoseCreativeFailure, sampleHostPressure } from './request-failure-diagnostics.mjs';
@@ -58,6 +59,7 @@ const DOUBAO_COPY_TEXT_TIMEOUT_MS = 3 * 60 * 1000;
 const QWEN_CREATIVE_MULTIMODAL_MODEL = 'qwen3.8-max';
 const QWEN_CREATIVE_MULTIMODAL_TIMEOUT_MS = 10 * 60 * 1000;
 const APIMART_API_BASE_URL = String(process.env.APIMART_API_BASE_URL || 'https://api.apimart.ai/v1').trim().replace(/\/+$/g, '');
+const apimartWanRuntime = createApimartWanRuntime({ getDb: getCollectionDb, baseUrl: APIMART_API_BASE_URL, getToken: () => readValue(SERVER_CONFIG.gptImageApiKey) });
 const APIMART_IMAGE_TEXT_MODEL = String(process.env.APIMART_IMAGE_TEXT_MODEL || 'gpt-image-2.6-sunburst').trim();
 const APIMART_IMAGE_EDIT_MODEL = String(process.env.APIMART_IMAGE_EDIT_MODEL || 'gpt-image-2.6-sunburst').trim();
 const APIMART_IMAGE_FALLBACK_MODEL = String(process.env.APIMART_IMAGE_FALLBACK_MODEL || process.env.APIMART_IMAGE_MODEL || 'gpt-image-2').trim();
@@ -16352,6 +16354,7 @@ async function handleResubmitPaintingBatchTask(req, res) {
       });
       return;
     }
+    if (batchModel === APIMART_WAN_MODEL) apimartWanRuntime.release(`batch:${task.id}`);
     const nextStatus = task.prompt ? 'prompt_ready' : 'queued';
     dbUpdatePaintingBatchTask(task.id, {
       status: nextStatus,
@@ -17905,6 +17908,7 @@ async function submitSeedanceTaskForBatchTask(task, batchRun, onSubmitting = () 
   const isSticker = isStickerProduct(batchRun.profile);
   const isWoodDetailDirection = !isSticker && !isOrnament && Number(task.directionNumber) === PAINTING_WOOD_DETAIL_DIRECTION;
   const referenceSpecs = getPaintingBatchReferenceSpecs(task, batchRun);
+  if (isApimartWan) await apimartWanRuntime.reconcile();
   const referenceGuide = isOrnament ? `${ornamentVideoReferenceGuide(referenceSpecs.length === 3, task.directionNumber)}\n\n` : isWoodDetailDirection
     ? `【参考图职责强制区分】\n${referenceSpecs.map((item) => item.label).join('\n')}。木条特写图中的桌面、墙面、手、尺子、包装物或其他背景都不属于产品，严禁复制到生成视频。如细节图与正面主图的作用冲突，整体画面以主图为准，对应木条局部结构以高清细节图为准。\n\n`
     : '';
@@ -17928,9 +17932,8 @@ async function submitSeedanceTaskForBatchTask(task, batchRun, onSubmitting = () 
     const imageFile = await buildPaintingImageFileForSeedance(spec.imagePath, spec.baseName, spec.mimeType);
     const compressedFile = await compressMediaForArk(imageFile, 'image');
     const normalized = isApimartWan ? null : await normalizeUploadedMediaInput(compressedFile, 'image');
-    const publicImage = isApimartWan ? await createPublicMediaUrl({ file: compressedFile, req: { headers: {} } }) : null;
-    if (isApimartWan && !publicImage.ok) throw new Error(publicImage.error);
-    content.push({ type: 'image_url', image_url: { url: isApimartWan ? publicImage.url : normalized.imageUrl }, role: 'reference_image' });
+    const publicImage = isApimartWan ? await apimartWanRuntime.uploadImage(compressedFile) : null;
+    content.push({ type: 'image_url', image_url: { url: isApimartWan ? publicImage : normalized.imageUrl }, role: 'reference_image' });
   }
 
   const isSeedance25 = model === 'doubao-seedance-2-5-260628';
@@ -17988,7 +17991,7 @@ async function submitSeedanceTaskForBatchTask(task, batchRun, onSubmitting = () 
     directionNumber: task.directionNumber,
   });
 
-  const upstreamRes = await fetch(upstreamUrl, {
+  const upstreamRes = await (isApimartWan ? (url, options) => apimartWanRuntime.request(url, options, `batch:${task.id}`) : fetch)(upstreamUrl, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${apiKey}`,
@@ -18038,7 +18041,7 @@ async function submitSeedanceTaskForBatchTask(task, batchRun, onSubmitting = () 
 
 async function pollSeedanceTaskForBatch(seedanceTaskId) {
   const task = await fetchManualVideoGenerationTask(seedanceTaskId);
-  return { status: task.status, videoUrl: task.videoUrl, response: task.payload };
+  return { status: task.status, videoUrl: task.videoUrl, errorMessage: task.errorMessage, response: task.payload };
 }
 
 async function downloadAndSaveSeedanceVideoForBatch(seedanceTaskId, folderName, batchMeta) {
@@ -18215,7 +18218,7 @@ async function commitBatchPrompt(task, batchRun, initialPrompt, initialDuration)
       prompt,
       duration,
       status: 'prompt_ready',
-      retryCount: 0,
+      retryCount: batchRun.model === APIMART_WAN_MODEL ? task.retryCount || 0 : 0,
       diversityLedger: extractPaintingDiversitySummary(prompt),
     });
   } finally {
@@ -18229,6 +18232,11 @@ async function processBatchTask(taskId) {
   const batchRun = dbGetPaintingBatchRun(task.batchRunId);
   if (!batchRun) return;
   const providerLabel = getPaintingBatchProviderLabel(batchRun.model);
+  const isApimartWan = batchRun.model === APIMART_WAN_MODEL;
+  // Relay failures reuse the already approved prompt, keeping one total retry budget.
+  if (isApimartWan && task.status === 'retry_waiting' && !task.seedanceTaskId && task.prompt) {
+    task = dbUpdatePaintingBatchTask(task.id, { status: 'prompt_ready' });
+  }
 
   const terminalStatuses = new Set(['completed', 'failed', 'stopped', 'needs_review']);
   if (terminalStatuses.has(task.status)) {
@@ -18333,13 +18341,18 @@ async function processBatchTask(taskId) {
         dbUpdatePaintingBatchTask(task.id, {
           seedanceTaskId,
           status: 'seedance_submitted',
-          retryCount: 0,
+          retryCount: isApimartWan ? task.retryCount || 0 : 0,
           errorMessage: '',
         });
         // 上游受理后即视为该方向已被使用。
         dbMarkPaintingDirectionUsed(currentRun.imageHash, currentRun.variationRound, task.directionNumber, currentRun.profile?.productType, currentRun.options?.creativeSessionId);
         await sleepMs(PAINTING_BATCH_SEEDANCE_SUBMIT_INTERVAL_MS);
       } catch (error) {
+        if (isApimartWan && error.apimartCapacity) {
+          dbUpdatePaintingBatchTask(task.id, { status: 'prompt_ready', errorMessage: error.message });
+          await sleepMs(1000);
+          return;
+        }
         const nextRetryCount = (task.retryCount || 0) + 1;
         const timedOut = isVideoSubmissionTimeout(error) || [408, 504].includes(error?.statusCode);
         const outcomeUnknown = submissionStartedAt !== null && (
@@ -18425,22 +18438,24 @@ async function processBatchTask(taskId) {
             await sleepMs(3000);
             continue;
           }
-          if (['failed', 'failure', 'error'].includes(statusLower)) {
+          if (['failed', 'failure', 'error'].includes(statusLower) || (isApimartWan && ['cancelled', 'canceled', 'expired'].includes(statusLower))) {
+            const failureDetail = isApimartWan ? poll.errorMessage || statusLower : statusLower;
             const nextRetryCount = (task.retryCount || 0) + 1;
             if (nextRetryCount > PAINTING_BATCH_SEEDANCE_RETRY_MAX) {
               dbUpdatePaintingBatchTask(task.id, {
                 status: 'failed',
                 retryCount: nextRetryCount,
-                errorMessage: `${providerLabel} 渲染失败：${statusLower}`,
+                errorMessage: `${providerLabel} 渲染失败：${failureDetail}`,
               });
             } else {
               dbUpdatePaintingBatchTask(task.id, {
                 status: 'retry_waiting',
                 retryCount: nextRetryCount,
                 seedanceTaskId: '',
-                errorMessage: `${providerLabel} 渲染失败（第 ${nextRetryCount} 次重试）：${statusLower}`,
+                errorMessage: `${providerLabel} 渲染失败（第 ${nextRetryCount} 次重试）：${failureDetail}`,
               });
             }
+            if (isApimartWan && nextRetryCount <= PAINTING_BATCH_SEEDANCE_RETRY_MAX) await sleepMs(10000 * nextRetryCount);
             return;
           }
         } catch (pollError) {
@@ -18459,7 +18474,7 @@ async function processBatchTask(taskId) {
           });
           return;
         }
-        await sleepMs(4000);
+        await sleepMs(isApimartWan ? 8000 : 4000);
       }
     } finally {
       paintingBatchRenderSemaphore.release();
@@ -19855,7 +19870,7 @@ async function fetchManualVideoGenerationTask(taskId) {
   if (isApimartWanTaskId(normalizedTaskId)) {
     const key = readValue(SERVER_CONFIG.gptImageApiKey);
     if (!key) throw new Error('服务端未配置 GPT_IMAGE_API_KEY');
-    const response = await fetch(`${APIMART_API_BASE_URL}/tasks/${encodeURIComponent(decodeApimartWanTaskId(normalizedTaskId))}?language=zh`, {
+    const response = await apimartWanRuntime.request(`${APIMART_API_BASE_URL}/tasks/${encodeURIComponent(decodeApimartWanTaskId(normalizedTaskId))}?language=zh`, {
       headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(60000),
     });
     const payload = await response.json().catch(() => null);
@@ -20169,12 +20184,11 @@ async function handleSeedanceCreateTask(req, res) {
         }
         const compressedFile = await compressMediaForArk(file, 'image');
         const normalized = isApimartWan ? null : await normalizeUploadedMediaInput(compressedFile, 'image');
-        const publicImage = isApimartWan ? await createPublicMediaUrl({ file: compressedFile, req }) : null;
-        if (isApimartWan && !publicImage.ok) throw Object.assign(new Error(publicImage.error), { statusCode: 400 });
+        const publicImage = isApimartWan ? await apimartWanRuntime.uploadImage(compressedFile) : null;
         content.push({
           type: 'image_url',
           image_url: {
-            url: isApimartWan ? publicImage.url : normalized.imageUrl
+            url: isApimartWan ? publicImage : normalized.imageUrl
           },
           role: 'reference_image'
         });
@@ -20362,7 +20376,7 @@ async function handleSeedanceCreateTask(req, res) {
     });
 
     stage = 'request_upstream';
-    const upstreamRes = await fetch(upstreamUrl, {
+    const upstreamRes = await (isApimartWan ? apimartWanRuntime.request : fetch)(upstreamUrl, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${resolvedApiKey}`,
@@ -21743,6 +21757,10 @@ const personReplacement = createPersonReplacementService({
   exec: execFileAsync,
   getConfig: () => ({ mediaKey: readValue(SERVER_CONFIG.mediakitApiKey), seedanceKey: readValue(SERVER_CONFIG.seedanceApiKey), mediaBase: MEDIAKIT_API_BASE_URL, wanKey: readValue(SERVER_CONFIG.dashscopeApiKey), wanBase: DASHSCOPE_VIDEO_BASE_URL, apimartKey: readValue(SERVER_CONFIG.gptImageApiKey), apimartBase: APIMART_API_BASE_URL }),
   fetchTask: fetchManualVideoGenerationTask,
+  fetch: apimartWanRuntime.request,
+  uploadApimartImage: apimartWanRuntime.uploadImage,
+  bindApimartTask: apimartWanRuntime.bindTask,
+  prepareApimart: apimartWanRuntime.reconcile,
 });
 
 const voiceTransferService = createVoiceTransferService({
