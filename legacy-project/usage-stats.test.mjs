@@ -154,3 +154,46 @@ test('usage stats records deduplicated events, aggregates 5 categories, and supp
   assert.equal(errReport.topSignatures[0].signature, '上游响应超时 (Timeout / 504)');
   assert.ok(!errReport.recentErrors.some((e) => e.message.includes('sk-secret1234567890')));
 });
+
+test('apimart-wan3.0-video pricing, display name, and idempotent batch backfill work correctly', () => {
+  const db = new DatabaseSync(':memory:');
+  db.exec(`
+    CREATE TABLE painting_batch_runs (
+      batch_run_id TEXT PRIMARY KEY,
+      model TEXT NOT NULL,
+      resolution TEXT NOT NULL
+    );
+    CREATE TABLE painting_batch_tasks (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      batch_run_id TEXT NOT NULL,
+      seedance_task_id TEXT NOT NULL,
+      status TEXT NOT NULL,
+      duration INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+  `);
+  const tsSec = Math.floor(Date.parse('2026-12-04T10:30:00+08:00') / 1000);
+  db.prepare(`INSERT INTO painting_batch_runs (batch_run_id, model, resolution) VALUES ('run-1', 'apimart-wan3.0-video', '480p')`).run();
+  db.prepare(`INSERT INTO painting_batch_tasks (batch_run_id, seedance_task_id, status, duration, updated_at) VALUES ('run-1', 'apimart-wan3_t1', 'completed', 8, ?)`).run(tsSec);
+  db.prepare(`INSERT INTO painting_batch_tasks (batch_run_id, seedance_task_id, status, duration, updated_at) VALUES ('run-1', 'apimart-wan3_t2', 'completed', 10, ?)`).run(tsSec + 10);
+  db.prepare(`INSERT INTO painting_batch_tasks (batch_run_id, seedance_task_id, status, duration, updated_at) VALUES ('run-1', 'apimart-wan3_t3', 'failed', 8, ?)`).run(tsSec + 20);
+  db.prepare(`INSERT INTO painting_batch_tasks (batch_run_id, seedance_task_id, status, duration, updated_at) VALUES ('run-1', '', 'queued', 8, ?)`).run(tsSec + 30);
+
+  const stats = createUsageStatsService({ getDb: () => db });
+  const now = Date.parse('2026-12-04T11:00:00+08:00');
+  const report1 = stats.getUsageStats({ range: 'today', nowMs: now });
+  assert.equal(report1.summary.totalVideos, 2);
+  assert.equal(report1.summary.totalVideoSeconds, 18);
+  assert.equal(report1.summary.totalFailedCount, 1);
+  // 18s * 0.21 = 3.78
+  assert.equal(report1.summary.totalCostCny, 3.78);
+  assert.equal(report1.models[0].model, 'apimart-wan3.0-video');
+  assert.equal(report1.models[0].modelLabel, '万相3（第三方测试）');
+  assert.equal(report1.models[0].providerLabel, 'APIMart');
+
+  // Re-running backfill must not double-count
+  stats.backfillMissedApimartBatchUsage();
+  const report2 = stats.getUsageStats({ range: 'today', nowMs: now });
+  assert.equal(report2.summary.totalVideos, 2);
+  assert.equal(report2.summary.totalCostCny, 3.78);
+});

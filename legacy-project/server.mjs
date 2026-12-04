@@ -5773,7 +5773,20 @@ async function callCreativeFeedingDoubao(prompt, imageDataUrl = '') {
     throw error;
   }
 
-  return extractDoubaoResponseText(json);
+  const answer = extractDoubaoResponseText(json);
+  const usage = json?.usage || {};
+  usageStatsService.recordUsage({
+    category: 'text',
+    subType: 'creative_feeding',
+    provider: 'volcengine',
+    model: 'doubao-seed-2-1-pro-260628',
+    status: 'succeeded',
+    inputTokens: Number(usage.input_tokens ?? usage.prompt_tokens) || estimateTokensFromText(prompt),
+    outputTokens: Number(usage.output_tokens ?? usage.completion_tokens) || estimateTokensFromText(answer),
+    unit: 'token',
+    meta: { exactUsage: Boolean(usage.input_tokens || usage.output_tokens || usage.prompt_tokens) },
+  });
+  return answer;
 }
 
 async function handleAnalyzeCreativeFeedingImage(req, res) {
@@ -10392,7 +10405,18 @@ async function transcribeAudioWithQwen({ audioPath, requestId, segmentIndex = 0,
       });
     }
 
-    return transcriptText.trim();
+    const trimmedTranscript = transcriptText.trim();
+    const estimatedSec = Math.max(1, Math.round((Number(audioInfo?.size) || 0) / 16000) || Math.ceil(trimmedTranscript.length / 4));
+    usageStatsService.recordUsage({
+      category: 'audio',
+      subType: 'asr',
+      provider: 'aliyun',
+      model: 'qwen3-asr-flash',
+      status: 'succeeded',
+      durationSeconds: Number(responseJson?.usage?.seconds || responseJson?.usage?.audio_seconds) || estimatedSec,
+      unit: 'second',
+    });
+    return trimmedTranscript;
   } catch (error) {
     if (error?.name === 'AbortError') {
       logDouyinTranscriptEvent({
@@ -15538,21 +15562,6 @@ async function handleDoubaoMultimodal(req, res) {
       return;
     }
 
-    if (shouldStream) {
-      console.log('[doubao multimodal] request complete', {
-        requestId,
-        stage,
-        streamed: false,
-        answerLength: extractResponsesText(json).length,
-        elapsedMs: Date.now() - requestStartedAt
-      });
-      writeSseEvent(res, 'answer.done', {
-        answer: extractResponsesText(json)
-      });
-      res.end();
-      return;
-    }
-
     const extractedAnswer = extractResponsesText(json);
     const rawUsage = json?.usage || {};
     usageStatsService.recordUsage({
@@ -15569,6 +15578,21 @@ async function handleDoubaoMultimodal(req, res) {
         cachedTokens: Number(rawUsage.input_tokens_details?.cached_tokens ?? rawUsage.prompt_tokens_details?.cached_tokens ?? 0) || 0,
       },
     });
+
+    if (shouldStream) {
+      console.log('[doubao multimodal] request complete', {
+        requestId,
+        stage,
+        streamed: false,
+        answerLength: extractedAnswer.length,
+        elapsedMs: Date.now() - requestStartedAt
+      });
+      writeSseEvent(res, 'answer.done', {
+        answer: extractedAnswer
+      });
+      res.end();
+      return;
+    }
     console.log('[doubao multimodal] request complete', {
       requestId,
       stage,
@@ -15842,6 +15866,22 @@ async function callQwenCopyText({ apiKey, model, content, timeoutMs }) {
   }
   const answer = extractResponsesText(json);
   if (!answer) throw new Error('千问返回为空，请稍后重试。');
+  const usage = json?.usage || {};
+  const inputTextLen = (Array.isArray(content) ? content : []).map((c) => String(c?.text || '')).join('').length;
+  usageStatsService.recordUsage({
+    category: 'text',
+    subType: 'qwen_copy',
+    provider: 'aliyun',
+    model: model || QWEN_CREATIVE_MULTIMODAL_MODEL,
+    status: 'succeeded',
+    inputTokens: Number(usage.prompt_tokens ?? usage.input_tokens) || estimateTokensFromText('x'.repeat(inputTextLen)),
+    outputTokens: Number(usage.completion_tokens ?? usage.output_tokens) || estimateTokensFromText(answer),
+    unit: 'token',
+    meta: {
+      exactUsage: Boolean(usage.prompt_tokens || usage.input_tokens || usage.completion_tokens || usage.output_tokens),
+      cachedTokens: Number(usage.prompt_tokens_details?.cached_tokens ?? usage.input_tokens_details?.cached_tokens ?? 0) || 0,
+    },
+  });
   return answer;
 }
 
@@ -19831,6 +19871,8 @@ async function proxyQwenCreativeStream(upstreamRes, req, res, requestId) {
   let buffer = '';
   let answer = '';
   let closedByClient = false;
+  let streamUsage = null;
+  let streamError = '';
 
   const abortStream = async () => {
     if (closedByClient) return;
@@ -19857,8 +19899,18 @@ async function proxyQwenCreativeStream(upstreamRes, req, res, requestId) {
 
     const upstreamError = payload?.error?.message || payload?.error || '';
     if (upstreamError) {
-      writeSseEvent(res, 'error', { error: String(upstreamError) });
+      streamError = String(upstreamError);
+      writeSseEvent(res, 'error', { error: streamError });
       return false;
+    }
+
+    if (payload?.usage && typeof payload.usage === 'object') {
+      streamUsage = {
+        inputTokens: Number(payload.usage.prompt_tokens ?? payload.usage.input_tokens) || 0,
+        outputTokens: Number(payload.usage.completion_tokens ?? payload.usage.output_tokens) || 0,
+        cachedTokens: Number(payload.usage.prompt_tokens_details?.cached_tokens ?? payload.usage.input_tokens_details?.cached_tokens ?? 0) || 0,
+        exact: Boolean(payload.usage.prompt_tokens || payload.usage.input_tokens || payload.usage.completion_tokens || payload.usage.output_tokens),
+      };
     }
 
     // reasoning_content intentionally stays server-side. Module one only
@@ -19871,6 +19923,7 @@ async function proxyQwenCreativeStream(upstreamRes, req, res, requestId) {
     return false;
   };
 
+  let normalizedAnswer = '';
   try {
     while (!closedByClient) {
       const { done, value } = await reader.read();
@@ -19887,7 +19940,7 @@ async function proxyQwenCreativeStream(upstreamRes, req, res, requestId) {
     if (buffer.trim()) consumeLine(buffer);
 
     if (!closedByClient) {
-      const normalizedAnswer = normalizeDoubaoDisplayText(answer);
+      normalizedAnswer = normalizeDoubaoDisplayText(answer);
       if (normalizedAnswer) {
         writeSseEvent(res, 'answer.done', { answer: normalizedAnswer, model: QWEN_CREATIVE_MULTIMODAL_MODEL });
       } else {
@@ -19896,9 +19949,10 @@ async function proxyQwenCreativeStream(upstreamRes, req, res, requestId) {
       res.end();
     }
   } catch (error) {
+    streamError = error?.message || '千问流式响应中断';
     console.error('[qwen creative multimodal] stream failed', { requestId, message: error?.message || '' });
     if (!closedByClient) {
-      writeSseEvent(res, 'error', { error: error?.message || '千问流式响应中断' });
+      writeSseEvent(res, 'error', { error: streamError });
       res.end();
     }
   } finally {
@@ -19907,6 +19961,7 @@ async function proxyQwenCreativeStream(upstreamRes, req, res, requestId) {
       reader.releaseLock();
     } catch {}
   }
+  return { answer: normalizedAnswer || answer, usage: streamUsage, error: streamError };
 }
 
 async function handleQwenCreativeMultimodal(req, res) {
@@ -20053,6 +20108,14 @@ async function handleQwenCreativeMultimodal(req, res) {
         payload = JSON.parse(responseText);
       } catch {}
       const errorMessage = payload?.error?.message || payload?.message || responseText || `千问 API 请求失败（HTTP ${upstreamRes.status}）`;
+      usageStatsService.recordError({
+        module: 'creative_reverse',
+        provider: 'aliyun',
+        model: QWEN_CREATIVE_MULTIMODAL_MODEL,
+        stage,
+        httpStatus: upstreamRes.status,
+        message: errorMessage,
+      });
       if (shouldStream) {
         writeSseEvent(res, 'error', { error: errorMessage });
         res.end();
@@ -20066,7 +20129,32 @@ async function handleQwenCreativeMultimodal(req, res) {
     if (shouldStream && upstreamContentType.includes('text/event-stream')) {
       stage = 'proxy_stream';
       writeSseEvent(res, 'status', { stage: 'qwen_answering', model: QWEN_CREATIVE_MULTIMODAL_MODEL });
-      await proxyQwenCreativeStream(upstreamRes, req, res, requestId);
+      const streamResult = await proxyQwenCreativeStream(upstreamRes, req, res, requestId);
+      if (streamResult?.error) {
+        usageStatsService.recordError({
+          module: 'creative_reverse',
+          provider: 'aliyun',
+          model: QWEN_CREATIVE_MULTIMODAL_MODEL,
+          stage,
+          httpStatus: 502,
+          message: streamResult.error,
+        });
+      } else {
+        usageStatsService.recordUsage({
+          category: 'text',
+          subType: 'multimodal',
+          provider: 'aliyun',
+          model: QWEN_CREATIVE_MULTIMODAL_MODEL,
+          status: 'succeeded',
+          inputTokens: streamResult?.usage?.inputTokens || 0,
+          outputTokens: streamResult?.usage?.outputTokens || estimateTokensFromText(streamResult?.answer || ''),
+          unit: 'token',
+          meta: {
+            exactUsage: Boolean(streamResult?.usage?.exact),
+            cachedTokens: streamResult?.usage?.cachedTokens || 0,
+          },
+        });
+      }
       return;
     }
 
@@ -20077,6 +20165,21 @@ async function handleQwenCreativeMultimodal(req, res) {
       payload = JSON.parse(responseText);
     } catch {}
     const answer = extractResponsesText(payload);
+    const rawUsage = payload?.usage || {};
+    usageStatsService.recordUsage({
+      category: 'text',
+      subType: 'multimodal',
+      provider: 'aliyun',
+      model: QWEN_CREATIVE_MULTIMODAL_MODEL,
+      status: 'succeeded',
+      inputTokens: Number(rawUsage.prompt_tokens ?? rawUsage.input_tokens) || 0,
+      outputTokens: Number(rawUsage.completion_tokens ?? rawUsage.output_tokens) || estimateTokensFromText(answer),
+      unit: 'token',
+      meta: {
+        exactUsage: Boolean(rawUsage.prompt_tokens || rawUsage.input_tokens || rawUsage.completion_tokens || rawUsage.output_tokens),
+        cachedTokens: Number(rawUsage.prompt_tokens_details?.cached_tokens ?? rawUsage.input_tokens_details?.cached_tokens ?? 0) || 0,
+      },
+    });
 
     if (shouldStream) {
       if (answer) {
@@ -20117,6 +20220,17 @@ async function handleQwenCreativeMultimodal(req, res) {
       message: error?.message || '',
       elapsedMs: Date.now() - requestStartedAt
     });
+
+    if (!isInputError && error?.name !== 'ClientAbortError') {
+      usageStatsService.recordError({
+        module: 'creative_reverse',
+        provider: 'aliyun',
+        model: QWEN_CREATIVE_MULTIMODAL_MODEL,
+        stage,
+        httpStatus: isTimeout ? 504 : 500,
+        message: error?.message || message,
+      });
+    }
 
     if (shouldStream) {
       writeSseEvent(res, 'error', { error: message, debug: { stage } });
@@ -20210,94 +20324,123 @@ function decodeMiniMaxH3TaskId(taskId) {
 
 async function fetchManualVideoGenerationTask(taskId) {
   const normalizedTaskId = readValue(taskId);
-  if (isApimartWanTaskId(normalizedTaskId)) {
+  const isApimartWan = isApimartWanTaskId(normalizedTaskId);
+  const isMiniMaxH3 = !isApimartWan && isMiniMaxH3TaskId(normalizedTaskId);
+  const isWan3 = !isApimartWan && !isMiniMaxH3 && isWan3TaskId(normalizedTaskId);
+  let resultObj = null;
+  let payload = null;
+  let taskPayload = null;
+
+  if (isApimartWan) {
     const key = readValue(SERVER_CONFIG.gptImageApiKey);
     if (!key) throw new Error('服务端未配置 GPT_IMAGE_API_KEY');
     const response = await apimartWanRuntime.request(`${APIMART_API_BASE_URL}/tasks/${encodeURIComponent(decodeApimartWanTaskId(normalizedTaskId))}?language=zh`, {
       headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(60000),
     });
-    const payload = await response.json().catch(() => null);
+    payload = await response.json().catch(() => null);
     if (!response.ok || payload?.error || (payload?.code && payload.code !== 200)) {
       throw Object.assign(new Error(payload?.error?.message || payload?.message || `第三方万相3查询失败（HTTP ${response.status}）`), { statusCode: response.ok ? 502 : response.status });
     }
-    return { ...normalizeApimartWanTask(payload), provider: 'apimart-wan3', providerLabel: '万相3（第三方测试）', taskId: normalizedTaskId };
-  }
-  const isMiniMaxH3 = isMiniMaxH3TaskId(normalizedTaskId);
-  const isWan3 = isWan3TaskId(normalizedTaskId);
-  const providerLabel = isMiniMaxH3 ? 'MiniMax H3' : isWan3 ? 'Wan3.0 Video' : 'Seedance';
-  const apiKey = isMiniMaxH3
-    ? readValue(SERVER_CONFIG.minimaxApiKey)
-    : isWan3
-      ? readValue(SERVER_CONFIG.dashscopeApiKey)
-    : readValue(SERVER_CONFIG.seedanceApiKey);
-  if (!apiKey) {
-    const error = new Error(`服务端未配置 ${isMiniMaxH3 ? 'MINIMAX_API_KEY' : isWan3 ? 'DASHSCOPE_API_KEY' : 'SEEDANCE_API_KEY'}`);
-    error.statusCode = 500;
-    throw error;
+    taskPayload = payload?.data || null;
+    resultObj = { ...normalizeApimartWanTask(payload), provider: 'apimart-wan3', providerLabel: '万相3（第三方测试）', taskId: normalizedTaskId };
+  } else {
+    const providerLabel = isMiniMaxH3 ? 'MiniMax H3' : isWan3 ? 'Wan3.0 Video' : 'Seedance';
+    const apiKey = isMiniMaxH3
+      ? readValue(SERVER_CONFIG.minimaxApiKey)
+      : isWan3
+        ? readValue(SERVER_CONFIG.dashscopeApiKey)
+      : readValue(SERVER_CONFIG.seedanceApiKey);
+    if (!apiKey) {
+      const error = new Error(`服务端未配置 ${isMiniMaxH3 ? 'MINIMAX_API_KEY' : isWan3 ? 'DASHSCOPE_API_KEY' : 'SEEDANCE_API_KEY'}`);
+      error.statusCode = 500;
+      throw error;
+    }
+
+    const upstreamTaskId = isMiniMaxH3 ? decodeMiniMaxH3TaskId(normalizedTaskId) : isWan3 ? decodeWan3TaskId(normalizedTaskId) : normalizedTaskId;
+    const upstreamUrl = isMiniMaxH3
+      ? `https://api.minimaxi.com/v2/query/video_generation/${encodeURIComponent(upstreamTaskId)}`
+      : isWan3
+        ? `${DASHSCOPE_VIDEO_BASE_URL}/api/v1/tasks/${encodeURIComponent(upstreamTaskId)}`
+      : `https://ark.cn-beijing.volces.com/api/v3/contents/generations/tasks/${encodeURIComponent(upstreamTaskId)}`;
+    const upstreamRes = await fetch(upstreamUrl, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${apiKey}` },
+      signal: AbortSignal.timeout(60 * 1000),
+    });
+    const responseText = await upstreamRes.text();
+    try {
+      payload = responseText ? JSON.parse(responseText) : null;
+    } catch {}
+    if (!upstreamRes.ok) {
+      const rawError = payload?.error?.message || payload?.message || payload?.code || '';
+      const error = new Error(translateUpstreamError(rawError, `${providerLabel} 查询任务失败（状态码 ${upstreamRes.status}）`));
+      error.statusCode = upstreamRes.status;
+      error.upstream = payload || responseText;
+      throw error;
+    }
+
+    taskPayload = isMiniMaxH3 ? payload?.task : isWan3 ? payload?.output : payload;
+    const parseTaskTimestamp = (value) => {
+      if (typeof value === 'number' && Number.isFinite(value)) return value > 1e12 ? Math.floor(value / 1000) : Math.floor(value);
+      const numeric = Number(value);
+      if (Number.isFinite(numeric) && numeric > 0) return numeric > 1e12 ? Math.floor(numeric / 1000) : Math.floor(numeric);
+      const parsed = Date.parse(readValue(value));
+      return Number.isFinite(parsed) ? Math.floor(parsed / 1000) : undefined;
+    };
+    const errorMessage = readValue(
+      taskPayload?.message,
+      taskPayload?.error_message,
+      taskPayload?.error?.message,
+      payload?.message,
+      payload?.error?.message,
+    );
+    resultObj = {
+      provider: isMiniMaxH3 ? 'minimax-h3' : isWan3 ? 'wan3' : 'seedance',
+      providerLabel,
+      taskId: normalizedTaskId,
+      status: isMiniMaxH3 ? readValue(taskPayload?.status) : isWan3 ? readValue(taskPayload?.task_status) : extractSeedanceStatus(payload),
+      videoUrl: isMiniMaxH3 ? readValue(taskPayload?.content?.url) : isWan3 ? readValue(taskPayload?.video_url) : extractSeedanceVideoUrl(payload),
+      createdAt: parseTaskTimestamp(taskPayload?.created_at || taskPayload?.submit_time || taskPayload?.created_time),
+      updatedAt: parseTaskTimestamp(taskPayload?.updated_at || taskPayload?.end_time || taskPayload?.scheduled_time),
+      errorMessage,
+      payload,
+    };
   }
 
-  const upstreamTaskId = isMiniMaxH3 ? decodeMiniMaxH3TaskId(normalizedTaskId) : isWan3 ? decodeWan3TaskId(normalizedTaskId) : normalizedTaskId;
-  const upstreamUrl = isMiniMaxH3
-    ? `https://api.minimaxi.com/v2/query/video_generation/${encodeURIComponent(upstreamTaskId)}`
-    : isWan3
-      ? `${DASHSCOPE_VIDEO_BASE_URL}/api/v1/tasks/${encodeURIComponent(upstreamTaskId)}`
-    : `https://ark.cn-beijing.volces.com/api/v3/contents/generations/tasks/${encodeURIComponent(upstreamTaskId)}`;
-  const upstreamRes = await fetch(upstreamUrl, {
-    method: 'GET',
-    headers: { Authorization: `Bearer ${apiKey}` },
-    signal: AbortSignal.timeout(60 * 1000),
-  });
-  const responseText = await upstreamRes.text();
-  let payload = null;
-  try {
-    payload = responseText ? JSON.parse(responseText) : null;
-  } catch {}
-  if (!upstreamRes.ok) {
-    const rawError = payload?.error?.message || payload?.message || payload?.code || '';
-    const error = new Error(translateUpstreamError(rawError, `${providerLabel} 查询任务失败（状态码 ${upstreamRes.status}）`));
-    error.statusCode = upstreamRes.status;
-    error.upstream = payload || responseText;
-    throw error;
-  }
-
-  const taskPayload = isMiniMaxH3 ? payload?.task : isWan3 ? payload?.output : payload;
-  const parseTaskTimestamp = (value) => {
-    if (typeof value === 'number' && Number.isFinite(value)) return value > 1e12 ? Math.floor(value / 1000) : Math.floor(value);
-    const numeric = Number(value);
-    if (Number.isFinite(numeric) && numeric > 0) return numeric > 1e12 ? Math.floor(numeric / 1000) : Math.floor(numeric);
-    const parsed = Date.parse(readValue(value));
-    return Number.isFinite(parsed) ? Math.floor(parsed / 1000) : undefined;
-  };
-  const errorMessage = readValue(
-    taskPayload?.message,
-    taskPayload?.error_message,
-    taskPayload?.error?.message,
-    payload?.message,
-    payload?.error?.message,
-  );
-  const resultObj = {
-    provider: isMiniMaxH3 ? 'minimax-h3' : isWan3 ? 'wan3' : 'seedance',
-    providerLabel,
-    taskId: normalizedTaskId,
-    status: isMiniMaxH3 ? readValue(taskPayload?.status) : isWan3 ? readValue(taskPayload?.task_status) : extractSeedanceStatus(payload),
-    videoUrl: isMiniMaxH3 ? readValue(taskPayload?.content?.url) : isWan3 ? readValue(taskPayload?.video_url) : extractSeedanceVideoUrl(payload),
-    createdAt: parseTaskTimestamp(taskPayload?.created_at || taskPayload?.submit_time || taskPayload?.created_time),
-    updatedAt: parseTaskTimestamp(taskPayload?.updated_at || taskPayload?.end_time || taskPayload?.scheduled_time),
-    errorMessage,
-    payload,
-  };
   const normalizedSt = String(resultObj.status || '').toLowerCase();
   if (['succeeded', 'completed', 'success', 'failed', 'error', 'expired', 'canceled', 'cancelled'].includes(normalizedSt)) {
     const isOk = ['succeeded', 'completed', 'success'].includes(normalizedSt);
-    const meta = videoTaskUsageMeta.get(normalizedTaskId) || {};
-    const inferredModel = meta.model || readValue(payload?.model, taskPayload?.model) || (isMiniMaxH3 ? MINIMAX_H3_MODEL : isWan3 ? WAN3_VIDEO_MODEL : 'doubao-seedance-2-0-260128');
-    const inferredRes = (meta.resolution || readValue(payload?.resolution, taskPayload?.resolution) || (isMiniMaxH3 ? '768p' : isWan3 ? '480p' : '720p')).toLowerCase();
+    let meta = videoTaskUsageMeta.get(normalizedTaskId) || {};
+    if (!meta.model) {
+      try {
+        const batchRow = getCollectionDb().prepare(`
+          SELECT t.duration, r.model, r.resolution
+          FROM painting_batch_tasks t
+          JOIN painting_batch_runs r ON r.batch_run_id = t.batch_run_id
+          WHERE t.seedance_task_id = ?
+          LIMIT 1
+        `).get(normalizedTaskId);
+        if (batchRow) {
+          meta = {
+            model: readValue(batchRow.model),
+            resolution: readValue(batchRow.resolution).toLowerCase(),
+            duration: Number(batchRow.duration) || 8,
+            subType: 'batch',
+          };
+        }
+      } catch {}
+    }
+    const inferredModel = isApimartWan
+      ? (meta.model || APIMART_WAN_MODEL)
+      : (meta.model || readValue(payload?.model, taskPayload?.model) || (isMiniMaxH3 ? MINIMAX_H3_MODEL : isWan3 ? WAN3_VIDEO_MODEL : 'doubao-seedance-2-0-260128'));
+    const inferredRes = (meta.resolution || readValue(payload?.resolution, taskPayload?.resolution) || (isMiniMaxH3 ? '768p' : (isWan3 || isApimartWan) ? '480p' : '720p')).toLowerCase();
     const inferredDur = Number(meta.duration || payload?.duration || taskPayload?.duration || payload?.usage?.video_duration || 8) || 8;
+    const usageProvider = isApimartWan ? 'apimart' : isMiniMaxH3 ? 'minimax' : isWan3 ? 'aliyun' : 'volcengine';
     usageStatsService.recordUsage({
       eventKey: `${isOk ? 'video' : 'video_fail'}:${normalizedTaskId}`,
       category: 'video',
       subType: meta.subType || 'generate',
-      provider: isMiniMaxH3 ? 'minimax' : isWan3 ? 'aliyun' : 'volcengine',
+      provider: usageProvider,
       model: inferredModel,
       status: isOk ? 'succeeded' : 'failed',
       durationSeconds: inferredDur,
@@ -20306,8 +20449,8 @@ async function fetchManualVideoGenerationTask(taskId) {
     });
     if (!isOk) {
       usageStatsService.recordError({
-        module: meta.subType === 'batch' ? 'video_batch' : 'video_generate',
-        provider: isMiniMaxH3 ? 'minimax' : isWan3 ? 'aliyun' : 'volcengine',
+        module: meta.subType === 'batch' ? 'video_batch' : meta.subType === 'person_replace' ? 'person_replace' : 'video_generate',
+        provider: usageProvider,
         model: inferredModel,
         stage: 'video_task',
         message: resultObj.errorMessage || `视频任务状态异常：${normalizedSt}`,
@@ -22134,7 +22277,44 @@ const personReplacement = createPersonReplacementService({
   probe: probeVideoMetadata,
   exec: execFileAsync,
   getConfig: () => ({ mediaKey: readValue(SERVER_CONFIG.mediakitApiKey), seedanceKey: readValue(SERVER_CONFIG.seedanceApiKey), mediaBase: MEDIAKIT_API_BASE_URL, wanKey: readValue(SERVER_CONFIG.dashscopeApiKey), wanBase: DASHSCOPE_VIDEO_BASE_URL, apimartKey: readValue(SERVER_CONFIG.gptImageApiKey), apimartBase: APIMART_API_BASE_URL }),
-  fetchTask: fetchManualVideoGenerationTask,
+  fetchTask: (id, job) => {
+    if (job) {
+      rememberVideoTaskUsageMeta(id, {
+        model: String(job.model || 'doubao-seedance-2-0-260128'),
+        resolution: String(job.resolution || '720p').toLowerCase(),
+        duration: Math.max(4, Math.ceil(Number(job.duration) || 8)),
+        subType: 'person_replace',
+      });
+    }
+    return fetchManualVideoGenerationTask(id);
+  },
+  onGenerationResult: (job, result) => {
+    const taskId = String(job?.generationTaskId || '').trim();
+    if (!taskId) return;
+    const isOk = result?.status === 'succeeded';
+    const model = String(job?.model || 'doubao-seedance-2-0-260128');
+    const provider = model === APIMART_WAN_MODEL ? 'apimart' : model === WAN3_VIDEO_MODEL ? 'aliyun' : 'volcengine';
+    usageStatsService.recordUsage({
+      eventKey: `${isOk ? 'video' : 'video_fail'}:${taskId}`,
+      category: 'video',
+      subType: 'person_replace',
+      provider,
+      model,
+      status: isOk ? 'succeeded' : 'failed',
+      durationSeconds: Math.max(4, Math.ceil(Number(job?.duration) || 8)),
+      resolution: String(job?.resolution || '720p').toLowerCase(),
+      unit: 'second',
+    });
+    if (!isOk && (model === APIMART_WAN_MODEL || model === WAN3_VIDEO_MODEL)) {
+      usageStatsService.recordError({
+        module: 'person_replace',
+        provider,
+        model,
+        stage: 'video_task',
+        message: result?.errorMessage || '人物/场景替换生成失败',
+      });
+    }
+  },
   fetch: apimartWanRuntime.request,
   uploadApimartImage: apimartWanRuntime.uploadImage,
   bindApimartTask: apimartWanRuntime.bindTask,

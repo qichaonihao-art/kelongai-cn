@@ -49,6 +49,7 @@ export const ERROR_MODULE_LABELS = {
   voice_clone: '声音克隆',
   image_generate: '图片生成',
   video_enhance: '480P→1080P 画质增强',
+  person_replace: '人物/场景替换',
   douyin_parse: '视频解析',
   other: '其他模块',
 };
@@ -114,6 +115,9 @@ export const DEFAULT_PRICING_CATALOG = [
   { key: 'video:wan3.0-video:480p', category: 'video', provider: '阿里云千问', label: '万相 3.0 (480P)', unitLabel: '元/秒', defaultPrice: 0.3 },
   { key: 'video:wan3.0-video:720p', category: 'video', provider: '阿里云千问', label: '万相 3.0 (720P)', unitLabel: '元/秒', defaultPrice: 0.6 },
   { key: 'video:wan3.0-video:1080p', category: 'video', provider: '阿里云千问', label: '万相 3.0 (1080P)', unitLabel: '元/秒', defaultPrice: 1.2 },
+  { key: 'video:apimart-wan3.0-video:480p', category: 'video', provider: 'APIMart', label: '万相3（第三方测试）(480P)', unitLabel: '元/秒', defaultPrice: 0.21 },
+  { key: 'video:apimart-wan3.0-video:720p', category: 'video', provider: 'APIMart', label: '万相3（第三方测试）(720P)', unitLabel: '元/秒', defaultPrice: 0.42 },
+  { key: 'video:apimart-wan3.0-video:1080p', category: 'video', provider: 'APIMart', label: '万相3（第三方测试）(1080P)', unitLabel: '元/秒', defaultPrice: 0.84 },
   { key: 'video:MiniMax-H3:768p', category: 'video', provider: 'MiniMax', label: 'MiniMax H3 (768P)', unitLabel: '元/秒', defaultPrice: 0.5 },
 
   // 图片生成（元/张，默认值对齐 ImageGenerationPage 的 APIMart 估算公式）
@@ -171,6 +175,7 @@ export function getModelDisplayName(model) {
     'doubao-seedance-2-0-260128': 'Seedance 2.0 稳定版',
     'doubao-seedance-2-5-260628': 'Seedance 2.5',
     'wan3.0-video': '万相 3.0 (Wan3.0)',
+    'apimart-wan3.0-video': '万相3（第三方测试）',
     'MiniMax-H3': 'MiniMax H3',
     'doubao-seed-2-1-pro-260628': '豆包 Seed 2.1 Pro',
     'qwen3.8-max': '千问 Qwen3.8-Max',
@@ -343,6 +348,50 @@ export function createUsageStatsService({ getDb }) {
       CREATE INDEX IF NOT EXISTS idx_ai_error_logs_sig ON ai_error_logs(created_date, error_signature);
     `);
     initialized = true;
+    backfillMissedApimartBatchUsage();
+  }
+
+  function backfillMissedApimartBatchUsage() {
+    try {
+      const db = getDb();
+      const tableCheck = db.prepare(`
+        SELECT COUNT(*) as cnt FROM sqlite_master
+        WHERE type = 'table' AND name IN ('painting_batch_tasks', 'painting_batch_runs')
+      `).get();
+      if (Number(tableCheck?.cnt) < 2) return 0;
+      const rows = db.prepare(`
+        SELECT t.seedance_task_id, t.status, t.duration, t.updated_at, r.model, r.resolution
+        FROM painting_batch_tasks t
+        JOIN painting_batch_runs r ON r.batch_run_id = t.batch_run_id
+        WHERE r.model = 'apimart-wan3.0-video'
+          AND t.seedance_task_id <> ''
+          AND t.status IN ('completed', 'video_succeeded', 'saving_to_library', 'failed')
+      `).all();
+      let inserted = 0;
+      for (const row of rows) {
+        const isOk = row.status !== 'failed';
+        const rawTs = Number(row.updated_at) || 0;
+        const createdAt = rawTs > 0 ? (rawTs < 1e12 ? rawTs * 1000 : rawTs) : Date.now();
+        recordUsage({
+          eventKey: `${isOk ? 'video' : 'video_fail'}:${row.seedance_task_id}`,
+          createdAt,
+          category: 'video',
+          subType: 'batch',
+          provider: 'apimart',
+          model: 'apimart-wan3.0-video',
+          status: isOk ? 'succeeded' : 'failed',
+          durationSeconds: Number(row.duration) || 8,
+          resolution: String(row.resolution || '480p').toLowerCase(),
+          unit: 'second',
+          meta: { backfilled: true },
+        });
+        inserted += 1;
+      }
+      return inserted;
+    } catch (error) {
+      console.warn('[usage-stats] backfillMissedApimartBatchUsage skipped:', error?.message || error);
+      return 0;
+    }
   }
 
   function loadOverridesMap() {
@@ -781,6 +830,7 @@ export function createUsageStatsService({ getDb }) {
 
   return {
     ensureSchema,
+    backfillMissedApimartBatchUsage,
     recordUsage,
     getUsageStats,
     recordError,

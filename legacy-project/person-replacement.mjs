@@ -369,7 +369,7 @@ export function createPersonReplacementService(deps) {
     if (info.size > 50 * 1024 * 1024) throw new Error('打码结果超过模型50MB限制，请缩短视频后再试');
   }
   async function queryGeneration(job, id) {
-    if (!isWanEdit(job)) return fetchTask(id);
+    if (!isWanEdit(job)) return fetchTask(id, job);
     if (job.model === APIMART_WAN_MODEL) {
       const result = await jsonRequest(`${job.wanBase}/tasks/${encodeURIComponent(id)}?language=zh`, { rejectCode: true, headers: { Authorization: `Bearer ${getConfig().apimartKey}` } });
       if (result.data?.id !== id) throw new Error('第三方万相3未返回匹配的任务编号');
@@ -449,8 +449,13 @@ export function createPersonReplacementService(deps) {
     if (job.stage === 'generating') {
       const task = await queryGeneration(job, job.generationTaskId);
       if (['failed', 'cancelled', 'canceled', 'expired', 'unknown'].includes(String(task.status).toLowerCase())) {
-        save(job, { stage: 'failed', failedStage: 'generating', generationTaskFailed: true, error: task.errorMessage || '人物替换生成失败' });
-      } else if (task.videoUrl) save(job, { stage: 'finalizing', generatedUrl: task.videoUrl });
+        const errMsg = task.errorMessage || '人物替换生成失败';
+        deps.onGenerationResult?.(job, { status: 'failed', errorMessage: errMsg });
+        save(job, { stage: 'failed', failedStage: 'generating', generationTaskFailed: true, error: errMsg });
+      } else if (task.videoUrl) {
+        deps.onGenerationResult?.(job, { status: 'succeeded' });
+        save(job, { stage: 'finalizing', generatedUrl: task.videoUrl });
+      }
       return;
     }
     if (job.stage === 'finalizing') {
