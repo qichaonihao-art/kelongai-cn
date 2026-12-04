@@ -560,26 +560,36 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
           </div>
         </section>
 
-        {/* Daily Spend Trend (shown when >= 2 days) */}
-        {(stats?.dailyTrend?.length || 0) >= 2 && (
+        {/* Daily Spend Trend (shown for multi-day ranges from 2026-12-04 onwards) */}
+        {range !== 'today' && (stats?.dailyTrend?.length || 0) >= 1 && (
           <section className="rounded-xl border border-[#DBEAFE] bg-white p-4 shadow-xs">
-            <div className="mb-3 flex items-center justify-between">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-sm font-bold text-[#1E3A8A]">每日消费趋势</h2>
-              <span className="text-xs text-slate-500">悬停柱条查看当日金额与视频条数</span>
+              <span className="text-xs text-slate-500">统计自 2026-12-04 起 · 悬停柱条可查看视频与生图数量</span>
             </div>
-            <div className="flex h-36 items-end gap-1.5 overflow-x-auto pb-1 pt-4">
+            <div className="flex h-44 items-end gap-2 overflow-x-auto pb-1 pt-2">
               {stats!.dailyTrend.map((day) => {
-                const heightPct = Math.max(day.totalCostCny > 0 ? 8 : 2, (day.totalCostCny / maxDailyCost) * 100);
+                const heightPct = Math.max(day.totalCostCny > 0 ? 10 : 3, (day.totalCostCny / maxDailyCost) * 100);
+                const amountLabel = day.totalCostCny > 0 ? formatCny(day.totalCostCny) : '¥0';
                 return (
-                  <div key={day.date} className="group flex min-w-[28px] flex-1 flex-col items-center gap-1.5">
-                    <div className="relative flex h-24 w-full items-end justify-center">
-                      <div
-                        title={`${day.date}：${formatCny(day.totalCostCny)}（视频 ${day.videoCount} 条，生图 ${day.imageCount} 张）`}
-                        className="w-full max-w-[34px] rounded-t-md bg-[#3B82F6]/85 transition-colors duration-150 group-hover:bg-[#1E40AF]"
-                        style={{ height: `${heightPct}%` }}
-                      />
+                  <div key={day.date} className="group flex min-w-[54px] flex-1 flex-col items-center gap-1.5">
+                    <div className="flex h-32 w-full flex-col items-center justify-end gap-1">
+                      <span
+                        className={`shrink-0 whitespace-nowrap font-mono text-[11px] leading-none tabular-nums ${
+                          day.totalCostCny > 0 ? 'font-bold text-[#1E3A8A]' : 'font-medium text-slate-400'
+                        }`}
+                      >
+                        {amountLabel}
+                      </span>
+                      <div className="flex w-full flex-1 items-end justify-center">
+                        <div
+                          title={`${day.date}：${formatCny(day.totalCostCny)}（视频 ${day.videoCount} 条，生图 ${day.imageCount} 张）`}
+                          className="w-full max-w-[38px] rounded-t-md bg-[#3B82F6]/85 transition-colors duration-150 group-hover:bg-[#1E40AF]"
+                          style={{ height: `${heightPct}%` }}
+                        />
+                      </div>
                     </div>
-                    <span className="font-mono text-[10px] text-slate-500 tabular-nums">
+                    <span className="font-mono text-[11px] text-slate-500 tabular-nums">
                       {day.date.slice(5)}
                     </span>
                   </div>

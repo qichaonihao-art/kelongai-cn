@@ -5,7 +5,7 @@ import { createUsageStatsService, resolveDateRange } from './usage-stats.mjs';
 
 test('usage stats records deduplicated events, aggregates 5 categories, and supports custom pricing overrides', () => {
   const db = new DatabaseSync(':memory:');
-  const stats = createUsageStatsService({ getDb: () => db });
+  const stats = createUsageStatsService({ getDb: () => db, minDate: null });
   const now = Date.parse('2026-12-03T15:00:00+08:00');
 
   // Video succeeded + duplicate poll eventKey ignored + failed video excluded from cost
@@ -255,4 +255,52 @@ test('gpt-image-2.6-sunburst resolves quick/standard/fine/print and legacy quali
   assert.equal(report.summary.totalCostCny, 4.7824);
   const costs = recent.map((r) => Number(r.costCny.toFixed(4))).sort((a, b) => a - b);
   assert.deepEqual(costs, [0.2812, 1.4412, 3.06]);
+});
+
+test('usage stats excludes records and daily trend bars before 2026-12-04', () => {
+  const db = new DatabaseSync(':memory:');
+  const stats = createUsageStatsService({ getDb: () => db });
+  const dec03 = Date.parse('2026-12-03T20:00:00+08:00');
+  const dec04 = Date.parse('2026-12-04T10:00:00+08:00');
+  const dec05 = Date.parse('2026-12-05T10:00:00+08:00');
+
+  stats.recordUsage({
+    eventKey: 'video:before-cutoff',
+    createdAt: dec03,
+    category: 'video',
+    provider: 'aliyun',
+    model: 'wan3.0-video',
+    status: 'succeeded',
+    durationSeconds: 10,
+    resolution: '480p',
+    unit: 'second',
+  });
+  stats.recordUsage({
+    eventKey: 'video:on-cutoff',
+    createdAt: dec04,
+    category: 'video',
+    provider: 'aliyun',
+    model: 'wan3.0-video',
+    status: 'succeeded',
+    durationSeconds: 20,
+    resolution: '480p',
+    unit: 'second',
+  });
+
+  // 7d on 2026-12-04 should only include 2026-12-04 (no earlier bars or costs)
+  const report04 = stats.getUsageStats({ range: '7d', nowMs: dec04 });
+  assert.equal(report04.range.from, '2026-12-04');
+  assert.equal(report04.summary.totalVideos, 1);
+  assert.equal(report04.summary.totalCostCny, 6);
+  assert.deepEqual(report04.dailyTrend.map((d) => d.date), ['2026-12-04']);
+
+  // 7d on 2026-12-05 should only include 2026-12-04 and 2026-12-05
+  const report05 = stats.getUsageStats({ range: '7d', nowMs: dec05 });
+  assert.deepEqual(report05.dailyTrend.map((d) => d.date), ['2026-12-04', '2026-12-05']);
+
+  // Yesterday on 2026-12-04 (2026-12-03) should return empty stats & no bars
+  const reportYesterday = stats.getUsageStats({ range: 'yesterday', nowMs: dec04 });
+  assert.equal(reportYesterday.summary.totalVideos, 0);
+  assert.equal(reportYesterday.summary.totalCostCny, 0);
+  assert.deepEqual(reportYesterday.dailyTrend, []);
 });

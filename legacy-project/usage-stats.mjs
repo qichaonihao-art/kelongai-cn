@@ -1,4 +1,5 @@
 const SHANGHAI_OFFSET_MS = 8 * 60 * 60 * 1000;
+export const USAGE_STATS_MIN_DATE = '2026-12-04';
 
 export function toBeijingDateString(timestampMs = Date.now()) {
   const d = new Date(Number(timestampMs) + SHANGHAI_OFFSET_MS);
@@ -326,8 +327,9 @@ export function computeRecordCostCny(record, priceLookup) {
   return 0;
 }
 
-export function createUsageStatsService({ getDb }) {
+export function createUsageStatsService({ getDb, minDate = USAGE_STATS_MIN_DATE }) {
   let initialized = false;
+  const effectiveMinDate = typeof minDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(minDate) ? minDate : '';
 
   function ensureSchema() {
     if (initialized) return;
@@ -529,11 +531,27 @@ export function createUsageStatsService({ getDb }) {
     return getPricingConfig();
   }
 
+  function clampRangeToMinDate(resolved) {
+    if (!effectiveMinDate) return { resolved, beforeMinDate: false };
+    if (resolved.to < effectiveMinDate) {
+      return { resolved, beforeMinDate: true };
+    }
+    return {
+      resolved: {
+        ...resolved,
+        from: resolved.from < effectiveMinDate ? effectiveMinDate : resolved.from,
+      },
+      beforeMinDate: false,
+    };
+  }
+
   function getUsageStats({ range = 'today', from = '', to = '', nowMs = Date.now() } = {}) {
     ensureSchema();
-    const resolved = resolveDateRange(range, from, to, nowMs);
+    const { resolved, beforeMinDate } = clampRangeToMinDate(resolveDateRange(range, from, to, nowMs));
     const priceLookup = getEffectivePriceLookup();
-    const rows = getDb().prepare(`
+    const rows = beforeMinDate
+      ? []
+      : getDb().prepare(`
       SELECT id, created_at, created_date, category, sub_type, provider, model,
              status, quantity, unit, input_tokens, output_tokens,
              duration_seconds, resolution, meta_json
@@ -558,10 +576,10 @@ export function createUsageStatsService({ getDb }) {
     const modelMap = new Map();
     const dailyMap = new Map();
 
-    // Seed daily trend dates across the selected range (capped at 60 days)
+    // Seed daily trend dates across the selected range (capped at 60 days, never before effectiveMinDate)
     const startMs = Date.parse(`${resolved.from}T00:00:00+08:00`);
     const endMs = Date.parse(`${resolved.to}T00:00:00+08:00`);
-    if (Number.isFinite(startMs) && Number.isFinite(endMs) && endMs >= startMs) {
+    if (!beforeMinDate && Number.isFinite(startMs) && Number.isFinite(endMs) && endMs >= startMs) {
       const spanDays = Math.min(60, Math.round((endMs - startMs) / (24 * 60 * 60 * 1000)) + 1);
       for (let i = 0; i < spanDays; i += 1) {
         const dStr = toBeijingDateString(startMs + i * 24 * 60 * 60 * 1000);
@@ -756,8 +774,10 @@ export function createUsageStatsService({ getDb }) {
 
   function getErrorStats({ range = 'today', from = '', to = '', nowMs = Date.now() } = {}) {
     ensureSchema();
-    const resolved = resolveDateRange(range, from, to, nowMs);
-    const rows = getDb().prepare(`
+    const { resolved, beforeMinDate } = clampRangeToMinDate(resolveDateRange(range, from, to, nowMs));
+    const rows = beforeMinDate
+      ? []
+      : getDb().prepare(`
       SELECT id, created_at, created_date, module, provider, model, stage, http_status, error_signature, error_message
       FROM ai_error_logs
       WHERE created_date >= ? AND created_date <= ?
