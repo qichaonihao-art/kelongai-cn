@@ -685,13 +685,17 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
           <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
             <div className="flex items-center gap-2">
               <Clock className="h-4 w-4 text-[#1E40AF]" />
-              <h2 className="text-sm font-bold text-[#1E3A8A]">最近实时动态（最新 40 条）</h2>
+              <h2 className="text-sm font-bold text-[#1E3A8A]">
+                {stats?.range.from && stats.range.from === stats.range.to
+                  ? `当天全部实时动态（共 ${filteredEvents.length} 条）`
+                  : `区间全部实时动态（共 ${filteredEvents.length} 条）`}
+              </h2>
             </div>
           </div>
           {filteredEvents.length === 0 ? (
             <div className="px-4 py-8 text-center text-xs text-slate-500">暂无近期流水</div>
           ) : (
-            <div className="max-h-72 overflow-y-auto divide-y divide-slate-100">
+            <div className="max-h-[420px] overflow-y-auto divide-y divide-slate-100">
               {filteredEvents.map((ev) => (
                 <div key={ev.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 text-xs hover:bg-slate-50">
                   <div className="flex items-center gap-2.5">

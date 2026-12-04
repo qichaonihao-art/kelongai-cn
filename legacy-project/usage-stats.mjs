@@ -656,7 +656,7 @@ export function createUsageStatsService({ getDb }) {
       .sort((a, b) => a.date.localeCompare(b.date))
       .map((d) => ({ ...d, totalCostCny: round4(d.totalCostCny) }));
 
-    const recentEvents = rows.slice(0, 40).map((row) => ({
+    const recentEvents = rows.map((row) => ({
       id: row.id,
       createdAt: row.created_at,
       createdDate: row.created_date,
