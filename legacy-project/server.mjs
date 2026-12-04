@@ -972,6 +972,91 @@ function getClipOutputPath(outputId) {
   return path.join(UPLOAD_TEMP_DIR, `${normalizedId}_clip.mp4`);
 }
 
+const FAST_ANALYSIS_VIDEO_THRESHOLD_BYTES = 4 * 1024 * 1024;
+const fastAnalysisVideoInFlight = new Map();
+
+async function prepareFastAnalysisVideoPath({ inputPath, originalSize, cachePath }) {
+  if (!inputPath || originalSize <= FAST_ANALYSIS_VIDEO_THRESHOLD_BYTES) {
+    return { filePath: inputPath, size: originalSize, optimized: false };
+  }
+  if (cachePath && existsSync(cachePath)) {
+    try {
+      const cachedStat = await stat(cachePath);
+      if (cachedStat.size > 0 && cachedStat.size < originalSize) {
+        return { filePath: cachePath, size: cachedStat.size, optimized: true, cached: true };
+      }
+    } catch {}
+  }
+  const runKey = cachePath || inputPath;
+  if (fastAnalysisVideoInFlight.has(runKey)) {
+    return fastAnalysisVideoInFlight.get(runKey);
+  }
+  const job = (async () => {
+    const outPath = cachePath || path.join(UPLOAD_TEMP_DIR, `${randomBytes(10).toString('hex')}_analysis.mp4`);
+    const tmpPath = `${outPath}.${randomBytes(4).toString('hex')}.tmp.mp4`;
+    try {
+      await ensureUploadTempDir();
+      await ensureVideoCompressionTools();
+      // 保留 720P 短边清晰度，只降多余帧率到 12fps（多模态模型内部仅按 1-2fps 抽帧），大幅缩短火山回源下载与解码耗时。
+      await execFileAsync('ffmpeg', [
+        '-y',
+        '-i', inputPath,
+        '-vf', "scale='if(gt(iw,ih),-2,min(720,iw))':'if(gt(iw,ih),min(720,ih),-2)',fps=12",
+        '-c:v', 'libx264',
+        '-preset', 'veryfast',
+        '-crf', '26',
+        '-pix_fmt', 'yuv420p',
+        '-c:a', 'aac',
+        '-b:a', '64k',
+        '-movflags', '+faststart',
+        tmpPath,
+      ], { timeout: 60 * 1000 });
+      const outStat = await stat(tmpPath);
+      if (outStat.size > 0 && outStat.size < originalSize * 0.92) {
+        await rename(tmpPath, outPath);
+        scheduleMediaCleanup(outPath);
+        console.log('[multimodal] fast analysis video proxy ready', {
+          originalSize,
+          optimizedSize: outStat.size,
+          savedPct: Math.round((1 - outStat.size / originalSize) * 100),
+        });
+        return { filePath: outPath, size: outStat.size, optimized: true };
+      }
+      await unlink(tmpPath).catch(() => {});
+      return { filePath: inputPath, size: originalSize, optimized: false };
+    } catch (error) {
+      await unlink(tmpPath).catch(() => {});
+      console.warn('[multimodal] fast analysis video proxy skipped, using original:', error?.message || error);
+      return { filePath: inputPath, size: originalSize, optimized: false };
+    }
+  })();
+  fastAnalysisVideoInFlight.set(runKey, job);
+  try {
+    return await job;
+  } finally {
+    fastAnalysisVideoInFlight.delete(runKey);
+  }
+}
+
+async function prepareFastAnalysisVideoFile(file) {
+  if (!file || file.size <= FAST_ANALYSIS_VIDEO_THRESHOLD_BYTES) return file;
+  const tempId = randomBytes(10).toString('hex');
+  const inputPath = path.join(UPLOAD_TEMP_DIR, `${tempId}_raw_analysis_input`);
+  try {
+    await ensureUploadTempDir();
+    await writeFile(inputPath, Buffer.from(await file.arrayBuffer()));
+    const result = await prepareFastAnalysisVideoPath({ inputPath, originalSize: file.size });
+    if (!result.optimized) return file;
+    const optimizedBytes = await readFile(result.filePath);
+    await unlink(result.filePath).catch(() => {});
+    return new File([optimizedBytes], `${path.parse(file.name || 'video').name}_720p.mp4`, { type: 'video/mp4' });
+  } catch {
+    return file;
+  } finally {
+    await unlink(inputPath).catch(() => {});
+  }
+}
+
 async function resolveClipMediaUrl(token, req) {
   // 镜头截取上传的源视频令牌对应 *_clip_source，截取结果对应 *_clip.mp4。
   // 两种临时媒体都允许送入多模态分析，不能把源视频误判成“截取视频已过期”。
@@ -984,19 +1069,30 @@ async function resolveClipMediaUrl(token, req) {
       : '';
   if (!filePath) throw new Error('参考视频已过期，请重新上传或重新截取');
   const fileInfo = await stat(filePath);
+  const normalizedId = normalizeClipSourceId(token);
+  const analysisCachePath = normalizedId ? path.join(UPLOAD_TEMP_DIR, `${normalizedId}_clip_analysis.mp4`) : '';
+  const prepared = await prepareFastAnalysisVideoPath({
+    inputPath: filePath,
+    originalSize: fileInfo.size,
+    cachePath: analysisCachePath,
+  });
+  const activePath = prepared.filePath;
+  const activeSize = prepared.size;
   const publicBaseUrl = resolvePublicBaseUrl(req);
   if (publicBaseUrl) {
     return {
-      url: `${publicBaseUrl}/uploads/${path.basename(filePath)}`,
-      size: fileInfo.size,
+      url: `${publicBaseUrl}/uploads/${path.basename(activePath)}`,
+      size: activeSize,
+      originalSize: fileInfo.size,
+      optimized: prepared.optimized,
       source: 'server_url',
     };
   }
-  const bytes = await readFile(filePath);
-  const file = new File([bytes], `clip_${normalizeClipSourceId(token)}.mp4`, { type: 'video/mp4' });
+  const bytes = await readFile(activePath);
+  const file = new File([bytes], `clip_${normalizedId}.mp4`, { type: 'video/mp4' });
   const compressedFile = await compressMediaForArk(file, 'video');
   const normalized = await normalizeUploadedMediaInput(compressedFile, 'video');
-  return { url: normalized.videoUrl, size: fileInfo.size, source: 'server_inline' };
+  return { url: normalized.videoUrl, size: activeSize, originalSize: fileInfo.size, optimized: prepared.optimized, source: 'server_inline' };
 }
 
 function normalizeClipRemoteCandidates(body) {
@@ -15164,13 +15260,16 @@ async function handleDoubaoMultimodal(req, res) {
     if (hasMultipleFiles) {
       stage = 'normalize_uploaded_media_multiple';
       for (let index = 0; index < files.length; index += 1) {
-        const currentFile = files[index];
+        let currentFile = files[index];
         const resolvedMediaKind =
           Array.isArray(filesKinds) && filesKinds[index]
             ? filesKinds[index]
             : String(currentFile.type || '').startsWith('image/')
               ? 'image'
               : 'video';
+        if (resolvedMediaKind === 'video' && currentFile.size > FAST_ANALYSIS_VIDEO_THRESHOLD_BYTES) {
+          currentFile = await prepareFastAnalysisVideoFile(currentFile);
+        }
         const canExposePublicVideoUrl = resolvedMediaKind === 'video' && !!resolvePublicBaseUrl(req);
         const shouldPreferPublicVideoUrl =
           resolvedMediaKind === 'video' &&
@@ -15253,19 +15352,23 @@ async function handleDoubaoMultimodal(req, res) {
     } else if (hasUploadedFile) {
       stage = 'normalize_uploaded_media';
       const resolvedMediaKind = mediaKind === 'image' ? 'image' : 'video';
+      const activeFile = resolvedMediaKind === 'video' && file.size > FAST_ANALYSIS_VIDEO_THRESHOLD_BYTES
+        ? await prepareFastAnalysisVideoFile(file)
+        : file;
       const canExposePublicVideoUrl = resolvedMediaKind === 'video' && !!resolvePublicBaseUrl(req);
       const shouldPreferPublicVideoUrl =
         resolvedMediaKind === 'video' &&
         canExposePublicVideoUrl &&
-        file.size > MAX_VIDEO_ORIGINAL_UPLOAD_BYTES;
+        activeFile.size > MAX_VIDEO_ORIGINAL_UPLOAD_BYTES;
 
       console.log('[doubao multimodal] media route selected', {
         requestId,
         stage,
         mediaKind: resolvedMediaKind,
-        fileName: file.name || '',
-        fileType: file.type || '',
-        fileSize: file.size || 0,
+        fileName: activeFile.name || '',
+        fileType: activeFile.type || '',
+        fileSize: activeFile.size || 0,
+        originalFileSize: file.size || 0,
         canExposePublicVideoUrl,
         shouldPreferPublicVideoUrl,
         inlineVideoLimit: MAX_VIDEO_ORIGINAL_UPLOAD_BYTES
@@ -15273,13 +15376,13 @@ async function handleDoubaoMultimodal(req, res) {
 
       if (shouldPreferPublicVideoUrl) {
         stage = 'create_public_media_url';
-        const publicMedia = await createPublicMediaUrl({ file, req });
+        const publicMedia = await createPublicMediaUrl({ file: activeFile, req });
         if (!publicMedia.ok) {
           sendJson(res, 400, {
             error: publicMedia.error,
             debug: {
               stage,
-              fileSize: file.size
+              fileSize: activeFile.size
             }
           });
           return;
@@ -15288,7 +15391,7 @@ async function handleDoubaoMultimodal(req, res) {
         console.log('[doubao multimodal] using public video url', {
           requestId,
           stage,
-          fileName: file.name || '',
+          fileName: activeFile.name || '',
           originalFileSize: publicMedia.originalSize,
           compressionTriggered: publicMedia.compressionTriggered,
           compressedFileSize: publicMedia.finalSize,
@@ -15300,7 +15403,7 @@ async function handleDoubaoMultimodal(req, res) {
           video_url: publicMedia.url
         });
       } else {
-        const compressedFile = await compressMediaForArk(file, resolvedMediaKind);
+        const compressedFile = await compressMediaForArk(activeFile, resolvedMediaKind);
         const normalizedUploadedMedia = await normalizeUploadedMediaInput(compressedFile, resolvedMediaKind);
 
         content.push(
@@ -15423,11 +15526,21 @@ async function handleDoubaoMultimodal(req, res) {
 
     stage = 'request_upstream';
     let upstreamRes = null;
+    let preReadResponseText = null;
     const maxAttempts = 1 + DOUBAO_MULTIMODAL_RETRY_DELAYS_MS.length;
     for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      preReadResponseText = null;
       try {
         upstreamRes = await fetchUpstreamOnce();
-        if (DOUBAO_MULTIMODAL_RETRIABLE_STATUSES.has(upstreamRes.status) && attempt < maxAttempts - 1 && !req.destroyed && !res.writableEnded) {
+        const canRetry = attempt < maxAttempts - 1 && !req.destroyed && !res.writableEnded;
+        let shouldRetryTransient = DOUBAO_MULTIMODAL_RETRIABLE_STATUSES.has(upstreamRes.status);
+        if (!shouldRetryTransient && upstreamRes.status === 400 && canRetry) {
+          preReadResponseText = await upstreamRes.text();
+          if (/timeout while processing video_url|timed out|timeout/i.test(preReadResponseText)) {
+            shouldRetryTransient = true;
+          }
+        }
+        if (shouldRetryTransient && canRetry) {
           const retryDelayMs = DOUBAO_MULTIMODAL_RETRY_DELAYS_MS[attempt];
           console.warn('[doubao multimodal] upstream transient status, retrying', {
             requestId,
@@ -15437,7 +15550,9 @@ async function handleDoubaoMultimodal(req, res) {
             retryDelayMs,
             elapsedMs: Date.now() - requestStartedAt
           });
-          await upstreamRes.body?.cancel?.().catch(() => {});
+          if (preReadResponseText === null) {
+            await upstreamRes.body?.cancel?.().catch(() => {});
+          }
           if (shouldStream) {
             writeSseEvent(res, 'status', { stage: 'retrying_upstream', attempt: attempt + 1, maxAttempts });
           }
@@ -15507,7 +15622,7 @@ async function handleDoubaoMultimodal(req, res) {
     }
 
     stage = 'read_upstream_response';
-    const responseText = await upstreamRes.text();
+    const responseText = preReadResponseText !== null ? preReadResponseText : await upstreamRes.text();
     let json = null;
     try {
       json = responseText ? JSON.parse(responseText) : null;
