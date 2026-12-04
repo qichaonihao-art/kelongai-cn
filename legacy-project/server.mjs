@@ -2661,7 +2661,13 @@ function dbUpdateImageTaskStatus(id, { status, externalTaskId, resultUrls, error
         quantity: isOk ? Math.max(1, urls.length || Number(row.n) || 1) : 1,
         unit: 'image',
         resolution: String(row.resolution || row.size || ''),
-        meta: { generationMode: row.quality || 'standard', klingResolution: row.resolution || '2K', refImageCount: refCount },
+        meta: {
+          generationMode: row.generation_mode || '',
+          quality: row.quality || '',
+          size: row.size || '',
+          klingResolution: row.resolution || '2K',
+          refImageCount: refCount,
+        },
       });
       if (!isOk) {
         usageStatsService.recordError({

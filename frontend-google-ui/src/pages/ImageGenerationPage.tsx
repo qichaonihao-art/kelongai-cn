@@ -189,12 +189,12 @@ const IMAGE_REF_HISTORY_SCOPE = 'image-generation-ref' as const;
 
 type RefHistoryPreviewItem = UploadHistorySummaryItem & { previewUrl?: string };
 
-const USD_TO_CNY = 7.2;
+const USD_TO_CNY = 6.67;
 const GPT_OUTPUT_TOKENS_BY_MODE: Record<GenerationMode, number> = {
   quick: 1450,
   standard: 3500,
-  fine: 10500,
-  print: 23800,
+  fine: 8700,
+  print: 19100,
 };
 const KLING_CREDITS_BY_RES: Record<KlingResolution, number> = {
   '2K': 0.5714,

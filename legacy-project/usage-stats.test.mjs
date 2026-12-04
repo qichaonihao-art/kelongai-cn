@@ -99,18 +99,18 @@ test('usage stats records deduplicated events, aggregates 5 categories, and supp
   assert.equal(report.summary.totalMediaCalls, 1);
   assert.equal(report.summary.totalFailedCount, 1);
 
-  // Video: 10s * 0.30 = 3.00; Image: 2 * 0.41 = 0.82; Audio: 0.14; Text: 0.60 + 0.30 = 0.90; Media: 0.06 -> 4.92
-  assert.equal(report.summary.totalCostCny, 4.92);
+  // Video: 10s * 0.30 = 3.00; Image: 2 * 0.38 = 0.76; Audio: 0.14; Text: 0.60 + 0.30 = 0.90; Media: 0.06 -> 4.86
+  assert.equal(report.summary.totalCostCny, 4.86);
 
   // Override wan3.0 480p price to 0.50 -> immediately recalibrates video cost to 5.00 (+2.00)
   stats.savePricingOverrides({ 'video:wan3.0-video:480p': 0.5 });
   const recalibrated = stats.getUsageStats({ range: 'today', nowMs: now });
-  assert.equal(recalibrated.summary.totalCostCny, 6.92);
+  assert.equal(recalibrated.summary.totalCostCny, 6.86);
 
   // Reset override
   stats.savePricingOverrides({ 'video:wan3.0-video:480p': null });
   const reset = stats.getUsageStats({ range: 'today', nowMs: now });
-  assert.equal(reset.summary.totalCostCny, 4.92);
+  assert.equal(reset.summary.totalCostCny, 4.86);
 
   // Range resolution
   const r7 = resolveDateRange('7d', '', '', now);
@@ -196,4 +196,63 @@ test('apimart-wan3.0-video pricing, display name, and idempotent batch backfill 
   const report2 = stats.getUsageStats({ range: 'today', nowMs: now });
   assert.equal(report2.summary.totalVideos, 2);
   assert.equal(report2.summary.totalCostCny, 3.78);
+});
+
+test('gpt-image-2.6-sunburst resolves quick/standard/fine/print and legacy quality/resolution records distinctly', () => {
+  const db = new DatabaseSync(':memory:');
+  const stats = createUsageStatsService({ getDb: () => db });
+  const now = Date.parse('2026-12-04T14:30:00+08:00');
+
+  // Legacy record where quality ("medium") was stored in generationMode for 1k
+  stats.recordUsage({
+    eventKey: 'image:legacy-1k',
+    createdAt: now + 1000,
+    category: 'image',
+    subType: 'gpt_image',
+    provider: 'apimart',
+    model: 'gpt-image-2.6-sunburst',
+    status: 'succeeded',
+    quantity: 1,
+    unit: 'image',
+    resolution: '1k',
+    meta: { generationMode: 'medium', refImageCount: 1 },
+  });
+
+  // Legacy record where quality ("xhigh") was stored in generationMode for 4k
+  stats.recordUsage({
+    eventKey: 'image:legacy-4k-fine',
+    createdAt: now + 2000,
+    category: 'image',
+    subType: 'gpt_image',
+    provider: 'apimart',
+    model: 'gpt-image-2.6-sunburst',
+    status: 'succeeded',
+    quantity: 1,
+    unit: 'image',
+    resolution: '4k',
+    meta: { generationMode: 'xhigh', refImageCount: 1 },
+  });
+
+  // New record where generationMode ("print") is stored accurately for 4k max
+  stats.recordUsage({
+    eventKey: 'image:new-4k-print',
+    createdAt: now + 3000,
+    category: 'image',
+    subType: 'gpt_image',
+    provider: 'apimart',
+    model: 'gpt-image-2.6-sunburst',
+    status: 'succeeded',
+    quantity: 1,
+    unit: 'image',
+    resolution: '4k',
+    meta: { generationMode: 'print', quality: 'max', refImageCount: 0 },
+  });
+
+  const report = stats.getUsageStats({ range: 'today', nowMs: now + 10000 });
+  const recent = report.recentEvents || [];
+  assert.equal(report.summary.totalImages, 3);
+  // 1k (0.23 + 0.0512 = 0.2812) + 4k fine (1.39 + 0.0512 = 1.4412) + 4k print (3.06) = 4.7824
+  assert.equal(report.summary.totalCostCny, 4.7824);
+  const costs = recent.map((r) => Number(r.costCny.toFixed(4))).sort((a, b) => a - b);
+  assert.deepEqual(costs, [0.2812, 1.4412, 3.06]);
 });

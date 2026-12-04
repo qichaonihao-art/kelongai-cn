@@ -121,13 +121,13 @@ export const DEFAULT_PRICING_CATALOG = [
   { key: 'video:MiniMax-H3:768p', category: 'video', provider: 'MiniMax', label: 'MiniMax H3 (768P)', unitLabel: '元/秒', defaultPrice: 0.5 },
 
   // 图片生成（元/张，默认值对齐 ImageGenerationPage 的 APIMart 估算公式）
-  { key: 'image:gpt-image:quick', category: 'image', provider: 'APIMart', label: 'GPT Image 极速版', unitLabel: '元/张', defaultPrice: 0.25 },
-  { key: 'image:gpt-image:standard', category: 'image', provider: 'APIMart', label: 'GPT Image 标准版', unitLabel: '元/张', defaultPrice: 0.6 },
-  { key: 'image:gpt-image:fine', category: 'image', provider: 'APIMart', label: 'GPT Image 精修版', unitLabel: '元/张', defaultPrice: 1.81 },
-  { key: 'image:gpt-image:print', category: 'image', provider: 'APIMart', label: 'GPT Image 印刷级', unitLabel: '元/张', defaultPrice: 4.11 },
-  { key: 'image:kling-v4-image:2K', category: 'image', provider: 'APIMart', label: 'Kling v4 生图 (2K)', unitLabel: '元/张', defaultPrice: 0.41 },
-  { key: 'image:kling-v4-image:4K', category: 'image', provider: 'APIMart', label: 'Kling v4 生图 (4K)', unitLabel: '元/张', defaultPrice: 0.62 },
-  { key: 'image:kling-v4-image:8K', category: 'image', provider: 'APIMart', label: 'Kling v4 生图 (8K)', unitLabel: '元/张', defaultPrice: 1.03 },
+  { key: 'image:gpt-image:quick', category: 'image', provider: 'APIMart', label: 'GPT Image 极速版', unitLabel: '元/张', defaultPrice: 0.23 },
+  { key: 'image:gpt-image:standard', category: 'image', provider: 'APIMart', label: 'GPT Image 标准版', unitLabel: '元/张', defaultPrice: 0.56 },
+  { key: 'image:gpt-image:fine', category: 'image', provider: 'APIMart', label: 'GPT Image 精修版', unitLabel: '元/张', defaultPrice: 1.39 },
+  { key: 'image:gpt-image:print', category: 'image', provider: 'APIMart', label: 'GPT Image 印刷级', unitLabel: '元/张', defaultPrice: 3.06 },
+  { key: 'image:kling-v4-image:2K', category: 'image', provider: 'APIMart', label: 'Kling v4 生图 (2K)', unitLabel: '元/张', defaultPrice: 0.38 },
+  { key: 'image:kling-v4-image:4K', category: 'image', provider: 'APIMart', label: 'Kling v4 生图 (4K)', unitLabel: '元/张', defaultPrice: 0.57 },
+  { key: 'image:kling-v4-image:8K', category: 'image', provider: 'APIMart', label: 'Kling v4 生图 (8K)', unitLabel: '元/张', defaultPrice: 0.95 },
 
   // 声音与语音（TTS 元/万字符 或 元/百万tok，ASR 元/小时）
   { key: 'audio:qwen-audio-3.1-tts-plus:per_10k_chars', category: 'audio', provider: '阿里云千问', label: '千问语音 3.1 Plus 配音', unitLabel: '元/万字', defaultPrice: 1.4 },
@@ -216,6 +216,35 @@ export function getProviderDisplayName(provider) {
   return map[p] || provider || '其他';
 }
 
+function resolveGptImageMode(meta, resolution) {
+  const validModes = new Set(['quick', 'standard', 'fine', 'print']);
+  const qualityToMode = {
+    low: 'quick',
+    medium: 'quick',
+    high: 'standard',
+    xhigh: 'fine',
+    max: 'print',
+  };
+  const resolutionToMode = {
+    '1k': 'quick',
+    '2k': 'standard',
+    '4k': 'fine',
+  };
+
+  const rawMode = String(meta?.generationMode || '').trim().toLowerCase();
+  if (validModes.has(rawMode)) return rawMode;
+  if (qualityToMode[rawMode]) return qualityToMode[rawMode];
+
+  const rawQuality = String(meta?.quality || '').trim().toLowerCase();
+  if (qualityToMode[rawQuality]) return qualityToMode[rawQuality];
+
+  const rawRes = String(resolution || '').trim().toLowerCase();
+  if (validModes.has(rawRes)) return rawRes;
+  if (resolutionToMode[rawRes]) return resolutionToMode[rawRes];
+
+  return 'standard';
+}
+
 export function computeRecordCostCny(record, priceLookup) {
   if (record.status === 'failed') return 0;
   const priceOf = (key, fallback = 0) => {
@@ -247,13 +276,13 @@ export function computeRecordCostCny(record, priceLookup) {
     const refCount = Math.max(0, Number(meta.refImageCount || 0) || 0);
     if (model.includes('kling')) {
       const kRes = String(record.resolution || meta.klingResolution || '2K').toUpperCase();
-      const base = priceOf(`image:kling-v4-image:${kRes}`, priceOf('image:kling-v4-image:2K', 0.41));
-      const refSurcharge = refCount * 0.0286 * 0.1 * 7.2;
+      const base = priceOf(`image:kling-v4-image:${kRes}`, priceOf('image:kling-v4-image:2K', 0.38));
+      const refSurcharge = refCount * 0.0286 * 0.1 * 6.67;
       return Math.round((base + refSurcharge) * count * 10000) / 10000;
     }
-    const mode = String(meta.generationMode || record.resolution || 'standard').toLowerCase();
-    const base = priceOf(`image:gpt-image:${mode}`, priceOf('image:gpt-image:standard', 0.6));
-    const refSurcharge = refCount * 0.0768 * 0.1 * 7.2;
+    const mode = resolveGptImageMode(meta, record.resolution);
+    const base = priceOf(`image:gpt-image:${mode}`, priceOf('image:gpt-image:standard', 0.56));
+    const refSurcharge = refCount * 0.0768 * 0.1 * 6.67;
     return Math.round((base + refSurcharge) * count * 10000) / 10000;
   }
 
