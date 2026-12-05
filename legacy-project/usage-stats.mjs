@@ -43,20 +43,75 @@ export const USAGE_CATEGORIES = [
 
 export const ERROR_MODULE_LABELS = {
   creative_reverse: '创意反推（豆包/千问）',
-  video_generate: '视频生成（单条）',
-  video_batch: '视频生成（全自动批量）',
+  creative: '创意创作',
+  video_generate: '创意创作（视频生成）',
+  video_batch: '创意创作（全自动批量）',
   copy_transfer: '文案转移',
+  copywriting: '文案创作',
+  creative_feeding: '创意文库',
   voice_transfer: '音色转移',
   voice_clone: '声音克隆',
   image_generate: '图片生成',
-  video_enhance: '480P→1080P 画质增强',
-  person_replace: '人物/场景替换',
+  video_enhance: '视频素材库（画质增强）',
+  person_replace: '视频局部编辑',
   douyin_parse: '视频解析',
+  topmodel: '顶级模型',
   other: '其他模块',
 };
 
 export function getErrorModuleLabel(moduleId) {
   return ERROR_MODULE_LABELS[String(moduleId || '')] || String(moduleId || '其他模块');
+}
+
+export function resolveUsageModule(row) {
+  let meta = {};
+  if (row?.meta && typeof row.meta === 'object') meta = row.meta;
+  else if (typeof row?.meta_json === 'string' && row.meta_json) {
+    try { meta = JSON.parse(row.meta_json); } catch {}
+  }
+  const explicit = String(meta?.module || row?.module || '').trim();
+  if (explicit) {
+    return { module: explicit, moduleLabel: getErrorModuleLabel(explicit) };
+  }
+  const cat = String(row?.category || '').trim();
+  const sub = String(row?.sub_type ?? row?.subType ?? '').trim();
+  const model = String(row?.model || '').trim();
+
+  if (cat === 'video') {
+    if (sub === 'person_replace') return { module: 'person_replace', moduleLabel: '视频局部编辑' };
+    if (sub === 'batch') return { module: 'video_batch', moduleLabel: '创意创作（全自动批量）' };
+    return { module: 'video_generate', moduleLabel: '创意创作（视频生成）' };
+  }
+  if (cat === 'image') {
+    return { module: 'image_generate', moduleLabel: '图片生成' };
+  }
+  if (cat === 'media') {
+    if (sub === 'video_enhance') return { module: 'video_enhance', moduleLabel: '视频素材库（画质增强）' };
+    if (sub === 'voice_separate') return { module: 'voice_transfer', moduleLabel: '音色/文案转移' };
+    return { module: 'other', moduleLabel: '媒体处理' };
+  }
+  if (cat === 'audio') {
+    if (sub === 'voice_clone') return { module: 'voice_clone', moduleLabel: '声音克隆' };
+    if (sub === 'tts') {
+      if (model === 'qwen-audio-3.1-tts-flash') return { module: 'copy_transfer', moduleLabel: '文案转移' };
+      if (model === 'qwen-audio-3.1-tts-plus') return { module: 'voice_transfer', moduleLabel: '音色转移 / 声音克隆' };
+      return { module: 'voice_clone', moduleLabel: '声音克隆' };
+    }
+    if (sub === 'asr') {
+      if (model === 'paraformer-v2') return { module: 'copy_transfer', moduleLabel: '文案转移' };
+      return { module: 'douyin_parse', moduleLabel: '视频解析' };
+    }
+    return { module: 'voice_clone', moduleLabel: '声音克隆' };
+  }
+  if (cat === 'text') {
+    if (sub === 'creative_feeding') return { module: 'creative_feeding', moduleLabel: '创意文库' };
+    if (sub === 'copy_edit') return { module: 'copy_transfer', moduleLabel: '文案转移' };
+    if (sub === 'qwen_copy') return { module: 'copywriting', moduleLabel: '文案创作' };
+    if (sub === 'ark_text') return { module: 'creative', moduleLabel: '创意创作' };
+    if (sub === 'multimodal') return { module: 'creative_reverse', moduleLabel: '创意创作 / 顶级模型' };
+    return { module: 'topmodel', moduleLabel: '顶级模型' };
+  }
+  return { module: 'other', moduleLabel: '其他模块' };
 }
 
 export function sanitizeErrorMessage(message) {
@@ -119,6 +174,8 @@ export const DEFAULT_PRICING_CATALOG = [
   { key: 'video:apimart-wan3.0-video:480p', category: 'video', provider: 'APIMart', label: '万相3（第三方测试）(480P)', unitLabel: '元/秒', defaultPrice: 0.21 },
   { key: 'video:apimart-wan3.0-video:720p', category: 'video', provider: 'APIMart', label: '万相3（第三方测试）(720P)', unitLabel: '元/秒', defaultPrice: 0.42 },
   { key: 'video:apimart-wan3.0-video:1080p', category: 'video', provider: 'APIMart', label: '万相3（第三方测试）(1080P)', unitLabel: '元/秒', defaultPrice: 0.84 },
+  { key: 'video:MiniMax-H3-Lite:480p', category: 'video', provider: 'MiniMax', label: 'MiniMax H3 Lite (480P)', unitLabel: '元/秒', defaultPrice: 0.16 },
+  { key: 'video:MiniMax-H3-Lite:768p', category: 'video', provider: 'MiniMax', label: 'MiniMax H3 Lite (768P)', unitLabel: '元/秒', defaultPrice: 0.26 },
   { key: 'video:MiniMax-H3:768p', category: 'video', provider: 'MiniMax', label: 'MiniMax H3 (768P)', unitLabel: '元/秒', defaultPrice: 0.5 },
 
   // 图片生成（元/张，默认值对齐 ImageGenerationPage 的 APIMart 估算公式）
@@ -177,6 +234,7 @@ export function getModelDisplayName(model) {
     'doubao-seedance-2-5-260628': 'Seedance 2.5',
     'wan3.0-video': '万相 3.0 (Wan3.0)',
     'apimart-wan3.0-video': '万相3（第三方测试）',
+    'MiniMax-H3-Lite': 'MiniMax H3 Lite',
     'MiniMax-H3': 'MiniMax H3',
     'doubao-seed-2-1-pro-260628': '豆包 Seed 2.1 Pro',
     'qwen3.8-max': '千问 Qwen3.8-Max',
@@ -631,6 +689,7 @@ export function createUsageStatsService({ getDb, minDate = USAGE_STATS_MIN_DATE 
         cat.failedCount += 1;
       }
 
+      const resolvedModule = resolveUsageModule(row);
       const modelKey = `${row.category}:${row.provider}:${row.model}`;
       if (!modelMap.has(modelKey)) {
         modelMap.set(modelKey, {
@@ -640,6 +699,7 @@ export function createUsageStatsService({ getDb, minDate = USAGE_STATS_MIN_DATE 
           providerLabel: getProviderDisplayName(row.provider),
           model: row.model,
           modelLabel: getModelDisplayName(row.model),
+          moduleLabels: new Set(),
           successCount: 0,
           failedCount: 0,
           totalCostCny: 0,
@@ -652,6 +712,7 @@ export function createUsageStatsService({ getDb, minDate = USAGE_STATS_MIN_DATE 
         });
       }
       const mEntry = modelMap.get(modelKey);
+      if (resolvedModule.moduleLabel) mEntry.moduleLabels.add(resolvedModule.moduleLabel);
       if (isOk) {
         mEntry.successCount += 1;
         mEntry.totalCostCny += cost;
@@ -694,6 +755,7 @@ export function createUsageStatsService({ getDb, minDate = USAGE_STATS_MIN_DATE 
     const models = [...modelMap.values()]
       .map((m) => ({
         ...m,
+        moduleLabels: [...m.moduleLabels],
         totalCostCny: round4(m.totalCostCny),
         totalDurationSeconds: round2(m.totalDurationSeconds),
       }))
@@ -703,26 +765,31 @@ export function createUsageStatsService({ getDb, minDate = USAGE_STATS_MIN_DATE 
       .sort((a, b) => a.date.localeCompare(b.date))
       .map((d) => ({ ...d, totalCostCny: round4(d.totalCostCny) }));
 
-    const recentEvents = rows.map((row) => ({
-      id: row.id,
-      createdAt: row.created_at,
-      createdDate: row.created_date,
-      category: row.category,
-      categoryLabel: categoryMap.get(row.category)?.label || row.category,
-      subType: row.sub_type,
-      provider: row.provider,
-      providerLabel: getProviderDisplayName(row.provider),
-      model: row.model,
-      modelLabel: getModelDisplayName(row.model),
-      status: row.status,
-      quantity: row.quantity,
-      unit: row.unit,
-      durationSeconds: round2(Number(row.duration_seconds) || 0),
-      inputTokens: Number(row.input_tokens) || 0,
-      outputTokens: Number(row.output_tokens) || 0,
-      resolution: row.resolution,
-      costCny: round4(computeRecordCostCny(row, priceLookup)),
-    }));
+    const recentEvents = rows.map((row) => {
+      const resolvedModule = resolveUsageModule(row);
+      return {
+        id: row.id,
+        createdAt: row.created_at,
+        createdDate: row.created_date,
+        category: row.category,
+        categoryLabel: categoryMap.get(row.category)?.label || row.category,
+        subType: row.sub_type,
+        module: resolvedModule.module,
+        moduleLabel: resolvedModule.moduleLabel,
+        provider: row.provider,
+        providerLabel: getProviderDisplayName(row.provider),
+        model: row.model,
+        modelLabel: getModelDisplayName(row.model),
+        status: row.status,
+        quantity: row.quantity,
+        unit: row.unit,
+        durationSeconds: round2(Number(row.duration_seconds) || 0),
+        inputTokens: Number(row.input_tokens) || 0,
+        outputTokens: Number(row.output_tokens) || 0,
+        resolution: row.resolution,
+        costCny: round4(computeRecordCostCny(row, priceLookup)),
+      };
+    });
 
     return {
       range: resolved,

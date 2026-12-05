@@ -74,6 +74,12 @@ export function computeLoudnessGainDb(targetDb, sourceDb) {
   return Math.abs(rounded) < 0.3 ? 0 : rounded;
 }
 
+export function normalizeOutputVolume(raw) {
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return 100;
+  return Math.round(Math.min(250, Math.max(50, n)));
+}
+
 export function computeRescueSpeechRate(currentRate, length, slot, { hadSsml = false } = {}) {
   if (!Number.isFinite(length) || !Number.isFinite(slot) || slot <= 0.1) return null;
   if (length / slot <= 1.3) return null;
@@ -432,6 +438,8 @@ export function createCopyTransferService({ uploadTempDir, voiceService, exec, e
       vocalParts.push(`[${label}]`);
     });
 
+    const outputVolume = normalizeOutputVolume(body?.outputVolume);
+    const outputVolumeFilter = outputVolume === 100 ? '' : `,volume=${(outputVolume / 100).toFixed(2)}`;
     if (vocalParts.length > 0) {
       const vocalGlue = 'acompressor=threshold=-20dB:ratio=2.2:attack=12:release=120:makeup=1.2dB,alimiter=limit=0.92';
       if (vocalParts.length === 1) {
@@ -439,9 +447,9 @@ export function createCopyTransferService({ uploadTempDir, voiceService, exec, e
       } else {
         filters.push(`${vocalParts.join('')}amix=inputs=${vocalParts.length}:duration=longest:normalize=0,${vocalGlue}[vocals]`);
       }
-      filters.push(`[bed][vocals]amix=inputs=2:duration=longest:normalize=0,apad,atrim=duration=${plan.duration.toFixed(3)},alimiter=limit=0.95[out]`);
+      filters.push(`[bed][vocals]amix=inputs=2:duration=longest:normalize=0,apad,atrim=duration=${plan.duration.toFixed(3)}${outputVolumeFilter},alimiter=limit=0.95:attack=5:release=50[out]`);
     } else {
-      filters.push(`[bed]apad,atrim=duration=${plan.duration.toFixed(3)},alimiter=limit=0.95[out]`);
+      filters.push(`[bed]apad,atrim=duration=${plan.duration.toFixed(3)}${outputVolumeFilter},alimiter=limit=0.95:attack=5:release=50[out]`);
     }
     onProgress('按原时间轴混合人声与 BGM', 85);
     await exec('ffmpeg', [
@@ -457,6 +465,7 @@ export function createCopyTransferService({ uploadTempDir, voiceService, exec, e
       outputId,
       audioUrl: `/uploads/${path.basename(outputPath)}`,
       fileName,
+      outputVolume,
       duration: plan.duration, size: (await stat(outputPath)).size,
     };
   }

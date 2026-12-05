@@ -626,6 +626,7 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
                 <thead>
                   <tr className="border-b border-slate-100 bg-slate-50/80 text-slate-600">
                     <th className="px-4 py-2.5 font-semibold">模型名称</th>
+                    <th className="px-3 py-2.5 font-semibold">所属模块</th>
                     <th className="px-3 py-2.5 font-semibold">所属平台</th>
                     <th className="px-3 py-2.5 font-semibold">分类</th>
                     <th className="px-3 py-2.5 text-right font-semibold">成功产出</th>
@@ -660,6 +661,18 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
                         <td className="px-4 py-2.5">
                           <div className="font-semibold text-slate-900">{row.modelLabel}</div>
                           <div className="font-mono text-[11px] text-slate-400">{row.model}</div>
+                        </td>
+                        <td className="px-3 py-2.5">
+                          <div className="flex flex-wrap gap-1">
+                            {(row.moduleLabels && row.moduleLabels.length > 0 ? row.moduleLabels : ['其他模块']).map((modLabel) => (
+                              <span
+                                key={modLabel}
+                                className="rounded bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-[#1E40AF]"
+                              >
+                                {modLabel}
+                              </span>
+                            ))}
+                          </div>
                         </td>
                         <td className="px-3 py-2.5 text-slate-700">{row.providerLabel}</td>
                         <td className="px-3 py-2.5">
@@ -719,6 +732,11 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
                     >
                       {ev.status === 'succeeded' ? '成功' : '失败'}
                     </span>
+                    {ev.moduleLabel && (
+                      <span className="inline-flex items-center rounded bg-blue-50 px-1.5 py-0.5 text-[10px] font-semibold text-[#1E40AF]">
+                        {ev.moduleLabel}
+                      </span>
+                    )}
                     <span className="font-semibold text-slate-800">{ev.modelLabel}</span>
                     <span className="text-slate-400">· {ev.providerLabel}</span>
                     {ev.resolution && (

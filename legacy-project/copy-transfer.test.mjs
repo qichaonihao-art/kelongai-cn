@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { applyCopyEdits, buildCopySpeech, computeLoudnessGainDb, computeRescueSpeechRate, createCopyTransferService, estimateCopySpeechRate, normalizeCopySentences, normalizePaintingImages, parseMeanVolumeDb, resolveReplacementTempo } from './copy-transfer.mjs';
+import { applyCopyEdits, buildCopySpeech, computeLoudnessGainDb, computeRescueSpeechRate, createCopyTransferService, estimateCopySpeechRate, normalizeCopySentences, normalizeOutputVolume, normalizePaintingImages, parseMeanVolumeDb, resolveReplacementTempo } from './copy-transfer.mjs';
 
 test('optional painting comparison validates the target and actual image bytes', () => {
   const jpg = `data:image/jpeg;base64,${Buffer.from([0xff, 0xd8, 0xff, 0xd9]).toString('base64')}`;
@@ -206,11 +206,16 @@ test('render auto-rescues oversized TTS once without SSML breaks and with calibr
       source: { name: '摆件', usage: '摆在桌上' },
       target: { name: '金边摆件', usage: '摆在桌上' },
     } });
-    const output = await service.render({ planId: plan.planId, revisions: plan.sentences.map((s) => s.revised) }, {});
+    const output = await service.render({ planId: plan.planId, revisions: plan.sentences.map((s) => s.revised), outputVolume: 160 }, {});
     assert.equal(ttsCalls.length, 2);
     assert.equal(ttsCalls[0].enableSsml, true);
     assert.equal(ttsCalls[1].enableSsml, false);
     assert.ok(ttsCalls[1].rate > ttsCalls[0].rate && ttsCalls[1].rate <= 1.15);
     assert.equal(output.duration, 5);
+    assert.equal(output.outputVolume, 160);
+    assert.equal(normalizeOutputVolume(undefined), 100);
+    assert.equal(normalizeOutputVolume(20), 50);
+    assert.equal(normalizeOutputVolume(300), 250);
+    assert.equal(normalizeOutputVolume(150), 150);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });

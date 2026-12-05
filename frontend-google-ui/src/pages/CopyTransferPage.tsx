@@ -17,8 +17,10 @@ import {
   RefreshCw,
   SlidersHorizontal,
   Sparkles,
+  Square,
   Trash2,
   Upload,
+  Volume2,
   WandSparkles,
   X,
 } from 'lucide-react';
@@ -560,6 +562,9 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
   const [onlyChangedByRow, setOnlyChangedByRow] = useState<Record<string, boolean>>({});
   const [isDragging, setIsDragging] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [isBatchRunning, setIsBatchRunning] = useState(false);
+  const [stoppingBatch, setStoppingBatch] = useState(false);
+  const stopRequestedRef = useRef(false);
   const [batchStartedAt, setBatchStartedAt] = useState<number | null>(null);
   const [now, setNow] = useState(Date.now());
   const [message, setMessage] = useState('');
@@ -574,6 +579,47 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
       return true;
     }
   });
+  const [outputVolume, setOutputVolume] = useState<number>(() => {
+    try {
+      const raw = Number(localStorage.getItem('copy-transfer-output-volume'));
+      if (Number.isFinite(raw) && raw >= 50 && raw <= 250) return Math.round(raw);
+    } catch {}
+    return 100;
+  });
+  const outputVolumeRef = useRef<number>(outputVolume);
+  const [volumeMenuOpen, setVolumeMenuOpen] = useState<boolean>(false);
+  const volumeMenuRef = useRef<HTMLDivElement>(null);
+
+  function updateOutputVolume(nextValue: number) {
+    const clamped = Math.round(Math.min(250, Math.max(50, nextValue)));
+    outputVolumeRef.current = clamped;
+    setOutputVolume(clamped);
+    try {
+      localStorage.setItem('copy-transfer-output-volume', String(clamped));
+    } catch {}
+  }
+
+  useEffect(() => {
+    outputVolumeRef.current = outputVolume;
+  }, [outputVolume]);
+
+  useEffect(() => {
+    if (!volumeMenuOpen) return;
+    function handleOutsideClick(event: MouseEvent) {
+      if (volumeMenuRef.current && !volumeMenuRef.current.contains(event.target as Node)) {
+        setVolumeMenuOpen(false);
+      }
+    }
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') setVolumeMenuOpen(false);
+    }
+    document.addEventListener('mousedown', handleOutsideClick);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleOutsideClick);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [volumeMenuOpen]);
   const patch = (key: string, update: Partial<Row>) => setRows((current) => current.map((row) => row.key === key ? { ...row, ...update } : row));
 
   useEffect(() => {
@@ -894,6 +940,10 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
         sourceId = source.sourceId;
         sourceUrl = source.url || `/uploads/${source.sourceId}_vt_source`;
         patch(row.key, { sourceId, sourceUrl });
+        if (stopRequestedRef.current) {
+          patch(row.key, { stage: '待处理', detail: '已停止后续处理（素材已上传，下次可直接分析）', progress: 0 });
+          return;
+        }
       }
       const analyzeMin = needsUpload ? uploadMax : 0;
       patch(row.key, { stage: '分析中', detail: '进入分析队列', progress: advanceProgress(analyzeMin), startedAt: analyzeStartedAt, error: '' });
@@ -907,28 +957,46 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
       }));
       const analyzeElapsedMs = Math.max(0, Date.now() - analyzeStartedAt);
       const pauseForReview = shouldRequireConfirm;
+      const stoppedAfterAnalyze = stopRequestedRef.current;
       const doneAnalyzeProgress = advanceProgress(analyzeMax);
       const reviewedRow: Row = {
         ...row, sourceId, sourceUrl, planId: plan.planId, sentences: plan.sentences, speakers: plan.speakers,
         revisions: plan.sentences.map((s: Sentence) => s.revised), needsReview: pauseForReview,
-        approved: !pauseForReview, stage: pauseForReview ? '待确认' : '待生成', detail: pauseForReview ? '等待试听并核对文案' : '文案分析完成，自动生成 MP3', progress: doneAnalyzeProgress,
+        approved: !pauseForReview, stage: pauseForReview ? '待确认' : '待生成', detail: stoppedAfterAnalyze ? '已停止后续生成（文案分析已保留，可随时继续）' : pauseForReview ? '等待试听并核对文案' : '文案分析完成，自动生成 MP3', progress: doneAnalyzeProgress,
         analyzeElapsedMs,
       };
       patch(row.key, {
         planId: plan.planId, sentences: plan.sentences, speakers: plan.speakers, revisions: plan.sentences.map((s: Sentence) => s.revised), reviewImages: images?.target ? images : undefined,
-        needsReview: pauseForReview, stage: pauseForReview ? '待确认' : '待生成', approved: !pauseForReview, detail: pauseForReview ? '等待试听并核对文案' : '文案分析完成，自动生成 MP3', progress: doneAnalyzeProgress,
+        needsReview: pauseForReview, stage: pauseForReview ? '待确认' : '待生成', approved: !pauseForReview, detail: stoppedAfterAnalyze ? '已停止后续生成（文案分析已保留，可随时继续）' : pauseForReview ? '等待试听并核对文案' : '文案分析完成，自动生成 MP3', progress: doneAnalyzeProgress,
         analyzeElapsedMs,
       });
-      if (!pauseForReview) await renderOne(reviewedRow, { progressStart: doneAnalyzeProgress });
+      if (!pauseForReview && !stoppedAfterAnalyze) await renderOne(reviewedRow, { progressStart: doneAnalyzeProgress });
     } catch (error) {
       patch(row.key, { stage: '失败', detail: '处理遇到问题', error: error instanceof Error ? error.message : '分析失败' });
     }
   }
 
+  function requestStopBatch() {
+    if (!isBatchRunning || stopRequestedRef.current) return;
+    stopRequestedRef.current = true;
+    setStoppingBatch(true);
+    setMessage('已请求停止：当前正在处理的任务完成本步骤后即停止，不再开始后续任务。');
+  }
+
   async function analyzeAll() {
     if (busy || onlineLoading || !profile.source.name.trim() || !profile.source.usage.trim() || !profile.target.name.trim() || !profile.target.usage.trim()) { setMessage('请先填写原产品和目标产品的名称、使用方式'); return; }
     if (paintingChanged && !batchImages.target && rows.some((row) => row.stage === '待处理' && (!row.imageMode || row.imageMode === 'batch'))) { setMessage('画面不同时，请先上传本批次的目标画心，或为每条素材单独设置'); return; }
+    const targetRows = rows.filter(
+      (row) =>
+        row.stage === '待处理' ||
+        (row.stage === '失败' && Boolean(row.planId && row.revisions)) ||
+        (!requireConfirm && (row.stage === '待确认' || row.stage === '待生成') && Boolean(row.planId && row.revisions))
+    );
+    if (targetRows.length === 0) return;
+    stopRequestedRef.current = false;
+    setStoppingBatch(false);
     setBusy(true);
+    setIsBatchRunning(targetRows.length >= 2);
     setMessage(
       requireConfirm
         ? '同时处理最多 2 条；一条等待人声分离时，另一条继续。分析完成后请核对文案。请保持页面打开。'
@@ -939,8 +1007,9 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
       // leaves the other worker free to process the next file.
       let nextIndex = 0;
       const processNext = async () => {
-        while (nextIndex < rows.length) {
-          const row = rows[nextIndex++];
+        while (nextIndex < targetRows.length) {
+          if (stopRequestedRef.current) break;
+          const row = targetRows[nextIndex++];
           if (row.stage === '待处理') {
             await analyzeOne(row, profile, requireConfirm);
           } else if (row.stage === '失败' && row.planId && row.revisions) {
@@ -951,8 +1020,16 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
           }
         }
       };
-      await Promise.all(Array.from({ length: Math.min(2, rows.length) }, () => processNext()));
-    } finally { setBusy(false); }
+      await Promise.all(Array.from({ length: Math.min(2, targetRows.length) }, () => processNext()));
+      if (stopRequestedRef.current) {
+        setMessage('已停止后续任务，未处理的素材仍保留在队列中，随时可继续。');
+      }
+    } finally {
+      stopRequestedRef.current = false;
+      setStoppingBatch(false);
+      setIsBatchRunning(false);
+      setBusy(false);
+    }
   }
 
   async function renderOne(row: Row, options: { progressStart?: number } = {}) {
@@ -964,7 +1041,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
     try {
       const task = await parseResponse(await fetch('/api/copy-transfer/render', {
         method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ planId: row.planId, revisions: row.revisions }),
+        body: JSON.stringify({ planId: row.planId, revisions: row.revisions, outputVolume: outputVolumeRef.current }),
       }));
       const result = await waitForJob(task.jobId, (detail, progress) => {
         highestProgress = Math.max(highestProgress, mapStageProgress(progress, progressStart, 100));
@@ -1017,11 +1094,27 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
 
   async function renderAll() {
     if (busy || onlineLoading) return;
+    const targetRows = rows.filter((item) => item.planId && item.approved && item.stage !== '已完成');
+    if (targetRows.length === 0) return;
+    stopRequestedRef.current = false;
+    setStoppingBatch(false);
     setBusy(true);
+    setIsBatchRunning(targetRows.length >= 2);
     setMessage('正在按顺序生成音频。请保持页面打开。');
     try {
-      for (const row of rows.filter((item) => item.planId && item.approved && item.stage !== '已完成')) await renderOne(row);
-    } finally { setBusy(false); }
+      for (const row of targetRows) {
+        if (stopRequestedRef.current) break;
+        await renderOne(row);
+      }
+      if (stopRequestedRef.current) {
+        setMessage('已停止后续音频生成，未生成的素材保留在队列中，随时可继续。');
+      }
+    } finally {
+      stopRequestedRef.current = false;
+      setStoppingBatch(false);
+      setIsBatchRunning(false);
+      setBusy(false);
+    }
   }
 
   async function downloadAll() {
@@ -2004,6 +2097,98 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
             </div>
 
             <div className="flex flex-wrap items-center gap-2.5">
+              {/* 输出音量全局调节（自动记住，批量任务统一生效） */}
+              <div ref={volumeMenuRef} className="relative">
+                <button
+                  type="button"
+                  disabled={busy || onlineLoading}
+                  aria-expanded={volumeMenuOpen}
+                  onClick={() => setVolumeMenuOpen((prev) => !prev)}
+                  title="调节输出 MP3 的整体音量（自动记住，批量任务统一生效）"
+                  className={cn(
+                    'inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/30 disabled:cursor-not-allowed disabled:opacity-50',
+                    outputVolume !== 100
+                      ? 'border-indigo-200 bg-indigo-50/70 text-indigo-700 hover:bg-indigo-100/70'
+                      : 'border-slate-200 bg-slate-50/70 text-slate-700 hover:border-indigo-200 hover:bg-indigo-50/40'
+                  )}
+                >
+                  <Volume2 className="size-3.5 shrink-0" />
+                  <span>输出音量</span>
+                  <span className="font-mono font-bold tabular-nums">{outputVolume}%</span>
+                </button>
+
+                {volumeMenuOpen && (
+                  <div className="absolute right-0 top-11 z-40 w-72 rounded-2xl border border-slate-200 bg-white p-4 shadow-xl ring-1 ring-slate-900/5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-slate-800">MP3 输出音量</span>
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono text-sm font-bold text-indigo-600 tabular-nums">{outputVolume}%</span>
+                        {outputVolume !== 100 && (
+                          <button
+                            type="button"
+                            onClick={() => updateOutputVolume(100)}
+                            className="cursor-pointer rounded-md px-1.5 py-0.5 text-[11px] font-medium text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                          >
+                            重置
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="mt-3">
+                      <input
+                        type="range"
+                        min={50}
+                        max={250}
+                        step={5}
+                        aria-label="MP3 输出音量百分比"
+                        value={outputVolume}
+                        onChange={(event) => updateOutputVolume(Number(event.target.value))}
+                        className="h-1.5 w-full cursor-pointer appearance-none rounded-full bg-slate-200 accent-indigo-600"
+                      />
+                      <div className="mt-1 flex justify-between font-mono text-[10px] text-slate-400 tabular-nums">
+                        <span>50%</span>
+                        <span>100%</span>
+                        <span>150%</span>
+                        <span>200%</span>
+                        <span>250%</span>
+                      </div>
+                    </div>
+
+                    <div className="mt-3 grid grid-cols-5 gap-1.5">
+                      {[
+                        { value: 100, label: '100%' },
+                        { value: 130, label: '130%' },
+                        { value: 150, label: '150%' },
+                        { value: 180, label: '180%' },
+                        { value: 200, label: '200%' },
+                      ].map((preset) => {
+                        const active = outputVolume === preset.value;
+                        return (
+                          <button
+                            key={preset.value}
+                            type="button"
+                            onClick={() => updateOutputVolume(preset.value)}
+                            className={cn(
+                              'cursor-pointer rounded-lg border py-1.5 font-mono text-[11px] font-semibold tabular-nums transition-colors',
+                              active
+                                ? 'border-indigo-600 bg-indigo-600 text-white'
+                                : 'border-slate-200 bg-slate-50 text-slate-600 hover:border-indigo-300 hover:bg-indigo-50/60 hover:text-indigo-700'
+                            )}
+                          >
+                            {preset.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <p className="mt-3 text-[11px] leading-4 text-slate-400">
+                      调好后本机自动记住，批量任务统一按此音量输出（已内置防破音限幅）。
+                    </p>
+                  </div>
+                )}
+              </div>
+
               {/* 人工确认开关 */}
               <button
                 type="button"
@@ -2045,6 +2230,19 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
                 {busy ? <LoaderCircle className="size-3.5 animate-spin motion-reduce:animate-none" /> : <Sparkles className="size-3.5" />}
                 开始批量处理
               </button>
+
+              {isBatchRunning && (
+                <button
+                  type="button"
+                  disabled={stoppingBatch}
+                  onClick={requestStopBatch}
+                  title="当前正在执行的任务完成本步骤后停止，不再处理队列中剩余的任务"
+                  className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 text-xs font-semibold text-rose-700 transition-colors hover:border-rose-300 hover:bg-rose-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500/30 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  <Square className="size-3 fill-current" />
+                  {stoppingBatch ? '正在停止…' : '停止后续任务'}
+                </button>
+              )}
 
               {readyToRenderCount > 0 && (
                 <button

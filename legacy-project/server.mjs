@@ -4328,6 +4328,7 @@ async function readVideoLibraryRemoteBuffer(response) {
 function getVideoLibraryModelLabel(model, provider = '') {
   const normalizedModel = readValue(model);
   const normalizedProvider = readValue(provider);
+  if (normalizedModel === 'MiniMax-H3-Lite') return 'MiniMax H3 Lite';
   if (normalizedProvider === 'minimax-h3' || normalizedModel === 'MiniMax-H3') return 'MiniMax H3';
   if (normalizedProvider === 'apimart-wan3' || normalizedModel === APIMART_WAN_MODEL) return '万相3（第三方测试）';
   if (normalizedProvider === 'wan3' || normalizedModel === 'wan3.0-video') return '千问 Wan3.0 Video';
@@ -16092,6 +16093,7 @@ const PAINTING_BATCH_MODEL_REJECT_MESSAGE = '全自动批量生成仅支持 Seed
 function getPaintingBatchProviderLabel(model) {
   if (model === APIMART_WAN_MODEL) return '万相3（第三方测试）';
   if (model === WAN3_VIDEO_MODEL) return '千问 3（Wan3.0 Video）';
+  if (model === MINIMAX_H3_LITE_MODEL) return 'MiniMax H3 Lite';
   if (model === MINIMAX_H3_MODEL) return 'MiniMax H3';
   return 'Seedance';
 }
@@ -16121,6 +16123,7 @@ function getSeedanceRatePerSecond(model, resolution = '720p') {
   const res = String(resolution || '720p').toLowerCase();
   if (m === 'doubao-seedance-2-0-mini-260615') return res === '480p' ? 0.1 : res === '720p' ? 0.2 : null;
   if (m === 'doubao-seedance-2-0-fast-260128') return res === '480p' ? 0.278 : res === '720p' ? 0.598 : null;
+  if (m === 'MiniMax-H3-Lite') return res === '480p' ? 0.16 : res === '768p' ? 0.26 : null;
   if (m === 'MiniMax-H3') return res === '768p' ? 0.5 : null;
   if (m === 'doubao-seedance-2-0-260128') return res === '480p' ? 0.46 : res === '720p' ? 1.0 : null;
   if (m === 'doubao-seedance-2-5-260628') return res === '720p' ? 1.5 : null;
@@ -18277,7 +18280,7 @@ const paintingBatchSubmitSemaphores = new Map();
 const paintingBatchRenderSemaphore = new PaintingBatchSemaphore(PAINTING_BATCH_MAX_RENDERING_TASKS);
 
 function getPaintingBatchSubmitSemaphore(model) {
-  const key = model === APIMART_WAN_MODEL ? 'apimart-wan3' : model === WAN3_VIDEO_MODEL ? 'wan3' : model === MINIMAX_H3_MODEL ? 'minimax-h3' : 'seedance';
+  const key = model === APIMART_WAN_MODEL ? 'apimart-wan3' : model === WAN3_VIDEO_MODEL ? 'wan3' : isMiniMaxH3Model(model) ? 'minimax-h3' : 'seedance';
   if (!paintingBatchSubmitSemaphores.has(key)) paintingBatchSubmitSemaphores.set(key, new PaintingBatchSemaphore(1));
   return paintingBatchSubmitSemaphores.get(key);
 }
@@ -18386,7 +18389,7 @@ function getPaintingBatchReferenceSpecs(task, batchRun) {
 async function submitSeedanceTaskForBatchTask(task, batchRun, onSubmitting = () => true) {
   const requestId = randomBytes(6).toString('hex');
   const model = batchRun.model || PAINTING_BATCH_MODEL;
-  const isMiniMaxH3 = model === MINIMAX_H3_MODEL;
+  const isMiniMaxH3 = isMiniMaxH3Model(model);
   const isApimartWan = model === APIMART_WAN_MODEL;
   const isWan3 = isWanVideoModel(model);
   const providerLabel = getPaintingBatchProviderLabel(model);
@@ -18447,11 +18450,12 @@ async function submitSeedanceTaskForBatchTask(task, batchRun, onSubmitting = () 
       ? `${DASHSCOPE_VIDEO_BASE_URL}/api/v1/services/aigc/video-generation/video-synthesis`
       : 'https://ark.cn-beijing.volces.com/api/v3/contents/generations/tasks';
   const requestPayload = isApimartWan ? buildApimartWanPayload({ prompt: content[0].text, media: content.slice(1).map(item => ({ type: 'reference_image', url: item.image_url.url })), resolution, ratio, duration, audio: generateAudio, watermark }) : isMiniMaxH3 ? {
-    model: MINIMAX_H3_MODEL,
+    model,
     content,
-    resolution: '768P',
-    ratio,
+    resolution: model === MINIMAX_H3_LITE_MODEL ? resolution.toUpperCase() : '768P',
+    ratio: model === MINIMAX_H3_LITE_MODEL && ratio === 'adaptive' ? '9:16' : ratio,
     duration,
+    ...(model === MINIMAX_H3_LITE_MODEL ? { generate_audio: false } : {}),
     aigc_watermark: watermark,
   } : isWan3 ? {
     model: WAN3_VIDEO_MODEL,
@@ -20410,7 +20414,11 @@ function extractSeedanceStatus(payload) {
 }
 
 const MINIMAX_H3_MODEL = 'MiniMax-H3';
+const MINIMAX_H3_LITE_MODEL = 'MiniMax-H3-Lite';
 const MINIMAX_H3_TASK_PREFIX = 'minimax-h3_';
+function isMiniMaxH3Model(model) {
+  return model === MINIMAX_H3_MODEL || model === MINIMAX_H3_LITE_MODEL;
+}
 const WAN3_VIDEO_MODEL = 'wan3.0-video';
 const WAN3_TASK_PREFIX = 'wan3_';
 const DASHSCOPE_VIDEO_BASE_URL = readValue(process.env.DASHSCOPE_VIDEO_BASE_URL) || 'https://dashscope.aliyuncs.com';
@@ -20635,13 +20643,13 @@ async function handleSeedanceCreateTask(req, res) {
     stage = 'prepare_media';
     const model = readValue(body?.model) || 'doubao-seedance-2-0-260128';
     const taskMode = readValue(body?.taskMode) || 'generate';
-    const resolution = readValue(body?.resolution) || (model === APIMART_WAN_MODEL ? '480p' : '720p');
+    const resolution = readValue(body?.resolution) || (model === APIMART_WAN_MODEL || model === MINIMAX_H3_LITE_MODEL ? '480p' : '720p');
     const ratio = readValue(body?.ratio) || '16:9';
     const duration = Number.parseInt(String(body?.duration || 5), 10);
     const isSeedance25 = model === 'doubao-seedance-2-5-260628';
     const isSeedanceMini = model === 'doubao-seedance-2-0-mini-260615';
     const isSeedanceFast = model === 'doubao-seedance-2-0-fast-260128';
-    const isMiniMaxH3 = model === MINIMAX_H3_MODEL;
+    const isMiniMaxH3 = isMiniMaxH3Model(model);
     const isApimartWan = model === APIMART_WAN_MODEL;
     const isWan3 = isWanVideoModel(model);
     const manualDirection = Number(body?.directionNumber) || 0;
@@ -20694,7 +20702,7 @@ async function handleSeedanceCreateTask(req, res) {
       if (stickerProfile) prompt = ensureWan3StickerCoplanarLock(prompt);
     }
     if (replacementType && replacementType !== 'generic') prompt += `\n${replacementStructureRule(replacementType, body.prompt)}`;
-    const modelLabel = isApimartWan ? '万相3（第三方测试）' : isMiniMaxH3 ? 'MiniMax H3' : isWan3 ? 'Wan3.0 Video' : isSeedance25 ? 'Seedance 2.5' : isSeedanceMini ? 'Seedance 2.0 mini' : isSeedanceFast ? 'Seedance 2.0 Fast' : 'Seedance 2.0';
+    const modelLabel = isApimartWan ? '万相3（第三方测试）' : model === MINIMAX_H3_LITE_MODEL ? 'MiniMax H3 Lite' : isMiniMaxH3 ? 'MiniMax H3' : isWan3 ? 'Wan3.0 Video' : isSeedance25 ? 'Seedance 2.5' : isSeedanceMini ? 'Seedance 2.0 mini' : isSeedanceFast ? 'Seedance 2.0 Fast' : 'Seedance 2.0';
     const resolvedApiKey = isApimartWan ? readValue(SERVER_CONFIG.gptImageApiKey) : isMiniMaxH3
       ? readValue(SERVER_CONFIG.minimaxApiKey)
       : isWan3
@@ -20739,7 +20747,7 @@ async function handleSeedanceCreateTask(req, res) {
       return;
     }
 
-    if (!['doubao-seedance-2-0-260128', 'doubao-seedance-2-0-fast-260128', 'doubao-seedance-2-0-mini-260615', 'doubao-seedance-2-5-260628', MINIMAX_H3_MODEL, WAN3_VIDEO_MODEL, APIMART_WAN_MODEL].includes(model)) {
+    if (!['doubao-seedance-2-0-260128', 'doubao-seedance-2-0-fast-260128', 'doubao-seedance-2-0-mini-260615', 'doubao-seedance-2-5-260628', MINIMAX_H3_MODEL, MINIMAX_H3_LITE_MODEL, WAN3_VIDEO_MODEL, APIMART_WAN_MODEL].includes(model)) {
       sendJson(res, 400, { error: '不支持的视频生成模型' });
       return;
     }
@@ -20749,8 +20757,10 @@ async function handleSeedanceCreateTask(req, res) {
       return;
     }
 
-    const supportedResolutions = isMiniMaxH3
-      ? ['768p']
+    const supportedResolutions = model === MINIMAX_H3_LITE_MODEL
+      ? ['480p', '768p']
+      : isMiniMaxH3
+        ? ['768p']
       : isWan3
         ? ['480p', '720p', '1080p']
       : isSeedance25 || isSeedanceMini || isSeedanceFast
@@ -20976,11 +20986,12 @@ async function handleSeedanceCreateTask(req, res) {
       : 'https://ark.cn-beijing.volces.com/api/v3/contents/generations/tasks';
     const requestPayload = isApimartWan ? buildApimartWanPayload({ prompt, media: wanMedia, resolution, ratio, duration, audio: generateAudio, watermark }) : isMiniMaxH3
       ? {
-          model: MINIMAX_H3_MODEL,
+          model,
           content,
-          resolution: '768P',
-          ratio,
+          resolution: model === MINIMAX_H3_LITE_MODEL ? resolution.toUpperCase() : '768P',
+          ratio: model === MINIMAX_H3_LITE_MODEL && ratio === 'adaptive' ? '9:16' : ratio,
           duration,
+          ...(model === MINIMAX_H3_LITE_MODEL ? { generate_audio: false } : {}),
           aigc_watermark: watermark,
         }
       : isWan3 ? {
@@ -22461,6 +22472,7 @@ const voiceTransferService = createVoiceTransferService({
     category: 'media', subType: 'voice_separate', provider: 'volcengine',
     model: 'mediakit-separate-voice', status: 'succeeded',
     durationSeconds: Number(durationSeconds) || 0, unit: 'second',
+    meta: { module: 'voice_transfer' },
   }),
   scheduleCleanup: scheduleClipMediaCleanup,
   registerMimeType: (storedFileName, mimeType) => {
@@ -22500,6 +22512,7 @@ const copyVoiceService = createVoiceTransferService({
     category: 'media', subType: 'voice_separate', provider: 'volcengine',
     model: 'mediakit-separate-voice', status: 'succeeded',
     durationSeconds: Number(durationSeconds) || 0, unit: 'second',
+    meta: { module: 'copy_transfer' },
   }),
   scheduleCleanup: scheduleCopyTransferCleanup,
   separatePollTimeoutMs: 8 * 60 * 1000,
@@ -22520,38 +22533,84 @@ const copyTransferService = createCopyTransferService({
   editText: async ({ sentences, profile, painting }) => {
     const apiKey = readValue(SERVER_CONFIG.deepseekApiKey);
     if (!apiKey) throw Object.assign(new Error('服务端未配置 DEEPSEEK_API_KEY'), { statusCode: 400 });
-    const response = await fetch(`${DEEPSEEK_API_BASE_URL}/chat/completions`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model: 'deepseek-flash', stream: false,
-        response_format: { type: 'json_object' }, max_tokens: 8192,
-        messages: [
-          { role: 'system', content: '你是装饰产品文案的严格局部编辑。profile.source 与 profile.target 按产品名称/形态、使用方式、材质、结构、适用场景一一对应。严格遵循最小改动原则：宁可不改，也不要过度改写。逐句核对原文，只有当原句描述与 profile.target 存在明确事实冲突时才局部替换；如果 profile.source 与 profile.target 某项属性相同，或原句提到的产品特征（例如自带支架等）只是在 profile.target 中未提及、并未明确相反或冲突，必须逐字保留，严禁强行换成目标产品的其他卖点。若附有目标画心图片，图片只用于核对文案中对画面可见内容的具体描述；若也附有原画心，则先对比两张图片。只有原文明确提到、且确实与目标画心不符的画面细节才允许局部替换；看不清或无法确认的细节不要猜测或补写。无图片时不做画面推断。原文没提某项就不要新增；目标某项留空则不要猜测。人物故事、寓意、诗句、比喻与无关字词逐字保留（仅当其确实是画面内容并与目标画心冲突时，才修改相应描述）。回复 JSON 对象：{"edits":[{"index":0,"patches":[{"from":"原文唯一子串","to":"长度相近的替换子串"}],"pauses":[{"after":"改写后句子中唯一的连续子串","ms":220}]}]}。index 从0开始，只返回有改动的句子。每处 from 必须是该句原文连续且唯一的子串，替换后不能改变无关字词。替换子串字数尽量与原文相等或略短 1～2 字、避免变长，保持韵律，给原句时间窗留出自然从容的换气空间。不要编辑比喻中的挂/贴/摆，除非明确指产品使用。额外调整要求只能在上述局部修改范围内应用。pauses 可选：只在改写后的长句里确有自然换气位置、且原文该处没有逗号或句号时给出，最多 2 处。after 必须是改写后句子中仅出现一次、紧挨停顿之前的原样子串；ms 只能从 150、220、300 中选，优先 150 或 220。不要在句首句尾停顿，不要为了停顿修改 patches 或其他文字。' },
-          { role: 'user', content: painting ? [
-            { type: 'text', text: JSON.stringify({ profile, sentences: sentences.map((s, index) => ({ index, text: s.text })), imageOrder: painting.source ? ['原产品画心', '目标产品画心'] : ['目标产品画心'] }) },
-            ...(painting.source ? [{ type: 'image_url', image_url: { url: painting.source } }] : []),
-            { type: 'image_url', image_url: { url: painting.target } },
-          ] : JSON.stringify({ profile, sentences: sentences.map((s, index) => ({ index, text: s.text })) }) },
-        ],
-      }),
-      signal: AbortSignal.timeout(2 * 60 * 1000),
+
+    const extractCopyTransferEdits = (rawContent) => {
+      const raw = String(rawContent || '').trim();
+      if (!raw) return null;
+      const stripped = raw
+        .replace(/^```(?:json)?\s*/i, '')
+        .replace(/\s*```$/i, '')
+        .trim();
+      const candidates = [stripped];
+      const firstBrace = stripped.indexOf('{');
+      const lastBrace = stripped.lastIndexOf('}');
+      if (firstBrace !== -1 && lastBrace > firstBrace) {
+        candidates.push(stripped.slice(firstBrace, lastBrace + 1));
+      }
+      for (const candidate of candidates) {
+        try {
+          const parsed = JSON.parse(candidate);
+          if (Array.isArray(parsed?.edits)) return parsed.edits;
+          if (Array.isArray(parsed)) return parsed;
+        } catch {}
+      }
+      return null;
+    };
+
+    const requestBody = JSON.stringify({
+      model: 'deepseek-flash', stream: false,
+      response_format: { type: 'json_object' }, max_tokens: 8192,
+      messages: [
+        { role: 'system', content: '你是装饰产品文案的严格局部编辑。profile.source 与 profile.target 按产品名称/形态、使用方式、材质、结构、适用场景一一对应。严格遵循最小改动原则：宁可不改，也不要过度改写。逐句核对原文，只有当原句描述与 profile.target 存在明确事实冲突时才局部替换；如果 profile.source 与 profile.target 某项属性相同，或原句提到的产品特征（例如自带支架等）只是在 profile.target 中未提及、并未明确相反或冲突，必须逐字保留，严禁强行换成目标产品的其他卖点。若附有目标画心图片，图片只用于核对文案中对画面可见内容的具体描述；若也附有原画心，则先对比两张图片。只有原文明确提到、且确实与目标画心不符的画面细节才允许局部替换；看不清或无法确认的细节不要猜测或补写。无图片时不做画面推断。原文没提某项就不要新增；目标某项留空则不要猜测。人物故事、寓意、诗句、比喻与无关字词逐字保留（仅当其确实是画面内容并与目标画心冲突时，才修改相应描述）。回复 JSON 对象：{"edits":[{"index":0,"patches":[{"from":"原文唯一子串","to":"长度相近的替换子串"}],"pauses":[{"after":"改写后句子中唯一的连续子串","ms":220}]}]}。index 从0开始，只返回有改动的句子。每处 from 必须是该句原文连续且唯一的子串，替换后不能改变无关字词。替换子串字数尽量与原文相等或略短 1～2 字、避免变长，保持韵律，给原句时间窗留出自然从容的换气空间。不要编辑比喻中的挂/贴/摆，除非明确指产品使用。额外调整要求只能在上述局部修改范围内应用。pauses 可选：只在改写后的长句里确有自然换气位置、且原文该处没有逗号或句号时给出，最多 2 处。after 必须是改写后句子中仅出现一次、紧挨停顿之前的原样子串；ms 只能从 150、220、300 中选，优先 150 或 220。不要在句首句尾停顿，不要为了停顿修改 patches 或其他文字。' },
+        { role: 'user', content: painting ? [
+          { type: 'text', text: JSON.stringify({ profile, sentences: sentences.map((s, index) => ({ index, text: s.text })), imageOrder: painting.source ? ['原产品画心', '目标产品画心'] : ['目标产品画心'] }) },
+          ...(painting.source ? [{ type: 'image_url', image_url: { url: painting.source } }] : []),
+          { type: 'image_url', image_url: { url: painting.target } },
+        ] : JSON.stringify({ profile, sentences: sentences.map((s, index) => ({ index, text: s.text })) }) },
+      ],
     });
-    if (!response.ok) throw Object.assign(new Error(`DeepSeek 文案编辑失败（HTTP ${response.status}）`), { statusCode: 502 });
-    const json = await response.json();
-    const usage = json?.usage || {};
-    usageStatsService.recordUsage({
-      category: 'text',
-      subType: 'copy_edit',
-      provider: 'deepseek',
-      model: 'deepseek-flash',
-      status: 'succeeded',
-      inputTokens: Number(usage.prompt_tokens) || estimateTokensFromText(JSON.stringify(sentences)),
-      outputTokens: Number(usage.completion_tokens) || estimateTokensFromText(json?.choices?.[0]?.message?.content || ''),
-      unit: 'token',
-    });
-    try { return JSON.parse(json.choices[0].message.content).edits; }
-    catch { throw Object.assign(new Error('模型未返回可核验的修改列表，请重试'), { statusCode: 502 }); }
+
+    let lastPreview = '';
+    for (let attempt = 1; attempt <= 2; attempt += 1) {
+      const response = await fetch(`${DEEPSEEK_API_BASE_URL}/chat/completions`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+        body: requestBody,
+        signal: AbortSignal.timeout(2 * 60 * 1000),
+      });
+      if (!response.ok) {
+        if (attempt < 2 && [429, 500, 502, 503, 504].includes(response.status)) {
+          await new Promise((resolve) => setTimeout(resolve, 1200));
+          continue;
+        }
+        throw Object.assign(new Error(`DeepSeek 文案编辑失败（HTTP ${response.status}）`), { statusCode: response.status >= 500 ? 502 : response.status });
+      }
+      const json = await response.json();
+      const rawContent = json?.choices?.[0]?.message?.content || '';
+      const usage = json?.usage || {};
+      usageStatsService.recordUsage({
+        category: 'text',
+        subType: 'copy_edit',
+        provider: 'deepseek',
+        model: 'deepseek-flash',
+        status: 'succeeded',
+        inputTokens: Number(usage.prompt_tokens) || estimateTokensFromText(JSON.stringify(sentences)),
+        outputTokens: Number(usage.completion_tokens) || estimateTokensFromText(rawContent),
+        unit: 'token',
+      });
+      const edits = extractCopyTransferEdits(rawContent);
+      if (edits) return edits;
+      lastPreview = String(rawContent || '').slice(0, 300);
+      console.warn('[copy-transfer] deepseek-flash returned unparseable edits', {
+        attempt,
+        finishReason: json?.choices?.[0]?.finish_reason || '',
+        preview: lastPreview,
+      });
+      if (attempt < 2) {
+        await new Promise((resolve) => setTimeout(resolve, 800));
+      }
+    }
+    throw Object.assign(new Error('模型未返回可核验的修改列表，请重试'), { statusCode: 422, rawPreview: lastPreview });
   },
 });
 

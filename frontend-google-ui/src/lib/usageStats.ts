@@ -23,6 +23,7 @@ export interface UsageModelBreakdown {
   providerLabel: string;
   model: string;
   modelLabel: string;
+  moduleLabels?: string[];
   successCount: number;
   failedCount: number;
   totalCostCny: number;
@@ -51,6 +52,8 @@ export interface UsageRecentEvent {
   category: UsageCategoryId;
   categoryLabel: string;
   subType: string;
+  module?: string;
+  moduleLabel?: string;
   provider: string;
   providerLabel: string;
   model: string;
