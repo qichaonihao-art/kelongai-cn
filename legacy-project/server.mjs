@@ -669,11 +669,33 @@ function parseFpsFraction(value) {
   return Number.isFinite(fps) && fps > 0 ? Math.round(fps * 1000) / 1000 : 0;
 }
 
+function resolveProbeDurationSeconds({ formatDuration = 0, streamDuration = 0, nbFrames = 0, rFps = 0, avgFps = 0 }) {
+  const safeFormat = Number.isFinite(formatDuration) && formatDuration > 0 ? formatDuration : 0;
+  const safeStream = Number.isFinite(streamDuration) && streamDuration > 0 ? streamDuration : 0;
+  const safeFrames = Number.isFinite(nbFrames) && nbFrames > 0 ? nbFrames : 0;
+  const usableFps = (rFps >= 5 && rFps <= 240 ? rFps : 0) || (avgFps >= 5 && avgFps <= 240 ? avgFps : 0);
+  const frameBasedDuration = safeFrames > 0 && usableFps > 0 ? safeFrames / usableFps : 0;
+
+  let durationSeconds = safeFormat;
+  if (safeStream > 0) {
+    // 部分封装异常的 MP4 容器头 format.duration 会虚高（例如多出几十小时偏移），此时优先采用视频流真实时长。
+    if (!durationSeconds || (durationSeconds > safeStream * 1.5 && durationSeconds - safeStream > 5)) {
+      durationSeconds = safeStream;
+    }
+  }
+  if (frameBasedDuration > 0) {
+    if (!durationSeconds || (durationSeconds > frameBasedDuration * 3 && durationSeconds - frameBasedDuration > 30)) {
+      durationSeconds = frameBasedDuration;
+    }
+  }
+  return durationSeconds > 0 ? Math.round(durationSeconds * 1000) / 1000 : 0;
+}
+
 async function probeVideoMetadata(filePath) {
   const { stdout } = await execFileAsync('ffprobe', [
     '-v', 'error',
     '-select_streams', 'v:0',
-    '-show_entries', 'stream=width,height,avg_frame_rate,r_frame_rate:format=duration',
+    '-show_entries', 'stream=width,height,avg_frame_rate,r_frame_rate,duration,nb_frames:format=duration',
     '-of', 'json',
     filePath,
   ], { timeout: 30 * 1000, killSignal: 'SIGKILL' });
@@ -681,8 +703,16 @@ async function probeVideoMetadata(filePath) {
   const stream = Array.isArray(parsed?.streams) ? parsed.streams[0] : null;
   const width = Number(stream?.width || 0);
   const height = Number(stream?.height || 0);
-  const fps = parseFpsFraction(stream?.avg_frame_rate) || parseFpsFraction(stream?.r_frame_rate);
-  const durationSeconds = Number(parsed?.format?.duration || 0);
+  const avgFps = parseFpsFraction(stream?.avg_frame_rate);
+  const rFps = parseFpsFraction(stream?.r_frame_rate);
+  const fps = (avgFps >= 1 && avgFps <= 240 ? avgFps : 0) || (rFps >= 1 && rFps <= 240 ? rFps : 0) || avgFps || rFps;
+  const durationSeconds = resolveProbeDurationSeconds({
+    formatDuration: Number(parsed?.format?.duration || 0),
+    streamDuration: Number(stream?.duration || 0),
+    nbFrames: Number(stream?.nb_frames || 0),
+    rFps,
+    avgFps,
+  });
   if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
     throw new Error('无法读取视频分辨率');
   }
@@ -690,7 +720,7 @@ async function probeVideoMetadata(filePath) {
     width,
     height,
     fps,
-    durationSeconds: Number.isFinite(durationSeconds) && durationSeconds > 0 ? Math.round(durationSeconds * 1000) / 1000 : 0,
+    durationSeconds,
   };
 }
 

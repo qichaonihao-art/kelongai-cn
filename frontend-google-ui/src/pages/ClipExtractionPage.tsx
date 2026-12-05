@@ -696,6 +696,41 @@ export default function ClipExtractionPage({
     void video.play().catch(() => stopSourceRangePreview());
   }
 
+  function handleSourceVideoMetadata() {
+    const video = videoRef.current;
+    const currentSource = sourceRef.current;
+    if (!video || !currentSource) return;
+    const mediaDuration = Number(video.duration);
+    if (!Number.isFinite(mediaDuration) || mediaDuration <= 0) return;
+    const roundedDuration = Math.round(mediaDuration * 1000) / 1000;
+    const currentDuration = currentSource.durationSeconds;
+    const diff = Math.abs(currentDuration - roundedDuration);
+    const ratio = roundedDuration > 0 ? currentDuration / roundedDuration : 0;
+    const shouldSync = !Number.isFinite(currentDuration)
+      || currentDuration <= 0
+      || (diff > 2 && (ratio > 1.2 || ratio < 0.8));
+    if (!shouldSync) return;
+
+    const updatedSource: UploadedClipSource = {
+      ...currentSource,
+      durationSeconds: roundedDuration,
+    };
+    sourceRef.current = updatedSource;
+    setSource((prev) => (prev && prev.sourceId === currentSource.sourceId ? { ...prev, durationSeconds: roundedDuration } : prev));
+    setStartSeconds((prev) => Math.max(0, Math.min(prev, Math.max(0, roundedDuration - 0.1))));
+    setEndSeconds((prev) => {
+      const clamped = Math.min(prev, roundedDuration);
+      return clamped > 0.1 ? clamped : Math.min(15, roundedDuration);
+    });
+    setAudioStartSeconds((prev) => Math.max(0, Math.min(prev, Math.max(0, roundedDuration - 0.1))));
+    setAudioEndSeconds((prev) => {
+      const clamped = Math.min(prev, roundedDuration);
+      return clamped > 0.1 ? clamped : Math.min(15, roundedDuration);
+    });
+    setAudioZoomStart((prev) => Math.max(0, Math.min(prev, Math.max(0, roundedDuration - 1))));
+    setAudioZoomEnd((prev) => Math.min(roundedDuration, Math.max(prev, Math.min(roundedDuration, 18))));
+  }
+
   function handleSourcePreviewTimeUpdate() {
     const video = videoRef.current;
     if (!video) return;
@@ -738,7 +773,10 @@ export default function ClipExtractionPage({
         : [];
       setDetectedShots(shots);
       const selectedShot = shots[Math.min(requestedCount, shots.length) - 1];
-      const nextEnd = Math.max(0.1, Math.min(Number(selectedShot?.endSeconds || data.endSeconds), targetSource.durationSeconds, 60));
+      const effectiveDuration = sourceRef.current?.sourceId === targetSource.sourceId
+        ? sourceRef.current.durationSeconds
+        : targetSource.durationSeconds;
+      const nextEnd = Math.max(0.1, Math.min(Number(selectedShot?.endSeconds || data.endSeconds), effectiveDuration, 60));
       setStartSeconds(0);
       setEndSeconds(nextEnd);
       seekTo(nextEnd);
@@ -1206,7 +1244,7 @@ export default function ClipExtractionPage({
                 <div className="min-w-0"><div className="truncate text-sm font-black text-slate-900">{source.fileName}</div><div className="mt-0.5 text-xs text-slate-400">{formatSize(source.size)} · {source.width}×{source.height} · {source.durationSeconds.toFixed(1)} 秒</div></div>
                 <button type="button" onClick={reset} className="shrink-0 rounded-lg border border-slate-200 px-3 py-2 text-xs font-bold text-slate-600 hover:bg-slate-50">更换视频</button>
               </div>
-              <div className="overflow-hidden rounded-xl bg-black"><video ref={videoRef} src={source.url} controls playsInline preload="metadata" onTimeUpdate={handleSourcePreviewTimeUpdate} className="mx-auto max-h-[58vh] w-full object-contain" /></div>
+              <div className="overflow-hidden rounded-xl bg-black"><video ref={videoRef} src={source.url} controls playsInline preload="metadata" onLoadedMetadata={handleSourceVideoMetadata} onDurationChange={handleSourceVideoMetadata} onTimeUpdate={handleSourcePreviewTimeUpdate} className="mx-auto max-h-[58vh] w-full object-contain" /></div>
 
               <div className="mt-4">
                 <div className="mb-1 flex items-center justify-between text-xs font-bold"><span className="text-emerald-700">开始 {formatTime(startSeconds)}</span><span className="text-slate-400">已选 {selectedDuration.toFixed(1)} 秒</span><span className="text-violet-700">结束 {formatTime(endSeconds)}</span></div>
