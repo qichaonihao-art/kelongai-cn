@@ -4,6 +4,7 @@ import { readFile, stat, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import { retainMediaFiles, removeMediaWhenUnused } from './media-lifetime.mjs';
 import { ALIYUN_VOICE_PLUS_MODEL } from './aliyun-voice.mjs';
 
 export const VOICE_TRANSFER_MAX_SOURCE_BYTES = 500 * 1024 * 1024;
@@ -462,7 +463,7 @@ export function createVoiceTransferService({
     return trimmedDuration;
   }
 
-  return {
+  const service = {
     async uploadSource(req, { maxBytes = VOICE_TRANSFER_MAX_SOURCE_BYTES } = {}) {
       const declaredSize = Number(req.headers['content-length'] || 0);
       if (!Number.isFinite(declaredSize) || declaredSize <= 0) {
@@ -811,45 +812,40 @@ export function createVoiceTransferService({
         tempVoiceCache.set(voiceCacheKey, cachedVoice);
       }
 
-      // Poll automatically when freshly enrolled voice is still DEPLOYING (409),
-      // and retry up to 2 times on transient upstream Aliyun TTS stalls/timeouts.
+      // Deployment polling and transient failures have independent finite budgets.
       let wavBuffer = null;
-      let lastError = null;
+      let deployPolls = 0;
       let transientRetries = 0;
-      const maxTransientRetries = 2;
-      for (let attempt = 0; attempt < voiceDeployMaxAttempts + maxTransientRetries; attempt++) {
+      while (!wavBuffer) {
         try {
           wavBuffer = await aliyunVoiceService.synthesize({
-            apiKey,
-            model: cachedVoice.engineModel,
-            voice: cachedVoice.voiceId,
-            text,
-            enableSsml: body?.enableSsml === true,
-            rate: body?.rate,
+            apiKey, model: cachedVoice.engineModel, voice: cachedVoice.voiceId,
+            text, enableSsml: body?.enableSsml === true, rate: body?.rate,
           });
-          break;
+          if (!wavBuffer) throw fail('阿里云返回空音频，请重试', 502);
         } catch (error) {
-          lastError = error;
           const status = Number(error?.statusCode) || 0;
           const msg = String(error?.message || '');
-          const isDeploying = status === 409 && /准备中|DEPLOYING/i.test(msg);
-          if (isDeploying && attempt < voiceDeployMaxAttempts - 1) {
+          if (status === 409 && /准备中|DEPLOYING/i.test(msg)) {
+            deployPolls += 1;
+            if (deployPolls >= voiceDeployMaxAttempts) {
+              throw Object.assign(fail('音色仍在准备中，已保留音色；稍后重试即可，无需重新分离或重复克隆。', 409), {
+                diagnostic: { code: 'voice_deploy_pending', deployPolls, transientRetries },
+              });
+            }
+            if (typeof body?.onVoicePreparing === 'function') body.onVoicePreparing(deployPolls);
             await sleepImpl(voiceDeployPollIntervalMs);
             continue;
           }
-          const isTransientTts =
-            [429, 500, 502, 503, 504].includes(status) ||
+          const transient = [429, 500, 502, 503, 504].includes(status) ||
             /stalled|no data timeout|timeout|temporarily unavailable|internal\s*error|service\s*unavailable|ECONNRESET|ETIMEDOUT|fetch failed/i.test(msg);
-          if (isTransientTts && transientRetries < maxTransientRetries) {
+          if (transient && transientRetries < 2) {
             transientRetries += 1;
             await sleepImpl(voiceDeployPollIntervalMs * transientRetries);
             continue;
           }
           throw error;
         }
-      }
-      if (!wavBuffer) {
-        throw lastError || fail('阿里云音色准备超时，请稍后重试', 504);
       }
 
       const outputId = randomBytes(10).toString('hex');
@@ -900,16 +896,27 @@ export function createVoiceTransferService({
         const clipPath = path.join(uploadTempDir, `${sourceId}_clip_source`);
         for (const p of [vtPath, clipPath]) {
           unregisterMimeType?.(path.basename(p));
-          await unlink(p).catch(() => {});
+          await removeMediaWhenUnused(p);
         }
         for (const key of separationCache.keys()) {
           if (key.startsWith(`${sourceId}:`)) separationCache.delete(key);
         }
       }
       for (const vid of new Set(vocalIds)) {
-        await unlink(getVocalPath(vid)).catch(() => {});
+        await removeMediaWhenUnused(getVocalPath(vid));
       }
       return { ok: true };
     },
   };
+  for (const method of ['separateVocal', 'synthesizeMp3']) {
+    const original = service[method];
+    service[method] = async function (body, ...args) {
+      const release = retainMediaFiles([
+        resolveExistingSourcePath(body?.sourceId), getVocalPath(body?.vocalId),
+      ]);
+      try { return await original.call(service, body, ...args); }
+      finally { release(); }
+    };
+  }
+  return service;
 }

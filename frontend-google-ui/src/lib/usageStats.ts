@@ -128,6 +128,8 @@ export interface ErrorSignatureItem {
   models: string[];
   httpStatus: number;
   latestMessage: string;
+  occurrences?: { createdAt: number; module: string; stage: string; httpStatus: number; message: string; diagnostic?: Record<string, string | number> }[];
+  diagnostic?: Record<string, string | number>;
   latestAt: number;
 }
 
@@ -145,6 +147,7 @@ export interface ErrorRecentItem {
   httpStatus: number;
   signature: string;
   message: string;
+  diagnostic?: Record<string, string | number>;
 }
 
 export interface ErrorStatsResponse {

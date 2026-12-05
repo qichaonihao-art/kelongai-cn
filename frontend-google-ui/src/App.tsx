@@ -4,6 +4,7 @@
  */
 
 import { Component, useCallback, useEffect, useRef, useState, type ErrorInfo, type ReactNode } from 'react';
+import { installUsageTelemetry } from './lib/usageTelemetry';
 import LoginPage from './pages/LoginPage';
 import HomePage from './pages/HomePage';
 import VoiceCloningPage from './pages/VoiceCloningPage';
@@ -116,6 +117,12 @@ class AppErrorBoundary extends Component<{ children: ReactNode }, { hasError: bo
 export default function App() {
   const [currentPage, setCurrentPage] = useState<Page>('login');
   const [authChecked, setAuthChecked] = useState(false);
+  useEffect(() => {
+    if (authChecked && currentPage !== 'login') {
+      installUsageTelemetry();
+      window.dispatchEvent(new Event('usage-route-change'));
+    }
+  }, [authChecked, currentPage]);
   const [incomingCreativeClip, setIncomingCreativeClip] = useState<IncomingCreativeClip | null>(null);
   const [mountedCreativePages, setMountedCreativePages] = useState<CreativeSubPage[]>([]);
   const creativePaneRefs = useRef<Partial<Record<CreativeSubPage, HTMLDivElement | null>>>({});

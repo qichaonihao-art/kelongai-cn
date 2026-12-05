@@ -7,13 +7,16 @@ import { ALIYUN_VOICE_MODEL, LEGACY_ALIYUN_VOICE_MODEL, canReuseAliyunShotVoice,
 import { createPersonReplacementService } from './person-replacement.mjs';
 import { createVoiceTransferService } from './voice-transfer.mjs';
 import { createCopyTransferService } from './copy-transfer.mjs';
+import { scheduleProtectedCleanup } from './media-lifetime.mjs';
+import { inspectCopyEditResponse } from './copy-edit-response.mjs';
+import { createUsageInsights } from './usage-insights.mjs';
 import { createModelLearning } from './model-learning.mjs';
 import { createCopyTransferTemplateStore } from './copy-transfer-templates.mjs';
 import { createUsageStatsService, estimateTokensFromText } from './usage-stats.mjs';
 import { replacementProductFromPrompt, validateReplacementPrompt, replacementStructureRule } from './product-replacement.mjs';
 import { createServer } from 'node:http';
 import { execFile, spawn } from 'node:child_process';
-import { createReadStream, createWriteStream, existsSync } from 'node:fs';
+import { createReadStream, createWriteStream, existsSync, readFileSync } from 'node:fs';
 import { copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, statfs, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
@@ -32,6 +35,8 @@ import { setVideoLibraryShotRole } from './video-library-shot-role.mjs';
 import { deleteEmptyVideoLibraryFolder } from './video-library-folder-delete.mjs';
 import { renameVideoLibraryFolder } from './video-library-folder-rename.mjs';
 import { normalizeWechatCookie, parseWechatChannelWithYuanbao } from './wechat-channels.mjs';
+
+let usageInsights = null;
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -319,6 +324,7 @@ const MIME_TYPES = {
 };
 
 function sendJson(res, statusCode, payload) {
+  try { usageInsights?.result(res, payload); } catch {}
   res.writeHead(statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
   res.end(JSON.stringify(payload));
 }
@@ -626,19 +632,11 @@ async function getFfmpegFrameSyncArgs(mode = 'vfr') {
 }
 
 function scheduleMediaCleanup(filePath) {
-  setTimeout(async () => {
-    try {
-      await unlink(filePath);
-    } catch {}
-  }, MEDIA_TTL_MS + 1000).unref?.();
+  scheduleProtectedCleanup(filePath, MEDIA_TTL_MS + 1000);
 }
 
 function scheduleClipMediaCleanup(filePath) {
-  setTimeout(async () => {
-    try {
-      await unlink(filePath);
-    } catch {}
-  }, CLIP_MEDIA_TTL_MS + 1000).unref?.();
+  scheduleProtectedCleanup(filePath, CLIP_MEDIA_TTL_MS + 1000);
 }
 
 async function getVideoDurationSeconds(filePath) {
@@ -1279,6 +1277,7 @@ async function handleClipRemoteImportStream(req, res) {
   });
   res.flushHeaders?.();
   const writeEvent = (payload) => {
+    try { usageInsights?.stream(res, payload.type, payload); } catch {}
     if (!res.destroyed && !res.writableEnded) res.write(`${JSON.stringify(payload)}\n`);
   };
   try {
@@ -3934,7 +3933,9 @@ function dbInsertPaintingBatchTask(data) {
     String(data.errorMessage || ''),
     JSON.stringify(data.diversityLedger || {})
   );
-  return normalizeBatchTask(db.prepare('SELECT * FROM painting_batch_tasks WHERE id = ?').get(Number(result.lastInsertRowid)));
+  const task = normalizeBatchTask(db.prepare('SELECT * FROM painting_batch_tasks WHERE id = ?').get(Number(result.lastInsertRowid)));
+  try { usageInsights?.recordBatchTask(task); } catch {}
+  return task;
 }
 
 function dbUpdatePaintingBatchTask(id, updates) {
@@ -3955,7 +3956,9 @@ function dbUpdatePaintingBatchTask(id, updates) {
   if (fields.length === 0) return null;
   values.push(Number(id));
   db.prepare(`UPDATE painting_batch_tasks SET ${fields.join(', ')} WHERE id = ?`).run(...values);
-  return normalizeBatchTask(db.prepare('SELECT * FROM painting_batch_tasks WHERE id = ?').get(Number(id)));
+  const task = normalizeBatchTask(db.prepare('SELECT * FROM painting_batch_tasks WHERE id = ?').get(Number(id)));
+  try { usageInsights?.recordBatchTask(task); } catch {}
+  return task;
 }
 
 function dbGetPaintingBatchTasks(batchRunId) {
@@ -13301,6 +13304,7 @@ function wantsDoubaoStream(body, req) {
 
 
 function writeSseEvent(res, eventName, payload) {
+  try { usageInsights?.stream(res, eventName, payload); } catch {}
   if (eventName) {
     res.write(`event: ${eventName}\n`);
   }
@@ -13543,9 +13547,12 @@ function readRequestBody(req) {
           for (const [key, value] of params) {
             result[key] = value;
           }
+          try { usageInsights?.attach(req, result); } catch {}
           resolve(result);
         } else {
-          resolve(JSON.parse(body));
+          const parsed = JSON.parse(body);
+          try { usageInsights?.attach(req, parsed); } catch {}
+          resolve(parsed);
         }
       } catch {
         reject(new Error('请求体不是合法 JSON'));
@@ -19181,7 +19188,8 @@ async function processBatchRun(batchRunId) {
   })();
 
   paintingBatchRunActivePromises.set(batchRunId, promise);
-  promise.finally(() => paintingBatchRunActivePromises.delete(batchRunId));
+  try { usageInsights?.foreground(1); } catch {}
+  promise.finally(() => { paintingBatchRunActivePromises.delete(batchRunId); try { usageInsights?.foreground(-1); } catch {} });
   return promise;
 }
 
@@ -22521,7 +22529,7 @@ const voiceTransferService = createVoiceTransferService({
 });
 
 function scheduleCopyTransferCleanup(filePath) {
-  setTimeout(() => unlink(filePath).catch(() => {}), 2 * 60 * 60 * 1000).unref?.();
+  scheduleProtectedCleanup(filePath, 2 * 60 * 60 * 1000);
 }
 
 const copyVoiceService = createVoiceTransferService({
@@ -22551,6 +22559,7 @@ const copyVoiceService = createVoiceTransferService({
   }),
   scheduleCleanup: scheduleCopyTransferCleanup,
   separatePollTimeoutMs: 8 * 60 * 1000,
+  voiceDeployMaxAttempts: 30,
   registerMimeType: (name, mime) => { clipSourceMimeTypes.set(name, mime); markCopyTransferMedia(name); },
   unregisterMimeType: (name) => clipSourceMimeTypes.delete(name),
   sanitizeFileName,
@@ -22566,6 +22575,17 @@ const modelLearning = createModelLearning({
     status: 'succeeded', inputTokens: Number(usage.prompt_tokens) || 0,
     outputTokens: Number(usage.completion_tokens) || 0, unit: 'token',
   }),
+});
+
+usageInsights = createUsageInsights({
+  runtimeStateDir: RUNTIME_STATE_DIR,
+  apiKey: readValue(SERVER_CONFIG.deepseekApiKey), baseUrl: DEEPSEEK_API_BASE_URL,
+  version: process.env.APP_VERSION || (() => {
+    const hash = createHash('sha256');
+    for (const file of [__filename, path.join(__dirname, 'voice-transfer.mjs'), path.join(__dirname, 'copy-transfer.mjs'), path.join(REACT_FRONTEND_DIR, 'index.html')]) { try { hash.update(readFileSync(file)); } catch {} }
+    return 'build-' + hash.digest('hex').slice(0, 12);
+  })(),
+  onUsage: usage => usageStatsService.recordUsage({ category: 'text', subType: 'usage_insights', provider: 'deepseek', model: 'deepseek-flash', status: 'succeeded', inputTokens: Number(usage.prompt_tokens) || 0, outputTokens: Number(usage.completion_tokens) || 0, unit: 'token' }),
 });
 
 function observeCloneCopy(req, res, body) {
@@ -22586,32 +22606,9 @@ const copyTransferService = createCopyTransferService({
     const { stdout } = await execFileAsync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=noprint_wrappers=1:nokey=1', filePath]);
     return Number(stdout.trim());
   },
-  editText: async ({ sentences, profile, painting }) => {
+  editText: async ({ sentences, profile, painting, onProgress }) => {
     const apiKey = readValue(SERVER_CONFIG.deepseekApiKey);
     if (!apiKey) throw Object.assign(new Error('服务端未配置 DEEPSEEK_API_KEY'), { statusCode: 400 });
-
-    const extractCopyTransferEdits = (rawContent) => {
-      const raw = String(rawContent || '').trim();
-      if (!raw) return null;
-      const stripped = raw
-        .replace(/^```(?:json)?\s*/i, '')
-        .replace(/\s*```$/i, '')
-        .trim();
-      const candidates = [stripped];
-      const firstBrace = stripped.indexOf('{');
-      const lastBrace = stripped.lastIndexOf('}');
-      if (firstBrace !== -1 && lastBrace > firstBrace) {
-        candidates.push(stripped.slice(firstBrace, lastBrace + 1));
-      }
-      for (const candidate of candidates) {
-        try {
-          const parsed = JSON.parse(candidate);
-          if (Array.isArray(parsed?.edits)) return parsed.edits;
-          if (Array.isArray(parsed)) return parsed;
-        } catch {}
-      }
-      return null;
-    };
 
     const learningContext = modelLearning.context(profile);
     const requestBody = JSON.stringify({
@@ -22629,12 +22626,15 @@ const copyTransferService = createCopyTransferService({
       ],
     });
 
-    let lastPreview = '';
+    let lastDiagnostic = {};
     for (let attempt = 1; attempt <= 2; attempt += 1) {
       const response = await fetch(`${DEEPSEEK_API_BASE_URL}/chat/completions`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-        body: requestBody,
+        body: attempt === 1 ? requestBody : JSON.stringify({ ...JSON.parse(requestBody), messages: [
+          ...JSON.parse(requestBody).messages,
+          { role: 'user', content: `上次回复未通过校验（${lastDiagnostic.code || '服务波动'}）。请严格返回完整JSON修改列表，逐项核对句子编号和原文唯一子串。不需要改动时返回{"edits":[]}，不要返回全文或解释。` },
+        ] }),
         signal: AbortSignal.timeout(2 * 60 * 1000),
       });
       if (!response.ok) {
@@ -22642,7 +22642,7 @@ const copyTransferService = createCopyTransferService({
           await new Promise((resolve) => setTimeout(resolve, 1200));
           continue;
         }
-        throw Object.assign(new Error(`DeepSeek 文案编辑失败（HTTP ${response.status}）`), { statusCode: response.status >= 500 ? 502 : response.status });
+        throw Object.assign(new Error(`DeepSeek 文案编辑失败（HTTP ${response.status}）`), { statusCode: response.status >= 500 ? 502 : response.status, diagnostic: { code: 'upstream_http', upstreamStatus: response.status, attempt, requestId: response.headers.get('x-request-id') || '' } });
       }
       const json = await response.json();
       const rawContent = json?.choices?.[0]?.message?.content || '';
@@ -22657,19 +22657,16 @@ const copyTransferService = createCopyTransferService({
         outputTokens: Number(usage.completion_tokens) || estimateTokensFromText(rawContent),
         unit: 'token',
       });
-      const edits = extractCopyTransferEdits(rawContent);
-      if (edits) return edits;
-      lastPreview = String(rawContent || '').slice(0, 300);
-      console.warn('[copy-transfer] deepseek-flash returned unparseable edits', {
-        attempt,
-        finishReason: json?.choices?.[0]?.finish_reason || '',
-        preview: lastPreview,
-      });
+      const inspected = inspectCopyEditResponse(json, sentences, attempt);
+      if (inspected.edits) return inspected.edits;
+      lastDiagnostic = inspected.diagnostic;
+      console.warn('[copy-transfer] invalid model edit response', lastDiagnostic);
       if (attempt < 2) {
+        onProgress?.('Flash 文案校验未通过，自动重试', 78, { retry: true });
         await new Promise((resolve) => setTimeout(resolve, 800));
       }
     }
-    throw Object.assign(new Error('模型未返回可核验的修改列表，请重试'), { statusCode: 422, rawPreview: lastPreview });
+    throw Object.assign(new Error('模型未返回可核验的修改列表，请重试'), { statusCode: 422, diagnostic: lastDiagnostic });
   },
 });
 
@@ -22677,17 +22674,20 @@ const copyTransferJobs = new Map();
 const voiceSeparationJobs = new Map();
 const activeVoiceSeparations = new Map();
 
-function enqueueVoiceSeparation(body) {
+function enqueueVoiceSeparation(body, req) {
   const key = JSON.stringify([body?.sourceId, body?.startSeconds, body?.endSeconds, body?.scene]);
   const activeId = activeVoiceSeparations.get(key);
   if (activeId && voiceSeparationJobs.has(activeId)) return { jobId: activeId, status: 'running' };
   const id = randomBytes(12).toString('hex');
   const job = { status: 'running', stage: '准备音频', percent: 5 };
+  usageInsights.jobQueued(id, req, 'voice_transfer', '人声分离');
+  usageInsights.jobRunning(id);
   voiceSeparationJobs.set(id, job);
   activeVoiceSeparations.set(key, id);
   modelLearning.foreground(1);
   void voiceTransferService.separateVocal(body, {
     onProgress: (stage, percent) => {
+      usageInsights.jobProgress(id, stage);
       job.stage = stage;
       job.percent = Math.max(0, Math.min(99, Number(percent) || 0));
     },
@@ -22698,6 +22698,7 @@ function enqueueVoiceSeparation(body) {
     job.percent = 100;
   }).catch((error) => {
     job.error = error?.message || '人声与 BGM 分离失败';
+    job.diagnostic = error?.diagnostic;
     job.status = 'failed';
     usageStatsService.recordError({
       module: 'voice_transfer',
@@ -22706,8 +22707,9 @@ function enqueueVoiceSeparation(body) {
       stage: job.stage,
       httpStatus: Number(error?.statusCode) || 0,
       message: job.error,
+      diagnostic: job.diagnostic,
     });
-  }).finally(() => { activeVoiceSeparations.delete(key); modelLearning.foreground(-1); });
+  }).finally(() => { usageInsights.jobFinished(id, job.status === 'completed' ? 'succeeded' : 'failed', job.result, job.diagnostic); activeVoiceSeparations.delete(key); modelLearning.foreground(-1); });
   setTimeout(() => voiceSeparationJobs.delete(id), 2 * 60 * 60 * 1000).unref?.();
   return { jobId: id, status: job.status };
 }
@@ -22728,15 +22730,18 @@ function drainCopyTransferAnalyses() {
   }
 }
 
-function enqueueCopyTransferJob(task, { analysis = false } = {}) {
+function enqueueCopyTransferJob(task, { analysis = false, request } = {}) {
   const id = randomBytes(12).toString('hex');
   const job = { id, status: 'queued', stage: '排队等待', percent: 0, createdAt: Date.now() };
   copyTransferJobs.set(id, job);
+  usageInsights.jobQueued(id, request, 'copy_transfer', analysis ? '文案分析' : '成品输出', !analysis);
   const run = async () => {
     job.status = 'running';
+    usageInsights.jobRunning(id);
     modelLearning.foreground(1);
     try {
-      job.result = await task((stage, percent) => {
+      job.result = await task((stage, percent, details) => {
+        usageInsights.jobProgress(id, stage, details);
         job.stage = stage;
         job.percent = Math.max(0, Math.min(100, Number(percent) || 0));
       });
@@ -22755,8 +22760,11 @@ function enqueueCopyTransferJob(task, { analysis = false } = {}) {
         stage: job.stage,
         httpStatus: Number(error?.statusCode) || 0,
         message: job.error,
+        diagnostic: { ...error?.diagnostic, operationId: 'job-' + id },
       });
+      job.diagnostic = error?.diagnostic;
     } finally {
+      usageInsights.jobFinished(id, job.status === 'completed' ? 'succeeded' : 'failed', job.result, job.diagnostic);
       modelLearning.foreground(-1);
       setTimeout(() => copyTransferJobs.delete(id), 2 * 60 * 60 * 1000).unref?.();
     }
@@ -22788,21 +22796,21 @@ async function handleCopyTransferRoute(req, res, url) {
         const result = await copyTransferService.analyze(body, progress);
         for (const speaker of result.speakers) markCopyTransferMedia(speaker.vocalUrl);
         return result;
-      }, { analysis: true }));
+      }, { analysis: true, request: req }));
     } else if (req.method === 'POST' && url.pathname === '/api/copy-transfer/render') {
       const body = await readRequestBody(req);
       sendJson(res, 202, enqueueCopyTransferJob(async (progress) => {
         const result = await copyTransferService.render(body, req, progress);
         markCopyTransferMedia(result.audioUrl);
         return result;
-      }));
+      }, { request: req }));
     } else if (req.method === 'POST' && url.pathname === '/api/copy-transfer/bundle') {
       const body = await readRequestBody(req);
       sendJson(res, 202, enqueueCopyTransferJob(async () => {
         const result = await copyTransferService.bundle(body);
         markCopyTransferMedia(result.archiveUrl);
         return result;
-      }));
+      }, { request: req }));
     } else if (req.method === 'GET' && url.pathname === '/api/copy-transfer/templates') {
       sendJson(res, 200, await copyTransferTemplateStore.list());
     } else if (req.method === 'POST' && url.pathname === '/api/copy-transfer/templates') {
@@ -22846,7 +22854,7 @@ async function handleVoiceTransferRoute(req, res, url) {
     }
     if (req.method === 'POST' && url.pathname === '/api/voice-transfer/separate') {
       const body = await readRequestBody(req);
-      sendJson(res, 202, enqueueVoiceSeparation(body));
+      sendJson(res, 202, enqueueVoiceSeparation(body, req));
       return;
     }
     if (req.method === 'GET' && url.pathname.startsWith('/api/voice-transfer/separation-job/')) {
@@ -22988,6 +22996,37 @@ const server = createServer(async (req, res) => {
     sendJson(res, 401, { error: '未登录或登录已失效' });
     return;
   }
+
+  if (url.pathname.startsWith('/api/usage-insights')) {
+    try {
+      if (req.method === 'POST' && url.pathname === '/api/usage-insights/events') {
+        const body = await readRequestBody(req);
+        usageInsights.clientEvents(body.events);
+        sendJson(res, 202, { ok: true });
+      } else if (req.method === 'GET' && url.pathname === '/api/usage-insights/export') {
+        const errors = usageStatsService.getErrorStats({ range: url.searchParams.get('range') || 'today', from: url.searchParams.get('from') || '', to: url.searchParams.get('to') || '', recentLimit: 10000, signatureLimit: 500 });
+        let insights;
+        try { insights = await usageInsights.request('export', { from: errors.range.from, to: errors.range.to }); }
+        catch (error) { insights = { unavailable: error.message, incomplete: true }; }
+        let disk = null;
+        try { const fs = await statfs(RUNTIME_STATE_DIR); disk = { freeBytes: fs.bavail * fs.bsize, totalBytes: fs.blocks * fs.bsize }; } catch {}
+        sendJson(res, 200, {
+          analysisRequest: '先核查数据完整性和覆盖日期，再逐项区分故障、正常等待和待确认。按影响排序，给出证据、原因可信程度、改进方法和验证办法；不凭猜测修改代码或宣称恢复。',
+          schemaVersion: 1, generatedAt: new Date().toISOString(), timezone: 'Asia/Shanghai', range: errors.range,
+          environment: { build: usageInsights.version, node: process.version, platform: process.platform, hostPressure: sampleHostPressure(), processMemory: process.memoryUsage(), disk },
+          faults: errors, faultCompleteness: { total: errors.summary.totalErrors, included: errors.recentErrors.length, truncated: errors.summary.totalErrors > errors.recentErrors.length },
+          insights,
+          interpretation: ['故障计数不等于独立失败任务数；需结合流程编号及最终结果', '未确认结果保留为未知，不应据此判定已恢复或人为放弃', '历史未采集的信息无法补回；导出若达到上限会标明数量，缩小日期可获取更完整明细', '资源快照为导出时观测；不能当作历史故障发生时的资源状态', '本包用于人工或模型分析，不授权自动改代码或上线'],
+        });
+      } else if (req.method === 'GET' && url.pathname === '/api/usage-insights') {
+        sendJson(res, 200, await usageInsights.request('get', Object.fromEntries(url.searchParams)));
+      } else if (req.method === 'POST' && ['/api/usage-insights/analyze', '/api/usage-insights/decide'].includes(url.pathname)) {
+        sendJson(res, 200, await usageInsights.request(url.pathname.endsWith('analyze') ? 'analyze' : 'decide', await readRequestBody(req)));
+      } else sendJson(res, 404, { error: '洞察接口不存在' });
+    } catch (error) { sendJson(res, 503, { error: error.message || '使用洞察暂不可用' }); }
+    return;
+  }
+  try { usageInsights.observe(req, res, url.pathname); } catch {}
 
   // Pause extraction throughout the three existing foreground workflows.
   if (req.method === 'POST' && (/^\/api\/tts\//.test(url.pathname) || url.pathname === '/api/siliconflow/create-speech' || url.pathname.startsWith('/api/voice/') || url.pathname.startsWith('/api/voice-transfer/'))) {
@@ -23808,6 +23847,22 @@ const server = createServer(async (req, res) => {
 
 // 测试友好：KELONG_SKIP_LISTEN=1 时只初始化不监听端口，便于脚本 import 复用真实逻辑做无费测试。
 if (process.env.KELONG_SKIP_LISTEN !== '1') {
+  let shuttingDown = false;
+  const gracefulShutdown = (signal) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`[server] received ${signal}, shutting down cleanly...`);
+    Promise.resolve()
+      .then(() => usageInsights?.close?.())
+      .catch(() => {})
+      .finally(() => {
+        server.close(() => process.exit(0));
+        setTimeout(() => process.exit(0), 2500).unref?.();
+      });
+  };
+  process.once('SIGTERM', () => gracefulShutdown('SIGTERM'));
+  process.once('SIGINT', () => gracefulShutdown('SIGINT'));
+
   server.listen(PORT, HOST, () => {
     logFrontendSelection();
     console.log(`Server running at http://${HOST}:${PORT}`);

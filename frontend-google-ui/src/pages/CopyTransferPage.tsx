@@ -1,3 +1,4 @@
+import { usageSession } from '../lib/usageTelemetry';
 import { useEffect, useRef, useState, type DragEvent } from 'react';
 import {
   AlertCircle,
@@ -520,13 +521,15 @@ async function waitForJob(jobId: string, onUpdate: (stage: string, percent: numb
   }
 }
 
-function uploadFile(file: File, onProgress: (percent: number) => void): Promise<{ sourceId: string; url?: string }> {
+function uploadFile(file: File, onProgress: (percent: number) => void, workflow?: string): Promise<{ sourceId: string; url?: string }> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('PUT', '/api/copy-transfer/source');
     xhr.withCredentials = true;
     xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
     xhr.setRequestHeader('X-File-Name', encodeURIComponent(file.name));
+    xhr.setRequestHeader('X-Usage-Session', usageSession());
+    if (workflow) xhr.setRequestHeader('X-Usage-Workflow', workflow);
     xhr.upload.onprogress = (event) => { if (event.lengthComputable) onProgress(Math.round(event.loaded / event.total * 100)); };
     xhr.onerror = () => reject(new Error('上传连接中断，请重试'));
     xhr.onload = () => {
@@ -937,7 +940,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
         const source = await uploadFile(row.file, (percent) => patch(row.key, {
           detail: percent === 100 ? '上传完成，服务端正在校验音轨' : `上传本地素材 · ${percent}%`,
           progress: advanceProgress(mapStageProgress(percent, 0, uploadMax)),
-        }));
+        }), row.key);
         sourceId = source.sourceId;
         sourceUrl = source.url || `/uploads/${source.sourceId}_vt_source`;
         patch(row.key, { sourceId, sourceUrl });
@@ -949,7 +952,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
       const analyzeMin = needsUpload ? uploadMax : 0;
       patch(row.key, { stage: '分析中', detail: '进入分析队列', progress: advanceProgress(analyzeMin), startedAt: analyzeStartedAt, error: '' });
       const task = await parseResponse(await fetch('/api/copy-transfer/analyze', {
-        method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
+        method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json', 'X-Usage-Workflow': row.key },
         body: JSON.stringify({ sourceId, profile: currentProfile, painting }),
       }));
       const plan = await waitForJob(task.jobId, (detail, progress) => patch(row.key, {
@@ -1041,7 +1044,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
     patch(row.key, { approved: true, humanConfirmed: Boolean(row.humanConfirmed), stage: '生成中', detail: '准备阿里云配音', progress: progressStart, startedAt: renderStartedAt, error: '' });
     try {
       const task = await parseResponse(await fetch('/api/copy-transfer/render', {
-        method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
+        method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json', 'X-Usage-Workflow': row.key },
         body: JSON.stringify({ planId: row.planId, revisions: row.revisions, humanConfirmed: Boolean(row.humanConfirmed), outputVolume: outputVolumeRef.current }),
       }));
       const result = await waitForJob(task.jobId, (detail, progress) => {

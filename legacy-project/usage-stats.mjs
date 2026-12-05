@@ -105,6 +105,7 @@ export function resolveUsageModule(row) {
   }
   if (cat === 'text') {
     if (sub === 'creative_feeding') return { module: 'creative_feeding', moduleLabel: '创意文库' };
+    if (sub === 'usage_insights') return { module: 'usage_insights', moduleLabel: '使用洞察' };
     if (sub === 'model_learning') return { module: 'model_learning', moduleLabel: '模型学习' };
     if (sub === 'copy_edit') return { module: 'copy_transfer', moduleLabel: '文案转移' };
     if (sub === 'qwen_copy') return { module: 'copywriting', moduleLabel: '文案创作' };
@@ -125,8 +126,30 @@ export function sanitizeErrorMessage(message) {
     .slice(0, 280);
 }
 
+export function buildErrorDiagnostic(message, details = {}) {
+  const out = {};
+  for (const key of ['code', 'attempt', 'finishReason', 'outputChars', 'requestId', 'validationReason', 'deployPolls', 'transientRetries', 'upstreamStatus', 'operationId']) {
+    if (typeof details?.[key] === 'number' && Number.isFinite(details[key])) out[key] = details[key];
+    else if (typeof details?.[key] === 'string') out[key] = sanitizeErrorMessage(details[key]).slice(0, 180);
+  }
+  const text = String(message || '');
+  const request = /request[ _-]?id[:：]\s*([a-zA-Z0-9_-]+)/i.exec(text);
+  if (!out.requestId && request) out.requestId = request[1].slice(0, 120);
+  const url = /https?:\/\/[^\s]+/i.exec(text);
+  if (url) { try { out.resourceHost = new URL(url[0]).hostname; } catch {} }
+  if (/processing video/i.test(text) && /timeout|timed out/i.test(text)) out.hint = '上游报告视频处理超时；需核查地址可达性、文件大小及上游状态，具体原因未确认';
+  else if (/(?:status code[:：]?\s*|HTTP\s*)404/i.test(text)) out.hint = '资源读取返回404；地址是否失效或文件已清理尚待核查';
+  return out;
+}
+
 export function normalizeErrorSignature(message, httpStatus = 0) {
   const clean = sanitizeErrorMessage(message);
+  // Semantic causes win over the HTTP status used to transport the error.
+  if (/模型未返回可核验|修改列表|模型返回了重复|替换无法准确定位/.test(clean)) return '模型修改列表格式或校验异常';
+  if (/原素材已过期|纯人声已过期|音轨已过期|预览已过期/.test(clean)) return '临时素材过期或不存在';
+  if (/音色.*(?:准备中|准备超时|DEPLOYING)/i.test(clean)) return '音色尚未准备就绪';
+  if (/processing video/i.test(clean) && /timeout|timed out/i.test(clean)) return '上游读取或处理视频超时';
+  if (/(?:status code[:：]?\s*|HTTP\s*)404/i.test(clean) || Number(httpStatus) === 404) return '请求资源不存在 (404)';
   if (/首包.*超时|等待响应.*超时|timeout|timed out|504/i.test(clean) || Number(httpStatus) === 504) {
     return '上游响应超时 (Timeout / 504)';
   }
@@ -437,6 +460,8 @@ export function createUsageStatsService({ getDb, minDate = USAGE_STATS_MIN_DATE 
       CREATE INDEX IF NOT EXISTS idx_ai_error_logs_module ON ai_error_logs(created_date, module);
       CREATE INDEX IF NOT EXISTS idx_ai_error_logs_sig ON ai_error_logs(created_date, error_signature);
     `);
+    const errorColumns = db.prepare('PRAGMA table_info(ai_error_logs)').all();
+    if (!errorColumns.some(c => c.name === 'diagnostic_json')) db.exec("ALTER TABLE ai_error_logs ADD COLUMN diagnostic_json TEXT NOT NULL DEFAULT '{}'");
     initialized = true;
     backfillMissedApimartBatchUsage();
   }
@@ -822,8 +847,8 @@ export function createUsageStatsService({ getDb, minDate = USAGE_STATS_MIN_DATE 
       const signature = String(entry?.signature || '').trim() || normalizeErrorSignature(cleanMessage, httpStatus);
       getDb().prepare(`
         INSERT INTO ai_error_logs (
-          created_at, created_date, module, provider, model, stage, http_status, error_signature, error_message
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+          created_at, created_date, module, provider, model, stage, http_status, error_signature, error_message, diagnostic_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         now,
         createdDate,
@@ -834,24 +859,29 @@ export function createUsageStatsService({ getDb, minDate = USAGE_STATS_MIN_DATE 
         httpStatus,
         signature,
         cleanMessage,
+        JSON.stringify(buildErrorDiagnostic(entry?.message || entry?.error, entry?.diagnostic)),
       );
     } catch (error) {
       console.warn('[usage-stats] recordError failed (non-blocking):', error?.message || error);
     }
   }
 
-  function getErrorStats({ range = 'today', from = '', to = '', nowMs = Date.now() } = {}) {
+  function getErrorStats({ range = 'today', from = '', to = '', nowMs = Date.now(), recentLimit = 50, signatureLimit = 15 } = {}) {
     ensureSchema();
     const { resolved, beforeMinDate } = clampRangeToMinDate(resolveDateRange(range, from, to, nowMs));
     const rows = beforeMinDate
       ? []
       : getDb().prepare(`
-      SELECT id, created_at, created_date, module, provider, model, stage, http_status, error_signature, error_message
+      SELECT id, created_at, created_date, module, provider, model, stage, http_status, error_signature, error_message, diagnostic_json
       FROM ai_error_logs
       WHERE created_date >= ? AND created_date <= ?
       ORDER BY created_at DESC
     `).all(resolved.from, resolved.to);
 
+    for (const row of rows) {
+      const corrected = normalizeErrorSignature(row.error_message, row.http_status);
+      if (!row.error_signature || /^(?:上游网关|上游响应超时)/.test(row.error_signature) || ['模型修改列表格式或校验异常', '临时素材过期或不存在', '音色尚未准备就绪', '请求资源不存在 (404)'].includes(corrected)) row.error_signature = corrected;
+    }
     const moduleMap = new Map();
     const sigMap = new Map();
 
@@ -874,20 +904,28 @@ export function createUsageStatsService({ getDb, minDate = USAGE_STATS_MIN_DATE 
         sigMap.set(sigKey, {
           signature: sigKey,
           count: 0,
+          occurrences: [],
           modules: new Set(),
           models: new Set(),
           httpStatus: row.http_status || 0,
           latestMessage: row.error_message,
+          diagnostic: JSON.parse(row.diagnostic_json || '{}'),
           latestAt: row.created_at,
         });
       }
       const sigEntry = sigMap.get(sigKey);
       sigEntry.count += 1;
+      if (sigEntry.occurrences.length < 10) sigEntry.occurrences.push({
+        createdAt: row.created_at, module: getErrorModuleLabel(modKey), stage: row.stage,
+        httpStatus: row.http_status, message: row.error_message,
+        diagnostic: JSON.parse(row.diagnostic_json || '{}'),
+      });
       sigEntry.modules.add(getErrorModuleLabel(modKey));
       if (row.model) sigEntry.models.add(getModelDisplayName(row.model));
       if (row.created_at > sigEntry.latestAt) {
         sigEntry.latestAt = row.created_at;
         sigEntry.latestMessage = row.error_message;
+        sigEntry.diagnostic = JSON.parse(row.diagnostic_json || '{}');
         if (row.http_status) sigEntry.httpStatus = row.http_status;
       }
     }
@@ -908,12 +946,14 @@ export function createUsageStatsService({ getDb, minDate = USAGE_STATS_MIN_DATE 
         models: [...s.models],
         httpStatus: s.httpStatus,
         latestMessage: s.latestMessage,
+        diagnostic: s.diagnostic,
+        occurrences: s.occurrences,
         latestAt: s.latestAt,
       }))
       .sort((a, b) => b.count - a.count)
-      .slice(0, 15);
+      .slice(0, Math.min(500, signatureLimit));
 
-    const recentErrors = rows.slice(0, 50).map((row) => ({
+    const recentErrors = rows.slice(0, Math.min(10000, recentLimit)).map((row) => ({
       id: row.id,
       createdAt: row.created_at,
       createdDate: row.created_date,
@@ -927,6 +967,7 @@ export function createUsageStatsService({ getDb, minDate = USAGE_STATS_MIN_DATE 
       httpStatus: row.http_status,
       signature: row.error_signature,
       message: row.error_message,
+      diagnostic: JSON.parse(row.diagnostic_json || '{}'),
     }));
 
     return {

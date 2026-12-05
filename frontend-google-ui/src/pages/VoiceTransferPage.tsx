@@ -25,6 +25,7 @@ import ModuleQuickNav, { type ModuleId } from '@/src/components/ModuleQuickNav';
 import CreativeSubNav from '@/src/components/CreativeSubNav';
 import './copy-transfer.css';
 import { resolveCpExtract, type DouyinDownloadCandidate, type DouyinResolveResult } from '@/src/lib/douyin';
+import { usageSession } from '@/src/lib/usageTelemetry';
 import { cn } from '@/src/lib/utils';
 
 interface VoiceTransferPageProps {
@@ -160,6 +161,7 @@ export default function VoiceTransferPage({
   const mediaPreviewRef = useRef<HTMLMediaElement | null>(null);
   const sourceRef = useRef<UploadedSource | null>(null);
   const vocalRef = useRef<SeparatedVocal | null>(null);
+  const workflowIdRef = useRef<string>(crypto.randomUUID());
 
   const [sourceMode, setSourceMode] = useState<SourceInputMode>('link');
   const [linkInput, setLinkInput] = useState('');
@@ -311,11 +313,14 @@ export default function VoiceTransferPage({
     const prevVocal = vocal;
 
     setUploadProgress(1);
+    workflowIdRef.current = crypto.randomUUID();
     const xhr = new XMLHttpRequest();
     xhr.open('PUT', '/api/voice-transfer/source');
     xhr.withCredentials = true;
     xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
     xhr.setRequestHeader('X-File-Name', encodeURIComponent(file.name || 'source-media'));
+    xhr.setRequestHeader('X-Usage-Session', usageSession());
+    xhr.setRequestHeader('X-Usage-Workflow', workflowIdRef.current);
 
     xhr.upload.onprogress = (event) => {
       if (event.lengthComputable && event.total > 0) {
@@ -518,7 +523,10 @@ export default function VoiceTransferPage({
     try {
       const response = await fetch('/api/voice-transfer/separate', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Usage-Workflow': workflowIdRef.current,
+        },
         credentials: 'include',
         body: JSON.stringify({
           sourceId: source.sourceId,
@@ -610,7 +618,10 @@ export default function VoiceTransferPage({
     try {
       const response = await fetch('/api/voice-transfer/synthesize', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Usage-Workflow': workflowIdRef.current,
+        },
         credentials: 'include',
         body: JSON.stringify({
           vocalId: targetVocalId,

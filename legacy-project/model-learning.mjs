@@ -402,6 +402,13 @@ if (!isMainThread && workerData?.modelLearning) {
   let lastExtraction = 0;
   let lastError = '';
   let lastPruneAt = 0;
+  // Version timestamps must differ even for edits within the same millisecond.
+  const latestStored = db.prepare('SELECT MAX(updatedAt) latest FROM (SELECT updatedAt FROM samples UNION ALL SELECT updatedAt FROM team_playbook)').get().latest;
+  let lastMutationMs = Math.max(Date.now(), Date.parse(latestStored || '') || 0);
+  function mutationTimestamp() {
+    lastMutationMs = Math.max(Date.now(), lastMutationMs + 1);
+    return new Date(lastMutationMs).toISOString();
+  }
 
   const safeJson = (str, fallback) => { try { return JSON.parse(str); } catch { return fallback; } };
   const decode = row => row ? {
@@ -482,7 +489,7 @@ if (!isMainThread && workerData?.modelLearning) {
       .update(`${sample.source}\n${text.replace(/\s+/g, '')}\n${sample.source === 'copy-transfer' ? trim(sample.original, 16000) + '\n' + trim(sample.draft, 16000) : ''}`)
       .digest('hex')
       .slice(0, 32);
-    const now = new Date().toISOString();
+    const now = mutationTimestamp();
     // Do not persist credentials, media, or arbitrary request payloads.
     const metadata = JSON.stringify({
       product: sample.product || null,
@@ -552,7 +559,7 @@ if (!isMainThread && workerData?.modelLearning) {
       }
       return { content: trim(item.content, 180), dimension: item.dimension };
     });
-    const now = new Date().toISOString();
+    const now = mutationTimestamp();
     // Append atomically; empty/invalid responses never erase prior learning.
     // Re-read after the model returns so concurrent human edits and disabled entries win.
     const existingTexts = new Set(listPlaybook().map(p => p.content));
@@ -624,7 +631,7 @@ if (!isMainThread && workerData?.modelLearning) {
     }
 
     if (action === 'playbook-save') {
-      const now = new Date().toISOString();
+      const now = mutationTimestamp();
       const content = trim(data.content, 180);
       if (!content) throw new Error('写法内容不能为空');
       const dimension = PLAYBOOK_DIMENSIONS.has(data.dimension) ? data.dimension : 'general';
@@ -659,7 +666,7 @@ if (!isMainThread && workerData?.modelLearning) {
       const fromNames = (Array.isArray(data.fromNames) ? data.fromNames : []).map(n => trim(n, 120)).filter(Boolean);
       const toName = trim(data.toName, 120);
       if (!fromNames.length || !toName) throw new Error('请选择要合并的产品并填写目标产品名称');
-      const now = new Date().toISOString();
+      const now = mutationTimestamp();
       const targets = fromNames.filter(n => n !== toName);
       if (!targets.length) return { ok: true, updated: 0 };
       const rows = db.prepare("SELECT id, analysis FROM samples WHERE status IN ('ready','review','disabled')").all();
@@ -688,7 +695,7 @@ if (!isMainThread && workerData?.modelLearning) {
     if (action === 'batch') {
       const op = String(data.op || '');
       const ids = (Array.isArray(data.ids) ? data.ids : []).map(x => trim(x, 32)).filter(Boolean).slice(0, 200);
-      const now = new Date().toISOString();
+      const now = mutationTimestamp();
       if (op === 'retry-all-errors') {
         const info = db.prepare("UPDATE samples SET status='pending', attempts=0, nextAttempt=0, error='', updatedAt=? WHERE status='error' AND humanEdited=0").run(now);
         return { ok: true, affected: Number(info.changes || 0) };
@@ -723,7 +730,7 @@ if (!isMainThread && workerData?.modelLearning) {
 
     const row = db.prepare('SELECT * FROM samples WHERE id=?').get(trim(data.id, 32));
     if (!row) throw new Error('学习记录不存在');
-    const now = new Date().toISOString();
+    const now = mutationTimestamp();
     if (action === 'save') {
       if (data.expectedUpdatedAt && row.updatedAt !== data.expectedUpdatedAt) {
         throw new Error('该记录已被其他同事修改，请刷新后重试');
@@ -786,14 +793,14 @@ if (!isMainThread && workerData?.modelLearning) {
       const analysis = normalizeLearning(raw, row.text);
       if (!analysis.product.name || /未知/.test(analysis.product.category)) analysis.uncertain = true;
       db.prepare("UPDATE samples SET analysis=?,status=?,error='',updatedAt=? WHERE id=? AND humanEdited=0 AND status='processing'")
-        .run(JSON.stringify(analysis), analysis.uncertain ? 'review' : 'ready', new Date().toISOString(), row.id);
+        .run(JSON.stringify(analysis), analysis.uncertain ? 'review' : 'ready', mutationTimestamp(), row.id);
       lastError = '';
       publish();
     } catch (e) {
       const yielded = controller.signal.reason === 'foreground';
       lastError = yielded ? lastError : trim(e.message, 200);
       db.prepare("UPDATE samples SET status=?, attempts=attempts+?,nextAttempt=?,error=?,updatedAt=? WHERE id=? AND humanEdited=0 AND status='processing'")
-        .run(yielded ? 'pending' : 'error', yielded ? 0 : 1, yielded ? 0 : Date.now() + timing.retryMs, yielded ? '' : lastError, new Date().toISOString(), row.id);
+        .run(yielded ? 'pending' : 'error', yielded ? 0 : 1, yielded ? 0 : Date.now() + timing.retryMs, yielded ? '' : lastError, mutationTimestamp(), row.id);
     } finally {
       clearTimeout(timeout);
       controller = null;

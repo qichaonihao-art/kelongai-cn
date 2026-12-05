@@ -1,0 +1,258 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { EventEmitter } from 'node:events';
+import { Worker } from 'node:worker_threads';
+import { createInsightsStore, beijingDay, insightRange } from './usage-insights-store.mjs';
+import { classifyInsightRoute, createUsageInsights } from './usage-insights.mjs';
+
+const day = '2026-12-05', base = Date.parse(day + 'T10:00:00+08:00');
+let seq = 0;
+function emit(store, kind, data, at = base, module = 'copy_transfer') { store.ingest({ id: 'event-' + (++seq), at, module, kind, data }); }
+async function until(fn) { for (let i = 0; i < 250; i++) { const r = await fn(); if (r) return r; await new Promise(r => setTimeout(r, 10)); } throw new Error('等待使用洞察超时'); }
+
+test('dates use Beijing boundaries and only business routes are observed', () => {
+  assert.equal(beijingDay(Date.parse('2026-12-04T16:00:00Z')), day);
+  assert.equal(insightRange(day, day).start, Date.parse('2026-12-04T16:00:00Z'));
+  assert.throws(() => insightRange('bad', day));
+  assert.equal(classifyInsightRoute('/api/usage-stats'), null);
+  assert.equal(classifyInsightRoute('/api/model-learning/save'), null);
+  assert.equal(classifyInsightRoute('/api/voice-transfer/cleanup'), null);
+  assert.equal(classifyInsightRoute('/api/tts/aliyun').terminal, true);
+});
+
+test('deduplication, resource aliases and final outcomes distinguish operations from whole workflows', () => {
+  const store = createInsightsStore(':memory:');
+  try {
+    emit(store, 'start', { operation: 'upload', stage: 'upload' });
+    emit(store, 'link', { operation: 'upload', aliases: ['source-1'] });
+    emit(store, 'finish', { operation: 'upload', status: 'succeeded' }, base + 10);
+    emit(store, 'start', { operation: 'analysis', stage: 'analysis', queued: true }, base + 20);
+    emit(store, 'link', { operation: 'analysis', aliases: ['source-1', 'plan-1'] });
+    emit(store, 'running', { operation: 'analysis' }, base + 120);
+    emit(store, 'stage', { operation: 'analysis', stage: '转写' }, base + 130);
+    emit(store, 'stage', { operation: 'analysis', stage: '修改' }, base + 230);
+    emit(store, 'finish', { operation: 'analysis', status: 'failed' }, base + 430);
+    emit(store, 'start', { operation: 'render', stage: 'render', terminal: true }, base + 500);
+    emit(store, 'link', { operation: 'render', aliases: ['plan-1'] });
+    emit(store, 'finish', { operation: 'render', status: 'succeeded' }, base + 1000);
+    const duplicate = { id: 'same-id', at: base, module: 'copy_transfer', kind: 'download', data: {} };
+    store.ingest(duplicate); store.ingest(duplicate);
+    const s = store.summary(day, day);
+    assert.equal(s.workflows.observed, 1);
+    assert.equal(s.workflows.completed, 1);
+    assert.equal(s.workflows.recovered, 1);
+    assert.equal(s.modules[0].calls, 3);
+    assert.equal(s.modules[0].queueP95Ms, 100);
+    assert.equal(s.modules[0].successRate, 2 / 3);
+    assert.equal(s.habits.downloads, 1);
+    assert.equal(s.phases.find(p => p.stage === '转写').p95Ms, 100);
+    assert.equal(s.phases.find(p => p.stage === '修改').p95Ms, 200);
+  } finally { store.close(); }
+});
+
+test('cancelled and unknown operations do not become failures or success-rate denominators', () => {
+  const store = createInsightsStore(':memory:');
+  try {
+    for (const status of ['unknown', 'cancelled', 'queued']) { emit(store, 'start', { operation: status, stage: status }); emit(store, 'finish', { operation: status, status }, base + 100); }
+    const s = store.summary(day, day);
+    assert.equal(s.modules[0].failed, 0);
+    assert.equal(s.modules[0].successRate, null);
+    assert.equal(s.workflows.completed, 0);
+  } finally { store.close(); }
+});
+
+test('reports require real evidence, keep reviewed suggestions and snapshot history, and enforce manual budget', () => {
+  const store = createInsightsStore(':memory:');
+  try {
+    emit(store, 'start', { operation: 'one', stage: 'render', terminal: true });
+    emit(store, 'finish', { operation: 'one', status: 'succeeded' }, base + 100);
+    const snapshot = store.summary(day, day);
+    const report = store.enqueue('manual', day, day);
+    const item = { title: '核查流程', evidenceIds: ['workflows'], impact: '样本少，影响待核查', action: '继续观察', confidence: 'low', validation: '比较后续一周结果' };
+    assert.throws(() => store.saveSuggestions(report, snapshot, { suggestions: [{ ...item, evidenceIds: ['invented-id'] }] }), /证据/);
+    store.saveSuggestions(report, snapshot, { suggestions: [item] });
+    const suggestion = store.reportList()[0].suggestions[0];
+    store.decide(suggestion.id, 'implemented', '已修改，等待验证');
+    assert.equal(store.reportList()[0].suggestions[0].decision, 'implemented');
+    assert.throws(() => store.saveSuggestions(report, snapshot, { missing: [] }));
+    assert.equal(store.reportList()[0].suggestions.length, 1);
+    store.db.prepare('UPDATE reports SET updated=0 WHERE id=?').run(report.id);
+    const next = store.enqueue('manual', day, day);
+    assert.notEqual(next.id, report.id);
+    store.saveSuggestions(next, snapshot, { suggestions: [] });
+    assert.equal(store.reportList().find(r => r.id === report.id).suggestions[0].note, '已修改，等待验证');
+    store.db.prepare('UPDATE reports SET updated=0').run();
+    const third = store.enqueue('manual', day, day);
+    store.saveSuggestions(third, snapshot, { suggestions: [] });
+    store.db.prepare('UPDATE reports SET updated=0').run();
+    assert.throws(() => store.enqueue('manual', day, day), /上限/);
+  } finally { store.close(); }
+});
+
+test('restart leaves interrupted work unknown and preserves completed reports', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'insight-store-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  let store = createInsightsStore(path.join(dir, 'test.sqlite'));
+  emit(store, 'start', { operation: 'interrupted', stage: 'analysis' });
+  store.close(); store = createInsightsStore(path.join(dir, 'test.sqlite'));
+  assert.equal(store.summary(day, day).recent[0].status, 'unknown');
+  assert.equal(store.summary(day, day).modules[0].failed, 0);
+  store.close();
+});
+
+function fakeRequest(route = '/api/tts/aliyun', method = 'POST') {
+  const req = { method, headers: { 'user-agent': 'Chrome/130', 'x-usage-session': 'session-a', 'x-usage-workflow': 'flow-a' } };
+  const res = new EventEmitter(); res.statusCode = 200; res.writableFinished = true;
+  return { req, res, route };
+}
+
+test('background analysis yields to real requests, validates suggestions and records only safe client metadata', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'insight-worker-'));
+  let worker, calls = 0;
+  const service = createUsageInsights({ runtimeStateDir: dir, apiKey: 'fake', baseUrl: 'https://unused.invalid', timing: { intervalMs: 10, idleMs: 0, timeoutMs: 2000, retryMs: 10000 },
+    workerFactory: (_url, options) => { worker = new Worker(new URL('./test-fixtures/usage-insights-worker.mjs', import.meta.url), options); worker.on('message', m => { if (m.type === 'test-call') calls++; }); return worker; },
+  });
+  t.after(async () => { await service.close(); await rm(dir, { recursive: true, force: true }); });
+  const today = beijingDay();
+  await until(async () => { try { return await service.request('get'); } catch { return false; } });
+  const first = fakeRequest(); service.observe(first.req, first.res, first.route);
+  service.attach(first.req, { text: 'PRIVATE PRODUCT SCRIPT', apiKey: 'PRIVATE KEY', model: 'test-model' });
+  first.res.emit('finish');
+  service.clientEvents([{ module: 'voice', kind: 'text_revision', session: 'session-a', changedChars: 3, text: 'PRIVATE KEY' }]);
+  const active = fakeRequest(); service.observe(active.req, active.res, active.route);
+  await service.request('analyze', { from: today, to: today });
+  await new Promise(r => setTimeout(r, 40)); assert.equal(calls, 0);
+  active.res.emit('finish');
+  await until(() => calls === 1);
+  const interruption = fakeRequest(); service.observe(interruption.req, interruption.res, interruption.route);
+  await until(async () => (await service.request('get')).reports[0].status === 'queued');
+  assert.equal((await service.request('get')).reports[0].attempts, 0);
+  interruption.res.emit('finish');
+  await until(() => calls === 2);
+  worker.postMessage({ type: 'test-response', output: { suggestions: [{ title: '继续核查', evidenceIds: ['workflows'], impact: '样本少', action: '观察后续使用', confidence: 'low', validation: '比较下周数据' }] } });
+  const report = await until(async () => { const d = await service.request('get'); return d.reports[0].status === 'ready' && d; });
+  assert.equal(report.reports[0].suggestions.length, 1);
+  assert.equal(JSON.stringify(report).includes('PRIVATE'), false);
+  assert.equal(report.summary.habits.revisions, 1);
+});
+
+test('asynchronous submission is not completed work; provider polling records a single terminal result', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'insight-remote-'));
+  const service = createUsageInsights({ runtimeStateDir: dir, apiKey: '', baseUrl: '' });
+  t.after(async () => { await service.close(); await rm(dir, { recursive: true, force: true }); });
+  await until(async () => { try { return await service.request('get'); } catch { return false; } });
+  const submit = fakeRequest('/api/seedance/tasks');
+  delete submit.req.headers['x-usage-workflow'];
+  service.observe(submit.req, submit.res, submit.route);
+  service.result(submit.res, { id: 'remote-a', status: 'queued' });
+  submit.res.emit('finish');
+  assert.equal((await service.request('get')).summary.workflows.completed, 0);
+  const poll = fakeRequest('/api/seedance/tasks/remote-a', 'GET');
+  service.observe(poll.req, poll.res, poll.route);
+  service.result(poll.res, { id: 'remote-a', status: 'succeeded' });
+  let result = await service.request('get');
+  assert.equal(result.summary.workflows.completed, 1);
+  assert.equal(result.summary.workflows.observed, 1);
+  const end = result.summary.recent.find(r => r.id === 'remote-creative-remote-a').ended;
+  service.result(poll.res, { id: 'remote-a', status: 'succeeded' });
+  result = await service.request('get');
+  assert.equal(result.summary.recent.find(r => r.id === 'remote-creative-remote-a').ended, end);
+  assert.equal(result.summary.modules[0].calls, 2);
+});
+
+test('unified diagnostic export includes all small-range journeys rather than only the dashboard preview', () => {
+  const store = createInsightsStore(':memory:');
+  try {
+    for (let i = 0; i < 70; i++) {
+      emit(store, 'start', { operation: 'op-' + i, stage: 'render', terminal: true }, base + i * 100);
+      emit(store, 'finish', { operation: 'op-' + i, status: 'succeeded' }, base + i * 100 + 50);
+    }
+    assert.equal(store.summary(day, day).recent.length, 40);
+    const bundle = store.diagnosticExport(day, day);
+    assert.equal(bundle.operations.length, 70);
+    assert.equal(bundle.timeline.length, 140);
+    assert.equal(bundle.completeness.operationTotal, 70);
+    assert.equal(bundle.completeness.truncated, false);
+    assert.ok(bundle.omitted.includes('口播及输入全文'));
+  } finally { store.close(); }
+});
+
+test('stream errors carried in HTTP 200 are failures, while incomplete streams remain unknown', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'insight-stream-'));
+  const service = createUsageInsights({ runtimeStateDir: dir, apiKey: '', baseUrl: '' });
+  t.after(async () => { await service.close(); await rm(dir, { recursive: true, force: true }); });
+  await until(async () => { try { return await service.request('get'); } catch { return false; } });
+  const fail = fakeRequest('/api/doubao/multimodal');
+  service.observe(fail.req, fail.res, fail.route);
+  service.stream(fail.res, 'error', { error: 'PRIVATE ERROR BODY', diagnostic: { code: 'stream_error' } });
+  fail.res.emit('finish');
+  const unknown = fakeRequest('/api/qwen/multimodal');
+  service.observe(unknown.req, unknown.res, unknown.route);
+  service.stream(unknown.res, 'answer.delta', { delta: 'PRIVATE CONTENT' });
+  unknown.res.emit('finish');
+  const result = await service.request('export');
+  assert.equal(result.summary.modules[0].failed, 1);
+  assert.equal(result.summary.modules[0].unknown, 1);
+  assert.equal(JSON.stringify(result).includes('PRIVATE'), false);
+});
+
+test('daily reports are queued automatically for previous-day usage without manual action', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'insight-daily-'));
+  const yesterday = beijingDay(Date.now() - 86400000);
+  const at = Date.parse(yesterday + 'T10:00:00+08:00');
+  const store = createInsightsStore(path.join(dir, 'usage-insights.sqlite'));
+  emit(store, 'start', { operation: 'daily-one', stage: 'render', terminal: true }, at);
+  emit(store, 'finish', { operation: 'daily-one', status: 'succeeded' }, at + 1000);
+  store.close();
+  let worker, calls = 0;
+  const service = createUsageInsights({ runtimeStateDir: dir, apiKey: 'fake', baseUrl: 'https://unused.invalid', timing: { intervalMs: 10, idleMs: 0 },
+    workerFactory: (_url, options) => { worker = new Worker(new URL('./test-fixtures/usage-insights-worker.mjs', import.meta.url), options); worker.on('message', m => { if (m.type === 'test-call') calls++; }); return worker; },
+  });
+  t.after(async () => { await service.close(); await rm(dir, { recursive: true, force: true }); });
+  await until(() => calls > 0);
+  worker.postMessage({ type: 'test-response', output: { suggestions: [] } });
+  const daily = await until(async () => { const d = await service.request('get'); return d.reports.find(r => r.kind === 'daily' && r.status === 'ready'); });
+  assert.equal(daily.from_day, yesterday);
+  assert.equal(daily.snapshot.workflows.completed, 1);
+});
+
+test('worker recovery replays buffered final outcomes without blocking business requests', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'insight-recovery-'));
+  let worker, workers = 0;
+  const service = createUsageInsights({ runtimeStateDir: dir, apiKey: '', baseUrl: '', timing: { restartMs: 10 },
+    workerFactory: (url, options) => { workers++; worker = new Worker(url, options); return worker; },
+  });
+  t.after(async () => { await service.close(); await rm(dir, { recursive: true, force: true }); });
+  await until(async () => { try { return await service.request('get'); } catch { return false; } });
+  const operation = fakeRequest(); service.observe(operation.req, operation.res, operation.route);
+  await service.request('get');
+  await worker.terminate();
+  operation.res.emit('finish');
+  const recovered = await until(async () => { try { const d = await service.request('get'); return workers > 1 && d.summary.workflows.completed === 1 && d; } catch { return false; } });
+  assert.equal(recovered.summary.modules[0].calls, 1);
+  assert.equal(recovered.summary.modules[0].failed, 0);
+});
+
+test('automatic video batch journeys preserve failed attempts even when retry counters reset', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'insight-batch-'));
+  const service = createUsageInsights({ runtimeStateDir: dir, apiKey: '', baseUrl: '' });
+  t.after(async () => { await service.close(); await rm(dir, { recursive: true, force: true }); });
+  await until(async () => { try { return await service.request('get'); } catch { return false; } });
+  const task = { id: 123, batchRunId: 'batch-a', retryCount: 0, saveRetryCount: 0, duration: 8, prompt: 'PRIVATE PROMPT', videoUrl: 'https://secret.invalid/signed', errorMessage: '' };
+  for (const status of ['queued', 'generating_prompt', 'failed']) service.recordBatchTask({ ...task, status });
+  // Human retry may reset counters; it still creates a distinct attempt.
+  await new Promise(r => setTimeout(r, 5));
+  for (const status of ['queued', 'generating_video', 'saving_to_library', 'completed', 'completed']) service.recordBatchTask({ ...task, seedanceTaskId: 'provider-task-a', status });
+  const result = await service.request('export');
+  assert.equal(result.summary.workflows.observed, 1);
+  assert.equal(result.summary.workflows.completed, 1);
+  assert.equal(result.summary.workflows.recovered, 1);
+  assert.equal(result.summary.modules[0].calls, 2);
+  assert.equal(result.summary.modules[0].failed, 1);
+  assert.ok(result.operations.some(op => op.data.providerTaskId === 'provider-task-a'));
+  assert.equal(JSON.stringify(result).includes('PRIVATE'), false);
+  assert.equal(JSON.stringify(result).includes('secret.invalid'), false);
+});

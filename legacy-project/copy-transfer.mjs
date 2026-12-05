@@ -1,3 +1,4 @@
+import { retainMediaFiles } from './media-lifetime.mjs';
 import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { link, mkdir, rm, stat } from 'node:fs/promises';
@@ -289,7 +290,7 @@ export function createCopyTransferService({ uploadTempDir, voiceService, exec, e
     onProgress('核对转写时间轴', 74);
     const sentences = normalizeCopySentences(separated.sentences, separated.endSeconds);
     onProgress('Flash 对照产品信息修改文案', 78);
-    const edits = await editText({ sentences, profile, painting });
+    const edits = await editText({ sentences, profile, painting, onProgress });
     const revised = applyCopyEdits(sentences, edits);
     const speakerMap = new Map(separated.speakers.map((sp) => [String(sp.speakerId), sp]));
     const needsReview = Boolean(painting) || separated.speakers.length > 1 || revised.some((s) => s.needsReview || (s.changes.length && (!speakerMap.has(s.speakerId) || speakerMap.get(s.speakerId).durationSeconds < 3)));
@@ -369,7 +370,7 @@ export function createCopyTransferService({ uploadTempDir, voiceService, exec, e
       const speakerSentences = plan.sentences.filter((item) => item.speakerId === sentence.speakerId);
       const speechRate = estimateCopySpeechRate(sentence, speakerSentences);
       const speech = buildCopySpeech(sentence.revised, slot, sentence.pauses);
-      const generated = await voiceService.synthesizeMp3({ vocalId: speaker.vocalId, rate: speechRate, ...speech }, req);
+      const generated = await voiceService.synthesizeMp3({ vocalId: speaker.vocalId, rate: speechRate, ...speech, onVoicePreparing: () => onProgress(`阿里云音色准备中 · ${completedCount}/${changedCount} 句`, 8 + Math.round(completedCount / Math.max(1, changedCount) * 68)) }, req);
       const rawAudioPath = path.join(uploadTempDir, path.basename(new URL(generated.audioUrl, 'http://localhost').pathname));
       let audioPath = await trimSpeechSilence(rawAudioPath);
       let length = await probeDuration(audioPath);
@@ -504,5 +505,18 @@ export function createCopyTransferService({ uploadTempDir, voiceService, exec, e
     } finally { await rm(folder, { recursive: true, force: true }); }
   }
 
-  return { analyze, render, bundle };
+  return {
+    analyze: async (...args) => {
+      const id = String(args[0]?.sourceId || '');
+      const release = retainMediaFiles(idPattern.test(id) ? [path.join(uploadTempDir, `${id}_vt_source`), path.join(uploadTempDir, `${id}_clip_source`)] : []);
+      try { return await analyze(...args); } finally { release(); }
+    },
+    render: async (...args) => {
+      const plan = plans.get(String(args[0]?.planId || ''));
+      const ids = plan ? [plan.vocalId, plan.musicId, ...plan.speakers.map(s => s.vocalId)].filter(Boolean) : [];
+      const release = retainMediaFiles(ids.flatMap(id => [path.join(uploadTempDir, `${id}_vt_vocal.wav`), path.join(uploadTempDir, `${id}_vt_music.wav`)]));
+      try { return await render(...args); } finally { release(); }
+    },
+    bundle,
+  };
 }

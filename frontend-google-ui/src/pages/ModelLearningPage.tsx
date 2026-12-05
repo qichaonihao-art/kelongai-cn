@@ -1,7 +1,26 @@
 import { useEffect, useState } from 'react';
 import {
-  Brain, Search, RefreshCw, X, Trash2, Sparkles, Plus, CheckSquare,
-  Square, Layers, BookOpen, GitMerge, RotateCcw, Check,
+  AlertCircle,
+  ArrowRight,
+  BookOpen,
+  Brain,
+  Check,
+  CheckCircle2,
+  CheckSquare,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  GitMerge,
+  Layers,
+  Pencil,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  Sparkles,
+  Square,
+  Trash2,
+  X,
 } from 'lucide-react';
 import ModuleQuickNav, { type ModuleId } from '@/src/components/ModuleQuickNav';
 import HomeBackButton from '@/src/components/HomeBackButton';
@@ -15,15 +34,32 @@ type Analysis = {
   uncertain: boolean;
 };
 type RecordItem = {
-  id: string; source: string; text: string; analysis: Analysis; status: string; humanEdited: boolean;
-  createdAt: string; updatedAt: string; error: string;
+  id: string;
+  source: string;
+  text: string;
+  analysis: Analysis;
+  status: string;
+  humanEdited: boolean;
+  createdAt: string;
+  updatedAt: string;
+  error: string;
   metadata: { original?: string; draft?: string };
 };
 type ProductSummary = {
-  name: string; categories: string[]; count: number; readyCount: number; reviewCount: number; latestAt: string;
+  name: string;
+  categories: string[];
+  count: number;
+  readyCount: number;
+  reviewCount: number;
+  latestAt: string;
 };
 type PlaybookItem = {
-  id: string; dimension: string; content: string; source: 'human' | 'auto'; enabled: boolean; updatedAt: string;
+  id: string;
+  dimension: string;
+  content: string;
+  source: 'human' | 'auto';
+  enabled: boolean;
+  updatedAt: string;
 };
 type Result = {
   records: RecordItem[];
@@ -38,20 +74,60 @@ type Result = {
 };
 
 const statusNames: Record<string, string> = {
-  pending: '待学习', processing: '学习中', ready: '已启用', review: '待确认',
-  error: '提炼失败', disabled: '已停用', archived: '仅留存',
+  pending: '待学习',
+  processing: '学习中',
+  ready: '已启用',
+  review: '待确认',
+  error: '提炼失败',
+  disabled: '已停用',
+  archived: '仅留存',
 };
 const sourceNames: Record<string, string> = {
-  'voice-clone': '声音克隆', 'voice-transfer': '音色转移', 'copy-transfer': '文案转移',
+  'voice-clone': '声音克隆',
+  'voice-transfer': '音色转移',
+  'copy-transfer': '文案转移',
 };
 const fields: Record<string, string> = {
-  name: '产品名称', category: '品类', theme: '画心主题', material: '材质', structure: '结构', scenes: '适用场景',
+  name: '产品名称',
+  category: '品类',
+  theme: '画心主题',
+  material: '材质',
+  structure: '结构',
+  scenes: '适用场景',
 };
 const dimensionNames: Record<string, string> = {
-  hook: '开头钩子', story: '寓意与故事', closing: '收尾引导', tone: '语言风格', general: '通用原则',
+  hook: '开头钩子',
+  story: '寓意与故事',
+  closing: '收尾引导',
+  tone: '语言风格',
+  general: '通用原则',
+};
+const dimensionBadgeClass: Record<string, string> = {
+  hook: 'border-violet-200/80 bg-violet-50 text-violet-700',
+  story: 'border-cyan-200/80 bg-cyan-50 text-cyan-800',
+  closing: 'border-amber-200/80 bg-amber-50 text-amber-800',
+  tone: 'border-rose-200/80 bg-rose-50 text-rose-700',
+  general: 'border-slate-200 bg-slate-100 text-slate-700',
 };
 const emptyBlueprint: Blueprint = { hook: '', story: '', closing: '' };
 const emptyAnalysis: Analysis = { product: {}, expressions: [], rules: [], blueprint: emptyBlueprint, uncertain: true };
+
+function getStatusBadge(status: string) {
+  switch (status) {
+    case 'ready':
+      return { badge: 'border-emerald-200/80 bg-emerald-50 text-emerald-700', dot: 'bg-emerald-500' };
+    case 'review':
+      return { badge: 'border-amber-200/90 bg-amber-50 text-amber-800', dot: 'bg-amber-500' };
+    case 'error':
+      return { badge: 'border-red-200/90 bg-red-50 text-red-700', dot: 'bg-red-500' };
+    case 'processing':
+      return { badge: 'border-violet-200 bg-violet-50 text-violet-700', dot: 'bg-violet-500 animate-pulse motion-reduce:animate-none' };
+    case 'disabled':
+      return { badge: 'border-slate-200 bg-slate-100 text-slate-500', dot: 'bg-slate-400' };
+    default:
+      return { badge: 'border-slate-200 bg-slate-50 text-slate-600', dot: 'bg-slate-400' };
+  }
+}
 
 async function request<T>(url: string, body?: unknown): Promise<T> {
   const response = await fetch(url, {
@@ -104,25 +180,39 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
     setLoading(true);
     const timer = setTimeout(() => {
       const params = new URLSearchParams({
-        search, status, source: sourceFilter, product: productFilter, offset: String(offset),
+        search,
+        status,
+        source: sourceFilter,
+        product: productFilter,
+        offset: String(offset),
       });
       request<Result>(`/api/model-learning?${params}`)
-        .then(result => {
+        .then((result) => {
           if (!cancelled) {
             setData(result);
             setError('');
             setSelectedIds(new Set());
           }
         })
-        .catch(e => { if (!cancelled) setError(e.message); })
-        .finally(() => { if (!cancelled) setLoading(false); });
+        .catch((e) => {
+          if (!cancelled) setError(e.message);
+        })
+        .finally(() => {
+          if (!cancelled) setLoading(false);
+        });
     }, 200);
-    return () => { cancelled = true; clearTimeout(timer); };
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
   }, [search, status, sourceFilter, productFilter, offset, refresh]);
 
-  const errorCount = data?.counts.find(c => c.status === 'error')?.count || 0;
-  const readyCount = data?.counts.find(c => c.status === 'ready')?.count || 0;
+  const totalCount = data?.counts.reduce((s, c) => s + c.count, 0) || 0;
+  const errorCount = data?.counts.find((c) => c.status === 'error')?.count || 0;
+  const readyCount = data?.counts.find((c) => c.status === 'ready')?.count || 0;
+  const reviewCount = data?.counts.find((c) => c.status === 'review')?.count || 0;
   const playbook = data?.playbook || [];
+  const enabledPlaybookCount = playbook.filter((p) => p.enabled).length;
   const products = data?.products || [];
 
   function open(row: RecordItem) {
@@ -158,7 +248,7 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
       });
       setEditing(null);
       setNotice(forceApprove ? '已确认并启用该学习记录' : '已保存修订');
-      setRefresh(x => x + 1);
+      setRefresh((x) => x + 1);
     } catch (e) {
       setError(e instanceof Error ? e.message : '保存失败');
     } finally {
@@ -172,7 +262,7 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
       await request('/api/model-learning/retry', { id: row.id });
       setEditing(null);
       setNotice('已重新加入学习队列');
-      setRefresh(x => x + 1);
+      setRefresh((x) => x + 1);
     } catch (e) {
       setError(e instanceof Error ? e.message : '重试失败');
     } finally {
@@ -187,7 +277,7 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
       await request('/api/model-learning/delete', { id: row.id });
       setEditing(null);
       setNotice('已删除该记录');
-      setRefresh(x => x + 1);
+      setRefresh((x) => x + 1);
     } catch (e) {
       setError(e instanceof Error ? e.message : '删除失败');
     } finally {
@@ -205,7 +295,7 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
       setSelectedIds(new Set());
       const label = op === 'approve' ? '确认启用' : op === 'disable' ? '停用' : op === 'delete' ? '删除' : '重新入队';
       setNotice(`已完成批量${label}（${res.affected ?? ids.length} 条）`);
-      setRefresh(x => x + 1);
+      setRefresh((x) => x + 1);
     } catch (e) {
       setError(e instanceof Error ? e.message : '批量操作失败');
     } finally {
@@ -223,7 +313,7 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
       setMergeSelected(new Set());
       setMergeTarget('');
       setNotice(`已将 ${res.updated} 条记录归并到「${toName}」`);
-      setRefresh(x => x + 1);
+      setRefresh((x) => x + 1);
     } catch (e) {
       setError(e instanceof Error ? e.message : '产品归并失败');
     } finally {
@@ -238,7 +328,7 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
       await request('/api/model-learning/playbook/save', { dimension: newDimension, content: newContent.trim(), enabled: true });
       setNewContent('');
       setNotice('已添加到团队通用写法');
-      setRefresh(x => x + 1);
+      setRefresh((x) => x + 1);
     } catch (e) {
       setError(e instanceof Error ? e.message : '添加失败');
     } finally {
@@ -256,7 +346,7 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
         enabled: patch.enabled ?? item.enabled,
       });
       setEditingPlaybookId(null);
-      setRefresh(x => x + 1);
+      setRefresh((x) => x + 1);
     } catch (e) {
       setError(e instanceof Error ? e.message : '更新失败');
     } finally {
@@ -268,7 +358,7 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
     setSaving(true);
     try {
       await request('/api/model-learning/playbook/delete', { id });
-      setRefresh(x => x + 1);
+      setRefresh((x) => x + 1);
     } catch (e) {
       setError(e instanceof Error ? e.message : '删除失败');
     } finally {
@@ -282,7 +372,7 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
     try {
       const res = await request<{ added: number }>('/api/model-learning/playbook/synthesize', {});
       setNotice(`已从已启用样本中归纳出 ${res.added} 条团队通用写法（人工条目已保留）`);
-      setRefresh(x => x + 1);
+      setRefresh((x) => x + 1);
     } catch (e) {
       setError(e instanceof Error ? e.message : '自动归纳失败');
     } finally {
@@ -291,9 +381,10 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
   }
 
   function toggleSelect(id: string) {
-    setSelectedIds(prev => {
+    setSelectedIds((prev) => {
       const next = new Set(prev);
-      if (next.has(id)) next.delete(id); else next.add(id);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
       return next;
     });
   }
@@ -302,224 +393,518 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
     const rows = data?.records || [];
     if (!rows.length) return;
     if (selectedIds.size === rows.length) setSelectedIds(new Set());
-    else setSelectedIds(new Set(rows.map(r => r.id)));
+    else setSelectedIds(new Set(rows.map((r) => r.id)));
   }
 
-  const input = 'w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-violet-400';
+  const inputClass =
+    'w-full rounded-xl border border-slate-200/90 bg-[#f8f9fb] px-3.5 py-2 text-sm text-slate-900 outline-none transition-colors placeholder:text-slate-400 focus:border-[#7C3AED] focus:bg-white focus:ring-4 focus:ring-[#7C3AED]/10 disabled:opacity-60';
+  const cardClass =
+    'rounded-[20px] border border-black/[0.06] bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04),0_10px_28px_-14px_rgba(15,23,42,0.08)]';
 
   return (
-    <div className="min-h-screen bg-[#f7f8fa] px-4 py-5 text-slate-800 sm:px-6">
-      <div className="mx-auto flex max-w-6xl items-center gap-2">
-        <HomeBackButton onClick={onBack} />
-        <ModuleQuickNav current="learning" onNavigate={onNavigate} />
-      </div>
-
-      <main className="mx-auto max-w-5xl pb-16 pt-10">
-        <div className="flex items-start justify-between gap-4">
-          <div>
-            <h1 className="flex items-center gap-3 text-2xl font-semibold">
-              <Brain className="size-6 text-violet-700" />模型学习
-            </h1>
-            <p className="mt-2 text-sm leading-6 text-slate-500">
-              沉淀团队的跨品类文案思路与产品表达。供文案转移与后续主动创作模块调用，人工修订永不被覆盖。
-            </p>
+    <div className="flex min-h-screen flex-col bg-[#f7f8fa] text-[#1E1B4B]">
+      {/* Sticky Minimal Glass Top Bar */}
+      <header className="sticky top-0 z-30 flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-black/[0.06] bg-white/85 px-4 py-2 backdrop-blur-md md:px-6">
+        <div className="flex min-w-0 flex-wrap items-center gap-3">
+          <HomeBackButton onClick={onBack} />
+          <ModuleQuickNav current="learning" onNavigate={onNavigate} />
+        </div>
+        <div className="flex items-center gap-2.5">
+          <div className="hidden items-center gap-2 rounded-full bg-violet-50 px-3 py-1 text-xs font-medium text-violet-700 sm:flex">
+            <span
+              className={`size-1.5 rounded-full ${
+                data?.running ? 'animate-pulse bg-[#7C3AED] motion-reduce:animate-none' : 'bg-emerald-500'
+              }`}
+            />
+            <span>{data?.running ? '后台提炼中' : '空闲时自动学习'}</span>
           </div>
           <button
+            type="button"
             disabled={loading}
-            onClick={() => setRefresh(x => x + 1)}
-            className="rounded-full border border-slate-200 bg-white p-2.5 hover:border-violet-300 disabled:opacity-40"
-            aria-label="刷新"
+            onClick={() => setRefresh((x) => x + 1)}
+            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 transition-colors hover:border-violet-200 hover:bg-violet-50/50 hover:text-violet-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]/30 disabled:cursor-not-allowed disabled:opacity-40"
+            aria-label="刷新学习记录"
           >
-            <RefreshCw className={`size-4 ${loading ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`size-3.5 ${loading ? 'animate-spin motion-reduce:animate-none' : ''}`} />
+            <span className="hidden sm:inline">刷新</span>
           </button>
         </div>
+      </header>
 
-        {/* Navigation tabs */}
-        <div className="mt-6 flex flex-wrap items-center gap-2 border-b border-slate-200 pb-3">
+      <main className="mx-auto w-full max-w-[74rem] flex-1 space-y-5 px-4 pb-20 pt-6 md:px-6">
+        {/* Page Header */}
+        <div className="flex flex-wrap items-center justify-between gap-4 px-1">
+          <div className="flex items-center gap-3.5">
+            <span className="flex size-11 shrink-0 items-center justify-center rounded-2xl bg-[#7C3AED]/[0.1] text-[#7C3AED]">
+              <Brain className="size-5" strokeWidth={2} />
+            </span>
+            <div>
+              <h1 className="text-xl font-semibold tracking-[-0.025em] text-[#1E1B4B]">模型学习</h1>
+              <p className="mt-0.5 text-xs text-slate-500">
+                沉淀团队的跨品类文案思路与产品表达，供文案转移与创作模块调用，人工修订永不被覆盖
+              </p>
+            </div>
+          </div>
+
+          {/* Segmented View Tabs */}
+          <div className="inline-flex flex-wrap items-center gap-1 rounded-xl bg-slate-200/60 p-1" role="tablist" aria-label="模型学习视图">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'records'}
+              onClick={() => setTab('records')}
+              className={`inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg px-3.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]/30 ${
+                tab === 'records'
+                  ? 'bg-white text-[#7C3AED] shadow-[0_1px_2px_rgba(15,23,42,0.08)]'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <BookOpen className="size-3.5" />
+              学习记录
+              <span className="font-mono text-[11px] opacity-75 tabular-nums">{totalCount}</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'products'}
+              onClick={() => setTab('products')}
+              className={`inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg px-3.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]/30 ${
+                tab === 'products'
+                  ? 'bg-white text-[#7C3AED] shadow-[0_1px_2px_rgba(15,23,42,0.08)]'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Layers className="size-3.5" />
+              按产品查看
+              <span className="font-mono text-[11px] opacity-75 tabular-nums">{products.length}</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'playbook'}
+              onClick={() => setTab('playbook')}
+              className={`inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg px-3.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]/30 ${
+                tab === 'playbook'
+                  ? 'bg-white text-[#7C3AED] shadow-[0_1px_2px_rgba(15,23,42,0.08)]'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Sparkles className="size-3.5" />
+              团队通用写法
+              <span className="font-mono text-[11px] opacity-75 tabular-nums">{enabledPlaybookCount}</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Overview KPI Strip */}
+        <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
           <button
-            onClick={() => setTab('records')}
-            className={`flex items-center gap-1.5 rounded-full px-4 py-1.5 text-sm font-medium transition ${tab === 'records' ? 'bg-violet-800 text-white' : 'bg-white text-slate-600 hover:bg-slate-100'}`}
+            type="button"
+            onClick={() => {
+              setTab('records');
+              setStatus('');
+              setOffset(0);
+            }}
+            className={`${cardClass} cursor-pointer p-4 text-left transition-colors hover:border-violet-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]/30`}
           >
-            <BookOpen className="size-4" />学习记录
-            <span className="ml-1 text-xs opacity-80">({data?.counts.reduce((s, c) => s + c.count, 0) || 0})</span>
+            <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+              <span>累计学习样本</span>
+              <BookOpen className="size-3.5 text-[#7C3AED]" />
+            </div>
+            <div className="mt-2 font-mono text-2xl font-bold tracking-tight text-[#1E1B4B] tabular-nums">{totalCount}</div>
+            <p className="mt-1 text-[11px] text-slate-400">覆盖 {products.length} 个已识别产品</p>
           </button>
+
           <button
-            onClick={() => setTab('products')}
-            className={`flex items-center gap-1.5 rounded-full px-4 py-1.5 text-sm font-medium transition ${tab === 'products' ? 'bg-violet-800 text-white' : 'bg-white text-slate-600 hover:bg-slate-100'}`}
+            type="button"
+            onClick={() => {
+              setTab('records');
+              setStatus('ready');
+              setOffset(0);
+            }}
+            className={`${cardClass} cursor-pointer p-4 text-left transition-colors hover:border-emerald-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/30`}
           >
-            <Layers className="size-4" />按产品查看
-            <span className="ml-1 text-xs opacity-80">({products.length})</span>
+            <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+              <span>已启用参考</span>
+              <CheckCircle2 className="size-3.5 text-emerald-600" />
+            </div>
+            <div className="mt-2 font-mono text-2xl font-bold tracking-tight text-emerald-700 tabular-nums">{readyCount}</div>
+            <p className="mt-1 text-[11px] text-slate-400">正在为改写与创作提供上下文</p>
           </button>
+
           <button
+            type="button"
+            onClick={() => {
+              setTab('records');
+              setStatus('review');
+              setOffset(0);
+            }}
+            className={`${cardClass} cursor-pointer p-4 text-left transition-colors hover:border-amber-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500/30`}
+          >
+            <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+              <span>待人工确认</span>
+              <Clock className="size-3.5 text-amber-600" />
+            </div>
+            <div className="mt-2 font-mono text-2xl font-bold tracking-tight text-amber-700 tabular-nums">{reviewCount}</div>
+            <p className="mt-1 text-[11px] text-slate-400">
+              {errorCount > 0 ? `另有 ${errorCount} 条提炼失败待重试` : '核对后即可一键启用'}
+            </p>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setTab('playbook')}
-            className={`flex items-center gap-1.5 rounded-full px-4 py-1.5 text-sm font-medium transition ${tab === 'playbook' ? 'bg-violet-800 text-white' : 'bg-white text-slate-600 hover:bg-slate-100'}`}
+            className={`${cardClass} cursor-pointer p-4 text-left transition-colors hover:border-cyan-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0891B2]/30`}
           >
-            <Sparkles className="size-4" />团队通用写法
-            <span className="ml-1 text-xs opacity-80">({playbook.filter(p => p.enabled).length})</span>
+            <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+              <span>团队通用写法</span>
+              <Sparkles className="size-3.5 text-[#0891B2]" />
+            </div>
+            <div className="mt-2 font-mono text-2xl font-bold tracking-tight text-[#0891B2] tabular-nums">{enabledPlaybookCount}</div>
+            <p className="mt-1 text-[11px] text-slate-400">跨品类共用的开头与表达法则</p>
           </button>
-        </div>
+        </section>
 
+        {/* System Feedback Banners */}
         {data && !data.configured && (
-          <p className="mt-4 rounded-xl bg-amber-50 p-4 text-sm text-amber-900">
-            文案已留存。服务端配置 DeepSeek 后，会在空闲时自动提炼。
-          </p>
+          <div className="flex items-center gap-2.5 rounded-2xl border border-amber-200/80 bg-amber-50/80 px-4 py-3 text-xs font-medium text-amber-900">
+            <AlertCircle className="size-4 shrink-0 text-amber-600" />
+            <span>文案已留存。服务端配置 DeepSeek 后，会在空闲时自动提炼。</span>
+          </div>
         )}
-        {error && <p role="alert" className="mt-4 rounded-xl bg-red-50 p-4 text-sm text-red-700">{error}</p>}
-        {notice && !error && <p className="mt-4 rounded-xl bg-emerald-50 p-3.5 text-sm text-emerald-800">{notice}</p>}
+        {error && (
+          <div role="alert" className="flex items-center gap-2.5 rounded-2xl border border-red-200/80 bg-red-50/85 px-4 py-3 text-xs font-medium text-red-700">
+            <AlertCircle className="size-4 shrink-0 text-red-600" />
+            <span>{error}</span>
+          </div>
+        )}
+        {notice && !error && (
+          <div className="flex items-center justify-between gap-2.5 rounded-2xl border border-emerald-200/80 bg-emerald-50/80 px-4 py-3 text-xs font-medium text-emerald-800">
+            <span className="flex items-center gap-2">
+              <CheckCircle2 className="size-4 shrink-0 text-emerald-600" />
+              {notice}
+            </span>
+            <button type="button" onClick={() => setNotice('')} className="cursor-pointer text-emerald-600 hover:text-emerald-900" aria-label="关闭提示">
+              <X className="size-3.5" />
+            </button>
+          </div>
+        )}
         {data?.lastError && !error && (
-          <p className="mt-4 rounded-xl bg-amber-50 p-3.5 text-sm text-amber-900">最近一次后台提示：{data.lastError}</p>
+          <div className="flex items-center gap-2.5 rounded-2xl border border-amber-200/80 bg-amber-50/70 px-4 py-3 text-xs font-medium text-amber-900">
+            <AlertCircle className="size-4 shrink-0 text-amber-600" />
+            <span>最近一次后台提示：{data.lastError}</span>
+          </div>
         )}
 
         {/* TAB 1: LEARNING RECORDS */}
         {tab === 'records' && (
-          <div className="mt-5">
-            <div className="mb-4 flex flex-wrap items-center gap-2 text-xs text-slate-600">
-              <button
-                onClick={() => { setStatus(''); setOffset(0); }}
-                className={`rounded-full border px-3 py-1.5 transition ${status === '' ? 'border-violet-400 bg-violet-50 text-violet-800' : 'border-slate-200 bg-white'}`}
-              >
-                全部 {data?.counts.reduce((s, c) => s + c.count, 0) || 0}
-              </button>
-              {data?.counts.map(c => (
+          <div className="space-y-4">
+            {/* Unified Filter & Search Card */}
+            <section className={`${cardClass} p-4 sm:p-5`}>
+              <div className="flex flex-wrap items-center gap-2 text-xs">
                 <button
-                  key={c.status}
-                  onClick={() => { setStatus(status === c.status ? '' : c.status); setOffset(0); }}
-                  className={`rounded-full border px-3 py-1.5 transition ${status === c.status ? 'border-violet-400 bg-violet-50 text-violet-800' : 'border-slate-200 bg-white'}`}
+                  type="button"
+                  onClick={() => {
+                    setStatus('');
+                    setOffset(0);
+                  }}
+                  className={`cursor-pointer rounded-full border px-3 py-1.5 font-medium transition-colors ${
+                    status === ''
+                      ? 'border-[#7C3AED] bg-violet-50 text-[#7C3AED]'
+                      : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:text-slate-900'
+                  }`}
                 >
-                  {statusNames[c.status] || c.status} {c.count}
+                  全部 <span className="ml-0.5 font-mono tabular-nums">{totalCount}</span>
                 </button>
-              ))}
-              {errorCount > 0 && (
-                <button
-                  disabled={saving}
-                  onClick={() => void runBatch('retry-all-errors')}
-                  className="ml-auto flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-3 py-1.5 text-amber-800 hover:bg-amber-100 disabled:opacity-40"
-                >
-                  <RotateCcw className="size-3.5" />一键重试全部失败 ({errorCount})
-                </button>
-              )}
-            </div>
-
-            {productFilter && (
-              <div className="mb-4 flex items-center gap-2 text-sm">
-                <span className="rounded-full bg-violet-100 px-3 py-1 text-violet-800">
-                  当前筛选产品：{productFilter}
-                </span>
-                <button onClick={() => { setProductFilter(''); setOffset(0); }} className="text-xs text-slate-500 underline">
-                  清除产品筛选
-                </button>
-              </div>
-            )}
-
-            <div className="mb-4 flex flex-wrap gap-3">
-              <label className="relative min-w-56 flex-1">
-                <Search className="absolute left-3 top-3 size-4 text-slate-400" />
-                <input
-                  aria-label="搜索文案与产品"
-                  value={search}
-                  onChange={e => { setSearch(e.target.value); setOffset(0); }}
-                  placeholder="搜索产品、词句或写法"
-                  className={`${input} pl-9`}
-                />
-              </label>
-              <select
-                aria-label="来源筛选"
-                value={sourceFilter}
-                onChange={e => { setSourceFilter(e.target.value); setOffset(0); }}
-                className={`${input} !w-auto`}
-              >
-                <option value="">全部来源</option>
-                {Object.entries(sourceNames).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-              </select>
-              <select
-                aria-label="学习状态"
-                value={status}
-                onChange={e => { setStatus(e.target.value); setOffset(0); }}
-                className={`${input} !w-auto`}
-              >
-                <option value="">全部状态</option>
-                {Object.entries(statusNames).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-              </select>
-            </div>
-
-            {/* Batch action bar */}
-            {(data?.records.length || 0) > 0 && (
-              <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs text-slate-600">
-                <button onClick={toggleSelectAll} className="flex items-center gap-1.5 hover:text-violet-700">
-                  {selectedIds.size > 0 && selectedIds.size === (data?.records.length || 0)
-                    ? <CheckSquare className="size-4 text-violet-700" />
-                    : <Square className="size-4 text-slate-400" />}
-                  {selectedIds.size > 0 ? `已选 ${selectedIds.size} 条` : '全选当前页'}
-                </button>
-                {selectedIds.size > 0 && (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button disabled={saving} onClick={() => void runBatch('approve')} className="rounded-full bg-violet-50 px-3 py-1 text-violet-800 hover:bg-violet-100">批量确认启用</button>
-                    <button disabled={saving} onClick={() => void runBatch('disable')} className="rounded-full bg-slate-100 px-3 py-1 text-slate-700 hover:bg-slate-200">批量停用</button>
-                    <button disabled={saving} onClick={() => void runBatch('retry')} className="rounded-full bg-amber-50 px-3 py-1 text-amber-800 hover:bg-amber-100">批量重试</button>
-                    <button disabled={saving} onClick={() => void runBatch('delete')} className="rounded-full bg-red-50 px-3 py-1 text-red-700 hover:bg-red-100">批量删除</button>
-                  </div>
+                {data?.counts.map((c) => (
+                  <button
+                    key={c.status}
+                    type="button"
+                    onClick={() => {
+                      setStatus(status === c.status ? '' : c.status);
+                      setOffset(0);
+                    }}
+                    className={`cursor-pointer rounded-full border px-3 py-1.5 font-medium transition-colors ${
+                      status === c.status
+                        ? 'border-[#7C3AED] bg-violet-50 text-[#7C3AED]'
+                        : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:text-slate-900'
+                    }`}
+                  >
+                    {statusNames[c.status] || c.status} <span className="ml-0.5 font-mono tabular-nums">{c.count}</span>
+                  </button>
+                ))}
+                {errorCount > 0 && (
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => void runBatch('retry-all-errors')}
+                    className="ml-auto inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-amber-300 bg-amber-50 px-3 py-1.5 font-semibold text-amber-800 transition-colors hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    <RotateCcw className="size-3.5" />
+                    一键重试全部失败 ({errorCount})
+                  </button>
                 )}
               </div>
-            )}
 
+              {productFilter && (
+                <div className="mt-3 flex items-center gap-2 text-xs">
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-violet-200 bg-violet-50 px-3 py-1 font-semibold text-[#7C3AED]">
+                    当前筛选产品：{productFilter}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setProductFilter('');
+                        setOffset(0);
+                      }}
+                      className="cursor-pointer rounded-full p-0.5 hover:bg-violet-200/60"
+                      aria-label="清除产品筛选"
+                    >
+                      <X className="size-3" />
+                    </button>
+                  </span>
+                </div>
+              )}
+
+              <div className="mt-3.5 flex flex-wrap items-center gap-2.5">
+                <label className="relative min-w-56 flex-1">
+                  <Search className="pointer-events-none absolute left-3.5 top-2.5 size-4 text-slate-400" />
+                  <input
+                    aria-label="搜索文案与产品"
+                    value={search}
+                    onChange={(e) => {
+                      setSearch(e.target.value);
+                      setOffset(0);
+                    }}
+                    placeholder="搜索产品名称、常用表达或文案思路…"
+                    className={`${inputClass} pl-9`}
+                  />
+                </label>
+                <select
+                  aria-label="来源筛选"
+                  value={sourceFilter}
+                  onChange={(e) => {
+                    setSourceFilter(e.target.value);
+                    setOffset(0);
+                  }}
+                  className={`${inputClass} !w-auto cursor-pointer`}
+                >
+                  <option value="">全部来源</option>
+                  {Object.entries(sourceNames).map(([k, v]) => (
+                    <option key={k} value={k}>
+                      {v}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  aria-label="学习状态"
+                  value={status}
+                  onChange={(e) => {
+                    setStatus(e.target.value);
+                    setOffset(0);
+                  }}
+                  className={`${inputClass} !w-auto cursor-pointer`}
+                >
+                  <option value="">全部状态</option>
+                  {Object.entries(statusNames).map(([k, v]) => (
+                    <option key={k} value={k}>
+                      {v}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Batch Selection Bar */}
+              {(data?.records.length || 0) > 0 && (
+                <div
+                  className={`mt-3.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2 text-xs transition-colors ${
+                    selectedIds.size > 0
+                      ? 'border-violet-200 bg-violet-50/60 text-violet-900'
+                      : 'border-black/[0.05] bg-[#f8f9fb] text-slate-600'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={toggleSelectAll}
+                    className="inline-flex cursor-pointer items-center gap-2 font-medium hover:text-[#7C3AED]"
+                  >
+                    {selectedIds.size > 0 && selectedIds.size === (data?.records.length || 0) ? (
+                      <CheckSquare className="size-4 text-[#7C3AED]" />
+                    ) : (
+                      <Square className="size-4 text-slate-400" />
+                    )}
+                    {selectedIds.size > 0 ? `已选择 ${selectedIds.size} 条记录` : '全选当前页'}
+                  </button>
+                  {selectedIds.size > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={saving}
+                        onClick={() => void runBatch('approve')}
+                        className="cursor-pointer rounded-lg bg-[#7C3AED] px-3 py-1 font-medium text-white transition-colors hover:bg-violet-700 disabled:opacity-40"
+                      >
+                        批量确认启用
+                      </button>
+                      <button
+                        type="button"
+                        disabled={saving}
+                        onClick={() => void runBatch('disable')}
+                        className="cursor-pointer rounded-lg border border-slate-200 bg-white px-3 py-1 font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-40"
+                      >
+                        批量停用
+                      </button>
+                      <button
+                        type="button"
+                        disabled={saving}
+                        onClick={() => void runBatch('retry')}
+                        className="cursor-pointer rounded-lg border border-amber-200 bg-amber-50 px-3 py-1 font-medium text-amber-800 transition-colors hover:bg-amber-100 disabled:opacity-40"
+                      >
+                        批量重试
+                      </button>
+                      <button
+                        type="button"
+                        disabled={saving}
+                        onClick={() => void runBatch('delete')}
+                        className="cursor-pointer rounded-lg border border-red-200 bg-red-50 px-3 py-1 font-medium text-red-700 transition-colors hover:bg-red-100 disabled:opacity-40"
+                      >
+                        批量删除
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+            </section>
+
+            {/* Records List */}
             <div className="space-y-3">
-              {data?.records.map(row => {
+              {data?.records.map((row) => {
                 const checked = selectedIds.has(row.id);
                 const bp = row.analysis?.blueprint;
                 const bpSummary = [bp?.hook, bp?.story, bp?.closing].filter(Boolean).join(' → ');
+                const badgeStyle = getStatusBadge(row.status);
                 return (
-                  <div
+                  <article
                     key={row.id}
-                    className={`flex items-start gap-3 rounded-2xl border bg-white p-4 transition ${checked ? 'border-violet-400 bg-violet-50/20' : 'border-slate-200 hover:border-violet-300'}`}
+                    className={`flex items-start gap-3.5 rounded-[20px] border bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition-colors sm:p-5 ${
+                      checked
+                        ? 'border-[#7C3AED] bg-violet-50/20 ring-1 ring-[#7C3AED]/20'
+                        : 'border-black/[0.06] hover:border-violet-200'
+                    }`}
                   >
                     <button
+                      type="button"
                       aria-label="选择记录"
                       onClick={() => toggleSelect(row.id)}
-                      className="mt-1 shrink-0 text-slate-400 hover:text-violet-700"
+                      className="mt-1 shrink-0 cursor-pointer text-slate-400 transition-colors hover:text-[#7C3AED]"
                     >
-                      {checked ? <CheckSquare className="size-4 text-violet-700" /> : <Square className="size-4" />}
+                      {checked ? <CheckSquare className="size-4 text-[#7C3AED]" /> : <Square className="size-4" />}
                     </button>
-                    <button onClick={() => open(row)} className="min-w-0 flex-1 text-left">
+
+                    <button
+                      type="button"
+                      onClick={() => open(row)}
+                      className="min-w-0 flex-1 cursor-pointer text-left focus-visible:outline-none"
+                    >
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <h2 className="font-semibold">
-                          {row.analysis?.product?.name || '待识别产品'}
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-[#1E1B4B]">
+                            {row.analysis?.product?.name || '待识别产品'}
+                          </h2>
                           {row.analysis?.product?.category && (
-                            <span className="ml-2 text-xs font-normal text-slate-400">{row.analysis.product.category}</span>
+                            <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
+                              {row.analysis.product.category}
+                            </span>
                           )}
-                        </h2>
-                        <span className={`text-xs ${row.status === 'ready' ? 'text-emerald-700' : row.status === 'error' ? 'text-red-600' : 'text-violet-700'}`}>
-                          {statusNames[row.status] || row.status}{row.humanEdited ? ' · 人工修订' : ''}
+                          {row.humanEdited && (
+                            <span className="rounded-md bg-cyan-50 px-2 py-0.5 text-[11px] font-medium text-[#0891B2]">
+                              人工修订
+                            </span>
+                          )}
+                        </div>
+                        <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${badgeStyle.badge}`}>
+                          <span className={`size-1.5 rounded-full ${badgeStyle.dot}`} />
+                          {statusNames[row.status] || row.status}
                         </span>
                       </div>
+
                       {bpSummary && (
-                        <p className="mt-2 line-clamp-1 text-xs text-violet-700/90">思路：{bpSummary}</p>
+                        <div className="mt-2.5 flex items-center gap-2 rounded-xl bg-violet-50/60 px-3 py-1.5 text-xs text-violet-900">
+                          <Sparkles className="size-3.5 shrink-0 text-[#7C3AED]" />
+                          <span className="line-clamp-1 font-medium">{bpSummary}</span>
+                        </div>
                       )}
-                      <p className="mt-2 line-clamp-2 text-sm leading-6 text-slate-600">
+
+                      <p className="mt-2.5 line-clamp-2 text-sm leading-6 text-slate-600">
                         {row.analysis?.expressions?.join(' / ') || row.text}
                       </p>
-                      <p className="mt-2.5 text-xs text-slate-400">
-                        {sourceNames[row.source] || row.source} · {new Date(row.updatedAt).toLocaleString('zh-CN')}
-                        {row.error ? ` · ${row.error}` : ''}
-                      </p>
+
+                      <div className="mt-3 flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
+                        <span className="rounded-md border border-slate-200/80 bg-[#f8f9fb] px-2 py-0.5 font-medium text-slate-600">
+                          {sourceNames[row.source] || row.source}
+                        </span>
+                        <span className="font-mono tabular-nums">{new Date(row.updatedAt).toLocaleString('zh-CN')}</span>
+                        {row.error && <span className="font-medium text-red-600">· {row.error}</span>}
+                      </div>
                     </button>
-                  </div>
+                  </article>
                 );
               })}
             </div>
 
             {!loading && data?.total === 0 && (
-              <div className="rounded-2xl border border-dashed p-12 text-center text-sm leading-7 text-slate-500">
-                {search || status || sourceFilter || productFilter
-                  ? '没有符合条件的记录。'
-                  : '还没有学习记录。同事正常使用声音克隆、音色转移或文案转移后，文案会自动积累在这里。'}
+              <div className="rounded-[22px] border border-dashed border-slate-300 bg-white/70 px-6 py-14 text-center">
+                <span className="mx-auto flex size-12 items-center justify-center rounded-2xl bg-violet-50 text-[#7C3AED]">
+                  <BookOpen className="size-5" />
+                </span>
+                <p className="mt-3 text-sm font-semibold text-slate-800">
+                  {search || status || sourceFilter || productFilter ? '没有符合当前条件的记录' : '还没有学习记录'}
+                </p>
+                <p className="mx-auto mt-1 max-w-md text-xs leading-6 text-slate-500">
+                  {search || status || sourceFilter || productFilter
+                    ? '可以尝试调整筛选条件或清空搜索关键词。'
+                    : '同事正常使用声音克隆、音色转移或文案转移后，文案会自动沉淀并在这里提炼学习。'}
+                </p>
+                {(search || status || sourceFilter || productFilter) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearch('');
+                      setStatus('');
+                      setSourceFilter('');
+                      setProductFilter('');
+                      setOffset(0);
+                    }}
+                    className="mt-4 cursor-pointer rounded-xl border border-slate-200 bg-white px-4 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50"
+                  >
+                    重置全部筛选
+                  </button>
+                )}
               </div>
             )}
 
-            <div className="mt-6 flex items-center justify-between text-sm text-slate-500">
-              <span>共 {data?.total || 0} 条 · {data?.running ? '后台提炼中' : '空闲时自动学习'}</span>
-              <div className="flex gap-4">
-                <button disabled={offset === 0 || loading} className="disabled:opacity-30" onClick={() => setOffset(x => Math.max(0, x - 30))}>上一页</button>
-                <button disabled={loading || offset + 30 >= (data?.total || 0)} className="disabled:opacity-30" onClick={() => setOffset(x => x + 30)}>下一页</button>
+            {/* Pagination Footer */}
+            <div className="flex flex-wrap items-center justify-between gap-3 px-1 pt-2 text-xs text-slate-500">
+              <span className="font-mono tabular-nums">
+                共 {data?.total || 0} 条 · 当前第 {Math.floor(offset / 30) + 1} 页
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={offset === 0 || loading}
+                  onClick={() => setOffset((x) => Math.max(0, x - 30))}
+                  className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-35"
+                >
+                  <ChevronLeft className="size-3.5" />
+                  上一页
+                </button>
+                <button
+                  type="button"
+                  disabled={loading || offset + 30 >= (data?.total || 0)}
+                  onClick={() => setOffset((x) => x + 30)}
+                  className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-35"
+                >
+                  下一页
+                  <ChevronRight className="size-3.5" />
+                </button>
               </div>
             </div>
           </div>
@@ -527,81 +912,128 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
 
         {/* TAB 2: PRODUCTS VIEW & MERGE */}
         {tab === 'products' && (
-          <div className="mt-5">
-            <div className="mb-4 rounded-2xl border border-slate-200 bg-white p-4">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <h2 className="flex items-center gap-2 text-sm font-semibold">
-                    <GitMerge className="size-4 text-violet-700" />产品名称归并
-                  </h2>
-                  <p className="mt-1 text-xs text-slate-500">
-                    模型从口播文案里自动识别的产品名可能出现别名（如“曾国藩摆台”与“曾国藩语录摆件”），勾选后可一键合并为统一名称。
-                  </p>
+          <div className="space-y-4">
+            <section className={`${cardClass} p-5`}>
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div className="flex items-start gap-3">
+                  <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-violet-50 text-[#7C3AED]">
+                    <GitMerge className="size-4" />
+                  </span>
+                  <div>
+                    <h2 className="text-[15px] font-semibold text-[#1E1B4B]">产品名称归并</h2>
+                    <p className="mt-0.5 text-xs text-slate-500">
+                      模型自动识别的产品名可能存在别名（如“曾国藩摆台”与“曾国藩语录摆件”），勾选多个产品后可一键合并为统一标准名
+                    </p>
+                  </div>
                 </div>
                 {mergeSelected.size > 0 && (
                   <div className="flex flex-wrap items-center gap-2">
                     <input
                       value={mergeTarget}
-                      onChange={e => setMergeTarget(e.target.value)}
+                      onChange={(e) => setMergeTarget(e.target.value)}
                       placeholder="输入标准产品名"
-                      className="rounded-xl border border-slate-200 px-3 py-1.5 text-sm outline-none focus:border-violet-400"
+                      className="h-9 w-48 rounded-xl border border-violet-200 bg-white px-3 text-xs text-slate-900 outline-none focus:border-[#7C3AED] focus:ring-4 focus:ring-[#7C3AED]/10"
                     />
                     <button
+                      type="button"
                       disabled={saving || !mergeTarget.trim()}
                       onClick={() => void mergeProducts()}
-                      className="rounded-full bg-violet-800 px-4 py-1.5 text-xs text-white disabled:opacity-40"
+                      className="h-9 cursor-pointer rounded-xl bg-[#7C3AED] px-4 text-xs font-medium text-white transition-colors hover:bg-violet-700 disabled:cursor-not-allowed disabled:opacity-40"
                     >
                       合并所选 ({mergeSelected.size})
                     </button>
                   </div>
                 )}
               </div>
-            </div>
+            </section>
 
             {products.length === 0 ? (
-              <div className="rounded-2xl border border-dashed p-12 text-center text-sm text-slate-500">
-                还没有识别出产品。等待后台提炼完成后，这里会按产品自动聚合展示。
+              <div className="rounded-[22px] border border-dashed border-slate-300 bg-white/70 px-6 py-14 text-center">
+                <span className="mx-auto flex size-12 items-center justify-center rounded-2xl bg-violet-50 text-[#7C3AED]">
+                  <Layers className="size-5" />
+                </span>
+                <p className="mt-3 text-sm font-semibold text-slate-800">还没有识别出产品</p>
+                <p className="mt-1 text-xs text-slate-500">等待后台提炼完成后，这里会按产品自动聚合展示。</p>
               </div>
             ) : (
-              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                {products.map(p => {
+              <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
+                {products.map((p) => {
                   const checked = mergeSelected.has(p.name);
+                  const readyPct = p.count > 0 ? Math.round((p.readyCount / p.count) * 100) : 0;
                   return (
-                    <div
+                    <article
                       key={p.name}
-                      className={`rounded-2xl border bg-white p-4 transition ${checked ? 'border-violet-400 bg-violet-50/20' : 'border-slate-200'}`}
+                      className={`flex flex-col justify-between rounded-[20px] border bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition-colors ${
+                        checked ? 'border-[#7C3AED] bg-violet-50/20 ring-1 ring-[#7C3AED]/20' : 'border-black/[0.06] hover:border-violet-200'
+                      }`}
                     >
-                      <div className="flex items-start justify-between gap-2">
-                        <button
-                          onClick={() => {
-                            setMergeSelected(prev => {
-                              const next = new Set(prev);
-                              if (next.has(p.name)) next.delete(p.name); else next.add(p.name);
-                              if (!mergeTarget) setMergeTarget(p.name);
-                              return next;
-                            });
-                          }}
-                          className="flex items-center gap-2 text-left font-semibold hover:text-violet-800"
-                        >
-                          {checked ? <CheckSquare className="size-4 shrink-0 text-violet-700" /> : <Square className="size-4 shrink-0 text-slate-300" />}
-                          <span>{p.name}</span>
-                        </button>
-                        <button
-                          onClick={() => { setProductFilter(p.name); setTab('records'); setOffset(0); }}
-                          className="shrink-0 text-xs text-violet-700 hover:underline"
-                        >
-                          查看记录 →
-                        </button>
+                      <div>
+                        <div className="flex items-start justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMergeSelected((prev) => {
+                                const next = new Set(prev);
+                                if (next.has(p.name)) next.delete(p.name);
+                                else next.add(p.name);
+                                if (!mergeTarget) setMergeTarget(p.name);
+                                return next;
+                              });
+                            }}
+                            className="flex cursor-pointer items-center gap-2 text-left text-sm font-semibold text-[#1E1B4B] transition-colors hover:text-[#7C3AED]"
+                          >
+                            {checked ? (
+                              <CheckSquare className="size-4 shrink-0 text-[#7C3AED]" />
+                            ) : (
+                              <Square className="size-4 shrink-0 text-slate-300" />
+                            )}
+                            <span>{p.name}</span>
+                          </button>
+                          <span className="shrink-0 rounded-full bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-600 tabular-nums">
+                            {p.count} 条
+                          </span>
+                        </div>
+
+                        {p.categories.length > 0 && (
+                          <div className="mt-3 flex flex-wrap gap-1.5">
+                            {p.categories.map((cat) => (
+                              <span
+                                key={cat}
+                                className="rounded-md border border-slate-200/80 bg-[#f8f9fb] px-2 py-0.5 text-[11px] font-medium text-slate-600"
+                              >
+                                {cat}
+                              </span>
+                            ))}
+                          </div>
+                        )}
                       </div>
-                      <div className="mt-3 flex flex-wrap gap-1.5 text-xs text-slate-500">
-                        {p.categories.map(cat => (
-                          <span key={cat} className="rounded-full bg-slate-100 px-2.5 py-0.5">{cat}</span>
-                        ))}
+
+                      <div className="mt-4 border-t border-slate-100 pt-3">
+                        <div className="flex items-center justify-between text-[11px] text-slate-500">
+                          <span className="font-mono tabular-nums">
+                            已启用 {p.readyCount} · 待确认 {p.reviewCount}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setProductFilter(p.name);
+                              setTab('records');
+                              setOffset(0);
+                            }}
+                            className="inline-flex cursor-pointer items-center gap-1 font-semibold text-[#7C3AED] hover:underline"
+                          >
+                            查看记录
+                            <ArrowRight className="size-3" />
+                          </button>
+                        </div>
+                        <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                          <div
+                            className="h-full rounded-full bg-[#7C3AED] transition-[width] duration-300"
+                            style={{ width: `${readyPct}%` }}
+                          />
+                        </div>
                       </div>
-                      <p className="mt-3 text-xs text-slate-400">
-                        共 {p.count} 条 · 已启用 {p.readyCount} · 待确认 {p.reviewCount}
-                      </p>
-                    </div>
+                    </article>
                   );
                 })}
               </div>
@@ -611,112 +1043,170 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
 
         {/* TAB 3: TEAM PLAYBOOK */}
         {tab === 'playbook' && (
-          <div className="mt-5 space-y-4">
-            <div className="rounded-2xl border border-violet-200/80 bg-violet-50/40 p-5">
+          <div className="space-y-4">
+            <section className="rounded-[20px] border border-violet-200/80 bg-gradient-to-r from-violet-50/80 via-white to-cyan-50/40 p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
               <div className="flex flex-wrap items-start justify-between gap-4">
-                <div>
-                  <h2 className="text-base font-semibold text-violet-950">团队通用文案思路（跨品类共用）</h2>
-                  <p className="mt-1 text-xs leading-6 text-slate-600">
-                    贴画、挂画、摆台只是形态不同，底层文案思路相通。这里沉淀团队共用的开头抓手、寓意讲法、节奏与风格，
-                    供文案转移与未来所有主动创作模块统一读取。人工编写的条目永不被自动覆盖。
+                <div className="max-w-2xl">
+                  <div className="flex items-center gap-2">
+                    <Sparkles className="size-4 text-[#7C3AED]" />
+                    <h2 className="text-[15px] font-semibold text-[#1E1B4B]">团队通用文案思路（跨品类共用）</h2>
+                  </div>
+                  <p className="mt-1.5 text-xs leading-6 text-slate-600">
+                    贴画、挂画、摆台形态不同但底层文案思路相通。这里沉淀团队共用的开头抓手、寓意讲法、节奏与风格，供文案转移与后续主动创作统一读取；人工编写的条目永不被自动覆盖。
                   </p>
                 </div>
                 <button
+                  type="button"
                   disabled={synthesizing || !data?.configured || readyCount < 3}
                   onClick={() => void synthesizePlaybook()}
                   title={readyCount < 3 ? '至少需要 3 条已启用学习记录' : ''}
-                  className="flex shrink-0 items-center gap-1.5 rounded-full bg-violet-800 px-4 py-2 text-xs font-medium text-white hover:bg-violet-900 disabled:opacity-40"
+                  className="inline-flex h-10 shrink-0 cursor-pointer items-center gap-1.5 rounded-xl bg-[#7C3AED] px-4 text-xs font-medium text-white shadow-[0_8px_20px_-8px_rgba(124,58,237,0.5)] transition-colors hover:bg-violet-700 disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none"
                 >
-                  <Sparkles className={`size-3.5 ${synthesizing ? 'animate-spin' : ''}`} />
+                  <Sparkles className={`size-3.5 ${synthesizing ? 'animate-spin motion-reduce:animate-none' : ''}`} />
                   {synthesizing ? '正在归纳…' : '从已学样本自动归纳'}
                 </button>
               </div>
-            </div>
+            </section>
 
-            {/* Add new rule */}
-            <div className="rounded-2xl border border-slate-200 bg-white p-4">
-              <div className="flex flex-wrap gap-2">
+            {/* Add New Playbook Rule */}
+            <section className={`${cardClass} p-4`}>
+              <div className="flex flex-wrap items-center gap-2.5">
                 <select
                   aria-label="写法维度"
                   value={newDimension}
-                  onChange={e => setNewDimension(e.target.value)}
-                  className={`${input} !w-auto`}
+                  onChange={(e) => setNewDimension(e.target.value)}
+                  className={`${inputClass} !w-auto cursor-pointer`}
                 >
-                  {Object.entries(dimensionNames).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                  {Object.entries(dimensionNames).map(([k, v]) => (
+                    <option key={k} value={k}>
+                      {v}
+                    </option>
+                  ))}
                 </select>
                 <input
                   value={newContent}
-                  onChange={e => setNewContent(e.target.value)}
-                  onKeyDown={e => { if (e.key === 'Enter') void addPlaybookItem(); }}
+                  onChange={(e) => setNewContent(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') void addPlaybookItem();
+                  }}
                   placeholder="写一条团队通用的文案思路（例：开头先抛生活场景痛点，再引出画心寓意，句子简短顺口）"
-                  className={`${input} min-w-60 flex-1`}
+                  className={`${inputClass} min-w-60 flex-1`}
                   maxLength={180}
                 />
                 <button
+                  type="button"
                   disabled={saving || !newContent.trim()}
                   onClick={() => void addPlaybookItem()}
-                  className="flex items-center gap-1 rounded-xl bg-slate-900 px-4 py-2 text-sm text-white hover:bg-slate-800 disabled:opacity-40"
+                  className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl bg-[#1E1B4B] px-4 text-xs font-medium text-white transition-colors hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40"
                 >
-                  <Plus className="size-4" />添加
+                  <Plus className="size-3.5" />
+                  添加
                 </button>
               </div>
-            </div>
+            </section>
 
             {playbook.length === 0 ? (
-              <div className="rounded-2xl border border-dashed p-12 text-center text-sm leading-7 text-slate-500">
-                还没有团队通用写法。你可以直接在上方手写几条核心思路，或者积累 3 条以上已启用记录后点击“从已学样本自动归纳”。
+              <div className="rounded-[22px] border border-dashed border-slate-300 bg-white/70 px-6 py-14 text-center">
+                <span className="mx-auto flex size-12 items-center justify-center rounded-2xl bg-violet-50 text-[#7C3AED]">
+                  <Sparkles className="size-5" />
+                </span>
+                <p className="mt-3 text-sm font-semibold text-slate-800">还没有团队通用写法</p>
+                <p className="mx-auto mt-1 max-w-md text-xs leading-6 text-slate-500">
+                  可以直接在上方手写几条核心思路，或积累 3 条以上已启用记录后点击「从已学样本自动归纳」。
+                </p>
               </div>
             ) : (
               <div className="space-y-2.5">
-                {playbook.map(item => {
+                {playbook.map((item) => {
                   const isEditing = editingPlaybookId === item.id;
+                  const dimClass = dimensionBadgeClass[item.dimension] || dimensionBadgeClass.general;
                   return (
-                    <div key={item.id} className={`rounded-2xl border bg-white p-4 ${item.enabled ? 'border-slate-200' : 'border-slate-200 opacity-55'}`}>
+                    <article
+                      key={item.id}
+                      className={`rounded-[18px] border bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition-colors ${
+                        item.enabled ? 'border-black/[0.06]' : 'border-black/[0.05] opacity-60'
+                      }`}
+                    >
                       {isEditing ? (
                         <div className="flex flex-wrap items-center gap-2">
-                          <select value={editingPlaybookDim} onChange={e => setEditingPlaybookDim(e.target.value)} className={`${input} !w-auto`}>
-                            {Object.entries(dimensionNames).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                          <select
+                            value={editingPlaybookDim}
+                            onChange={(e) => setEditingPlaybookDim(e.target.value)}
+                            className={`${inputClass} !w-auto cursor-pointer`}
+                          >
+                            {Object.entries(dimensionNames).map(([k, v]) => (
+                              <option key={k} value={k}>
+                                {v}
+                              </option>
+                            ))}
                           </select>
-                          <input value={editingPlaybookContent} onChange={e => setEditingPlaybookContent(e.target.value)} className={`${input} min-w-52 flex-1`} maxLength={180} />
+                          <input
+                            value={editingPlaybookContent}
+                            onChange={(e) => setEditingPlaybookContent(e.target.value)}
+                            className={`${inputClass} min-w-52 flex-1`}
+                            maxLength={180}
+                          />
                           <button
+                            type="button"
                             disabled={saving || !editingPlaybookContent.trim()}
-                            onClick={() => void savePlaybookEdit(item, { dimension: editingPlaybookDim, content: editingPlaybookContent.trim() })}
-                            className="rounded-full bg-violet-800 px-3.5 py-1.5 text-xs text-white"
+                            onClick={() =>
+                              void savePlaybookEdit(item, {
+                                dimension: editingPlaybookDim,
+                                content: editingPlaybookContent.trim(),
+                              })
+                            }
+                            className="h-9 cursor-pointer rounded-xl bg-[#7C3AED] px-4 text-xs font-medium text-white transition-colors hover:bg-violet-700 disabled:opacity-40"
                           >
                             保存
                           </button>
-                          <button onClick={() => setEditingPlaybookId(null)} className="rounded-full border px-3 py-1.5 text-xs">取消</button>
+                          <button
+                            type="button"
+                            onClick={() => setEditingPlaybookId(null)}
+                            className="h-9 cursor-pointer rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
+                          >
+                            取消
+                          </button>
                         </div>
                       ) : (
                         <div className="flex items-start justify-between gap-4">
                           <div className="min-w-0 flex-1">
-                            <div className="flex flex-wrap items-center gap-2 text-xs">
-                              <span className="rounded-full bg-violet-50 px-2.5 py-0.5 font-medium text-violet-800">
+                            <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                              <span className={`rounded-md border px-2 py-0.5 font-semibold ${dimClass}`}>
                                 {dimensionNames[item.dimension] || item.dimension}
                               </span>
-                              <span className="text-slate-400">{item.source === 'human' ? '人工维护' : '模型归纳'}</span>
-                              {!item.enabled && <span className="text-amber-600">已停用</span>}
+                              <span className="font-medium text-slate-400">
+                                {item.source === 'human' ? '人工维护' : '模型归纳'}
+                              </span>
+                              {!item.enabled && <span className="font-semibold text-amber-600">已停用</span>}
                             </div>
                             <p className="mt-2 text-sm leading-6 text-slate-700">{item.content}</p>
                           </div>
-                          <div className="flex shrink-0 items-center gap-2 text-xs">
+                          <div className="flex shrink-0 items-center gap-1.5 text-xs">
                             <button
+                              type="button"
                               disabled={saving}
                               onClick={() => void savePlaybookEdit(item, { enabled: !item.enabled })}
-                              className="rounded-full border border-slate-200 px-2.5 py-1 text-slate-600 hover:bg-slate-50"
+                              className="cursor-pointer rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-50"
                             >
                               {item.enabled ? '停用' : '启用'}
                             </button>
                             <button
-                              onClick={() => { setEditingPlaybookId(item.id); setEditingPlaybookContent(item.content); setEditingPlaybookDim(item.dimension); }}
-                              className="rounded-full border border-slate-200 px-2.5 py-1 text-slate-600 hover:bg-slate-50"
+                              type="button"
+                              onClick={() => {
+                                setEditingPlaybookId(item.id);
+                                setEditingPlaybookContent(item.content);
+                                setEditingPlaybookDim(item.dimension);
+                              }}
+                              className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-50"
                             >
+                              <Pencil className="size-3" />
                               编辑
                             </button>
                             <button
+                              type="button"
                               disabled={saving}
                               onClick={() => void deletePlaybookItem(item.id)}
-                              className="rounded-full p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                              className="cursor-pointer rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-red-50 hover:text-red-600"
                               aria-label="删除"
                             >
                               <Trash2 className="size-3.5" />
@@ -724,7 +1214,7 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
                           </div>
                         </div>
                       )}
-                    </div>
+                    </article>
                   );
                 })}
               </div>
@@ -733,137 +1223,211 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
         )}
       </main>
 
-      {/* RECORD EDIT DRAWER */}
+      {/* RECORD EDIT DRAWER (Sticky Header + Scrollable Body + Sticky Footer) */}
       {editing && (
-        <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/30" onClick={() => { if (!saving) setEditing(null); }}>
+        <div
+          className="fixed inset-0 z-50 flex justify-end bg-slate-900/35 backdrop-blur-xs"
+          onClick={() => {
+            if (!saving) setEditing(null);
+          }}
+        >
           <section
             role="dialog"
             aria-modal="true"
             aria-label="编辑学习记录"
-            className="h-full w-full max-w-2xl overflow-y-auto bg-[#f8f9fb] p-6 shadow-xl"
-            onClick={e => e.stopPropagation()}
+            className="flex h-full w-full max-w-2xl flex-col bg-[#f7f8fa] shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between">
-              <h2 className="text-lg font-semibold">学习记录</h2>
-              <button disabled={saving} aria-label="关闭" onClick={() => setEditing(null)}><X className="size-5" /></button>
-            </div>
-            <p className="my-3 text-xs leading-6 text-slate-500">
-              产品不确定时可保留“待确认”；确认启用后才会参与改写和创作参考。表达每行一条（最多8条），写法最多4条。
-            </p>
-
-            <div className="grid gap-3 sm:grid-cols-2">
-              {Object.entries(fields).map(([key, label]) => (
-                <label key={key} className="text-xs text-slate-500">
-                  {label}
-                  <input
-                    maxLength={120}
-                    className={`${input} mt-1`}
-                    value={draft.product[key] || ''}
-                    onChange={e => setDraft({ ...draft, product: { ...draft.product, [key]: e.target.value } })}
-                  />
-                </label>
-              ))}
-            </div>
-
-            <div className="mt-5 rounded-xl border border-slate-200 bg-white p-4">
-              <p className="text-xs font-semibold text-slate-700">文案思路结构（供后续主动创作学习）</p>
-              <div className="mt-3 space-y-2.5">
-                <label className="block text-xs text-slate-500">
-                  开头抓手
-                  <input
-                    maxLength={160}
-                    className={`${input} mt-1`}
-                    placeholder="这篇文案怎么切入、怎么抓人注意"
-                    value={draft.blueprint?.hook || ''}
-                    onChange={e => setDraft({ ...draft, blueprint: { ...emptyBlueprint, ...draft.blueprint, hook: e.target.value } })}
-                  />
-                </label>
-                <label className="block text-xs text-slate-500">
-                  寓意 / 情绪展开
-                  <input
-                    maxLength={220}
-                    className={`${input} mt-1`}
-                    placeholder="如何讲故事、托寓意或打动用户"
-                    value={draft.blueprint?.story || ''}
-                    onChange={e => setDraft({ ...draft, blueprint: { ...emptyBlueprint, ...draft.blueprint, story: e.target.value } })}
-                  />
-                </label>
-                <label className="block text-xs text-slate-500">
-                  收尾引导
-                  <input
-                    maxLength={160}
-                    className={`${input} mt-1`}
-                    placeholder="结尾怎么收束或引导下单"
-                    value={draft.blueprint?.closing || ''}
-                    onChange={e => setDraft({ ...draft, blueprint: { ...emptyBlueprint, ...draft.blueprint, closing: e.target.value } })}
-                  />
-                </label>
+            {/* Drawer Header */}
+            <div className="flex shrink-0 items-center justify-between gap-3 border-b border-black/[0.06] bg-white px-6 py-4">
+              <div className="flex items-center gap-2.5">
+                <h2 className="text-base font-semibold text-[#1E1B4B]">编辑学习记录</h2>
+                <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${getStatusBadge(editing.status).badge}`}>
+                  <span className={`size-1.5 rounded-full ${getStatusBadge(editing.status).dot}`} />
+                  {statusNames[editing.status] || editing.status}
+                </span>
               </div>
-            </div>
-
-            <label className="mt-5 block text-sm">
-              常用表达
-              <textarea className={`${input} mt-2 min-h-28`} value={expressions} onChange={e => setExpressions(e.target.value)} />
-            </label>
-            <label className="mt-4 block text-sm">
-              单篇写法习惯
-              <textarea className={`${input} mt-2 min-h-20`} value={rules} onChange={e => setRules(e.target.value)} />
-            </label>
-
-            <div className="my-4 flex gap-6 text-sm">
-              <label className="flex items-center gap-2">
-                <input type="checkbox" checked={draft.uncertain} onChange={e => setDraft({ ...draft, uncertain: e.target.checked })} />
-                归类待确认
-              </label>
-              <label className="flex items-center gap-2">
-                <input type="checkbox" checked={disabled} onChange={e => setDisabled(e.target.checked)} />
-                停用此记录
-              </label>
-            </div>
-
-            <details className="rounded-xl border bg-white p-4 text-sm" open>
-              <summary className="cursor-pointer font-medium">提交原文 · {sourceNames[editing.source] || editing.source}</summary>
-              <p className="mt-3 whitespace-pre-wrap leading-7 text-slate-600">{editing.text}</p>
-            </details>
-
-            {editing.metadata?.original && (
-              <details className="mt-3 rounded-xl border bg-white p-4 text-sm">
-                <summary className="cursor-pointer">原音频文案与模型初稿</summary>
-                <p className="mt-3 whitespace-pre-wrap text-slate-600">原文：{editing.metadata.original}</p>
-                <p className="mt-3 whitespace-pre-wrap text-slate-600">初稿：{editing.metadata.draft}</p>
-              </details>
-            )}
-
-            {editing.error && <p className="mt-3 text-sm text-red-600">{editing.error}</p>}
-            {error && <p role="alert" className="mt-3 text-sm text-red-600">{error}</p>}
-
-            <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
               <button
+                type="button"
+                disabled={saving}
+                aria-label="关闭"
+                onClick={() => setEditing(null)}
+                className="cursor-pointer rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700"
+              >
+                <X className="size-5" />
+              </button>
+            </div>
+
+            {/* Drawer Body */}
+            <div className="flex-1 space-y-4 overflow-y-auto px-6 py-5">
+              <p className="text-xs leading-5 text-slate-500">
+                产品不确定时可保留“待确认”；确认启用后才会参与改写和创作参考。常用表达每行一条（最多 8 条），单篇写法最多 4 条。
+              </p>
+
+              {/* Product Profile Group */}
+              <div className="rounded-2xl border border-black/[0.06] bg-white p-4">
+                <p className="mb-3 text-xs font-semibold text-[#1E1B4B]">产品信息</p>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  {Object.entries(fields).map(([key, label]) => (
+                    <label key={key} className="block text-xs font-medium text-slate-500">
+                      {label}
+                      <input
+                        maxLength={120}
+                        className={`${inputClass} mt-1`}
+                        value={draft.product[key] || ''}
+                        onChange={(e) => setDraft({ ...draft, product: { ...draft.product, [key]: e.target.value } })}
+                      />
+                    </label>
+                  ))}
+                </div>
+              </div>
+
+              {/* Copywriting Blueprint Group */}
+              <div className="rounded-2xl border border-black/[0.06] bg-white p-4">
+                <p className="mb-3 text-xs font-semibold text-[#1E1B4B]">文案思路结构（供后续主动创作学习）</p>
+                <div className="space-y-3">
+                  <label className="block text-xs font-medium text-slate-500">
+                    开头抓手
+                    <input
+                      maxLength={160}
+                      className={`${inputClass} mt-1`}
+                      placeholder="这篇文案怎么切入、怎么抓人注意"
+                      value={draft.blueprint?.hook || ''}
+                      onChange={(e) =>
+                        setDraft({ ...draft, blueprint: { ...emptyBlueprint, ...draft.blueprint, hook: e.target.value } })
+                      }
+                    />
+                  </label>
+                  <label className="block text-xs font-medium text-slate-500">
+                    寓意 / 情绪展开
+                    <input
+                      maxLength={220}
+                      className={`${inputClass} mt-1`}
+                      placeholder="如何讲故事、托寓意或打动用户"
+                      value={draft.blueprint?.story || ''}
+                      onChange={(e) =>
+                        setDraft({ ...draft, blueprint: { ...emptyBlueprint, ...draft.blueprint, story: e.target.value } })
+                      }
+                    />
+                  </label>
+                  <label className="block text-xs font-medium text-slate-500">
+                    收尾引导
+                    <input
+                      maxLength={160}
+                      className={`${inputClass} mt-1`}
+                      placeholder="结尾怎么收束或引导下单"
+                      value={draft.blueprint?.closing || ''}
+                      onChange={(e) =>
+                        setDraft({ ...draft, blueprint: { ...emptyBlueprint, ...draft.blueprint, closing: e.target.value } })
+                      }
+                    />
+                  </label>
+                </div>
+              </div>
+
+              {/* Expressions & Rules Group */}
+              <div className="space-y-4 rounded-2xl border border-black/[0.06] bg-white p-4">
+                <label className="block text-xs font-semibold text-[#1E1B4B]">
+                  常用表达
+                  <textarea
+                    className={`${inputClass} mt-1.5 min-h-28 resize-y`}
+                    value={expressions}
+                    onChange={(e) => setExpressions(e.target.value)}
+                  />
+                </label>
+                <label className="block text-xs font-semibold text-[#1E1B4B]">
+                  单篇写法习惯
+                  <textarea
+                    className={`${inputClass} mt-1.5 min-h-20 resize-y`}
+                    value={rules}
+                    onChange={(e) => setRules(e.target.value)}
+                  />
+                </label>
+
+                <div className="flex flex-wrap gap-6 border-t border-slate-100 pt-3 text-xs font-medium text-slate-700">
+                  <label className="flex cursor-pointer items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={draft.uncertain}
+                      onChange={(e) => setDraft({ ...draft, uncertain: e.target.checked })}
+                      className="size-3.5 accent-[#7C3AED]"
+                    />
+                    归类待确认
+                  </label>
+                  <label className="flex cursor-pointer items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={disabled}
+                      onChange={(e) => setDisabled(e.target.checked)}
+                      className="size-3.5 accent-[#7C3AED]"
+                    />
+                    停用此记录
+                  </label>
+                </div>
+              </div>
+
+              {/* Original Source Text */}
+              <details className="rounded-2xl border border-black/[0.06] bg-white p-4 text-xs" open>
+                <summary className="cursor-pointer font-semibold text-[#1E1B4B]">
+                  提交原文 · {sourceNames[editing.source] || editing.source}
+                </summary>
+                <p className="mt-3 whitespace-pre-wrap leading-6 text-slate-600">{editing.text}</p>
+              </details>
+
+              {editing.metadata?.original && (
+                <details className="rounded-2xl border border-black/[0.06] bg-white p-4 text-xs">
+                  <summary className="cursor-pointer font-semibold text-[#1E1B4B]">原音频文案与模型初稿</summary>
+                  <p className="mt-3 whitespace-pre-wrap leading-6 text-slate-600">原文：{editing.metadata.original}</p>
+                  <p className="mt-3 whitespace-pre-wrap leading-6 text-slate-600">初稿：{editing.metadata.draft}</p>
+                </details>
+              )}
+
+              {editing.error && <p className="rounded-xl bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700">{editing.error}</p>}
+              {error && (
+                <p role="alert" className="rounded-xl bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700">
+                  {error}
+                </p>
+              )}
+            </div>
+
+            {/* Sticky Drawer Footer */}
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-black/[0.06] bg-white px-6 py-3.5">
+              <button
+                type="button"
                 disabled={saving}
                 onClick={() => void deleteOne(editing)}
-                className="flex items-center gap-1 rounded-full border border-red-200 px-3.5 py-2 text-xs text-red-600 hover:bg-red-50 disabled:opacity-40"
+                className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border border-red-200 bg-white px-3.5 text-xs font-medium text-red-600 transition-colors hover:bg-red-50 disabled:opacity-40"
               >
-                <Trash2 className="size-3.5" />删除记录
+                <Trash2 className="size-3.5" />
+                删除记录
               </button>
-              <div className="flex flex-wrap gap-2.5">
+              <div className="flex flex-wrap items-center gap-2">
                 {!editing.humanEdited && ['error', 'review'].includes(editing.status) && (
-                  <button disabled={saving} onClick={() => void retry(editing)} className="rounded-full border border-slate-300 px-4 py-2 text-sm">
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => void retry(editing)}
+                    className="h-9 cursor-pointer rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-40"
+                  >
                     重新提炼
                   </button>
                 )}
                 {(draft.uncertain || editing.status === 'review' || editing.status === 'archived') && !disabled && (
                   <button
+                    type="button"
                     disabled={saving}
                     onClick={() => void save(true)}
-                    className="flex items-center gap-1 rounded-full bg-emerald-700 px-4 py-2 text-sm text-white hover:bg-emerald-800 disabled:opacity-40"
+                    className="inline-flex h-9 cursor-pointer items-center gap-1 rounded-xl bg-emerald-600 px-4 text-xs font-medium text-white transition-colors hover:bg-emerald-700 disabled:opacity-40"
                   >
-                    <Check className="size-4" />确认并启用
+                    <Check className="size-3.5" />
+                    确认并启用
                   </button>
                 )}
                 <button
+                  type="button"
                   disabled={saving}
                   onClick={() => void save(false)}
-                  className="rounded-full bg-violet-800 px-5 py-2 text-sm text-white hover:bg-violet-900 disabled:opacity-40"
+                  className="h-9 cursor-pointer rounded-xl bg-[#7C3AED] px-5 text-xs font-medium text-white transition-colors hover:bg-violet-700 disabled:opacity-40"
                 >
                   {saving ? '保存中…' : '保存'}
                 </button>

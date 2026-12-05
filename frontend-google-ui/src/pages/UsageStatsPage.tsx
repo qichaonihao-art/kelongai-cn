@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   Clock,
   Copy,
+  Download,
   FileText,
   Image as ImageIcon,
   Mic,
@@ -15,11 +16,13 @@ import {
   RotateCcw,
   ShieldAlert,
   SlidersHorizontal,
+  Sparkles,
   Video,
   Wrench,
   X,
   XCircle,
 } from 'lucide-react';
+import UsageInsightsPanel from '../components/UsageInsightsPanel';
 import ModuleQuickNav, { type ModuleId } from '../components/ModuleQuickNav';
 import {
   fetchErrorStats,
@@ -124,13 +127,35 @@ function formatTimeHm(ts: number): string {
   return `${hh}:${mm}:${ss}`;
 }
 
+function beijingDay(ts = Date.now()): string {
+  return new Date(ts + 8 * 3600 * 1000).toISOString().slice(0, 10);
+}
+
+function resolveBeijingRange(range: UsageRange, customFrom: string, customTo: string): { from: string; to: string } {
+  const now = Date.now();
+  const today = beijingDay(now);
+  if (range === 'today') return { from: today, to: today };
+  if (range === 'yesterday') {
+    const y = beijingDay(now - 86400 * 1000);
+    return { from: y, to: y };
+  }
+  if (range === '7d') return { from: beijingDay(now - 6 * 86400 * 1000), to: today };
+  if (range === 'month') return { from: `${today.slice(0, 7)}-01`, to: today };
+  const from = customFrom || today;
+  const to = customTo && customTo >= from ? customTo : from;
+  return { from, to };
+}
+
 export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPageProps) {
-  const [activeTab, setActiveTab] = useState<'usage' | 'errors'>('usage');
+  const [activeTab, setActiveTab] = useState<'usage' | 'errors' | 'insights'>('usage');
   const [range, setRange] = useState<UsageRange>('today');
-  const [customFrom, setCustomFrom] = useState(() => new Date().toISOString().slice(0, 10));
-  const [customTo, setCustomTo] = useState(() => new Date().toISOString().slice(0, 10));
+  const [customFrom, setCustomFrom] = useState(() => beijingDay());
+  const [customTo, setCustomTo] = useState(() => beijingDay());
+  const [insightsRefreshNonce, setInsightsRefreshNonce] = useState(0);
   const [selectedCategory, setSelectedCategory] = useState<UsageCategoryId | 'all'>('all');
   const [selectedErrorModule, setSelectedErrorModule] = useState<string>('all');
+  const [exporting, setExporting] = useState(false);
+  const [exportNotice, setExportNotice] = useState('');
   const [copiedId, setCopiedId] = useState<string>('');
   const [stats, setStats] = useState<UsageStatsResponse | null>(null);
   const [errorStats, setErrorStats] = useState<ErrorStatsResponse | null>(null);
@@ -165,6 +190,31 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
     },
     [range, customFrom, customTo],
   );
+
+  const exportDiagnostics = async (download = false) => {
+    setExporting(true); setExportNotice('正在整理故障与使用洞察…');
+    try {
+      const response = await fetch(`/api/usage-insights/export?${new URLSearchParams({ range, from: customFrom, to: customTo })}`, { credentials: 'include' });
+      const bundle = await response.json();
+      if (!response.ok) throw new Error(bundle.error || '诊断包生成失败');
+      const suffix = bundle.faultCompleteness?.truncated || bundle.insights?.completeness?.truncated || bundle.insights?.incomplete || bundle.insights?.dropped ? ' 包内已标注数据缺失或截取情况，缩小日期可补充明细。' : '';
+      const text = JSON.stringify(bundle, null, 2);
+      const blob = new Blob([text], { type: 'application/json;charset=utf-8' });
+      const saveFile = () => {
+        const url = URL.createObjectURL(blob), anchor = document.createElement('a');
+        anchor.href = url; anchor.download = `AI工作平台-诊断包-${bundle.range.from}_${bundle.range.to}.json`;
+        document.body.appendChild(anchor); anchor.click(); anchor.remove();
+        window.setTimeout(() => URL.revokeObjectURL(url), 30000);
+      };
+      if (download || blob.size > 600000) {
+        saveFile(); setExportNotice((download ? '诊断包已下载，把这一个文件发给我即可。' : '信息较多，已自动下载诊断包。把这一个文件发给我即可，无需截图或逐条复制。') + suffix);
+      } else {
+        try { await navigator.clipboard.writeText(text); setExportNotice('诊断包已复制，直接粘贴给我即可。无需另行截图或逐条复制。' + suffix); }
+        catch { saveFile(); setExportNotice('浏览器未允许复制，已改为下载诊断包，把这个文件发给我即可。' + suffix); }
+      }
+    } catch (err) { setExportNotice(err instanceof Error ? err.message : '导出失败，请稍后重试'); }
+    finally { setExporting(false); }
+  };
 
   const handleCopyText = async (key: string, text: string) => {
     try {
@@ -268,6 +318,11 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
     return Math.max(0.01, ...days.map((d) => d.totalCostCny));
   }, [stats]);
 
+  const resolvedRange = useMemo(
+    () => resolveBeijingRange(range, customFrom, customTo),
+    [range, customFrom, customTo],
+  );
+
   const summary = stats?.summary;
 
   return (
@@ -290,13 +345,35 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
               </div>
               <div>
                 <h1 className="text-base font-bold tracking-tight text-[#1E3A8A]">动态统计</h1>
-                <p className="text-xs text-slate-500">模型消耗估算与模块异常报错监控</p>
+                <p className="text-xs text-slate-500">模型消耗估算、异常报错监控与使用洞察</p>
               </div>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
             {onNavigate && <ModuleQuickNav current="collection" onNavigate={onNavigate} />}
+            <div className="inline-flex overflow-hidden rounded-lg border border-[#1E40AF]/20 shadow-2xs">
+              <button
+                type="button"
+                disabled={exporting}
+                onClick={() => void exportDiagnostics()}
+                className="inline-flex cursor-pointer items-center gap-1.5 bg-[#1E40AF] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <Copy className="size-3.5" />
+                {exporting ? '整理中…' : '一键复制诊断包'}
+              </button>
+              <button
+                type="button"
+                disabled={exporting}
+                onClick={() => void exportDiagnostics(true)}
+                title="直接下载 JSON 诊断包"
+                aria-label="下载诊断包"
+                className="inline-flex cursor-pointer items-center gap-1 border-l border-white/20 bg-blue-50/90 px-2.5 py-1.5 text-xs font-semibold text-[#1E40AF] transition-colors hover:bg-blue-100 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <Download className="size-3.5" />
+                <span className="hidden md:inline">下载</span>
+              </button>
+            </div>
             <button
               type="button"
               onClick={openPricingModal}
@@ -307,7 +384,10 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
             </button>
             <button
               type="button"
-              onClick={() => void loadStats(false)}
+              onClick={() => {
+                void loadStats(false);
+                setInsightsRefreshNonce((n) => n + 1);
+              }}
               disabled={loading}
               className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors duration-150 hover:border-[#3B82F6] hover:text-[#1E40AF] disabled:opacity-50"
             >
@@ -317,6 +397,16 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
           </div>
         </div>
       </header>
+      {exportNotice && (
+        <div role="status" className="mx-auto max-w-7xl px-4 pt-3 sm:px-6">
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-blue-200 bg-blue-50/80 px-3.5 py-2 text-xs font-medium text-[#1E40AF]">
+            <span>{exportNotice}</span>
+            <button type="button" onClick={() => setExportNotice('')} className="cursor-pointer text-blue-600 hover:text-blue-900" aria-label="关闭导出提示">
+              <X className="size-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
 
       <main className="mx-auto max-w-7xl space-y-5 px-4 py-5 sm:px-6">
         {/* Primary View Tabs + Range Filter Bar */}
@@ -347,6 +437,16 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
                     {errorStats?.summary.totalErrors}
                   </span>
                 )}
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('insights')}
+                className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
+                  activeTab === 'insights' ? 'bg-white text-[#1E40AF] shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                使用洞察
               </button>
             </div>
             <span className="hidden h-4 w-px bg-slate-200 sm:inline-block" />
@@ -408,7 +508,7 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
           </div>
         )}
 
-        {activeTab === 'usage' ? (
+        {activeTab === 'insights' ? <UsageInsightsPanel from={resolvedRange.from} to={resolvedRange.to} refreshNonce={insightsRefreshNonce} /> : activeTab === 'usage' ? (
         <>
         {/* Top Hero KPI Cards */}
         <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -862,7 +962,7 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
             <div className="divide-y divide-slate-100">
               {errorStats!.topSignatures.map((sig, idx) => {
                 const copyKey = `sig-${idx}`;
-                const diagText = `【高频报错】${sig.signature}\n出现次数：${sig.count}\n涉及模块：${sig.modules.join('、')}\n涉及模型：${sig.models.join('、') || '无'}\n最新报错：${sig.latestMessage}`;
+                const diagText = `【高频报错】${sig.signature}\n出现次数：${sig.count}\n涉及模块：${sig.modules.join('、')}\n涉及模型：${sig.models.join('、') || '无'}\n最新报错：${sig.latestMessage}\n诊断：${JSON.stringify(sig.diagnostic || {})}\n本组明细（最近${sig.occurrences?.length || 0}次，最多10次）：\n${JSON.stringify(sig.occurrences || [], null, 2)}`;
                 return (
                   <div key={sig.signature} className="flex flex-wrap items-start justify-between gap-3 px-4 py-3 text-xs hover:bg-slate-50">
                     <div className="min-w-0 flex-1 space-y-1">
@@ -912,7 +1012,7 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
                 .filter((e) => selectedErrorModule === 'all' || e.module === selectedErrorModule)
                 .map((item) => {
                   const copyKey = `err-${item.id}`;
-                  const diagText = `时间：${item.createdDate} ${formatTimeHm(item.createdAt)}\n模块：${item.moduleLabel}\n模型：${item.modelLabel || item.model || '无'}\n阶段：${item.stage || '无'}\nHTTP：${item.httpStatus || '无'}\n错误：${item.message}`;
+                  const diagText = `时间：${item.createdDate} ${formatTimeHm(item.createdAt)}\n模块：${item.moduleLabel}\n模型：${item.modelLabel || item.model || '无'}\n阶段：${item.stage || '无'}\nHTTP：${item.httpStatus || '无'}\n错误：${item.message}\n诊断：${JSON.stringify(item.diagnostic || {})}`;
                   return (
                     <div key={item.id} className="flex flex-wrap items-start justify-between gap-2 px-4 py-2.5 text-xs hover:bg-slate-50">
                       <div className="min-w-0 flex-1 space-y-0.5">
@@ -932,6 +1032,7 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
                           {item.stage && <span className="font-mono text-[10px] text-slate-400">stage: {item.stage}</span>}
                         </div>
                         <div className="break-all font-mono text-[11px] text-slate-600">{item.message}</div>
+                        {item.diagnostic?.hint && <div className="text-[11px] leading-5 text-slate-500">{item.diagnostic.hint}</div>}
                       </div>
                       <button
                         type="button"
