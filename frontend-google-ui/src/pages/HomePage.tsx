@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { BookOpenText, Mic2, Wand2, LogOut, Download, BarChart3, Image, Crown, CalendarRange, Video } from "lucide-react";
+import { BookOpenText, Mic2, Wand2, LogOut, Download, BarChart3, Image, Brain, CalendarRange, Video } from "lucide-react";
 import SiteFooter from "@/src/components/SiteFooter";
 import { cn } from "@/src/lib/utils";
 import { motion } from "motion/react";
@@ -69,10 +69,10 @@ const modules = [
     borderHover: 'hover:border-blue-300/60',
   },
   {
-    id: 'topmodel' as const,
-    title: '顶级模型',
-    desc: 'Claude、ChatGPT、Doubao、千问多模型对话',
-    icon: Crown,
+    id: 'learning' as const,
+    title: '模型学习',
+    desc: '积累团队文案，学习产品表达与写法',
+    icon: Brain,
     color: 'fuchsia',
     gradient: 'from-fuchsia-500 to-purple-600',
     bgLight: 'bg-fuchsia-50/50',

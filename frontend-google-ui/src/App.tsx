@@ -17,7 +17,7 @@ import type { IncomingCreativeClip } from './lib/clipCreative';
 import DouyinDownloaderPage from './pages/DouyinDownloaderPage';
 import UsageStatsPage from './pages/UsageStatsPage';
 import ImageGenerationPage from './pages/ImageGenerationPage';
-import TopModelPage from './pages/TopModelPage';
+import ModelLearningPage from './pages/ModelLearningPage';
 import UniversalExtractorPage from './pages/UniversalExtractorPage';
 import CreativeFeedingPage from './pages/CreativeFeedingPage';
 import TeamTimelinePage from './pages/TeamTimelinePage';
@@ -50,7 +50,7 @@ const AUTHENTICATED_PAGES: ReadonlySet<Exclude<Page, 'login'>> = new Set([
   'douyin',
   'collection',
   'image',
-  'topmodel',
+  'learning',
   'feeding',
   'timeline',
   'video-library',
@@ -362,12 +362,7 @@ export default function App() {
           onNavigate={handleNavigate}
         />
       )}
-      {currentPage === 'topmodel' && (
-        <TopModelPage
-          onBack={handleBackToHome}
-          onNavigate={handleNavigate}
-        />
-      )}
+      {currentPage === 'learning' && <ModelLearningPage onBack={handleBackToHome} onNavigate={handleNavigate} />}
       {currentPage === 'feeding' && (
         <CreativeFeedingPage
           onBack={handleBackToHome}

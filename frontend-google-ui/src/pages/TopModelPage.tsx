@@ -1049,7 +1049,7 @@ export default function TopModelPage({ onBack, onNavigate }: TopModelPageProps) 
             <span className="hidden sm:inline">新建对话</span>
           </button>
           <div className="hidden sm:flex">
-            <ModuleQuickNav current="topmodel" onNavigate={onNavigate} />
+            <ModuleQuickNav current="learning" onNavigate={onNavigate} />
           </div>
         </div>
       </header>

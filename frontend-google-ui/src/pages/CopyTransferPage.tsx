@@ -74,6 +74,7 @@ interface Row {
   revisions?: string[];
   needsReview?: boolean;
   approved?: boolean;
+  humanConfirmed?: boolean;
   result?: { outputId: string; audioUrl: string; fileName: string };
   error?: string;
   detail?: string;
@@ -962,12 +963,12 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
       const reviewedRow: Row = {
         ...row, sourceId, sourceUrl, planId: plan.planId, sentences: plan.sentences, speakers: plan.speakers,
         revisions: plan.sentences.map((s: Sentence) => s.revised), needsReview: pauseForReview,
-        approved: !pauseForReview, stage: pauseForReview ? '待确认' : '待生成', detail: stoppedAfterAnalyze ? '已停止后续生成（文案分析已保留，可随时继续）' : pauseForReview ? '等待试听并核对文案' : '文案分析完成，自动生成 MP3', progress: doneAnalyzeProgress,
+        humanConfirmed: false, approved: !pauseForReview, stage: pauseForReview ? '待确认' : '待生成', detail: stoppedAfterAnalyze ? '已停止后续生成（文案分析已保留，可随时继续）' : pauseForReview ? '等待试听并核对文案' : '文案分析完成，自动生成 MP3', progress: doneAnalyzeProgress,
         analyzeElapsedMs,
       };
       patch(row.key, {
         planId: plan.planId, sentences: plan.sentences, speakers: plan.speakers, revisions: plan.sentences.map((s: Sentence) => s.revised), reviewImages: images?.target ? images : undefined,
-        needsReview: pauseForReview, stage: pauseForReview ? '待确认' : '待生成', approved: !pauseForReview, detail: stoppedAfterAnalyze ? '已停止后续生成（文案分析已保留，可随时继续）' : pauseForReview ? '等待试听并核对文案' : '文案分析完成，自动生成 MP3', progress: doneAnalyzeProgress,
+        needsReview: pauseForReview, humanConfirmed: false, stage: pauseForReview ? '待确认' : '待生成', approved: !pauseForReview, detail: stoppedAfterAnalyze ? '已停止后续生成（文案分析已保留，可随时继续）' : pauseForReview ? '等待试听并核对文案' : '文案分析完成，自动生成 MP3', progress: doneAnalyzeProgress,
         analyzeElapsedMs,
       });
       if (!pauseForReview && !stoppedAfterAnalyze) await renderOne(reviewedRow, { progressStart: doneAnalyzeProgress });
@@ -1037,11 +1038,11 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
     const renderStartedAt = Date.now();
     const progressStart = Math.max(0, Math.min(95, Math.round(options.progressStart ?? 0)));
     let highestProgress = progressStart;
-    patch(row.key, { approved: true, stage: '生成中', detail: '准备阿里云配音', progress: progressStart, startedAt: renderStartedAt, error: '' });
+    patch(row.key, { approved: true, humanConfirmed: Boolean(row.humanConfirmed), stage: '生成中', detail: '准备阿里云配音', progress: progressStart, startedAt: renderStartedAt, error: '' });
     try {
       const task = await parseResponse(await fetch('/api/copy-transfer/render', {
         method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ planId: row.planId, revisions: row.revisions, outputVolume: outputVolumeRef.current }),
+        body: JSON.stringify({ planId: row.planId, revisions: row.revisions, humanConfirmed: Boolean(row.humanConfirmed), outputVolume: outputVolumeRef.current }),
       }));
       const result = await waitForJob(task.jobId, (detail, progress) => {
         highestProgress = Math.max(highestProgress, mapStageProgress(progress, progressStart, 100));
@@ -1075,7 +1076,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
     setBusy(true);
     setMessage(`已确认「${row.fileName}」的文案，正在生成 MP3…`);
     try {
-      await renderOne({ ...row, approved: true });
+      await renderOne({ ...row, approved: true, humanConfirmed: true });
     } finally {
       setBusy(false);
     }
@@ -1085,6 +1086,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
     if (busy || onlineLoading) return;
     patch(row.key, {
       approved: true,
+      humanConfirmed: true,
       stage: '待生成',
       detail: '已确认文案，点击“生成已确认的 MP3”或下方按钮即可生成',
       error: '',
@@ -2683,7 +2685,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
                                         onChange={(e) => {
                                           const revisions = [...(row.revisions || [])];
                                           revisions[index] = e.target.value;
-                                          patch(row.key, { revisions, approved: false, stage: '待确认', detail: '文案已修改，请重新确认' });
+                                          patch(row.key, { revisions, humanConfirmed: false, approved: false, stage: '待确认', detail: '文案已修改，请重新确认' });
                                         }}
                                       />
 

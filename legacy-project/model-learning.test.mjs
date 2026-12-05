@@ -1,0 +1,304 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { Worker } from 'node:worker_threads';
+import { createCopyTransferService } from './copy-transfer.mjs';
+import { buildLearningContext, createModelLearning, isLikelyTestCopy, normalizeLearning, textSimilarity } from './model-learning.mjs';
+
+const analysis = (name, category = '摆台') => ({ product: { name, category }, expressions: ['放在桌上真耐看'], rules: ['短句，顺口'], uncertain: false });
+async function waitFor(fn) {
+  const deadline = Date.now() + 5000;
+  while (Date.now() < deadline) { const result = await fn(); if (result) return result; await new Promise(r => setTimeout(r, 20)); }
+  throw new Error('等待学习状态超时');
+}
+
+test('automatic learning preserves exact wording and rejects invented examples', () => {
+  const raw = { ...analysis('曾国藩'), expressions: ['放在桌上真耐看', '招财进宝', '模型编的句子'] };
+  assert.deepEqual(normalizeLearning(raw, '放在桌上真耐看，招财进宝。').expressions, ['放在桌上真耐看', '招财进宝']);
+  assert.equal(normalizeLearning({}).uncertain, true);
+  assert.deepEqual(normalizeLearning(raw, '', true).expressions, raw.expressions);
+});
+
+test('retrieval isolates product categories, disabled and uncertain entries; bounds context', () => {
+  const row = (id, status, a) => ({ id, status, analysis: a, updatedAt: '2026-12-05', humanEdited: false });
+  const records = [row('table', 'ready', analysis('曾国藩')), row('wall', 'ready', analysis('曾国藩', '挂画')), row('off', 'disabled', analysis('曾国藩')), row('review', 'review', analysis('曾国藩'))];
+  const context = JSON.parse(buildLearningContext(records, { target: { name: '曾国藩摆台' } }));
+  assert.deepEqual(context.examples.map(x => x.recordId), ['table']);
+  assert.ok(context.teamWriting.includes('短句，顺口'));
+  assert.equal(buildLearningContext(records.filter(r => r.status !== 'ready'), {}), '');
+  assert.ok(buildLearningContext(Array.from({ length: 50 }, (_, i) => row(String(i), 'ready', { ...analysis('曾国藩'), expressions: ['长'.repeat(1400)] })), { target: { name: '曾国藩' } }).length <= 3200);
+});
+
+test('worker persists and deduplicates samples; archives unchecked drafts; manual changes survive restart', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'model-learning-'));
+  let service = createModelLearning({ runtimeStateDir: root, apiKey: '', baseUrl: '' });
+  t.after(async () => { await service.close(); await rm(root, { recursive: true, force: true }); });
+  service.capture({ source: 'voice-clone', text: '曾国藩摆台放在桌上真耐看', apiKey: 'DO-NOT-SAVE' });
+  service.capture({ source: 'voice-clone', text: '曾国藩摆台 放在桌上真耐看' });
+  service.capture({ source: 'copy-transfer', text: '曾国藩摆台放在桌上真耐看', draft: '模型初稿', original: '原稿' });
+  let result = await service.request('list');
+  assert.equal(result.total, 2);
+  assert.equal(JSON.stringify(result).includes('DO-NOT-SAVE'), false);
+  assert.equal(result.records.find(r => r.source === 'copy-transfer').status, 'archived');
+  const id = result.records.find(r => r.source === 'voice-clone').id;
+  await service.request('save', { id, analysis: analysis('人工归类') });
+  await waitFor(() => service.context({ target: { name: '人工归类摆台' } }));
+  await service.close();
+  service = createModelLearning({ runtimeStateDir: root, apiKey: '', baseUrl: '' });
+  result = await service.request('list');
+  assert.equal(result.records.find(r => r.id === id).analysis.product.name, '人工归类');
+  await assert.rejects(service.request('retry', { id }), /人工修订/);
+  await service.request('save', { id, analysis: analysis('人工归类'), disabled: true });
+  await waitFor(() => !service.context({ target: { name: '人工归类摆台' } }));
+});
+
+test('extraction yields to foreground, never overwrites human edits, and failure remains isolated', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'model-learning-worker-'));
+  let calls = 0;
+  let worker;
+  const service = createModelLearning({ runtimeStateDir: root, apiKey: 'fake', baseUrl: 'https://unused.invalid', timing: { idleMs: 0, cooldownMs: 0, intervalMs: 10, timeoutMs: 2000, retryMs: 10000 },
+    workerFactory: (url, options) => {
+      worker = new Worker(new URL('./test-fixtures/model-learning-worker.mjs', import.meta.url), options);
+      worker.on('message', message => { if (message.type === 'test-call') calls++; });
+      return worker;
+    },
+  });
+  const respond = (status = 200) => worker.postMessage({ type: 'test-response', status, analysis: analysis('曾国藩') });
+  t.after(async () => { await service.close(); await rm(root, { recursive: true, force: true }); });
+  service.foreground(1);
+  service.capture({ source: 'voice-transfer', text: '曾国藩摆台放在桌上真耐看' });
+  let data = await service.request('list');
+  await new Promise(r => setTimeout(r, 60));
+  assert.equal(calls, 0);
+  service.foreground(-1);
+  await waitFor(() => calls === 1);
+  service.foreground(1);
+  data = await waitFor(async () => { const d = await service.request('list'); return d.records[0].status === 'pending' && d; });
+  assert.equal(data.records[0].attempts, 0);
+  service.foreground(-1);
+  await waitFor(() => calls === 2);
+  const id = data.records[0].id;
+  await service.request('save', { id, analysis: analysis('人工修正') });
+  respond();
+  await waitFor(async () => !(await service.request('list')).running);
+  assert.equal((await service.request('list')).records[0].analysis.product.name, '人工修正');
+  service.capture({ source: 'voice-transfer', text: '这是另一款摆台放在桌上真耐看' });
+  await waitFor(() => calls === 3);
+  respond(503);
+  data = await waitFor(async () => { const d = await service.request('list'); return d.records.find(r => r.status === 'error') && d; });
+  assert.match(data.lastError, /503/);
+  assert.ok(service.context({ target: { name: '人工修正摆台' } }));
+});
+
+
+test('copy render captures before/after only on success and isolates a broken learning hook', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'learning-copy-hook-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const vocalId = 'b'.repeat(24);
+  await writeFile(path.join(root, `${vocalId}_vt_vocal.wav`), 'vocal');
+  const captured = [];
+  let brokenHook = false;
+  let brokenRender = false;
+  const service = createCopyTransferService({
+    uploadTempDir: root,
+    voiceService: { separateForCopy: async () => ({ vocalId, endSeconds: 5, sentences: [{ text: '这款摆台放在桌上真耐看。', speaker_id: 0, begin_time: 0, end_time: 4000 }], speakers: [{ speakerId: 0, vocalId, durationSeconds: 5 }] }) },
+    editText: async () => [], probeDuration: async () => 4, scheduleCleanup() {},
+    exec: async (_cmd, args) => { if (brokenRender) throw new Error('render failed'); await writeFile(args.at(-1), 'output'); },
+    onSubmittedCopy: sample => { if (brokenHook) throw new Error('learning failed'); captured.push(sample); },
+  });
+  const plan = await service.analyze({ sourceId: 'a'.repeat(24), profile: { source: { name: '摆台', usage: '摆在桌上' }, target: { name: '摆台', usage: '摆在桌上' } } });
+  const body = { planId: plan.planId, revisions: plan.sentences.map(s => s.revised) };
+  await service.render(body, {});
+  assert.equal(captured[0].learnable, false);
+  assert.equal(captured[0].original, '这款摆台放在桌上真耐看。');
+  assert.equal(captured[0].draft, captured[0].text);
+  await service.render({ ...body, humanConfirmed: true }, {});
+  assert.equal(captured[1].learnable, true);
+  brokenRender = true;
+  await assert.rejects(service.render(body, {}), /render failed/);
+  assert.equal(captured.length, 2);
+  brokenRender = false; brokenHook = true;
+  assert.ok((await service.render(body, {})).audioUrl);
+});
+
+
+test('retrieval never matches unrelated same-category products via JSON keys and shares cross-category theme ideas safely', () => {
+  const row = (id, a) => ({ id, status: 'ready', analysis: a, updatedAt: '2026-12-05', humanEdited: false });
+  const zengWall = row('zeng-wall', {
+    product: { name: '曾国藩挂画', category: '挂画', theme: '曾国藩家书', material: '油画布', structure: '实木框', scenes: '书房' },
+    expressions: ['挂在书房墙上大气'],
+    rules: ['先讲家风故事再点题'],
+    blueprint: { hook: '从日常自律切入', story: '引曾国藩家书金句', closing: '提醒自用送礼皆宜' },
+    uncertain: false,
+  });
+  const shanshuiWall = row('shanshui-wall', {
+    product: { name: '青绿山水画', category: '挂画', theme: '千里江山', material: '宣纸', structure: '装裱', scenes: '客厅' },
+    expressions: ['满堂生辉'],
+    rules: ['突出意境'],
+    blueprint: { hook: '问客厅背景墙空不空', story: '讲靠山寓意', closing: '强调百搭' },
+    uncertain: false,
+  });
+
+  // Same category (挂画) but unrelated product must NOT match in examples!
+  const unrelatedCtx = JSON.parse(buildLearningContext([zengWall], { target: { name: '招财锦鲤挂画', material: '晶瓷', structure: '铝合金框', scenes: '玄关' } }));
+  assert.deepEqual(unrelatedCtx.examples, []);
+
+  // Same theme (曾国藩) across different category (挂画 -> 摆台): not in examples, but blueprint shared via crossCategoryIdeas.
+  const crossCtx = JSON.parse(buildLearningContext([zengWall, shanshuiWall], { target: { name: '曾国藩摆台', usage: '摆在书桌' } }));
+  assert.deepEqual(crossCtx.examples, []);
+  assert.equal(crossCtx.crossCategoryIdeas.length, 1);
+  assert.equal(crossCtx.crossCategoryIdeas[0].blueprint.hook, '从日常自律切入');
+
+  // Playbook takes priority over fallback sample rules.
+  const pbCtx = JSON.parse(buildLearningContext([zengWall], { target: { name: '曾国藩挂画' } }, {
+    playbook: [{ id: 'p1', dimension: 'hook', content: '前三秒必须先点生活场景', source: 'human', enabled: true, updatedAt: '2026-12-05' }],
+  }));
+  assert.deepEqual(pbCtx.teamWriting, ['[hook] 前三秒必须先点生活场景']);
+});
+
+test('filters test copies, preserves wording variants, supports playbook, product merge, batch ops, delete and conflict check', async t => {
+  assert.equal(isLikelyTestCopy('测试一下音色效果怎么样', 'voice-clone'), true);
+  assert.equal(isLikelyTestCopy('短句', 'voice-clone'), true);
+  assert.equal(isLikelyTestCopy('曾国藩摆台放在书桌上天天看真耐看', 'voice-clone'), false);
+
+  const root = await mkdtemp(path.join(tmpdir(), 'model-learning-v2-'));
+  const service = createModelLearning({ runtimeStateDir: root, apiKey: '', baseUrl: '' });
+  t.after(async () => { await service.close(); await rm(root, { recursive: true, force: true }); });
+
+  // Test copy is ignored; distinct wording is retained even when templates are very similar.
+  service.capture({ source: 'voice-clone', text: '大家好测试一下这个声音听起来怎么样' });
+  service.capture({ source: 'voice-clone', text: '曾国藩摆台放在书桌上每天看一眼心就静下来了真耐看' });
+  service.capture({ source: 'voice-clone', text: '曾国藩摆台放在书桌上每天看一眼心就静下来了非常耐看' });
+  service.capture({ source: 'voice-transfer', text: '八骏图挂画挂在客厅大气又有气势朋友来了都夸好看' });
+
+  let list = await service.request('list');
+  assert.equal(list.total, 3);
+  const vc = list.records.find(r => r.source === 'voice-clone' && r.text.includes('非常耐看'));
+  assert.ok(vc.text.includes('非常耐看'));
+
+  // Optimistic lock prevents silent overwrite on stale expectedUpdatedAt.
+  await service.request('save', { id: vc.id, expectedUpdatedAt: vc.updatedAt, analysis: analysis('曾国藩老别名') });
+  await assert.rejects(
+    service.request('save', { id: vc.id, expectedUpdatedAt: vc.updatedAt, analysis: analysis('冲突修改') }),
+    /已被其他同事修改/,
+  );
+
+  // Merge product names & verify product summary.
+  const vt = list.records.find(r => r.source === 'voice-transfer');
+  await service.request('save', { id: vt.id, analysis: analysis('曾国藩另一个别名') });
+  const merged = await service.request('merge-product', { fromNames: ['曾国藩老别名', '曾国藩另一个别名'], toName: '曾国藩摆台' });
+  assert.equal(merged.updated, 2);
+  list = await service.request('list', { product: '曾国藩摆台' });
+  assert.equal(list.total, 2);
+  assert.equal(list.products[0].name, '曾国藩摆台');
+
+  // Playbook save/update/delete flows into context & creativeContext.
+  await service.request('playbook-save', { dimension: 'hook', content: '开头直接抛出房间空荡痛点' });
+  await waitFor(() => service.creativeContext('曾国藩').includes('开头直接抛出房间空荡痛点'));
+  const pbList = (await service.request('list')).playbook;
+  assert.equal(pbList.length, 1);
+  await service.request('playbook-delete', { id: pbList[0].id });
+
+  // Batch disable & delete.
+  await service.request('batch', { op: 'disable', ids: [vc.id] });
+  assert.equal((await service.request('list', { status: 'disabled' })).total, 1);
+  await service.request('delete', { id: vc.id });
+  assert.equal((await service.request('list')).total, 2);
+});
+
+test('similar product templates retain material and wording changes in pending and ready records', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'learning-product-variants-'));
+  const service = createModelLearning({ runtimeStateDir: root, apiKey: '', baseUrl: '' });
+  t.after(async () => { await service.close(); await rm(root, { recursive: true, force: true }); });
+  const first = '这款曾国藩摆台采用铝合金框，摆在家里的书桌上，每天抬头就能看到。平时自己看着舒服，朋友过来做客也会多看几眼。无论是客厅还是书房都能找到合适的位置，不占地方，擦拭也很方便，送给长辈也是一份用心的心意。';
+  const second = first.replace('铝合金框', '塑料框');
+  assert.ok(textSimilarity(first, second) > 0.88);
+  service.capture({ source: 'voice-clone', text: first });
+  service.capture({ source: 'voice-clone', text: second });
+  let result = await service.request('list');
+  assert.equal(result.total, 2);
+  for (const row of result.records) await service.request('save', { id: row.id, analysis: analysis('曾国藩摆台') });
+  const third = first.replace('铝合金框', '实木框');
+  service.capture({ source: 'voice-clone', text: third });
+  service.capture({ source: 'voice-clone', text: third });
+  result = await service.request('list');
+  assert.equal(result.total, 3);
+  assert.ok(result.records.some(r => r.text === third));
+  assert.ok(result.records.some(r => r.text === second));
+});
+
+test('playbook synthesis shares foreground priority and single concurrency; invalid or empty output preserves learning', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'learning-playbook-'));
+  let worker;
+  let calls = 0;
+  const service = createModelLearning({ runtimeStateDir: root, apiKey: 'fake', baseUrl: 'https://unused.invalid',
+    timing: { idleMs: 0, cooldownMs: 0, intervalMs: 10, timeoutMs: 2000 },
+    workerFactory: (_url, options) => {
+      worker = new Worker(new URL('./test-fixtures/model-learning-worker.mjs', import.meta.url), options);
+      worker.on('message', m => { if (m.type === 'test-call') calls++; });
+      return worker;
+    },
+  });
+  t.after(async () => { await service.close(); await rm(root, { recursive: true, force: true }); });
+  const respond = (payload, status = 200) => worker.postMessage({ type: 'test-response', status, analysis: payload });
+  service.foreground(1);
+  for (const name of ['曾国藩', '八骏图', '山水画']) {
+    service.capture({ source: 'copy-transfer', learnable: true, text: name + '摆台放在桌上真耐看' });
+    const row = (await service.request('list')).records.find(r => r.status === 'pending');
+    await service.request('save', { id: row.id, analysis: analysis(name) });
+  }
+  await assert.rejects(service.request('playbook-synthesize'), /正常任务优先/);
+  assert.equal(calls, 0);
+  service.foreground(-1);
+  const interrupted = service.request('playbook-synthesize');
+  const interruptedCheck = assert.rejects(interrupted, /正常任务优先/);
+  await waitFor(() => calls === 1);
+  await assert.rejects(service.request('playbook-synthesize'), /后台正在学习/);
+  assert.equal(calls, 1);
+  service.foreground(1);
+  await interruptedCheck;
+  service.foreground(-1);
+
+  const first = service.request('playbook-synthesize');
+  await waitFor(() => calls === 2);
+  respond({ items: [{ dimension: 'tone', content: '沿用同事的口语习惯' }, { dimension: 'hook', content: '先讲生活场景' }] });
+  assert.equal((await first).added, 2);
+  const initial = (await service.request('list')).playbook;
+  const disabled = initial.find(p => p.dimension === 'tone');
+  await service.request('playbook-save', { ...disabled, enabled: false });
+
+  for (const invalid of [{ unexpected: 'missing items' }, { items: [{ dimension: 'tone', content: '' }] }]) {
+    const p = service.request('playbook-synthesize');
+    const check = assert.rejects(p, /无效/);
+    const expectedCalls = calls + 1;
+    await waitFor(() => calls === expectedCalls);
+    respond(invalid);
+    await check;
+    assert.equal((await service.request('list')).playbook.length, 2);
+  }
+  const empty = service.request('playbook-synthesize');
+  const emptyCalls = calls + 1;
+  await waitFor(() => calls === emptyCalls);
+  respond({ items: [] });
+  assert.equal((await empty).added, 0);
+  assert.equal((await service.request('list')).playbook.length, 2);
+
+  const incremental = service.request('playbook-synthesize');
+  const incrementalCalls = calls + 1;
+  await waitFor(() => calls === incrementalCalls);
+  // A human edit made during the model request must survive its response.
+  const hook = initial.find(p => p.dimension === 'hook');
+  await service.request('playbook-save', { ...hook, content: '人工修订的开头要求' });
+  respond({ items: [
+    { dimension: 'tone', content: disabled.content },
+    { dimension: 'closing', content: '结尾说得自然' },
+    { dimension: 'closing', content: '结尾说得自然' },
+  ] });
+  assert.equal((await incremental).added, 1);
+  const final = (await service.request('list')).playbook;
+  assert.equal(final.length, 3);
+  assert.ok(final.some(p => p.id === disabled.id && p.enabled === false));
+  assert.ok(final.some(p => p.id === hook.id && p.content === '人工修订的开头要求' && p.source === 'human'));
+});

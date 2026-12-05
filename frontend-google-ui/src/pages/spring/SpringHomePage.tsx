@@ -2,7 +2,7 @@ import { useEffect, useState, type CSSProperties } from "react";
 import {
   BookOpenText,
   CalendarRange,
-  Crown,
+  Brain,
   Download,
   Image,
   LogOut,
@@ -72,10 +72,10 @@ const modules = [
     accent: "#1E40AF",
   },
   {
-    id: "topmodel" as const,
-    title: "顶级模型",
-    desc: "Claude、ChatGPT、Doubao、千问多模型对话",
-    icon: Crown,
+    id: "learning" as const,
+    title: "模型学习",
+    desc: "积累团队文案，学习产品表达与写法",
+    icon: Brain,
     accent: "#5B3A57",
   },
   {

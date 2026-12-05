@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   ArrowDownToLine, ArrowRight, ArrowUpRight, AudioLines, BookOpenText,
-  Check, ChevronRight, Command, Crown, Film, FolderOpen, Image as ImageIcon,
+  Brain, Check, ChevronRight, Command, Film, FolderOpen, Image as ImageIcon,
   LayoutDashboard, LogOut, Menu, Network, PencilLine, Search, Sparkles,
   Video, Wand2, X, CalendarRange,
 } from 'lucide-react';
@@ -16,7 +16,7 @@ const tools: Tool[] = [
   { id: 'image', title: '图片生成', desc: '从灵感生图，到细节编辑', category: '内容创作', icon: ImageIcon, keywords: '图片 生图 修图 海报' },
   { id: 'voice', title: '声音克隆', desc: '克隆专属音色，制作自然配音', category: '内容创作', icon: AudioLines, keywords: '音频 语音 口播' },
   { id: 'douyin', title: '视频解析', desc: '下载无水印视频，提取口播文案', category: '素材管理', icon: ArrowDownToLine, keywords: '抖音 下载 提取' },
-  { id: 'topmodel', title: '顶级模型', desc: '多模型对话，梳理创意与思路', category: '内容创作', icon: Crown, keywords: 'Claude ChatGPT 豆包 Doubao 千问 Qwen 聊天' },
+  { id: 'learning', title: '模型学习', desc: '积累团队文案，学习产品表达与写法', category: '内容创作', icon: Brain, keywords: '模型 学习 文案 思路 产品 表达 写法' },
   { id: 'feeding', title: '创意文库', desc: '收藏爆款案例，积累好文案', category: '素材管理', icon: BookOpenText, keywords: '文案 仿写 素材 开头' },
   { id: 'video-library', title: '视频素材库', desc: '原文件保存，团队共享与复用', category: '素材管理', icon: FolderOpen, keywords: '视频 文件 历史 下载' },
   { id: 'collection', title: '店铺总览', desc: '店铺、商品与账号关系，一目了然', category: '团队协作', icon: Network, keywords: '商品 视频号 ADQ 发货 商家' },

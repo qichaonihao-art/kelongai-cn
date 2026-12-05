@@ -258,7 +258,7 @@ export function normalizeCopySentences(raw, duration) {
   return result;
 }
 
-export function createCopyTransferService({ uploadTempDir, voiceService, exec, editText, probeDuration, scheduleCleanup }) {
+export function createCopyTransferService({ uploadTempDir, voiceService, exec, editText, probeDuration, scheduleCleanup, onSubmittedCopy = () => {} }) {
   const plans = new Map();
   const outputs = new Map();
 
@@ -460,6 +460,16 @@ export function createCopyTransferService({ uploadTempDir, voiceService, exec, e
     const fileName = `${plan.profile.target.name.replace(/[^\w\u4e00-\u9fa5-]/g, '_').slice(0, 36)}_${plan.sourceId.slice(0, 6)}.mp3`;
     outputs.set(outputId, { outputPath, fileName, expiresAt: Date.now() + TTL_MS });
     setTimeout(() => outputs.delete(outputId), TTL_MS).unref?.();
+    // Preserve final submissions and their before/after pair, without learning unchecked model drafts.
+    try {
+      onSubmittedCopy({
+        source: 'copy-transfer', product: plan.profile.target,
+        text: edited.map(s => s.revised).join('\n'),
+        original: plan.sentences.map(s => s.original).join('\n'),
+        draft: plan.sentences.map(s => s.revised).join('\n'),
+        learnable: body.humanConfirmed === true || edited.some((s, i) => s.revised !== plan.sentences[i].revised),
+      });
+    } catch { /* Learning cannot affect audio delivery. */ }
     onProgress('MP3 导出完成', 100);
     return {
       outputId,

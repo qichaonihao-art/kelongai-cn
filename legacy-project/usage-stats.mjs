@@ -105,6 +105,7 @@ export function resolveUsageModule(row) {
   }
   if (cat === 'text') {
     if (sub === 'creative_feeding') return { module: 'creative_feeding', moduleLabel: '创意文库' };
+    if (sub === 'model_learning') return { module: 'model_learning', moduleLabel: '模型学习' };
     if (sub === 'copy_edit') return { module: 'copy_transfer', moduleLabel: '文案转移' };
     if (sub === 'qwen_copy') return { module: 'copywriting', moduleLabel: '文案创作' };
     if (sub === 'ark_text') return { module: 'creative', moduleLabel: '创意创作' };

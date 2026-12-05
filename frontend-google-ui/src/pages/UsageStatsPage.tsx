@@ -567,13 +567,13 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
               <h2 className="text-sm font-bold text-[#1E3A8A]">每日消费趋势</h2>
               <span className="text-xs text-slate-500">统计自 2026-12-04 起 · 悬停柱条可查看视频与生图数量</span>
             </div>
-            <div className="flex h-44 items-end gap-2 overflow-x-auto pb-1 pt-2">
+            <div className="flex h-44 items-end gap-3 overflow-x-auto pb-1 pt-2">
               {stats!.dailyTrend.map((day) => {
                 const heightPct = Math.max(day.totalCostCny > 0 ? 10 : 3, (day.totalCostCny / maxDailyCost) * 100);
                 const amountLabel = day.totalCostCny > 0 ? formatCny(day.totalCostCny) : '¥0';
                 return (
-                  <div key={day.date} className="group flex min-w-[54px] flex-1 flex-col items-center gap-1.5">
-                    <div className="flex h-32 w-full flex-col items-center justify-end gap-1">
+                  <div key={day.date} className="group flex w-[68px] shrink-0 flex-col items-center gap-1.5">
+                    <div className="flex h-32 w-full flex-col items-center justify-end gap-1 border-b border-slate-100">
                       <span
                         className={`shrink-0 whitespace-nowrap font-mono text-[11px] leading-none tabular-nums ${
                           day.totalCostCny > 0 ? 'font-bold text-[#1E3A8A]' : 'font-medium text-slate-400'
@@ -584,7 +584,7 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
                       <div className="flex w-full flex-1 items-end justify-center">
                         <div
                           title={`${day.date}：${formatCny(day.totalCostCny)}（视频 ${day.videoCount} 条，生图 ${day.imageCount} 张）`}
-                          className="w-full max-w-[38px] rounded-t-md bg-[#3B82F6]/85 transition-colors duration-150 group-hover:bg-[#1E40AF]"
+                          className="w-9 rounded-t-md bg-[#3B82F6]/85 transition-colors duration-150 group-hover:bg-[#1E40AF]"
                           style={{ height: `${heightPct}%` }}
                         />
                       </div>

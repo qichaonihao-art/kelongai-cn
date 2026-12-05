@@ -1,3 +1,4 @@
+import ModelLearningPage from '../src/pages/ModelLearningPage';
 import { Component, Suspense, lazy, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ArrowLeft, ArrowUpRight } from 'lucide-react';
@@ -19,7 +20,6 @@ const ImageGenerationPage = lazy(() => import('../src/pages/ImageGenerationPage'
 const DouyinDownloaderPage = lazy(() => import('../src/pages/DouyinDownloaderPage'));
 const UniversalExtractorPage = lazy(() => import('../src/pages/UniversalExtractorPage'));
 const StoreOverviewPage = lazy(() => import('../src/pages/StoreOverviewPage'));
-const TopModelPage = lazy(() => import('../src/pages/TopModelPage'));
 const CreativeFeedingPage = lazy(() => import('../src/pages/CreativeFeedingPage'));
 const TeamTimelinePage = lazy(() => import('../src/pages/TeamTimelinePage'));
 const VideoLibraryPage = lazy(() => import('../src/pages/VideoLibraryPage'));
@@ -53,7 +53,7 @@ function Preview() {
     douyin: ['视频解析', '提取视频与文案，把参考变成创作起点。'],
     universal: ['全网全平台解析', '粘贴作品链接，提取视频与逐字稿。'],
     collection: ['店铺总览', '在一张关系图里，理清店铺、商品和账号。'],
-    topmodel: ['顶级模型', '与不同模型对话，找到更好的思路。'],
+    learning: ['模型学习', '积累团队文案，学习产品表达与写法。'],
     feeding: ['创意文库', '收藏好案例，让创意有据可循。'],
     timeline: ['团队轨迹', '记录每一个重要时刻，留下共同成长的轨迹。'],
     'video-library': ['视频素材库', '集中整理、快速查找，让好素材持续复用。'],
@@ -69,7 +69,7 @@ function Preview() {
       {page === 'douyin' && <DouyinDownloaderPage {...common} />}
       {page === 'universal' && <UniversalExtractorPage onBack={() => navigate('douyin')} onNavigate={navigate} />}
       {page === 'collection' && <StoreOverviewPage {...common} />}
-      {page === 'topmodel' && <TopModelPage {...common} />}
+      {page === 'learning' && <ModelLearningPage {...common} />}
       {page === 'feeding' && <CreativeFeedingPage {...common} />}
       {page === 'timeline' && <TeamTimelinePage {...common} />}
       {page === 'video-library' && <VideoLibraryPage {...common} />}
