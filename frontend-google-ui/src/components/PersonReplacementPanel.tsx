@@ -2,6 +2,7 @@ import { isWanVideoModel } from '../lib/creative';
 import { useEffect, useRef, useState } from 'react';
 import { Loader2, History, X, Download, RefreshCw, UserRound, Check, Upload, Film, FolderOpen, Play, ZoomIn, Image as ImageIcon } from 'lucide-react';
 import VideoEditElapsed, { formatVideoEditElapsed } from '@/src/components/VideoEditElapsed';
+import Resolution720pConfirmModal from '@/src/components/Resolution720pConfirmModal';
 import type { IncomingCreativeClip } from '@/src/lib/clipCreative';
 import UploadHistoryPreview from '@/src/components/UploadHistoryPreview';
 import HistoryVideoThumbnail from '@/src/components/HistoryVideoThumbnail';
@@ -162,6 +163,12 @@ export default function PersonReplacementPanel({ onSaveToLibrary, incomingClip }
   const [voiceDescription, setVoiceDescription] = useState('');
   const [model, setModel] = useState<Model>('wan3.0-video');
   const [resolution, setResolution] = useState('480p');
+  const [resolution720pConfirm, setResolution720pConfirm] = useState<{
+    sceneLabel: string;
+    detail?: string;
+    onConfirm: () => void;
+    onSwitchTo480p?: () => void;
+  } | null>(null);
   const [audioMode, setAudioMode] = useState<AudioMode>('preserve');
   const [duration, setDuration] = useState(0);
   const [task, setTask] = useState<PersonTask | null>(null);
@@ -310,11 +317,26 @@ export default function PersonReplacementPanel({ onSaveToLibrary, incomingClip }
     } catch (err) { setHistoryPreviewError(err instanceof Error ? err.message : '选用历史素材失败'); }
     finally { setHistorySelecting(null); }
   }
-  async function submit(reusePending = false) {
+  async function submit(reusePending = false, confirmed720p = false) {
     if (submitting.current || locked || (pendingRequest && !reusePending)) return;
     if (!video) { setError('请上传原视频'); return; }
     if (['rewrite', 'new-voice'].includes(audioMode) && !dialogue.trim()) { setError('请填写新台词'); return; }
     if (!duration || duration < 4 || duration > maxDuration) { setError(`所选模型支持4-${maxDuration}秒视频，请先裁剪或切换模型`); return; }
+    if (String(resolution).toLowerCase() === '720p' && confirmed720p !== true) {
+      setResolution720pConfirm({
+        sceneLabel: '视频编辑生成',
+        detail: `模型：${modelLabel(model)} · 分辨率：720P`,
+        onConfirm: () => {
+          setResolution720pConfirm(null);
+          void submit(reusePending, true);
+        },
+        onSwitchTo480p: () => {
+          setResolution720pConfirm(null);
+          setResolution('480p');
+        },
+      });
+      return;
+    }
     let deviceId: string;
     try { deviceId = deviceIdForRequest(); } catch (err) { setError(err instanceof Error ? err.message : '无法识别当前设备'); return; }
     submitting.current = true; setUploadStartedAt(Date.now()); setUploading(true); setUploadProgress(0); setError(''); setNotice('');
@@ -356,8 +378,19 @@ export default function PersonReplacementPanel({ onSaveToLibrary, incomingClip }
     catch (err) { setRecoveryError(err instanceof Error ? err.message : '恢复查询失败'); }
     finally { setActing(false); }
   }
-  async function retry() {
+  async function retry(confirmed720p = false) {
     if (!task || acting) return;
+    if (String(task.resolution).toLowerCase() === '720p' && confirmed720p !== true) {
+      setResolution720pConfirm({
+        sceneLabel: '视频编辑按原要求重试',
+        detail: `原任务使用 ${modelLabel(task.model)} · 720P`,
+        onConfirm: () => {
+          setResolution720pConfirm(null);
+          void retry(true);
+        },
+      });
+      return;
+    }
     setActing(true); setError('');
     try { updateTask((await request(`${API}/${task.id}/retry`, { method: 'POST' })).task); }
     catch (err) { setError(err instanceof Error ? err.message : '重试失败'); }
@@ -496,5 +529,13 @@ export default function PersonReplacementPanel({ onSaveToLibrary, incomingClip }
       selectionDisabledReason={historyUnavailableReason({ ...historyPreview.item, size: historyPreview.item.blob.size }) || (locked ? '当前任务处理中，请完成后再选用。' : '')}
       onClose={closeHistoryPreview} onSelect={() => void chooseHistory()}
       onDuration={seconds => setHistoryPreview(previous => previous ? { ...previous, duration: seconds } : previous)} />}
+    <Resolution720pConfirmModal
+      open={!!resolution720pConfirm}
+      sceneLabel={resolution720pConfirm?.sceneLabel || '视频编辑生成'}
+      detail={resolution720pConfirm?.detail}
+      onConfirm={() => resolution720pConfirm?.onConfirm()}
+      onSwitchTo480p={resolution720pConfirm?.onSwitchTo480p}
+      onCancel={() => setResolution720pConfirm(null)}
+    />
   </div>;
 }

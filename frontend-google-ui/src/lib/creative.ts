@@ -1410,7 +1410,7 @@ export interface PaintingBatchRunEstimate {
 
 // 全自动批量开放日常模型与第三方测试渠道；其他模型仍保留在手动视频生成入口。
 export const SEEDANCE_BATCH_MODEL = 'doubao-seedance-2-0-mini-260615';
-export const SEEDANCE_BATCH_RESOLUTION = '720p';
+export const SEEDANCE_BATCH_RESOLUTION = '480p';
 export const SEEDANCE_BATCH_MODEL_OPTIONS = [
   { value: 'wan3.0-video', label: '千问 Wan3.0 Video（官方）' },
   { value: 'apimart-wan3.0-video', label: '万相3（第三方测试）' },
@@ -1419,8 +1419,8 @@ export const SEEDANCE_BATCH_MODEL_OPTIONS = [
 export function getPaintingBatchResolutionOptions(_model: string): readonly string[] {
   return ['480p', '720p'];
 }
-export function getPaintingBatchDefaultResolution(model: string): '480p' | '720p' {
-  return isWanVideoModel(model) ? '480p' : '720p';
+export function getPaintingBatchDefaultResolution(_model: string): '480p' | '720p' {
+  return '480p';
 }
 export const SEEDANCE_PRICING_NOTE = '费用按所选模型、分辨率与时长估算，实际以平台账单为准。';
 

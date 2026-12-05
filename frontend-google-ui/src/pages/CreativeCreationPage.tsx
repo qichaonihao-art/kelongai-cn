@@ -1,6 +1,7 @@
 import { ORNAMENT_MARKER, ORNAMENT_STRUCTURE_VERSION, ornamentVideoReferenceGuide } from '../../../legacy-project/ornament-creative.mjs';
 import { resolvePaintingVideoLibraryFolder, type VideoLibraryFolderChoiceSource } from '@/src/lib/paintingVideoLibraryFolder';
 import PersonReplacementPanel from '@/src/components/PersonReplacementPanel';
+import Resolution720pConfirmModal from '@/src/components/Resolution720pConfirmModal';
 import UploadHistoryPreview from '@/src/components/UploadHistoryPreview';
 import HistoryVideoThumbnail from '@/src/components/HistoryVideoThumbnail';
 import { ornamentSizeRule } from '../../../legacy-project/ornament-size.mjs';
@@ -827,10 +828,8 @@ function getSeedanceResolutions(model: SeedanceModelId) {
 }
 
 function getDefaultSeedanceResolution(model: SeedanceModelId): SeedanceResolution {
-  if (model === 'MiniMax-H3-Lite') return '480p';
   if (model === 'MiniMax-H3') return '768p';
-  if (isWanVideoModel(model)) return '480p';
-  return '720p';
+  return '480p';
 }
 
 function isSeedanceModelId(value: unknown): value is SeedanceModelId {
@@ -848,7 +847,7 @@ function isSeedanceModelId(value: unknown): value is SeedanceModelId {
 function loadSeedanceManualPreference(): SeedanceManualPreference {
   const fallback: SeedanceManualPreference = {
     model: 'doubao-seedance-2-0-260128',
-    resolution: '720p',
+    resolution: '480p',
     ratio: '9:16',
     duration: 5,
     generateAudio: false,
@@ -858,16 +857,11 @@ function loadSeedanceManualPreference(): SeedanceManualPreference {
   try {
     const parsed = JSON.parse(window.localStorage.getItem(SEEDANCE_MANUAL_PREFERENCE_STORAGE_KEY) || '{}');
     if (!isSeedanceModelId(parsed?.model)) return fallback;
-    const resolution = String(parsed?.resolution || '');
-    const knownResolutions: readonly string[] = ['480p', '720p', '768p', '1080p', '4k'];
     const duration = Number(parsed?.duration);
     return {
       model: parsed.model,
-      // 分辨率独立于模型记忆。即使临时切到不支持它的模型也不偷偷改值，
-      // 提交前再明确提示用户手动选择兼容规格。
-      resolution: knownResolutions.includes(resolution)
-        ? resolution as SeedanceResolution
-        : getDefaultSeedanceResolution(parsed.model),
+      // 每次进入创意创作页面始终默认 480P，不从历史缓存恢复 720P，除非用户当次手动切换。
+      resolution: getDefaultSeedanceResolution(parsed.model),
       ratio: SEEDANCE_RATIOS.includes(parsed?.ratio) ? parsed.ratio : fallback.ratio,
       duration: Number.isInteger(duration) && duration >= 2 && duration <= 30 ? duration : fallback.duration,
       generateAudio: typeof parsed?.generateAudio === 'boolean' ? parsed.generateAudio : fallback.generateAudio,
@@ -1786,6 +1780,12 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
   const seedanceHistoryHydratedRef = useRef(false);
   const [selectedHistoryDate, setSelectedHistoryDate] = useState<string>(() => toISODate(new Date()));
   const [showSeedanceSettings, setShowSeedanceSettings] = useState(false);
+  const [resolution720pConfirm, setResolution720pConfirm] = useState<{
+    sceneLabel: string;
+    detail?: string;
+    onConfirm: () => void;
+    onSwitchTo480p?: () => void;
+  } | null>(null);
   const [seedanceClock, setSeedanceClock] = useState(Date.now());
   const [seedanceVideoModal, setSeedanceVideoModal] = useState(false);
   const [seedanceModalItem, setSeedanceModalItem] = useState<SeedanceHistoryItem | null>(null);
@@ -2088,7 +2088,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
       setSeedanceGenerateAudio(true);
       if (!String(seedanceModel).startsWith('doubao-seedance-')) {
         setSeedanceModel('doubao-seedance-2-0-260128');
-        setSeedanceResolution('720p');
+        setSeedanceResolution('480p');
       }
     }
     setRequestError('');
@@ -2454,7 +2454,6 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
     setSeedanceModel(activeItem.model);
     setSeedancePrompt(activeItem.prompt);
     clearSeedanceDialogueReview();
-    setSeedanceResolution(activeItem.resolution || '720p');
     setSeedanceRatio(activeItem.ratio);
     setSeedanceDuration(activeItem.duration);
     setSeedanceGenerateAudio(activeItem.generateAudio);
@@ -3480,7 +3479,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
         watermark: seedanceWatermark,
       };
       setSeedanceModel('doubao-seedance-2-5-260628');
-      setSeedanceResolution('720p');
+      setSeedanceResolution('480p');
       setSeedanceRatio('adaptive');
       setSeedanceDuration(-1);
       setSeedanceGenerateAudio(true);
@@ -3566,6 +3565,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
     directionNumber?: number;
     variationRound?: number;
     creativeSessionId?: string;
+    confirmed720p?: boolean;
   }) {
     const isVideoEdit = seedanceTaskMode === 'video-edit-painting';
     if (isVideoEdit && !VIDEO_DIRECT_PAINTING_ENABLED) {
@@ -3574,7 +3574,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
     }
     // 右侧面板当前显示什么，手动和单条自动生成就提交什么；不再回读另一套旧偏好覆盖界面。
     const generationModel: SeedanceModelId = isVideoEdit ? 'doubao-seedance-2-5-260628' : seedanceModel;
-    const generationResolution: SeedanceResolution = isVideoEdit ? '720p' : seedanceResolution;
+    const generationResolution: SeedanceResolution = isVideoEdit ? '480p' : seedanceResolution;
     const isMiniMaxH3 = !isVideoEdit && isMiniMaxModel(generationModel);
     const isWan3 = !isVideoEdit && isWanVideoModel(generationModel);
     const prompt = isVideoEdit
@@ -3667,6 +3667,30 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
     if (lastPrompt && lastPrompt.trim() === prompt) {
       const confirmed = window.confirm('检测到本次提示词与上次完全相同，确定要再次生成一模一样的内容吗？');
       if (!confirmed) return;
+    }
+
+    if (String(generationResolution).toLowerCase() === '720p' && overrides?.confirmed720p !== true) {
+      const sceneLabel = overrides?.directionNumber
+        ? `${getPaintingProductLabel(paintingProfile)}单条全自动生成`
+        : reverseMode === 'replace'
+          ? '元素替换视频生成'
+          : reverseMode === 'direct'
+            ? '反推 / 手动视频生成'
+            : '创意视频生成';
+      setResolution720pConfirm({
+        sceneLabel,
+        detail: `模型：${getSeedanceModelLabel(generationModel)} · 分辨率：720P`,
+        onConfirm: () => {
+          setResolution720pConfirm(null);
+          void handleCreateSeedanceVideo({ ...overrides, confirmed720p: true });
+        },
+        onSwitchTo480p: () => {
+          setResolution720pConfirm(null);
+          setSeedanceResolution('480p');
+          rememberManualSeedancePreference({ resolution: '480p' });
+        },
+      });
+      return;
     }
 
     // A manual edit or replacement of the reference images should also survive a failed submission and refresh.
@@ -3847,7 +3871,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
     clearSeedanceDialogueReview();
     setSeedanceReplaceHighlight(null);
     setSeedanceModel(item.model);
-    setSeedanceResolution(item.resolution || '720p');
+    setSeedanceResolution(item.resolution || '480p');
     setSeedanceRatio(item.ratio);
     setSeedanceDuration(item.duration);
     setSeedanceGenerateAudio(item.generateAudio);
@@ -4913,8 +4937,8 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
       setPaintingUploadHistoryId(null);
       setPaintingProductType(getPaintingProductType(run.profile));
       setPaintingBatchModel(run.model);
-      setPaintingBatchResolution(run.resolution);
-      paintingBatchPreferenceRef.current[getPaintingProductType(run.profile)] = { model: run.model, resolution: run.resolution };
+      setPaintingBatchResolution('480p');
+      paintingBatchPreferenceRef.current[getPaintingProductType(run.profile)] = { model: run.model, resolution: '480p' };
       if (run.profile.productType !== 'ornament') setPaintingProfile(run.profile);
       setPaintingPlan({ ...run.plan, newYearBaseStyle: run.plan.newYearBaseStyle || 'modern-minimal' });
       if (run.profile.productType === 'ornament') {
@@ -5148,7 +5172,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
     setPaintingBatchSubmitError(message);
   }
 
-  async function handlePaintingConfirmBatch() {
+  async function handlePaintingConfirmBatch(confirmed720p = false) {
     if (!paintingImage || !paintingProfile) {
       const message = '当前挂画资料已经失效，请关闭弹窗并重新选择图片。';
       setPaintingError(message);
@@ -5170,6 +5194,26 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
       const message = '没有可生成的方向：当前轮次的方向都已使用过。可取消“仅生成未使用方向”或换一轮再试。';
       setPaintingError(message);
       setPaintingBatchSubmitError(message);
+      return;
+    }
+    if (String(paintingBatchResolution).toLowerCase() === '720p' && confirmed720p !== true) {
+      setResolution720pConfirm({
+        sceneLabel: `${getPaintingProductLabel(paintingProfile)}全自动批量生成`,
+        detail: `本次将使用 720P 批量生成 ${selectedIdeas.length} 条视频`,
+        onConfirm: () => {
+          setResolution720pConfirm(null);
+          void handlePaintingConfirmBatch(true);
+        },
+        onSwitchTo480p: () => {
+          setResolution720pConfirm(null);
+          setPaintingBatchResolution('480p');
+          paintingBatchPreferenceRef.current[paintingProductType] = {
+            model: paintingBatchModel,
+            resolution: '480p',
+          };
+          batchCreationRequestIdRef.current = null;
+        },
+      });
       return;
     }
     setPaintingBatchCreating(true);
@@ -9750,6 +9794,15 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
           }
         }}
       />}
+
+      <Resolution720pConfirmModal
+        open={!!resolution720pConfirm}
+        sceneLabel={resolution720pConfirm?.sceneLabel || '创意视频生成'}
+        detail={resolution720pConfirm?.detail}
+        onConfirm={() => resolution720pConfirm?.onConfirm()}
+        onSwitchTo480p={resolution720pConfirm?.onSwitchTo480p}
+        onCancel={() => setResolution720pConfirm(null)}
+      />
 
     </div>
   );
