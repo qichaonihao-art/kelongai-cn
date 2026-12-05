@@ -791,7 +791,13 @@ export default function ClipExtractionPage({
   function beginCutLineDrag(event: ReactPointerEvent<HTMLDivElement>) {
     if (!source) return;
     const time = timeFromTimelinePointer(event.clientX);
-    const kind = Math.abs(time - startSeconds) <= Math.abs(time - endSeconds) ? 'start' : 'end';
+    if (event.button !== 0) return;
+    event.preventDefault();
+    stopSourceRangePreview();
+    const handle = (event.target as HTMLElement).closest<HTMLElement>('[data-cut-handle]')?.dataset.cutHandle;
+    const kind = handle === 'start' || handle === 'end'
+      ? handle
+      : Math.abs(time - startSeconds) <= Math.abs(time - endSeconds) ? 'start' : 'end';
     draggingCutLineRef.current = kind;
     event.currentTarget.setPointerCapture(event.pointerId);
     moveCutLine(kind, time);
@@ -1211,8 +1217,18 @@ export default function ClipExtractionPage({
                     <div className="absolute inset-y-0 right-0 bg-slate-900/45" style={{ width: `${Math.max(0, 100 - endPercent)}%` }} />
                     <div className="absolute inset-y-0 z-20 w-0.5 bg-white" style={{ left: `${Math.max(0, Math.min(100, currentPercent))}%` }} />
                   </div>
-                  <div className="pointer-events-none absolute inset-y-0 z-30 w-1 -translate-x-1/2 rounded-full bg-emerald-500 shadow-[0_0_0_2px_white]" style={{ left: `${startPercent}%` }}><span className="absolute left-1/2 top-0 size-4 -translate-x-1/2 rounded-full border-2 border-white bg-emerald-500" /></div>
-                  <div className="pointer-events-none absolute inset-y-0 z-30 w-1 -translate-x-1/2 rounded-full bg-violet-500 shadow-[0_0_0_2px_white]" style={{ left: `${endPercent}%` }}><span className="absolute left-1/2 top-0 size-4 -translate-x-1/2 rounded-full border-2 border-white bg-violet-500" /></div>
+                  <button type="button" data-cut-handle="start" aria-label="拖动调整开始时间" title="拖动调整开始时间" className="absolute inset-y-0 z-30 w-7 -translate-x-1/2 touch-none cursor-ew-resize rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600" style={{ left: `${startPercent}%` }} onKeyDown={(event) => {
+                    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+                    event.preventDefault();
+                    stopSourceRangePreview();
+                    moveCutLine('start', startSeconds + (event.key === 'ArrowLeft' ? -1 : 1) * (event.shiftKey ? 1 : 0.05));
+                  }}><span className="pointer-events-none absolute inset-y-0 left-1/2 w-1 -translate-x-1/2 rounded-full bg-emerald-500 shadow-[0_0_0_2px_white]" /><span className="pointer-events-none absolute left-1/2 top-0 grid h-6 w-5 -translate-x-1/2 place-items-center rounded border-2 border-white bg-emerald-500 text-xs font-black text-white shadow">↔</span></button>
+                  <button type="button" data-cut-handle="end" aria-label="拖动调整结束时间" title="拖动调整结束时间" className="absolute inset-y-0 z-30 w-7 -translate-x-1/2 touch-none cursor-ew-resize rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-600" style={{ left: `${endPercent}%` }} onKeyDown={(event) => {
+                    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+                    event.preventDefault();
+                    stopSourceRangePreview();
+                    moveCutLine('end', endSeconds + (event.key === 'ArrowLeft' ? -1 : 1) * (event.shiftKey ? 1 : 0.05));
+                  }}><span className="pointer-events-none absolute inset-y-0 left-1/2 w-1 -translate-x-1/2 rounded-full bg-violet-500 shadow-[0_0_0_2px_white]" /><span className="pointer-events-none absolute left-1/2 top-0 grid h-6 w-5 -translate-x-1/2 place-items-center rounded border-2 border-white bg-violet-500 text-xs font-black text-white shadow">↔</span></button>
                 </div>
                 <div className="grid grid-cols-2 gap-2">
                   <button type="button" onClick={() => setPoint('start')} className="rounded-lg border border-emerald-200 py-2.5 text-xs font-black text-emerald-700 hover:bg-emerald-50">当前画面设为开始</button>
