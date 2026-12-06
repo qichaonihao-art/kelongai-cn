@@ -11,6 +11,7 @@
   - 修改：`frontend-google-ui/src/pages/CopyTransferPage.tsx`
   - 修改：`frontend-google-ui/src/pages/VoiceTransferPage.tsx`
   - 修改：`frontend-google-ui/src/pages/TeamTimelinePage.tsx`
+  - 修改：`frontend-google-ui/src/pages/CreativeCreationPage.tsx`
 
 ## 一键回滚步骤
 
@@ -23,6 +24,7 @@ cp docs/checkpoints/light-beam-2026-12-06/CreativeSelectPage.tsx frontend-google
 cp docs/checkpoints/light-beam-2026-12-06/CopyTransferPage.tsx frontend-google-ui/src/pages/CopyTransferPage.tsx
 cp docs/checkpoints/light-beam-2026-12-06/VoiceTransferPage.tsx frontend-google-ui/src/pages/VoiceTransferPage.tsx
 cp docs/checkpoints/light-beam-2026-12-06/TeamTimelinePage.tsx frontend-google-ui/src/pages/TeamTimelinePage.tsx
+cp docs/checkpoints/light-beam-2026-12-06/CreativeCreationPage.tsx frontend-google-ui/src/pages/CreativeCreationPage.tsx
 rm -f frontend-google-ui/src/components/LightBeamEffects.tsx
 cd frontend-google-ui && npm run build
 ```

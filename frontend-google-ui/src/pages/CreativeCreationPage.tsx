@@ -4,6 +4,7 @@ import PersonReplacementPanel from '@/src/components/PersonReplacementPanel';
 import Resolution720pConfirmModal from '@/src/components/Resolution720pConfirmModal';
 import UploadHistoryPreview from '@/src/components/UploadHistoryPreview';
 import HistoryVideoThumbnail from '@/src/components/HistoryVideoThumbnail';
+import { BorderBeam } from '@/src/components/LightBeamEffects';
 import { ornamentSizeRule } from '../../../legacy-project/ornament-size.mjs';
 import { resolveClipProductType, type IncomingCreativeClip } from '@/src/lib/clipCreative';
 import { replacementProductRules, wrapReplacementPrompt, replacementElementLabel, replacementProductLabel, type ReplacementProductType } from '@/src/lib/productReplacement';
@@ -6881,12 +6882,20 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
                     <div
                       ref={paintingBatchModuleRef}
                       className={cn(
-                        'rounded-2xl border p-3',
+                        'relative overflow-hidden rounded-2xl border bg-white p-3',
                         !PAINTING_BATCH_TERMINAL_STATUSES.includes(paintingBatchDetail.run.status)
-                          ? 'batch-tech-card'
-                          : 'border-slate-300 bg-white'
+                          ? 'border-indigo-200/90 shadow-[0_6px_22px_-12px_rgba(79,70,229,0.22)]'
+                          : 'border-slate-300'
                       )}
                     >
+                      <BorderBeam
+                        trigger="always"
+                        active={!PAINTING_BATCH_TERMINAL_STATUSES.includes(paintingBatchDetail.run.status)}
+                        colorFrom="#6366f1"
+                        colorTo="#06b6d4"
+                        borderWidth={1.75}
+                        duration={3.4}
+                      />
                       <div className="mb-3 flex items-start justify-between gap-3">
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-2 text-sm font-black text-slate-800">
@@ -8567,45 +8576,29 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
                   </div>
                 ) : seedanceTask ? (
                   <div className="space-y-2">
-                    {/* 等待中：科技感深色卡片 */}
+                    {/* 等待中：极简高级深色流光卡片 */}
                     {!seedanceTask.videoUrl && !isSeedanceFailureStatus(seedanceTask.status) && (
-                      <div className="relative overflow-hidden rounded-2xl border border-slate-700 bg-slate-900 px-5 py-8 text-center shadow-xl">
-                        {/* 网格背景 */}
-                        <div
-                          className="pointer-events-none absolute inset-0 opacity-10"
-                          style={{
-                            backgroundImage: 'linear-gradient(rgba(99,102,241,0.4) 1px, transparent 1px), linear-gradient(90deg, rgba(99,102,241,0.4) 1px, transparent 1px)',
-                            backgroundSize: '24px 24px',
-                          }}
+                      <div className="relative overflow-hidden rounded-2xl border border-slate-800 bg-slate-950 px-5 py-8 text-center shadow-xl">
+                        <BorderBeam
+                          trigger="always"
+                          active
+                          colorFrom="#22d3ee"
+                          colorTo="#6366f1"
+                          borderWidth={2}
+                          duration={3.2}
                         />
-                        {/* 扫描线 */}
-                        <div
-                          className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-cyan-400 to-transparent opacity-60"
-                          style={{ animation: 'tech-scan 2.5s linear infinite' }}
-                        />
-                        {/* 顶部光晕 */}
-                        <div className="pointer-events-none absolute inset-x-0 top-0 h-20 bg-gradient-to-b from-cyan-500/10 to-transparent" />
 
                         <div className="relative">
-                          <div className="mb-5 flex justify-center gap-2">
-                            {[0, 1, 2].map((i) => (
-                              <span
-                                key={i}
-                                className="inline-block h-2 w-2 rounded-full bg-cyan-400 shadow-[0_0_8px_rgba(34,211,238,0.6)]"
-                                style={{
-                                  animation: `tech-pulse 1.6s infinite ease-in-out both`,
-                                  animationDelay: `${i * 0.2}s`,
-                                }}
-                              />
-                            ))}
+                          <div className="mx-auto mb-4 flex size-10 items-center justify-center rounded-xl bg-white/[0.06] text-cyan-300 ring-1 ring-white/10">
+                            <Film className="size-4.5" />
                           </div>
                           <div className="text-sm font-black tracking-wider text-white">
                             {activeVideoModelLabel} 正在生成
                           </div>
-                          <div className="mt-1.5 text-xs font-semibold text-cyan-300/80">
+                          <div className="mt-1.5 font-mono text-xs font-semibold tabular-nums text-cyan-300/90">
                             已等待 {seedanceElapsedText}
                           </div>
-                          <div className="mt-3 text-[11px] text-slate-500">
+                          <div className="mt-3 text-[11px] text-slate-400">
                             当前模型：{activeVideoModelLabel}，完成后将在此自动展示
                           </div>
                         </div>

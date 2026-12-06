@@ -28,7 +28,7 @@ import {
 import HomeBackButton from '@/src/components/HomeBackButton';
 import ModuleQuickNav, { type ModuleId } from '@/src/components/ModuleQuickNav';
 import CreativeSubNav from '@/src/components/CreativeSubNav';
-import { BorderBeam, EnergyBeamBar } from '@/src/components/LightBeamEffects';
+import { BorderBeam } from '@/src/components/LightBeamEffects';
 import { resolveCpExtract, type DouyinDownloadCandidate, type DouyinResolveResult } from '@/src/lib/douyin';
 import {
   blobToFile,
@@ -1850,18 +1850,22 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
                   role="status"
                   aria-live="polite"
                   aria-atomic="true"
-                  className="relative overflow-hidden rounded-xl border border-indigo-200/80 bg-gradient-to-br from-indigo-50/55 via-white to-violet-50/45 p-4 shadow-[0_4px_18px_-10px_rgba(79,70,229,0.22)] sm:p-5"
+                  className="relative overflow-hidden rounded-xl border border-indigo-200/80 bg-white p-4 shadow-[0_4px_18px_-10px_rgba(79,70,229,0.16)] sm:p-5"
                 >
-                  <div className="copy-transfer-scan pointer-events-none absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-indigo-200/35 to-transparent" />
+                  <BorderBeam
+                    trigger="always"
+                    active
+                    colorFrom="#4f46e5"
+                    colorTo="#06b6d4"
+                    borderWidth={1.75}
+                    duration={3.2}
+                  />
 
                   {/* 顶部实时动态 + 全局百分比 */}
                   <div className="relative flex flex-wrap items-center justify-between gap-3">
                     <div className="flex min-w-0 items-center gap-3">
-                      <span className="flex size-10 shrink-0 items-end justify-center gap-[2.5px] rounded-xl bg-gradient-to-br from-indigo-50 to-violet-50 pb-2.5 ring-1 ring-indigo-200/70">
-                        <span className="ai-wave-bar h-3.5 w-[2.5px] rounded-full bg-indigo-500" />
-                        <span className="ai-wave-bar h-4 w-[2.5px] rounded-full bg-violet-500" />
-                        <span className="ai-wave-bar h-3 w-[2.5px] rounded-full bg-indigo-500" />
-                        <span className="ai-wave-bar h-4 w-[2.5px] rounded-full bg-cyan-500" />
+                      <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600 ring-1 ring-indigo-200/70">
+                        <Sparkles className="size-4" />
                       </span>
                       <div className="min-w-0">
                         <p className="truncate text-sm font-semibold text-slate-900">
@@ -1882,13 +1886,11 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
                   </div>
 
                   {/* 全局总进度条 */}
-                  <div className="relative mt-4 h-2 overflow-hidden rounded-full bg-indigo-100/80">
+                  <div className="relative mt-4 h-1.5 overflow-hidden rounded-full bg-indigo-100/80">
                     <div
-                      className="relative h-full overflow-hidden rounded-full bg-gradient-to-r from-indigo-600 via-violet-500 to-cyan-500 transition-[width] duration-700"
+                      className="h-full rounded-full bg-gradient-to-r from-indigo-600 via-violet-500 to-cyan-500 transition-[width] duration-700"
                       style={{ width: `${Math.max(4, overallPercent)}%` }}
-                    >
-                      <div className="ai-progress-shimmer absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-white/45 to-transparent" />
-                    </div>
+                    />
                   </div>
 
                   {/* 全局状态指标卡 */}
@@ -1899,7 +1901,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
                     </div>
                     <div className="rounded-xl border border-indigo-200/80 bg-indigo-50/50 px-3.5 py-2.5">
                       <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-indigo-600">
-                        <span className="size-1.5 animate-pulse rounded-full bg-indigo-500 motion-reduce:animate-none" />
+                        <span className="size-1.5 rounded-full bg-indigo-500" />
                         进行中
                       </span>
                       <p className="mt-0.5 font-mono text-lg font-bold tabular-nums text-indigo-700">{activeRows.length}</p>
@@ -2361,14 +2363,8 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
                       active={isRowActive}
                       colorFrom="#4f46e5"
                       colorTo="#06b6d4"
-                      borderWidth={1.75}
-                      duration={2.8}
-                    />
-                    <EnergyBeamBar
-                      active={isRowActive}
-                      colorFrom="#6366f1"
-                      colorTo="#22d3ee"
-                      className="absolute top-0 left-0 right-0"
+                      borderWidth={1.5}
+                      duration={3.4}
                     />
                     {/* 单条顶栏：清晰任务序号 + 文件名 + 状态 + 主操作 */}
                     <div className="flex flex-wrap items-center justify-between gap-3">
@@ -2556,13 +2552,11 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
                           </span>
                           <span className="font-mono font-bold text-indigo-600">{row.progress ?? 0}%</span>
                         </div>
-                        <div className="h-2 overflow-hidden rounded-full bg-indigo-100/80">
+                        <div className="h-1.5 overflow-hidden rounded-full bg-indigo-100/80">
                           <div
-                            className="relative h-full overflow-hidden rounded-full bg-gradient-to-r from-indigo-600 via-violet-500 to-cyan-500 transition-[width] duration-700"
+                            className="h-full rounded-full bg-gradient-to-r from-indigo-600 via-violet-500 to-cyan-500 transition-[width] duration-700"
                             style={{ width: `${Math.max(4, row.progress ?? 0)}%` }}
-                          >
-                            <div className="ai-progress-shimmer absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-white/45 to-transparent" />
-                          </div>
+                          />
                         </div>
                       </div>
                     )}

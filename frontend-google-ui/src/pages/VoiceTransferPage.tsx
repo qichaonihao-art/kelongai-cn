@@ -23,7 +23,7 @@ import {
 import HomeBackButton from '@/src/components/HomeBackButton';
 import ModuleQuickNav, { type ModuleId } from '@/src/components/ModuleQuickNav';
 import CreativeSubNav from '@/src/components/CreativeSubNav';
-import { BorderBeam, EnergyBeamBar } from '@/src/components/LightBeamEffects';
+import { BorderBeam } from '@/src/components/LightBeamEffects';
 import './copy-transfer.css';
 import { resolveCpExtract, type DouyinDownloadCandidate, type DouyinResolveResult } from '@/src/lib/douyin';
 import { usageSession } from '@/src/lib/usageTelemetry';
@@ -961,11 +961,18 @@ export default function VoiceTransferPage({
 
                     {onlineLoading && onlineProgress && (
                       <div
-                        className="relative mt-4 overflow-hidden rounded-xl border border-indigo-200/80 bg-indigo-50/40 p-3.5"
+                        className="relative mt-4 overflow-hidden rounded-xl border border-indigo-200/80 bg-white p-3.5"
                         role="status"
                         aria-live="polite"
                       >
-                        <div className="copy-transfer-scan pointer-events-none absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-indigo-200/30 to-transparent" />
+                        <BorderBeam
+                          trigger="always"
+                          active
+                          colorFrom="#4f46e5"
+                          colorTo="#06b6d4"
+                          borderWidth={1.5}
+                          duration={3.2}
+                        />
                         <div className="relative flex items-center justify-between gap-3">
                           <div className="flex min-w-0 items-center gap-2">
                             <LoaderCircle className="size-3.5 shrink-0 animate-spin text-indigo-600 motion-reduce:animate-none" />
@@ -1004,11 +1011,9 @@ export default function VoiceTransferPage({
                         </div>
                         <div className="relative mt-2.5 h-1.5 overflow-hidden rounded-full bg-violet-100">
                           <div
-                            className="relative h-full overflow-hidden rounded-full bg-gradient-to-r from-violet-600 via-indigo-500 to-cyan-500 transition-[width] duration-500"
+                            className="h-full rounded-full bg-gradient-to-r from-violet-600 via-indigo-500 to-cyan-500 transition-[width] duration-500"
                             style={{ width: `${Math.max(4, onlineProgress.percent)}%` }}
-                          >
-                            <div className="ai-progress-shimmer absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-white/45 to-transparent" />
-                          </div>
+                          />
                         </div>
                       </div>
                     )}
@@ -1418,7 +1423,7 @@ export default function VoiceTransferPage({
 
               {stage !== 'idle' && (
                 <div
-                  className="relative mt-4 overflow-hidden rounded-xl border border-violet-200/90 bg-gradient-to-br from-violet-50/60 via-white to-indigo-50/50 p-4 shadow-[0_4px_16px_-8px_rgba(124,58,237,0.22)]"
+                  className="relative mt-4 overflow-hidden rounded-xl border border-violet-200/80 bg-white p-4 shadow-[0_4px_16px_-8px_rgba(124,58,237,0.16)]"
                   role="status"
                   aria-live="polite"
                 >
@@ -1427,23 +1432,13 @@ export default function VoiceTransferPage({
                     active
                     colorFrom="#7c3aed"
                     colorTo="#06b6d4"
-                    borderWidth={2}
-                    duration={2.8}
+                    borderWidth={1.75}
+                    duration={3.2}
                   />
-                  <EnergyBeamBar
-                    active
-                    colorFrom="#7c3aed"
-                    colorTo="#06b6d4"
-                    className="absolute top-0 left-0 right-0"
-                  />
-                  <div className="copy-transfer-scan pointer-events-none absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-violet-200/35 to-transparent" />
                   <div className="relative flex items-center justify-between gap-2 text-xs font-semibold text-slate-900">
                     <span className="flex items-center gap-2.5">
-                      <span className="flex size-8 shrink-0 items-end justify-center gap-[2.5px] rounded-lg bg-gradient-to-br from-violet-50 to-indigo-50 pb-2 ring-1 ring-violet-200/70">
-                        <span className="ai-wave-bar h-3 w-[2.5px] rounded-full bg-violet-500" />
-                        <span className="ai-wave-bar h-3.5 w-[2.5px] rounded-full bg-indigo-500" />
-                        <span className="ai-wave-bar h-2.5 w-[2.5px] rounded-full bg-violet-500" />
-                        <span className="ai-wave-bar h-3.5 w-[2.5px] rounded-full bg-cyan-500" />
+                      <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-violet-50 text-violet-600 ring-1 ring-violet-200/70">
+                        <AudioLines className="size-4" />
                       </span>
                       <span>
                         {stage === 'separating'
@@ -1451,7 +1446,7 @@ export default function VoiceTransferPage({
                           : `第 2/2 步 · 克隆${confirmedSpeaker ? `「${confirmedSpeaker.label}」` : '音色'}并生成 MP3`}
                       </span>
                     </span>
-                    <span className="rounded-full bg-white px-2.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-violet-700 ring-1 ring-violet-200/70">
+                    <span className="rounded-full bg-slate-50 px-2.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-violet-700 ring-1 ring-violet-200/70">
                       {Math.floor(Math.max(0, stageNow - stageStartedAt) / 60000)}分
                       {String(Math.floor(Math.max(0, stageNow - stageStartedAt) / 1000) % 60).padStart(2, '0')}秒
                     </span>
@@ -1461,35 +1456,31 @@ export default function VoiceTransferPage({
                       ? `${separationProgress.stage} · ${separationProgress.percent}%（检测到多种音色时会暂停供你试听）`
                       : '首次生成可能需要等待音色部署；再次生成会复用当前音色。'}
                   </p>
-                  <div className="relative mt-3 h-2 overflow-hidden rounded-full bg-violet-100/80">
+                  <div className="relative mt-3 h-1.5 overflow-hidden rounded-full bg-violet-100/80">
                     <div
-                      className="relative h-full overflow-hidden rounded-full bg-gradient-to-r from-violet-600 via-indigo-500 to-cyan-500 transition-[width] duration-700"
+                      className="h-full rounded-full bg-gradient-to-r from-violet-600 via-indigo-500 to-cyan-500 transition-[width] duration-700"
                       style={{ width: stage === 'separating' ? `${Math.max(6, separationProgress.percent)}%` : '85%' }}
-                    >
-                      <div className="ai-progress-shimmer absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-white/45 to-transparent" />
-                    </div>
+                    />
                   </div>
                   <div className="relative mt-3 grid grid-cols-2 gap-2 text-center text-[11px] font-medium">
                     <span
                       className={cn(
                         'flex items-center justify-center gap-1.5 rounded-lg border px-2 py-1.5',
                         stage === 'separating'
-                          ? 'border-violet-300 bg-white text-violet-700 shadow-2xs'
+                          ? 'border-violet-300 bg-violet-50/50 text-violet-700'
                           : 'border-emerald-200 bg-emerald-50 text-emerald-700'
                       )}
                     >
-                      {stage === 'separating' && <span className="size-1.5 animate-pulse rounded-full bg-violet-500 motion-reduce:animate-none" />}
                       {stage === 'synthesizing' ? '✓ ' : ''}人声分离
                     </span>
                     <span
                       className={cn(
                         'flex items-center justify-center gap-1.5 rounded-lg border px-2 py-1.5',
                         stage === 'synthesizing'
-                          ? 'border-violet-300 bg-white text-violet-700 shadow-2xs'
-                          : 'border-slate-200/70 bg-white/60 text-slate-400'
+                          ? 'border-violet-300 bg-violet-50/50 text-violet-700'
+                          : 'border-slate-200/70 bg-white text-slate-400'
                       )}
                     >
-                      {stage === 'synthesizing' && <span className="size-1.5 animate-pulse rounded-full bg-violet-500 motion-reduce:animate-none" />}
                       音色克隆与导出
                     </span>
                   </div>
