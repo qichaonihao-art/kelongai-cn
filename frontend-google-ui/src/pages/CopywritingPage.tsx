@@ -1,58 +1,57 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import {
   AlertCircle,
+  ArrowUpRight,
   BookOpenText,
+  Brain,
   Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   Copy,
-  Edit3,
   FileText,
+  Flame,
+  Frame,
   History,
+  Layers,
   Loader2,
   PenLine,
-  PencilLine,
-  Plus,
   RefreshCw,
   Save,
+  Search,
   Sparkles,
+  SquareStack,
   Star,
   Trash2,
   Upload,
   Wand2,
   X,
-} from "lucide-react";
-import { motion } from "motion/react";
-import ModuleQuickNav, { type ModuleId } from "@/src/components/ModuleQuickNav";
-import HomeBackButton from "@/src/components/HomeBackButton";
-import CreativeSubNav from "@/src/components/CreativeSubNav";
-import { cn } from "@/src/lib/utils";
-import "./copy-transfer.css";
+} from 'lucide-react';
+import ModuleQuickNav, { type ModuleId } from '@/src/components/ModuleQuickNav';
+import HomeBackButton from '@/src/components/HomeBackButton';
+import CreativeSubNav from '@/src/components/CreativeSubNav';
+import { cn } from '@/src/lib/utils';
 import {
+  COPY_PRODUCT_TYPE_META,
   analyzeCopyPainting,
+  countCopyChars,
   deleteCopyLibraryItem,
+  feedCopyToModelLearning,
+  fetchLearningContextPreview,
   generateOriginalCopies,
   listCopyLibrary,
   regenerateCopy,
   rewriteCopy,
   saveCopyLibraryItem,
   updateCopyLibraryItem,
-  countCopyChars,
   type CopyLibraryItem,
   type CopyOriginalItem,
+  type CopyProductType,
   type CopyProfile,
+  type CopyRewriteAnalysis,
   type CopyRewriteVersion,
-} from "@/src/lib/copywriting";
-import {
-  compressImageToBlob,
-  deletePainting,
-  getPainting,
-  listPaintings,
-  savePainting,
-  touchPainting,
-  type SavedPaintingSummary,
-} from '@/src/lib/paintingArchive';
+  type LearningContextPreview,
+} from '@/src/lib/copywriting';
 import {
   blobToFile,
   formatHistoryTime,
@@ -60,7 +59,7 @@ import {
   loadUploadHistorySummaries,
   saveUploadHistory,
   type UploadHistorySummaryItem,
-} from "@/src/lib/uploadHistory";
+} from '@/src/lib/uploadHistory';
 
 interface CopywritingPageProps {
   onBack: () => void;
@@ -72,13 +71,17 @@ interface CopywritingPageProps {
 }
 
 interface OriginalResultItem extends CopyOriginalItem {
+  initialDraft: string;
   isLiked: boolean;
   savedId: string | null;
+  learnedState?: 'idle' | 'learned' | 'starred';
 }
 
 interface RewriteResultItem extends CopyRewriteVersion {
+  initialDraft: string;
   isLiked: boolean;
   savedId: string | null;
+  learnedState?: 'idle' | 'learned' | 'starred';
 }
 
 interface ProfileDraft {
@@ -96,26 +99,31 @@ interface ProfileDraft {
   uncertainClaims: string;
 }
 
+const EMPTY_DRAFT: ProfileDraft = {
+  name: '',
+  visualDescription: '',
+  style: '',
+  textCalligraphySeals: '',
+  material: '',
+  structure: '',
+  colors: '',
+  suitableScenes: '',
+  targetAudiences: '',
+  meanings: '',
+  sellingPoints: '',
+  uncertainClaims: '',
+};
+
 function valueToText(value: unknown): string {
   if (typeof value === 'string') return value.trim();
   if (typeof value === 'number' || typeof value === 'boolean') return String(value);
   if (Array.isArray(value)) return value.map(valueToText).filter(Boolean).join('\n');
-  if (value && typeof value === 'object') {
-    return Object.values(value).map(valueToText).filter(Boolean).join('\n');
-  }
+  if (value && typeof value === 'object') return Object.values(value).map(valueToText).filter(Boolean).join('\n');
   return '';
 }
 
-function valueToLines(value: unknown): string {
-  if (Array.isArray(value)) return value.map(valueToText).filter(Boolean).join('\n');
-  return valueToText(value);
-}
-
-function linesToArray(value: unknown): string[] {
-  return valueToLines(value)
-    .split(/\n+/)
-    .map((line) => line.trim())
-    .filter(Boolean);
+function linesToArray(value: string): string[] {
+  return value.split(/\n+/).map((s) => s.trim()).filter(Boolean);
 }
 
 function profileToDraft(profile: CopyProfile): ProfileDraft {
@@ -126,23 +134,24 @@ function profileToDraft(profile: CopyProfile): ProfileDraft {
     textCalligraphySeals: valueToText(profile.textCalligraphySeals),
     material: valueToText(profile.material),
     structure: valueToText(profile.structure),
-    colors: valueToLines(profile.colors),
-    suitableScenes: valueToLines(profile.suitableScenes),
-    targetAudiences: valueToLines(profile.targetAudiences),
-    meanings: valueToLines(profile.meanings),
-    sellingPoints: valueToLines(profile.sellingPoints),
-    uncertainClaims: valueToLines(profile.uncertainClaims),
+    colors: valueToText(profile.colors),
+    suitableScenes: valueToText(profile.suitableScenes),
+    targetAudiences: valueToText(profile.targetAudiences),
+    meanings: valueToText(profile.meanings),
+    sellingPoints: valueToText(profile.sellingPoints),
+    uncertainClaims: valueToText(profile.uncertainClaims),
   };
 }
 
-function draftToProfile(draft: ProfileDraft): CopyProfile {
+function draftToProfile(draft: ProfileDraft, productType: CopyProductType): CopyProfile {
   return {
-    name: valueToText(draft.name),
-    visualDescription: valueToText(draft.visualDescription),
-    style: valueToText(draft.style),
-    textCalligraphySeals: valueToText(draft.textCalligraphySeals),
-    material: valueToText(draft.material),
-    structure: valueToText(draft.structure),
+    productType,
+    name: draft.name.trim(),
+    visualDescription: draft.visualDescription.trim(),
+    style: draft.style.trim(),
+    textCalligraphySeals: draft.textCalligraphySeals.trim(),
+    material: draft.material.trim(),
+    structure: draft.structure.trim(),
     colors: linesToArray(draft.colors),
     suitableScenes: linesToArray(draft.suitableScenes),
     targetAudiences: linesToArray(draft.targetAudiences),
@@ -158,9 +167,7 @@ async function copyToClipboard(text: string): Promise<boolean> {
       await navigator.clipboard.writeText(text);
       return true;
     }
-  } catch {
-    // fall through to legacy path
-  }
+  } catch { /* fallback */ }
   try {
     const textarea = document.createElement('textarea');
     textarea.value = text;
@@ -199,198 +206,252 @@ function fileToThumbnailDataUrl(file: File, maxDim = 480, quality = 0.7): Promis
   });
 }
 
-const PROFILE_TEXT_FIELDS: Array<{ key: keyof ProfileDraft; label: string; rows?: number }> = [
-  { key: 'name', label: '挂画名称' },
-  { key: 'visualDescription', label: '画面主体和内容', rows: 3 },
-  { key: 'style', label: '视觉风格' },
-  { key: 'textCalligraphySeals', label: '文字、书法、印章', rows: 2 },
-  { key: 'material', label: '材质与形态' },
-  { key: 'structure', label: '边框、木条、挂轴挂绳', rows: 2 },
+function estimateSpeechSeconds(chars: number): number {
+  return Math.max(1, Math.round(chars / 4.2));
+}
+
+const PRODUCT_TYPES: Array<{ id: CopyProductType; icon: typeof Frame }> = [
+  { id: 'hanging', icon: Frame },
+  { id: 'sticker', icon: SquareStack },
+  { id: 'ornament', icon: Layers },
 ];
 
-const PROFILE_LIST_FIELDS: Array<{ key: keyof ProfileDraft; label: string; rows?: number }> = [
-  { key: 'colors', label: '主要颜色（每行一个）' },
-  { key: 'suitableScenes', label: '适合悬挂空间（每行一个）', rows: 3 },
-  { key: 'targetAudiences', label: '适合人群（每行一个）', rows: 3 },
-  { key: 'meanings', label: '核心寓意/情绪价值（每行一个）', rows: 3 },
-  { key: 'sellingPoints', label: '产品卖点（每行一个）', rows: 3 },
-  { key: 'uncertainClaims', label: '不确定/不可编造信息（每行一个）', rows: 3 },
+const TARGET_LENGTH_OPTIONS: Array<{ value: number; label: string }> = [
+  { value: 0, label: '混合（350 / 250 字）' },
+  { value: 150, label: '短口播（约 150 字）' },
+  { value: 200, label: '精炼（约 200 字）' },
+  { value: 250, label: '中短（约 250 字）' },
+  { value: 350, label: '标准（约 350 字）' },
+  { value: 500, label: '深度（约 500 字）' },
 ];
 
-// 统一 AI-Native 极简工作台令牌（对齐文案转移 / 音色转移视觉体系）
-const UI = {
-  card: 'border border-slate-200/80 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04),0_8px_24px_-12px_rgba(79,70,229,0.08)]',
-  text: 'text-slate-900',
-  sub: 'text-slate-500',
-  accent: 'bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-[0_6px_16px_-6px_rgba(79,70,229,0.5)] hover:from-indigo-500 hover:to-violet-500',
-  accentRing: 'border-indigo-300',
-  chip: 'bg-slate-100/90 text-slate-600',
-  input: 'w-full rounded-xl border border-slate-200 bg-slate-50/40 px-3.5 text-sm text-slate-900 outline-none transition-colors placeholder:text-slate-400 hover:border-slate-300 focus-visible:border-indigo-500 focus-visible:bg-white focus-visible:ring-2 focus-visible:ring-indigo-500/20 disabled:cursor-not-allowed disabled:opacity-60',
-};
+const REWRITE_ANALYSIS_LABELS: Array<{ key: keyof CopyRewriteAnalysis; label: string }> = [
+  { key: 'hookMechanism', label: '开头钩子' },
+  { key: 'targetAudience', label: '目标人群' },
+  { key: 'coreSellingPoint', label: '核心卖点' },
+  { key: 'emotionProgression', label: '情绪推进' },
+  { key: 'narrativeStructure', label: '叙事结构' },
+  { key: 'conversionMethod', label: '转化方式' },
+  { key: 'keepableCore', label: '可保留核心' },
+  { key: 'claimsToDrop', label: '需剔除虚构/夸大' },
+];
 
-function ResultCard({
+function ScriptCard({
   index,
   badge,
-  badgeClass,
+  badgeTone,
   direction,
+  title,
   fullText,
-  wordCount,
+  initialDraft,
   isLiked,
   savedId,
+  learnedState,
   onEditCommit,
   onToggleLike,
   onSave,
+  onFeedLearning,
   onRegenerate,
   regenerateBusy,
+  feedBusy,
 }: {
   index: number;
   badge: string;
-  badgeClass: string;
+  badgeTone: 'zinc' | 'teal' | 'amber';
   direction: string;
+  title?: string;
   fullText: string;
-  wordCount: number;
+  initialDraft: string;
   isLiked: boolean;
   savedId: string | null;
-  onEditCommit: (newText: string) => void;
+  learnedState?: 'idle' | 'learned' | 'starred';
+  onEditCommit: (nextText: string) => void;
   onToggleLike: () => void;
   onSave: () => void;
+  onFeedLearning: (starred: boolean) => void;
   onRegenerate?: () => void;
   regenerateBusy?: boolean;
+  feedBusy?: boolean;
 }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(fullText);
   const [copied, setCopied] = useState(false);
 
-  const handleCopy = async () => {
-    const ok = await copyToClipboard(fullText);
+  useEffect(() => {
+    setDraft(fullText);
+  }, [fullText]);
+
+  const chars = countCopyChars(editing ? draft : fullText);
+  const seconds = estimateSpeechSeconds(chars);
+  const hasHumanEdit = fullText.trim() !== initialDraft.trim();
+
+  const badgeClass =
+    badgeTone === 'teal'
+      ? 'bg-teal-50 text-teal-800 border-teal-200/80'
+      : badgeTone === 'amber'
+        ? 'bg-amber-50 text-amber-800 border-amber-200/80'
+        : 'bg-zinc-100 text-zinc-700 border-zinc-200';
+
+  async function handleCopy() {
+    const ok = await copyToClipboard(editing ? draft : fullText);
     if (ok) {
       setCopied(true);
-      window.setTimeout(() => setCopied(false), 1800);
+      setTimeout(() => setCopied(false), 1800);
     }
-  };
-
-  const startEdit = () => {
-    setDraft(fullText);
-    setEditing(true);
-  };
-
-  const commitEdit = () => {
-    onEditCommit(draft);
-    setEditing(false);
-  };
+  }
 
   return (
-    <article className="group rounded-2xl border border-slate-200/80 bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition-all duration-200 hover:border-indigo-200/80 hover:shadow-[0_6px_20px_-10px_rgba(79,70,229,0.16)]">
-      <div className="mb-3 flex items-center justify-between gap-2">
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <span className="flex size-6 shrink-0 items-center justify-center rounded-lg bg-indigo-50 text-xs font-bold text-indigo-700 ring-1 ring-indigo-200/70 tabular-nums">
-            {index}
-          </span>
-          <span className={cn('shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-medium', badgeClass)}>{badge}</span>
-          {direction && (
-            <span className="truncate rounded-lg bg-slate-50 px-2.5 py-0.5 text-xs font-medium text-slate-700 ring-1 ring-slate-200/70">
-              {direction}
+    <article className="rounded-2xl border border-slate-200/85 bg-white p-5 transition-colors hover:border-slate-300">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="font-mono text-xs font-semibold text-slate-400 tabular-nums">#{String(index + 1).padStart(2, '0')}</span>
+          <span className={cn('rounded-md border px-2 py-0.5 text-[11px] font-medium', badgeClass)}>{badge}</span>
+          <span className="text-sm font-semibold text-slate-900">{direction}</span>
+          {hasHumanEdit && (
+            <span className="rounded-md bg-teal-50 px-2 py-0.5 text-[11px] font-medium text-teal-700">
+              已手改（喂给学习将提炼去AI味偏好）
             </span>
           )}
         </div>
-        <button
-          type="button"
-          onClick={onToggleLike}
-          aria-pressed={isLiked}
-          className={cn(
-            'flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/30',
-            isLiked
-              ? 'border-amber-200 bg-amber-50 text-amber-500'
-              : 'border-slate-200/80 bg-white text-slate-300 hover:border-amber-200 hover:bg-amber-50/40 hover:text-amber-500'
-          )}
-          title={isLiked ? '取消星标' : '标记为精选'}
-        >
-          <Star className={cn('size-4', isLiked && 'fill-current')} />
-        </button>
+        <div className="flex items-center gap-2 text-xs text-slate-500">
+          <span className="font-mono tabular-nums">{chars} 字</span>
+          <span className="text-slate-300">|</span>
+          <span className="font-mono tabular-nums">约 {seconds} 秒</span>
+          <button
+            type="button"
+            onClick={onToggleLike}
+            title={isLiked ? '取消星标' : '星标收藏'}
+            aria-label={isLiked ? '取消星标' : '星标收藏'}
+            className={cn(
+              'ml-1 cursor-pointer rounded-lg p-1.5 transition-colors',
+              isLiked ? 'bg-amber-50 text-amber-600' : 'text-slate-400 hover:bg-slate-100 hover:text-amber-500'
+            )}
+          >
+            <Star className={cn('size-4', isLiked && 'fill-current')} />
+          </button>
+        </div>
       </div>
 
-      {editing ? (
-        <div>
-          <textarea
-            value={draft}
-            onChange={(event) => setDraft(event.target.value)}
-            rows={8}
-            className="w-full resize-y rounded-xl border border-indigo-200 bg-white p-3.5 text-[15px] leading-7 text-slate-800 outline-none focus-visible:border-indigo-500 focus-visible:ring-2 focus-visible:ring-indigo-500/20"
-          />
-          <div className="mt-2.5 flex items-center justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => setEditing(false)}
-              className="h-8 cursor-pointer rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-50"
-            >
-              取消
-            </button>
-            <button
-              type="button"
-              onClick={commitEdit}
-              className={cn('h-8 cursor-pointer rounded-lg px-3.5 text-xs font-semibold transition-all', UI.accent)}
-            >
-              保存修改
-            </button>
-          </div>
-        </div>
-      ) : (
-        <p
-          className="cursor-text whitespace-pre-wrap text-[15px] leading-7 text-slate-800"
-          title="双击可直接编辑文案"
-          onDoubleClick={startEdit}
-        >
-          {fullText}
-        </p>
+      {title && !editing && (
+        <h3 className="mt-3 text-sm font-semibold text-slate-800">{title}</h3>
       )}
 
+      <div className="mt-3">
+        {editing ? (
+          <div className="space-y-2.5">
+            <textarea
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              rows={Math.max(5, Math.min(12, Math.ceil(draft.length / 36)))}
+              className="w-full rounded-xl border border-slate-300 bg-[#FAFAFA] p-3.5 text-[15px] leading-7 text-slate-900 outline-none focus:border-zinc-900 focus:bg-white focus:ring-2 focus:ring-zinc-900/10"
+            />
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setDraft(fullText);
+                  setEditing(false);
+                }}
+                className="cursor-pointer rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onEditCommit(draft.trim());
+                  setEditing(false);
+                }}
+                className="cursor-pointer rounded-lg bg-zinc-900 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-zinc-800"
+              >
+                完成修改
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div
+            onClick={() => setEditing(true)}
+            title="点击直接修改口播文案"
+            className="cursor-text whitespace-pre-wrap rounded-xl px-1 py-1 text-[15px] leading-7 text-slate-800 transition-colors hover:bg-slate-50/90"
+          >
+            {fullText}
+          </div>
+        )}
+      </div>
+
       <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
-        <span className="text-xs text-slate-400 tabular-nums">共 {wordCount} 字 · 双击正文可编辑</span>
         <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
-            onClick={handleCopy}
-            className={cn(
-              'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/30',
-              copied
-                ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50'
-            )}
+            onClick={() => void handleCopy()}
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50"
           >
-            {copied ? <CheckCircle2 className="size-3.5" /> : <Copy className="size-3.5" />}
+            {copied ? <Check className="size-3.5 text-emerald-600" /> : <Copy className="size-3.5" />}
             {copied ? '已复制' : '复制'}
           </button>
           <button
             type="button"
-            onClick={startEdit}
-            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-600 transition-colors hover:border-slate-300 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/30"
+            onClick={() => setEditing((v) => !v)}
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50"
           >
-            <Edit3 className="size-3.5" />
-            编辑
+            <PenLine className="size-3.5" />
+            {editing ? '退出编辑' : '修改稿件'}
           </button>
-          {onRegenerate && (
-            <button
-              type="button"
-              onClick={onRegenerate}
-              disabled={regenerateBusy}
-              className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-600 transition-colors hover:border-indigo-200 hover:bg-indigo-50/50 hover:text-indigo-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/30 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              <RefreshCw className={cn('size-3.5', regenerateBusy && 'animate-spin motion-reduce:animate-none')} />
-              重生成
-            </button>
-          )}
           <button
             type="button"
             onClick={onSave}
             className={cn(
-              'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40',
+              'inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors',
               savedId
-                ? 'border border-emerald-200 bg-emerald-50 text-emerald-700'
-                : UI.accent
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
             )}
           >
-            {savedId ? <Check className="size-3.5" /> : <Save className="size-3.5" />}
-            {savedId ? '已入库' : '存文案库'}
+            <Save className="size-3.5" />
+            {savedId ? '已存文案库' : '存文案库'}
+          </button>
+          {onRegenerate && (
+            <button
+              type="button"
+              disabled={regenerateBusy}
+              onClick={onRegenerate}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              {regenerateBusy ? <Loader2 className="size-3.5 animate-spin" /> : <RefreshCw className="size-3.5" />}
+              换一版
+            </button>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            disabled={feedBusy}
+            onClick={() => onFeedLearning(false)}
+            className={cn(
+              'inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors disabled:opacity-45',
+              learnedState === 'learned'
+                ? 'border-teal-300 bg-teal-50 text-teal-800'
+                : 'border-teal-200/80 bg-teal-50/50 text-teal-800 hover:bg-teal-100/70'
+            )}
+          >
+            <Brain className="size-3.5" />
+            {learnedState === 'learned' ? '已喂给学习' : '喂给模型学习'}
+          </button>
+          <button
+            type="button"
+            disabled={feedBusy}
+            onClick={() => onFeedLearning(true)}
+            title="存入模型学习并标为爆款/跑量有效，后续创作最高权重参考"
+            className={cn(
+              'inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors disabled:opacity-45',
+              learnedState === 'starred'
+                ? 'border-amber-300 bg-amber-100 text-amber-900'
+                : 'border-amber-200 bg-amber-50/70 text-amber-800 hover:bg-amber-100/80'
+            )}
+          >
+            <Flame className="size-3.5" />
+            {learnedState === 'starred' ? '已标爆款学习' : '标爆款学习'}
           </button>
         </div>
       </div>
@@ -398,1407 +459,1119 @@ function ResultCard({
   );
 }
 
-export default function CopywritingPage({ onBack, onNavigate, onSwitchToVideo, onSwitchToClip, onSwitchToVoiceTransfer, onSwitchToCopyTransfer }: CopywritingPageProps) {
-  const fileInputRef = useRef<HTMLInputElement>(null);
+export default function CopywritingPage({
+  onBack,
+  onNavigate,
+  onSwitchToVideo,
+  onSwitchToClip,
+  onSwitchToVoiceTransfer,
+  onSwitchToCopyTransfer,
+}: CopywritingPageProps) {
+  const [productType, setProductType] = useState<CopyProductType>('hanging');
+  const [activeTab, setActiveTab] = useState<'original' | 'rewrite' | 'library'>('original');
 
-  const [paintingFile, setPaintingFile] = useState<File | null>(null);
-  const [paintingPreviewUrl, setPaintingPreviewUrl] = useState<string | null>(null);
+  // Image & profile state
+  const [imageFile, setImageFile] = useState<File | null>(null);
+  const [imagePreviewUrl, setImagePreviewUrl] = useState('');
+  const [imageThumb, setImageThumb] = useState('');
+  const [isDragging, setIsDragging] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const [name, setName] = useState('');
+  const [draft, setDraft] = useState<ProfileDraft>(EMPTY_DRAFT);
   const [extraInfo, setExtraInfo] = useState('');
-  const [sellingPoints, setSellingPoints] = useState('');
   const [forbidden, setForbidden] = useState('');
+  const [copyCount, setCopyCount] = useState<5 | 10>(10);
+  const [targetLength, setTargetLength] = useState<number>(0);
+  const [profileExpanded, setProfileExpanded] = useState(false);
 
-  const [profile, setProfile] = useState<CopyProfile | null>(null);
-  const [profileDraft, setProfileDraft] = useState<ProfileDraft>(profileToDraft({}));
-  const [profileConfirmed, setProfileConfirmed] = useState(false);
-  const [imageThumb, setImageThumb] = useState<string | null>(null);
+  // History picker
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyItems, setHistoryItems] = useState<UploadHistorySummaryItem[]>([]);
 
-  const [originalItems, setOriginalItems] = useState<OriginalResultItem[]>([]);
-  const [rewriteItems, setRewriteItems] = useState<RewriteResultItem[]>([]);
-  const [rewriteOriginalText, setRewriteOriginalText] = useState('');
+  // Model learning live preview
+  const [learningPreview, setLearningPreview] = useState<LearningContextPreview | null>(null);
 
-  const [library, setLibrary] = useState<CopyLibraryItem[]>([]);
-  const [libraryOpen, setLibraryOpen] = useState(false);
-  const [rewriteOpen, setRewriteOpen] = useState(false);
-
+  // Work state
   const [analyzing, setAnalyzing] = useState(false);
   const [generating, setGenerating] = useState(false);
-  const [generateProgress, setGenerateProgress] = useState('');
-  const [rewriting, setRewriting] = useState(false);
+  const [genProgress, setGenProgress] = useState<{ completed: number; total: number } | null>(null);
   const [regeneratingId, setRegeneratingId] = useState<string | null>(null);
-  const [confirmRegenerate, setConfirmRegenerate] = useState(false);
-
+  const [feedingKey, setFeedingKey] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const [draggingPainting, setDraggingPainting] = useState(false);
-  const [originalFilter, setOriginalFilter] = useState<'all' | 'stable' | 'explore' | 'liked'>('all');
-  const [copiedLibraryId, setCopiedLibraryId] = useState<string | null>(null);
 
-  const [historyImages, setHistoryImages] = useState<Array<{ id: number; name: string; previewUrl: string }>>([]);
-  const [historyOpen, setHistoryOpen] = useState(false);
+  // Original copies
+  const [originalResults, setOriginalResults] = useState<OriginalResultItem[]>([]);
+  const [modeFilter, setModeFilter] = useState<'all' | 'stable' | 'explore'>('all');
 
-  const [archiveItems, setArchiveItems] = useState<SavedPaintingSummary[]>([]);
-  const [activePaintingId, setActivePaintingId] = useState<number | null>(null);
-  const [archiveUnavailable, setArchiveUnavailable] = useState(false);
-  /** 当前挂画的图片 blob 来源：新上传的 File 或从档案恢复的 Blob，确认档案时用于存档 */
-  const currentImageBlobRef = useRef<Blob | null>(null);
-  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
+  // Rewrite state
+  const [rewriteSource, setRewriteSource] = useState('');
+  const [rewriting, setRewriting] = useState(false);
+  const [rewriteAnalysis, setRewriteAnalysis] = useState<CopyRewriteAnalysis | null>(null);
+  const [rewriteResults, setRewriteResults] = useState<RewriteResultItem[]>([]);
 
-  const analyzingRef = useRef(false);
-  const generatingRef = useRef(false);
-  const rewritingRef = useRef(false);
+  // Library state
+  const [libraryItems, setLibraryItems] = useState<CopyLibraryItem[]>([]);
+  const [librarySearch, setLibrarySearch] = useState('');
+  const [libraryLikedOnly, setLibraryLikedOnly] = useState(false);
+  const [libraryLoading, setLibraryLoading] = useState(false);
+
+  const meta = COPY_PRODUCT_TYPE_META[productType];
 
   useEffect(() => {
+    return () => {
+      if (imagePreviewUrl) URL.revokeObjectURL(imagePreviewUrl);
+    };
+  }, [imagePreviewUrl]);
+
+  // Debounced preview of what team learning memory is active for the current product
+  useEffect(() => {
     let cancelled = false;
-    (async () => {
-      try {
-        const items = await listCopyLibrary();
-        if (!cancelled) setLibrary(items);
-      } catch {
-        // 文案库读取失败不阻塞主流程
-      }
-    })();
+    const timer = setTimeout(() => {
+      void fetchLearningContextPreview({
+        name: draft.name,
+        productType,
+        theme: `${draft.visualDescription} ${draft.meanings}`.trim(),
+        scenes: draft.suitableScenes,
+      }).then((res) => {
+        if (!cancelled) setLearningPreview(res);
+      });
+    }, 260);
     return () => {
       cancelled = true;
+      clearTimeout(timer);
     };
+  }, [draft.name, draft.visualDescription, draft.meanings, draft.suitableScenes, productType]);
+
+  const refreshLibrary = useCallback(async (q?: string) => {
+    setLibraryLoading(true);
+    try {
+      const items = await listCopyLibrary(q);
+      setLibraryItems(items);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '读取文案库失败');
+    } finally {
+      setLibraryLoading(false);
+    }
   }, []);
 
   useEffect(() => {
-    let cancelled = false;
-    let historyUrls: string[] = [];
-    (async () => {
-      try {
-        const summaries = await loadUploadHistorySummaries('image');
-        if (cancelled) return;
-        const mapped = summaries
-          .filter((s) => s.previewBlob)
-          .map((s: UploadHistorySummaryItem) => ({
-            id: s.id,
-            name: s.name,
-            previewUrl: URL.createObjectURL(s.previewBlob as Blob),
-          }));
-        historyUrls = mapped.map((m) => m.previewUrl);
-        setHistoryImages(mapped);
-      } catch {
-        // 历史图片读取失败不影响主流程
-      }
-    })();
-    return () => {
-      cancelled = true;
-      historyUrls.forEach((url) => URL.revokeObjectURL(url));
-    };
-  }, []);
+    if (activeTab === 'library') {
+      const timer = setTimeout(() => {
+        void refreshLibrary(librarySearch.trim());
+      }, 200);
+      return () => clearTimeout(timer);
+    }
+  }, [activeTab, librarySearch, refreshLibrary]);
 
-  useEffect(() => {
-    let cancelled = false;
-    let objectUrl = '';
-    (async () => {
-      try {
-        const items = await listPaintings();
-        if (cancelled) return;
-        setArchiveItems(items);
-        if (items.length === 0) return;
-        const latest = await getPainting(items[0].id);
-        if (!latest || cancelled) return;
-        objectUrl = URL.createObjectURL(latest.imageBlob);
-        currentImageBlobRef.current = latest.imageBlob;
-        setActivePaintingId(latest.id);
-        setProfile(latest.profile);
-        setProfileDraft(profileToDraft(latest.profile));
-        setProfileConfirmed(true);
-        void fileToThumbnailDataUrl(new File([latest.imageBlob], 'painting.jpg', { type: latest.imageBlob.type }))
-          .then((dataUrl) => {
-            if (!cancelled) setImageThumb(dataUrl);
-          })
-          .catch(() => {});
-        setPaintingPreviewUrl((prev) => {
-          if (prev) URL.revokeObjectURL(prev);
-          return objectUrl;
-        });
-        setExtraInfo(latest.extraInfo || '');
-        setForbidden(latest.forbidden || '');
-        void touchPainting(latest.id);
-      } catch {
-        if (!cancelled) setArchiveUnavailable(true);
-      }
-    })();
-    return () => {
-      cancelled = true;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-    };
-  }, []);
+  async function selectImageFile(file: File) {
+    if (imagePreviewUrl) URL.revokeObjectURL(imagePreviewUrl);
+    const url = URL.createObjectURL(file);
+    setImageFile(file);
+    setImagePreviewUrl(url);
+    setError('');
+    try {
+      const thumb = await fileToThumbnailDataUrl(file);
+      setImageThumb(thumb);
+    } catch {
+      setImageThumb('');
+    }
+    try {
+      await saveUploadHistory(file, 'creative-painting-image');
+    } catch { /* non-blocking */ }
+  }
 
-  const applyPaintingFile = useCallback((file: File | null) => {
-    if (paintingPreviewUrl) URL.revokeObjectURL(paintingPreviewUrl);
-    setPaintingFile(file);
-    currentImageBlobRef.current = file;
-    setPaintingPreviewUrl(file ? URL.createObjectURL(file) : null);
-    setProfile(null);
-    setProfileConfirmed(false);
-    setImageThumb(null);
-    setOriginalItems([]);
-    setRewriteItems([]);
-  }, [paintingPreviewUrl]);
+  function handleDrop(e: DragEvent<HTMLDivElement>) {
+    e.preventDefault();
+    setIsDragging(false);
+    const file = e.dataTransfer.files?.[0];
+    if (file && file.type.startsWith('image/')) {
+      void selectImageFile(file);
+    }
+  }
 
-  const handleFileChange = (file: File | null) => {
-    applyPaintingFile(file);
-  };
+  async function openHistoryPicker() {
+    setHistoryOpen(true);
+    try {
+      const list = await loadUploadHistorySummaries('creative-painting-image');
+      setHistoryItems(list.slice(0, 24));
+    } catch {
+      setHistoryItems([]);
+    }
+  }
 
-  const handlePickHistory = async (id: number) => {
+  async function pickFromHistory(id: string) {
     try {
       const item = await getUploadHistoryItem(id);
-      if (!item) return;
-      applyPaintingFile(blobToFile(item));
-      setHistoryOpen(false);
-    } catch {
-      setError('读取历史图片失败，请重新上传。');
-    }
-  };
-
-  const refreshArchive = async () => {
-    try {
-      setArchiveItems(await listPaintings());
-    } catch {
-      setArchiveUnavailable(true);
-    }
-  };
-
-  const handleSelectPainting = async (id: number) => {
-    if (id === activePaintingId || generatingRef.current) return;
-    try {
-      const item = await getPainting(id);
-      if (!item) return;
-      if (paintingPreviewUrl) URL.revokeObjectURL(paintingPreviewUrl);
-      const objectUrl = URL.createObjectURL(item.imageBlob);
-      currentImageBlobRef.current = item.imageBlob;
-      setActivePaintingId(item.id);
-      setPaintingFile(null);
-      setPaintingPreviewUrl(objectUrl);
-      setProfile(item.profile);
-      setProfileDraft(profileToDraft(item.profile));
-      setProfileConfirmed(true);
-      try {
-        setImageThumb(await fileToThumbnailDataUrl(new File([item.imageBlob], 'painting.jpg', { type: item.imageBlob.type })));
-      } catch {
-        setImageThumb(null);
+      if (item?.blob) {
+        const file = blobToFile(item.blob, item.name || 'product.jpg', item.mimeType || 'image/jpeg');
+        await selectImageFile(file);
+        setHistoryOpen(false);
       }
-      setName(item.name || '');
-      setExtraInfo(item.extraInfo || '');
-      setForbidden(item.forbidden || '');
-      setOriginalItems([]);
-      setRewriteItems([]);
-      setError('');
-      void touchPainting(item.id).then(refreshArchive);
     } catch {
-      setError('读取本机档案失败，请重试。');
+      setError('读取历史图片失败');
     }
-  };
+  }
 
-  const handleDeletePainting = async (id: number) => {
-    try {
-      await deletePainting(id);
-      const items = await listPaintings();
-      setArchiveItems(items);
-      if (id === activePaintingId) {
-        if (items.length > 0) {
-          await handleSelectPainting(items[0].id);
-        } else {
-          handleFileChange(null);
-          setActivePaintingId(null);
-        }
-      }
-      setNotice('已删除本机档案');
-      window.setTimeout(() => setNotice(''), 2200);
-    } catch {
-      setError('删除本机档案失败');
+  async function handleAnalyze() {
+    if (!imageFile) {
+      setError(`请先上传一张${meta.shortLabel}图片，或者直接在下方填写产品名称后直接生成。`);
+      return;
     }
-  };
-
-  const handleNewPainting = () => {
-    handleFileChange(null);
-    setActivePaintingId(null);
-    setName('');
-    setExtraInfo('');
-    setForbidden('');
-    setSellingPoints('');
-    setOriginalItems([]);
-    setRewriteItems([]);
-    setRewriteOriginalText('');
-  };
-
-  const handleAnalyze = async () => {
-    if (!paintingFile || analyzingRef.current) return;
-    analyzingRef.current = true;
     setAnalyzing(true);
     setError('');
+    setNotice('');
     try {
-      const result = await analyzeCopyPainting(paintingFile, { name, extraInfo, sellingPoints, forbidden });
-      setProfile(result);
-      setProfileDraft(profileToDraft(result));
-      setProfileConfirmed(false);
-      setOriginalItems([]);
-      setRewriteItems([]);
-      // 分析成功即自动存档到本机：重进页面可直接恢复并点选，无需先手动确认
-      const archiveName = name.trim() || valueToText(result.name) || valueToText(result.visualDescription).slice(0, 12) || '未命名挂画';
-      void (async () => {
-        try {
-          const blob = currentImageBlobRef.current
-            ? await compressImageToBlob(currentImageBlobRef.current).catch(() => currentImageBlobRef.current as Blob)
-            : null;
-          if (!blob) return;
-          const saved = await savePainting({
-            name: archiveName,
-            imageBlob: blob,
-            profile: result,
-            extraInfo,
-            forbidden,
-          });
-          setActivePaintingId(saved.id);
-          setArchiveItems(await listPaintings());
-        } catch {
-          setArchiveUnavailable(true);
-        }
-      })();
-      try {
-        setImageThumb(await fileToThumbnailDataUrl(paintingFile));
-      } catch {
-        setImageThumb(null);
-      }
-      void saveUploadHistory(paintingFile, 'image');
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '挂画分析失败');
+      const profile = await analyzeCopyPainting(imageFile, {
+        productType,
+        name: draft.name,
+        extraInfo,
+        sellingPoints: draft.sellingPoints,
+        forbidden,
+      });
+      setDraft(profileToDraft(profile));
+      setProfileExpanded(true);
+      setNotice(`已识别「${profile.name || meta.shortLabel}」档案，可微调后直接生成口播文案。`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '图片分析失败');
     } finally {
-      analyzingRef.current = false;
       setAnalyzing(false);
     }
-  };
+  }
 
-  const handleConfirmProfile = () => {
-    try {
-      const next = draftToProfile(profileDraft);
-      if (!next.name && !next.visualDescription) {
-        setError('档案缺少挂画名称和画面内容，请至少补充一项后再继续。');
-        return;
-      }
-      const paintingIdToSave = activePaintingId;
-      void (async () => {
-        try {
-          const blob = currentImageBlobRef.current
-            ? await compressImageToBlob(currentImageBlobRef.current).catch(() => currentImageBlobRef.current as Blob)
-            : null;
-          if (!blob) return;
-          const saved = await savePainting({
-            id: paintingIdToSave ?? undefined,
-            name: next.name || next.visualDescription?.slice(0, 12) || '未命名挂画',
-            imageBlob: blob,
-            profile: next,
-            extraInfo,
-            forbidden,
-          });
-          setActivePaintingId(saved.id);
-          setArchiveItems(await listPaintings());
-        } catch {
-          setArchiveUnavailable(true);
-        }
-      })();
-      setProfile(next);
-      setProfileDraft(profileToDraft(next));
-      setProfileConfirmed(true);
-      setError('');
-      setNotice('挂画档案已确认，可以开始生成文案了');
-      window.setTimeout(() => setNotice(''), 3200);
-    } catch (err) {
-      setError(err instanceof Error ? `档案确认失败：${err.message}` : '档案确认失败，请检查档案内容后重试。');
+  async function handleGenerateOriginal() {
+    const profile = draftToProfile(draft, productType);
+    if (!profile.name && !profile.visualDescription && !extraInfo.trim()) {
+      setError('请至少上传图片识别，或在左侧填写「产品名称」或「卖点/补充说明」。');
+      return;
     }
-  };
-
-  const handleEditProfile = () => {
-    setProfileConfirmed(false);
-  };
-
-  const buildLibraryPayload = (item: { mode?: string; version?: string; direction: string; fullText: string; isLiked: boolean }, type: 'original' | 'rewrite') => {
-    return {
-      type,
-      profile: profile || {},
-      imageThumb: imageThumb || undefined,
-      extraInfo,
-      forbidden,
-      originalText: type === 'rewrite' ? rewriteOriginalText : undefined,
-      mode: type === 'original' ? (item.mode as 'stable' | 'explore') : undefined,
-      version: type === 'rewrite' ? item.version : undefined,
-      direction: item.direction,
-      fullText: item.fullText,
-      wordCount: countCopyChars(item.fullText),
-      isLiked: item.isLiked,
-    };
-  };
-
-  const handleGenerateOriginal = async () => {
-    if (!profileConfirmed || !profile || generatingRef.current) return;
-    generatingRef.current = true;
     setGenerating(true);
-    setGenerateProgress('');
+    setGenProgress({ completed: 0, total: copyCount });
     setError('');
+    setNotice('');
+    setActiveTab('original');
     try {
       const copies = await generateOriginalCopies(profile, {
+        productType,
         extraInfo,
         forbidden,
-        onProgress: (completed, total) => setGenerateProgress(`${completed}/${total}`),
+        count: copyCount,
+        targetLength: targetLength || null,
+        onProgress: (completed, total) => setGenProgress({ completed, total }),
       });
-      setOriginalItems(copies.map((c) => ({ ...c, isLiked: false, savedId: null })));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '原创文案生成失败');
+      setOriginalResults(
+        copies.map((item) => ({
+          ...item,
+          initialDraft: item.fullText,
+          isLiked: false,
+          savedId: null,
+          learnedState: 'idle',
+        }))
+      );
+      setNotice(`已结合团队记忆生成 ${copies.length} 条${meta.shortLabel}口播文案。点击正文即可直接修改。`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '原创文案生成失败');
     } finally {
-      generatingRef.current = false;
       setGenerating(false);
-      setGenerateProgress('');
-      setConfirmRegenerate(false);
+      setGenProgress(null);
     }
-  };
+  }
 
-  const handleConfirmRegenerateBatch = () => {
-    if (confirmRegenerate) {
-      void handleGenerateOriginal();
-    } else {
-      setConfirmRegenerate(true);
-    }
-  };
-
-  const handleRewrite = async () => {
-    if (!profileConfirmed || !profile || !rewriteOriginalText.trim() || rewritingRef.current) return;
-    rewritingRef.current = true;
-    setRewriting(true);
-    setError('');
-    try {
-      const { versions } = await rewriteCopy(rewriteOriginalText.trim(), profile, { extraInfo, forbidden });
-      setRewriteItems(versions.map((v) => ({ ...v, isLiked: false, savedId: null })));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '爆款文案仿写失败');
-    } finally {
-      rewritingRef.current = false;
-      setRewriting(false);
-    }
-  };
-
-  const handleEditOriginal = (id: string, newText: string) => {
-    setOriginalItems((prev) => prev.map((item) => (item.id === id ? { ...item, fullText: newText } : item)));
-  };
-
-  const handleEditRewrite = (index: number, newText: string) => {
-    setRewriteItems((prev) => prev.map((item, i) => (i === index ? { ...item, content: newText } : item)));
-  };
-
-  const handleToggleLike = (kind: 'original' | 'rewrite', idOrIndex: string | number) => {
-    if (kind === 'original') {
-      setOriginalItems((prev) =>
-        prev.map((item) => (item.id === idOrIndex ? { ...item, isLiked: !item.isLiked } : item))
-      );
-    } else {
-      setRewriteItems((prev) =>
-        prev.map((item, i) => (i === idOrIndex ? { ...item, isLiked: !item.isLiked } : item))
-      );
-    }
-  };
-
-  const handleSaveItem = async (item: { mode?: string; version?: string; direction: string; fullText: string; isLiked: boolean }, type: 'original' | 'rewrite', idOrIndex: string | number) => {
-    setError('');
-    try {
-      const saved = await saveCopyLibraryItem(buildLibraryPayload(item, type));
-      const savedId = saved?.id || null;
-      if (type === 'original') {
-        setOriginalItems((prev) => prev.map((x) => (x.id === idOrIndex ? { ...x, savedId } : x)));
-      } else {
-        setRewriteItems((prev) => prev.map((x, i) => (i === idOrIndex ? { ...x, savedId } : x)));
-      }
-      const refreshed = await listCopyLibrary();
-      setLibrary(refreshed);
-      setNotice('已保存到文案库');
-      window.setTimeout(() => setNotice(''), 2200);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '保存到文案库失败');
-    }
-  };
-
-  const handleRegenerateOne = async (item: OriginalResultItem) => {
-    if (!profile || regeneratingId) return;
+  async function handleRegenerateOne(item: OriginalResultItem) {
     setRegeneratingId(item.id);
     setError('');
     try {
-      const excludeTexts = originalItems.filter((x) => x.id !== item.id).map((x) => x.fullText);
-      const fresh = await regenerateCopy(profile, { mode: item.mode, direction: item.direction, targetLength: item.targetLength }, { extraInfo, forbidden, excludeTexts });
-      setOriginalItems((prev) => prev.map((x) => (x.id === item.id ? { ...fresh, isLiked: x.isLiked, savedId: null } : x)));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '单独重新生成失败');
+      const profile = draftToProfile(draft, productType);
+      const excludeTexts = originalResults.filter((r) => r.id !== item.id).map((r) => r.fullText);
+      const next = await regenerateCopy(
+        profile,
+        { mode: item.mode, direction: item.direction, targetLength: item.targetLength },
+        { productType, extraInfo, forbidden, excludeTexts }
+      );
+      setOriginalResults((prev) =>
+        prev.map((row) =>
+          row.id === item.id
+            ? { ...next, id: item.id, initialDraft: next.fullText, isLiked: false, savedId: null, learnedState: 'idle' }
+            : row
+        )
+      );
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '重新生成失败');
     } finally {
       setRegeneratingId(null);
     }
-  };
+  }
 
-  const handleToggleLibraryLike = async (item: CopyLibraryItem) => {
+  async function handleRewrite() {
+    if (!rewriteSource.trim()) {
+      setError('请先粘贴需要仿写的爆款参考文案。');
+      return;
+    }
+    const profile = draftToProfile(draft, productType);
+    if (!profile.name && !profile.visualDescription && !extraInfo.trim()) {
+      setError('请先在左侧填写产品名称或上传图片识别，否则模型不知道要改写成哪款产品。');
+      return;
+    }
+    setRewriting(true);
+    setError('');
+    setNotice('');
     try {
-      await updateCopyLibraryItem(item.id, { isLiked: !item.isLiked });
-      setLibrary((prev) => prev.map((x) => (x.id === item.id ? { ...x, isLiked: !item.isLiked } : x)));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '更新标记失败');
+      const res = await rewriteCopy(rewriteSource.trim(), profile, {
+        productType,
+        extraInfo,
+        forbidden,
+      });
+      setRewriteAnalysis(res.analysis);
+      setRewriteResults(
+        res.versions.map((v) => ({
+          ...v,
+          initialDraft: v.content,
+          isLiked: false,
+          savedId: null,
+          learnedState: 'idle',
+        }))
+      );
+      setNotice(`已完成结构拆解并结合团队风格生成 ${res.versions.length} 个仿写版本。`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '爆款仿写失败');
+    } finally {
+      setRewriting(false);
     }
-  };
+  }
 
-  const handleDeleteLibraryItem = async (id: string) => {
+  async function handleSaveOriginal(item: OriginalResultItem) {
     try {
-      await deleteCopyLibraryItem(id);
-      setLibrary((prev) => prev.filter((x) => x.id !== id));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '删除文案失败');
+      const profile = draftToProfile(draft, productType);
+      if (item.savedId) {
+        await updateCopyLibraryItem(item.savedId, {
+          fullText: item.fullText,
+          wordCount: countCopyChars(item.fullText),
+          isLiked: item.isLiked,
+        });
+        setNotice('已更新文案库中的稿件');
+      } else {
+        const saved = await saveCopyLibraryItem({
+          type: 'original',
+          profile,
+          imageThumb,
+          extraInfo,
+          forbidden,
+          mode: item.mode,
+          direction: item.direction,
+          fullText: item.fullText,
+          wordCount: countCopyChars(item.fullText),
+          isLiked: item.isLiked,
+          model: 'doubao',
+        });
+        setOriginalResults((prev) => prev.map((r) => (r.id === item.id ? { ...r, savedId: saved.id } : r)));
+        setNotice('已存入文案库');
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '保存失败');
     }
-  };
+  }
 
-  const view = !profile ? 'setup' : !profileConfirmed ? 'profile' : 'workspace';
-  const generateDisabled = !profileConfirmed || generating;
-  const rewriteDisabled = !profileConfirmed || rewriting || !rewriteOriginalText.trim();
-
-  const confirmedSummary = useMemo(() => {
-    if (!profileConfirmed || !profile) return null;
-    const chips = [
-      profileDraft.name,
-      profileDraft.style,
-      ...linesToArray(profileDraft.meanings),
-      ...linesToArray(profileDraft.sellingPoints),
-    ].filter(Boolean).slice(0, 5);
-    return chips;
-  }, [profileConfirmed, profile, profileDraft]);
-
-  const filteredOriginalItems = useMemo(() => {
-    if (originalFilter === 'stable') return originalItems.filter((item) => item.mode === 'stable');
-    if (originalFilter === 'explore') return originalItems.filter((item) => item.mode === 'explore');
-    if (originalFilter === 'liked') return originalItems.filter((item) => item.isLiked);
-    return originalItems;
-  }, [originalItems, originalFilter]);
-
-  const handlePaintingDragOver = (event: DragEvent<HTMLButtonElement>) => {
-    event.preventDefault();
-    setDraggingPainting(true);
-  };
-
-  const handlePaintingDragLeave = () => {
-    setDraggingPainting(false);
-  };
-
-  const handlePaintingDrop = (event: DragEvent<HTMLButtonElement>) => {
-    event.preventDefault();
-    setDraggingPainting(false);
-    const file = event.dataTransfer.files?.[0];
-    if (file && file.type.startsWith('image/')) {
-      handleFileChange(file);
+  async function handleSaveRewrite(item: RewriteResultItem, idx: number) {
+    try {
+      const profile = draftToProfile(draft, productType);
+      if (item.savedId) {
+        await updateCopyLibraryItem(item.savedId, {
+          fullText: item.content,
+          wordCount: countCopyChars(item.content),
+          isLiked: item.isLiked,
+        });
+        setNotice('已更新文案库中的仿写稿件');
+      } else {
+        const saved = await saveCopyLibraryItem({
+          type: 'rewrite',
+          profile,
+          imageThumb,
+          extraInfo,
+          forbidden,
+          originalText: rewriteSource,
+          version: item.version,
+          direction: item.version,
+          fullText: item.content,
+          wordCount: countCopyChars(item.content),
+          isLiked: item.isLiked,
+          model: 'doubao',
+        });
+        setRewriteResults((prev) => prev.map((r, i) => (i === idx ? { ...r, savedId: saved.id } : r)));
+        setNotice('已存入文案库');
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '保存失败');
     }
-  };
+  }
 
-  const handleCopyLibraryItem = async (item: CopyLibraryItem) => {
-    const ok = await copyToClipboard(item.fullText);
-    if (ok) {
-      setCopiedLibraryId(item.id);
-      window.setTimeout(() => setCopiedLibraryId((prev) => (prev === item.id ? null : prev)), 1800);
+  async function handleFeedToLearning(
+    key: string,
+    payload: { text: string; draft: string; original?: string; starred: boolean },
+    onSuccess: (state: 'learned' | 'starred') => void
+  ) {
+    setFeedingKey(key);
+    setError('');
+    try {
+      await feedCopyToModelLearning({
+        text: payload.text,
+        draft: payload.draft !== payload.text ? payload.draft : undefined,
+        original: payload.original,
+        product: { name: draft.name.trim() || undefined, category: meta.shortLabel },
+        starred: payload.starred,
+      });
+      onSuccess(payload.starred ? 'starred' : 'learned');
+      setNotice(
+        payload.starred
+          ? '已存入「模型学习」并标为爆款/跑量有效，后续创作将最高权重参考。'
+          : payload.draft !== payload.text
+            ? '已存入「模型学习」，后台空闲时将同时提炼你的手改去 AI 味偏好。'
+            : '已存入「模型学习」，后台空闲时将自动提炼并供后续创作参考。'
+      );
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '存入模型学习失败');
+    } finally {
+      setFeedingKey(null);
     }
-  };
+  }
+
+  const filteredOriginals = useMemo(() => {
+    if (modeFilter === 'all') return originalResults;
+    return originalResults.filter((item) => item.mode === modeFilter);
+  }, [originalResults, modeFilter]);
+
+  const filteredLibrary = useMemo(() => {
+    if (!libraryLikedOnly) return libraryItems;
+    return libraryItems.filter((item) => item.isLiked);
+  }, [libraryItems, libraryLikedOnly]);
+
+  const inputClass =
+    'w-full rounded-xl border border-slate-200 bg-[#FAFAFA] px-3 py-2 text-sm text-slate-900 outline-none transition-colors placeholder:text-slate-400 hover:border-slate-300 focus:border-zinc-900 focus:bg-white focus:ring-2 focus:ring-zinc-900/10';
+
+  const hasBrainMemory = Boolean(
+    learningPreview &&
+      (learningPreview.teamWritingCount > 0 ||
+        learningPreview.avoidCount > 0 ||
+        learningPreview.examplesCount > 0 ||
+        learningPreview.crossCategoryCount > 0)
+  );
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#f7f8fc] bg-[radial-gradient(ellipse_75%_40%_at_50%_-10%,rgba(99,102,241,0.09),transparent)] text-slate-900">
-      {/* 顶部导航栏 */}
+    <div className="flex min-h-screen flex-col bg-[#F6F7F9] text-slate-900">
+      {/* Sticky Minimal Top Bar */}
       <header className="sticky top-0 z-30 flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-white/90 px-4 py-2 backdrop-blur-md md:px-6">
-        <div className="flex min-w-0 flex-wrap items-center gap-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-2.5">
           <HomeBackButton onClick={onBack} />
           <ModuleQuickNav current="creative" onNavigate={onNavigate} />
           <CreativeSubNav
             current="copy"
-            onSwitchVideo={onSwitchToVideo ?? (() => {})}
-            onSwitchClip={onSwitchToClip ?? (() => {})}
-            onSwitchCopy={() => {}}
-            onSwitchVoiceTransfer={onSwitchToVoiceTransfer ?? (() => {})}
-            onSwitchCopyTransfer={onSwitchToCopyTransfer ?? (() => {})}
+            onSelectVideo={onSwitchToVideo}
+            onSelectClip={onSwitchToClip}
+            onSelectVoiceTransfer={onSwitchToVoiceTransfer}
+            onSelectCopyTransfer={onSwitchToCopyTransfer}
           />
         </div>
-
-        {/* 右侧状态胶囊 */}
-        <div className="hidden items-center gap-2 rounded-full border border-indigo-200/70 bg-indigo-50/60 px-3 py-1 text-xs font-medium text-indigo-900/80 sm:flex">
-          <span
-            className={cn(
-              'size-1.5 rounded-full',
-              analyzing || generating || rewriting
-                ? 'animate-pulse bg-indigo-500 motion-reduce:animate-none'
-                : view === 'workspace'
-                  ? 'bg-emerald-500'
-                  : 'bg-indigo-400'
-            )}
-          />
-          <span className="tabular-nums">
-            {analyzing
-              ? '正在分析挂画'
-              : generating
-                ? `正在创作文案${generateProgress ? ` ${generateProgress}` : ''}`
-                : rewriting
-                  ? '正在仿写文案'
-                  : view === 'workspace'
-                    ? `档案已就绪 · 文案库 ${library.length} 条`
-                    : view === 'profile'
-                      ? '待确认挂画档案'
-                      : '等待上传挂画'}
-          </span>
-        </div>
+        <button
+          type="button"
+          onClick={() => onNavigate('learning')}
+          className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-teal-200 bg-teal-50/80 px-3 py-1 text-xs font-medium text-teal-800 transition-colors hover:bg-teal-100"
+        >
+          <Brain className="size-3.5" />
+          <span>团队大脑：{learningPreview?.totalReady || 0} 条记忆</span>
+          <ArrowUpRight className="size-3.5 opacity-70" />
+        </button>
       </header>
 
-      {/* 轻量悬浮 Toast（不撑开页面，自动消失） */}
-      {notice && !error && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="ai-toast-in pointer-events-none fixed left-1/2 top-16 z-50 flex max-w-[min(92vw,440px)] -translate-x-1/2 items-center gap-2 rounded-full border border-white/10 bg-slate-900/92 px-4 py-2 text-xs font-medium text-white shadow-[0_12px_32px_-8px_rgba(15,23,42,0.4)] backdrop-blur-md"
-        >
-          <CheckCircle2 className="size-3.5 shrink-0 text-emerald-400" />
-          <span className="truncate">{notice}</span>
-        </div>
-      )}
-
-      <main className="mx-auto w-full max-w-6xl flex-1 space-y-5 px-4 pb-20 pt-6 md:px-6">
-        {/* 极简页头 + 步骤指示 */}
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div className="flex items-center gap-3.5">
-            <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-600 to-violet-600 text-white shadow-[0_6px_16px_-4px_rgba(99,102,241,0.45)]">
-              <FileText className="size-5" strokeWidth={1.8} />
-            </span>
-            <div>
-              <h1 className="text-lg font-semibold tracking-tight text-slate-900">文案创作</h1>
-              <p className="text-xs text-slate-500">挂画多模态识别、原创口播批量创作与爆款文案仿写</p>
-            </div>
+      <main className="mx-auto w-full max-w-[1380px] flex-1 px-4 py-6 md:px-6">
+        {/* Editorial Header + Product Type Switcher */}
+        <section className="mb-5 flex flex-col gap-4 rounded-2xl border border-slate-200/85 bg-white p-5 lg:flex-row lg:items-center lg:justify-between">
+          <div>
+            <h1 className="text-xl font-semibold tracking-tight text-slate-950">文案创作</h1>
+            <p className="mt-1 text-sm text-slate-500">
+              接入「模型学习」团队记忆与去 AI 味偏好，按产品形态自动锁定物理事实，写出自然活人感口播。
+            </p>
           </div>
 
-          <div className="hidden items-center gap-2 rounded-full border border-slate-200/70 bg-white/80 px-3 py-1 text-xs text-slate-400 md:flex">
-            <span className={cn('font-medium', view !== 'setup' ? 'text-emerald-700' : 'text-indigo-700')}>1. 上传识别</span>
-            <span className="text-slate-300">→</span>
-            <span className={cn('font-medium', view === 'workspace' ? 'text-emerald-700' : view === 'profile' ? 'text-indigo-700' : 'text-slate-400')}>
-              2. 确认档案
-            </span>
-            <span className="text-slate-300">→</span>
-            <span className={cn('font-medium', view === 'workspace' ? 'text-indigo-700' : 'text-slate-400')}>3. 创作与仿写</span>
+          <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label="选择产品形态">
+            {PRODUCT_TYPES.map(({ id, icon: Icon }) => {
+              const info = COPY_PRODUCT_TYPE_META[id];
+              const active = productType === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => {
+                    setProductType(id);
+                    setError('');
+                  }}
+                  className={cn(
+                    'inline-flex cursor-pointer items-center gap-2 rounded-xl border px-3.5 py-2 text-sm font-medium transition-colors',
+                    active
+                      ? 'border-zinc-900 bg-zinc-900 text-white'
+                      : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50'
+                  )}
+                >
+                  <Icon className="size-4" />
+                  <span>{info.shortLabel}</span>
+                </button>
+              );
+            })}
           </div>
-        </div>
+        </section>
 
-        {/* 移动端档案横条（<lg） */}
-        <div className="flex gap-2 overflow-x-auto pb-1 lg:hidden">
-          {archiveItems.map((p) => {
-            const isActive = p.id === activePaintingId;
-            return (
-              <button
-                key={p.id}
-                type="button"
-                onClick={() => void handleSelectPainting(p.id)}
-                className={cn(
-                  'inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors',
-                  isActive
-                    ? 'border-indigo-300 bg-indigo-50/80 text-indigo-900 shadow-2xs'
-                    : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300'
-                )}
-              >
-                {isActive && <span className="size-1.5 rounded-full bg-emerald-500" />}
-                {p.name}
-              </button>
-            );
-          })}
-          <button
-            type="button"
-            onClick={handleNewPainting}
-            className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-xl border border-dashed border-slate-300 bg-white/70 px-3 py-1.5 text-xs font-medium text-slate-600 transition-colors hover:border-indigo-400 hover:text-indigo-600"
-          >
-            <Plus className="size-3.5" />
-            新挂画
-          </button>
-        </div>
-
-        <div className="flex items-start gap-5">
-          {/* 左侧挂画档案栏（≥lg） */}
-          <aside className="hidden w-60 shrink-0 lg:sticky lg:top-20 lg:flex lg:flex-col">
-            <div className={cn('rounded-2xl p-3.5', UI.card)}>
-              <div className="mb-3 flex items-center justify-between px-1">
-                <span className="text-xs font-semibold tracking-wide text-slate-800">本机挂画档案</span>
-                <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-500 tabular-nums">
-                  {archiveItems.length}
+        {/* Live Team Brain Status Strip */}
+        <section className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-teal-200/75 bg-teal-50/45 px-4 py-3 text-xs text-teal-950">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-teal-900">
+              <Brain className="size-4 text-teal-700" />
+              当前已自动加载的团队记忆
+            </span>
+            {hasBrainMemory && learningPreview ? (
+              <>
+                <span className="rounded-md bg-white/90 px-2 py-0.5 text-teal-800">
+                  通用写法 {learningPreview.teamWritingCount} 条
                 </span>
-              </div>
-
-              <div className="flex max-h-[calc(100vh-16rem)] flex-col gap-1 overflow-y-auto pr-0.5">
-                {archiveUnavailable && (
-                  <p className="rounded-lg bg-slate-50 p-2.5 text-[11px] leading-4 text-slate-500">
-                    本机存储不可用，档案不会保留
-                  </p>
+                <span className="rounded-md bg-white/90 px-2 py-0.5 text-orange-800">
+                  去AI味偏好 {learningPreview.avoidCount} 条
+                </span>
+                <span className="rounded-md bg-white/90 px-2 py-0.5 text-slate-700">
+                  同形态产品参考 {learningPreview.examplesCount} 条
+                  {learningPreview.starredCount > 0 ? `（含爆款 ${learningPreview.starredCount}）` : ''}
+                </span>
+                {learningPreview.crossCategoryCount > 0 && (
+                  <span className="rounded-md bg-white/90 px-2 py-0.5 text-teal-800">
+                    跨形态同主题思路 {learningPreview.crossCategoryCount} 条
+                  </span>
                 )}
-                {!archiveUnavailable && archiveItems.length === 0 && (
-                  <p className="rounded-lg bg-slate-50/80 p-3 text-xs leading-5 text-slate-400">
-                    还没有档案，分析第一张挂画后会自动保存于此
-                  </p>
-                )}
-                {archiveItems.map((p) => {
-                  const isActive = p.id === activePaintingId;
-                  return (
-                    <div
-                      key={p.id}
-                      className={cn(
-                        'group flex items-center gap-2 rounded-xl border px-2.5 py-2 transition-colors',
-                        isActive
-                          ? 'border-indigo-200/90 bg-indigo-50/70 text-indigo-950'
-                          : 'border-transparent text-slate-600 hover:bg-slate-50'
-                      )}
-                    >
-                      <span
-                        className={cn(
-                          'size-1.5 shrink-0 rounded-full',
-                          isActive ? 'ai-lamp-glow bg-emerald-500' : 'bg-slate-300'
-                        )}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => void handleSelectPainting(p.id)}
-                        className={cn(
-                          'min-w-0 flex-1 cursor-pointer truncate text-left text-xs transition-colors',
-                          isActive ? 'font-semibold text-indigo-950' : 'font-medium text-slate-600 group-hover:text-slate-900'
-                        )}
-                      >
-                        {p.name}
-                      </button>
-                      {confirmDeleteId === p.id ? (
-                        <span className="flex shrink-0 items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => void handleDeletePainting(p.id)}
-                            className="cursor-pointer rounded bg-rose-50 px-1.5 py-0.5 text-[10px] font-semibold text-rose-600 hover:bg-rose-100"
-                          >
-                            删除
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setConfirmDeleteId(null)}
-                            className="cursor-pointer text-[10px] font-medium text-slate-400 hover:text-slate-600"
-                          >
-                            取消
-                          </button>
-                        </span>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteId(p.id)}
-                          className="hidden shrink-0 cursor-pointer rounded p-0.5 text-slate-400 transition-colors hover:bg-rose-50 hover:text-rose-600 group-hover:block"
-                          title="删除档案"
-                        >
-                          <Trash2 className="size-3.5" />
-                        </button>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
+              </>
+            ) : (
+              <span className="text-teal-800/80">
+                已启用基础活人感口播规范。填写产品名或在「模型学习」积累记录后，这里会自动命中团队专属表达。
+              </span>
+            )}
+          </div>
+          <span className="text-[11px] text-teal-800/80">物理事实锁定：{meta.materialSummary}</span>
+        </section>
 
-              <button
-                type="button"
-                onClick={handleNewPainting}
-                className="mt-3 flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-dashed border-indigo-200/90 bg-indigo-50/30 text-xs font-medium text-indigo-700 transition-colors hover:border-indigo-400 hover:bg-indigo-50/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/30"
-              >
-                <Plus className="size-3.5" />
-                新建挂画档案
-              </button>
-            </div>
-          </aside>
+        {/* Alerts */}
+        {error && (
+          <div role="alert" className="mb-4 flex items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-medium text-red-700">
+            <span className="flex items-center gap-2">
+              <AlertCircle className="size-4 shrink-0" />
+              {error}
+            </span>
+            <button type="button" onClick={() => setError('')} className="cursor-pointer text-red-500 hover:text-red-800" aria-label="关闭错误">
+              <X className="size-3.5" />
+            </button>
+          </div>
+        )}
+        {notice && !error && (
+          <div className="mb-4 flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-800">
+            <span className="flex items-center gap-2">
+              <CheckCircle2 className="size-4 shrink-0 text-emerald-600" />
+              {notice}
+            </span>
+            <button type="button" onClick={() => setNotice('')} className="cursor-pointer text-emerald-600 hover:text-emerald-900" aria-label="关闭提示">
+              <X className="size-3.5" />
+            </button>
+          </div>
+        )}
 
-          {/* 右侧主工作区 */}
-          <div className="min-w-0 flex-1 space-y-5">
-            {/* 错误提示（内联可关闭） */}
-            {error && (
-              <div
-                role="alert"
-                aria-live="polite"
-                className="flex items-start justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50/85 px-4 py-3 text-xs font-medium text-rose-800"
-              >
-                <div className="flex items-start gap-2">
-                  <AlertCircle className="mt-0.5 size-4 shrink-0 text-rose-600" />
-                  <span className="leading-5">{error}</span>
-                </div>
+        {/* 12-Col Asymmetric Studio Workspace */}
+        <div className="grid gap-6 lg:grid-cols-12 lg:items-start">
+          {/* LEFT RAIL: Product Setup & Optional Image Analysis */}
+          <aside className="space-y-4 lg:sticky lg:top-20 lg:col-span-4">
+            <section className="rounded-2xl border border-slate-200/85 bg-white p-4 sm:p-5">
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-semibold text-slate-900">产品资料（{meta.shortLabel}）</h2>
                 <button
                   type="button"
-                  aria-label="关闭错误提示"
-                  onClick={() => setError('')}
-                  className="cursor-pointer rounded-md p-0.5 text-slate-400 transition-colors hover:bg-black/5 hover:text-slate-700"
+                  onClick={() => void openHistoryPicker()}
+                  className="inline-flex cursor-pointer items-center gap-1 text-xs font-medium text-slate-500 hover:text-slate-900"
                 >
-                  <X className="size-3.5" />
+                  <History className="size-3.5" />历史图库
                 </button>
+              </div>
+
+              {/* Compact Image Dropzone */}
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setIsDragging(true);
+                }}
+                onDragLeave={() => setIsDragging(false)}
+                onDrop={handleDrop}
+                className={cn(
+                  'mt-3 rounded-xl border border-dashed p-3 transition-colors',
+                  isDragging ? 'border-zinc-900 bg-slate-50' : 'border-slate-300 bg-[#FAFAFA]'
+                )}
+              >
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) void selectImageFile(f);
+                    e.target.value = '';
+                  }}
+                />
+                {imagePreviewUrl ? (
+                  <div className="flex items-center gap-3">
+                    <img
+                      src={imagePreviewUrl}
+                      alt="产品图预览"
+                      className="size-16 shrink-0 rounded-lg border border-slate-200 object-cover"
+                    />
+                    <div className="min-w-0 flex-1 space-y-2">
+                      <p className="truncate text-xs font-medium text-slate-700">{imageFile?.name || '已选择产品图'}</p>
+                      <div className="flex flex-wrap gap-1.5">
+                        <button
+                          type="button"
+                          disabled={analyzing}
+                          onClick={() => void handleAnalyze()}
+                          className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-zinc-900 px-2.5 py-1 text-xs font-medium text-white hover:bg-zinc-800 disabled:opacity-50"
+                        >
+                          {analyzing ? <Loader2 className="size-3 animate-spin" /> : <Sparkles className="size-3" />}
+                          {analyzing ? '识别中…' : '识别画面档案'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => fileInputRef.current?.click()}
+                          className="cursor-pointer rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-600 hover:bg-slate-50"
+                        >
+                          换图
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="flex w-full cursor-pointer items-center justify-center gap-2 py-2.5 text-xs font-medium text-slate-600 hover:text-slate-900"
+                  >
+                    <Upload className="size-4 text-slate-400" />
+                    <span>上传{meta.shortLabel}图片自动识别（可选，也可直接手填开写）</span>
+                  </button>
+                )}
+              </div>
+
+              {/* Core Inputs */}
+              <div className="mt-4 space-y-3">
+                <label className="block text-xs font-medium text-slate-700">
+                  产品名称
+                  <input
+                    value={draft.name}
+                    onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+                    placeholder={meta.namePlaceholder}
+                    className={`${inputClass} mt-1`}
+                  />
+                </label>
+
+                <label className="block text-xs font-medium text-slate-700">
+                  本次想突出的卖点 / 补充要求
+                  <textarea
+                    value={extraInfo}
+                    onChange={(e) => setExtraInfo(e.target.value)}
+                    rows={3}
+                    placeholder="例如：主打送父母或书房自用，强调每天抬头看一眼心能静下来，不要太夸张"
+                    className={`${inputClass} mt-1 resize-y`}
+                  />
+                </label>
+
+                <label className="block text-xs font-medium text-slate-700">
+                  禁说词 / 避雷项（可选）
+                  <input
+                    value={forbidden}
+                    onChange={(e) => setForbidden(e.target.value)}
+                    placeholder="例如：不要提价格、不要说限量"
+                    className={`${inputClass} mt-1`}
+                  />
+                </label>
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <label className="block text-xs font-medium text-slate-700">
+                    生成条数
+                    <select
+                      value={copyCount}
+                      onChange={(e) => setCopyCount(Number(e.target.value) === 5 ? 5 : 10)}
+                      className={`${inputClass} mt-1`}
+                    >
+                      <option value={5}>5 条（快速出稿）</option>
+                      <option value={10}>10 条（全方向）</option>
+                    </select>
+                  </label>
+                  <label className="block text-xs font-medium text-slate-700">
+                    目标字数
+                    <select
+                      value={targetLength}
+                      onChange={(e) => setTargetLength(Number(e.target.value))}
+                      className={`${inputClass} mt-1`}
+                    >
+                      {TARGET_LENGTH_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+              </div>
+
+              {/* Collapsible Detailed Profile */}
+              <div className="mt-4 border-t border-slate-100 pt-3">
+                <button
+                  type="button"
+                  onClick={() => setProfileExpanded((v) => !v)}
+                  className="flex w-full cursor-pointer items-center justify-between text-xs font-medium text-slate-600 hover:text-slate-900"
+                >
+                  <span>详细画面与产品档案（画面内容 / 寓意 / 场景）</span>
+                  {profileExpanded ? <ChevronUp className="size-4" /> : <ChevronDown className="size-4" />}
+                </button>
+
+                {profileExpanded && (
+                  <div className="mt-3 space-y-2.5">
+                    <label className="block text-xs text-slate-500">
+                      画面主体与内容
+                      <textarea
+                        rows={2}
+                        value={draft.visualDescription}
+                        onChange={(e) => setDraft({ ...draft, visualDescription: e.target.value })}
+                        className={`${inputClass} mt-1 resize-y`}
+                      />
+                    </label>
+                    <label className="block text-xs text-slate-500">
+                      文字、书法与印章
+                      <input
+                        value={draft.textCalligraphySeals}
+                        onChange={(e) => setDraft({ ...draft, textCalligraphySeals: e.target.value })}
+                        className={`${inputClass} mt-1`}
+                      />
+                    </label>
+                    <label className="block text-xs text-slate-500">
+                      {meta.structureLabel}
+                      <input
+                        value={draft.structure}
+                        onChange={(e) => setDraft({ ...draft, structure: e.target.value })}
+                        className={`${inputClass} mt-1`}
+                      />
+                    </label>
+                    <label className="block text-xs text-slate-500">
+                      {meta.sceneLabel}
+                      <textarea
+                        rows={2}
+                        placeholder={meta.scenePlaceholder}
+                        value={draft.suitableScenes}
+                        onChange={(e) => setDraft({ ...draft, suitableScenes: e.target.value })}
+                        className={`${inputClass} mt-1 resize-y`}
+                      />
+                    </label>
+                    <label className="block text-xs text-slate-500">
+                      核心寓意 / 情绪价值（每行一个）
+                      <textarea
+                        rows={2}
+                        value={draft.meanings}
+                        onChange={(e) => setDraft({ ...draft, meanings: e.target.value })}
+                        className={`${inputClass} mt-1 resize-y`}
+                      />
+                    </label>
+                    <label className="block text-xs text-slate-500">
+                      产品卖点（每行一个）
+                      <textarea
+                        rows={2}
+                        value={draft.sellingPoints}
+                        onChange={(e) => setDraft({ ...draft, sellingPoints: e.target.value })}
+                        className={`${inputClass} mt-1 resize-y`}
+                      />
+                    </label>
+                  </div>
+                )}
+              </div>
+
+              <button
+                type="button"
+                disabled={generating || analyzing}
+                onClick={() => void handleGenerateOriginal()}
+                className="mt-5 flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-zinc-900 px-4 py-3 text-sm font-medium text-white transition-colors hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {generating ? <Loader2 className="size-4 animate-spin" /> : <Wand2 className="size-4" />}
+                <span>
+                  {generating
+                    ? `正在结合团队记忆生成（${genProgress?.completed ?? 0}/${genProgress?.total ?? copyCount}）…`
+                    : `生成 ${copyCount} 条${meta.shortLabel}口播文案`}
+                </span>
+              </button>
+            </section>
+          </aside>
+
+          {/* RIGHT CANVAS: Script Generation, Rewrite & Library */}
+          <section className="space-y-4 lg:col-span-8">
+            {/* Mode Tabs */}
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/85 bg-white px-4 py-3">
+              <div className="flex flex-wrap items-center gap-1.5" role="tablist">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === 'original'}
+                  onClick={() => setActiveTab('original')}
+                  className={cn(
+                    'inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm font-medium transition-colors',
+                    activeTab === 'original' ? 'bg-zinc-900 text-white' : 'text-slate-600 hover:bg-slate-100'
+                  )}
+                >
+                  <FileText className="size-4" />
+                  原创口播
+                  {originalResults.length > 0 && <span className="font-mono text-xs opacity-80">({originalResults.length})</span>}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === 'rewrite'}
+                  onClick={() => setActiveTab('rewrite')}
+                  className={cn(
+                    'inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm font-medium transition-colors',
+                    activeTab === 'rewrite' ? 'bg-zinc-900 text-white' : 'text-slate-600 hover:bg-slate-100'
+                  )}
+                >
+                  <Sparkles className="size-4" />
+                  爆款仿写
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === 'library'}
+                  onClick={() => setActiveTab('library')}
+                  className={cn(
+                    'inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm font-medium transition-colors',
+                    activeTab === 'library' ? 'bg-zinc-900 text-white' : 'text-slate-600 hover:bg-slate-100'
+                  )}
+                >
+                  <BookOpenText className="size-4" />
+                  文案库
+                </button>
+              </div>
+
+              {activeTab === 'original' && originalResults.length > 0 && (
+                <div className="flex items-center gap-1 text-xs">
+                  {(['all', 'stable', 'explore'] as const).map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => setModeFilter(m)}
+                      className={cn(
+                        'cursor-pointer rounded-md px-2.5 py-1 font-medium transition-colors',
+                        modeFilter === m ? 'bg-slate-900 text-white' : 'text-slate-500 hover:bg-slate-100'
+                      )}
+                    >
+                      {m === 'all' ? '全部' : m === 'stable' ? '稳定型' : '探索型'}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* TAB 1: ORIGINAL COPIES */}
+            {activeTab === 'original' && (
+              <div className="space-y-4">
+                {generating && genProgress && (
+                  <div className="rounded-2xl border border-slate-200 bg-white p-5">
+                    <div className="flex items-center justify-between text-xs font-medium text-slate-700">
+                      <span className="flex items-center gap-2">
+                        <Loader2 className="size-4 animate-spin text-teal-700" />
+                        正在按「{meta.shortLabel}」事实与团队写法逐条创作…
+                      </span>
+                      <span className="font-mono tabular-nums">
+                        {genProgress.completed} / {genProgress.total}
+                      </span>
+                    </div>
+                    <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                      <div
+                        className="h-full rounded-full bg-teal-700 transition-all duration-300"
+                        style={{ width: `${Math.max(8, Math.round((genProgress.completed / Math.max(1, genProgress.total)) * 100))}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {!generating && filteredOriginals.length === 0 && (
+                  <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-16 text-center">
+                    <div className="mx-auto flex size-11 items-center justify-center rounded-xl bg-slate-100 text-slate-600">
+                      <FileText className="size-5" />
+                    </div>
+                    <h3 className="mt-3 text-base font-semibold text-slate-900">从左侧选择形态并开始创作</h3>
+                    <p className="mx-auto mt-1.5 max-w-md text-xs leading-6 text-slate-500">
+                      支持挂画、贴画、摆件三种形态。上传图片识别或直接输入产品名即可生成口播；手改后点「喂给模型学习」，平台会越写越像你们自己人。
+                    </p>
+                  </div>
+                )}
+
+                {filteredOriginals.map((item, idx) => (
+                  <ScriptCard
+                    key={item.id}
+                    index={idx}
+                    badge={item.mode === 'explore' ? '探索视角' : '稳定转化'}
+                    badgeTone={item.mode === 'explore' ? 'amber' : 'teal'}
+                    direction={item.direction}
+                    title={item.title}
+                    fullText={item.fullText}
+                    initialDraft={item.initialDraft}
+                    isLiked={item.isLiked}
+                    savedId={item.savedId}
+                    learnedState={item.learnedState}
+                    regenerateBusy={regeneratingId === item.id}
+                    feedBusy={feedingKey === `orig-${item.id}`}
+                    onEditCommit={(nextText) =>
+                      setOriginalResults((prev) =>
+                        prev.map((r) => (r.id === item.id ? { ...r, fullText: nextText, learnedState: 'idle' } : r))
+                      )
+                    }
+                    onToggleLike={() =>
+                      setOriginalResults((prev) =>
+                        prev.map((r) => (r.id === item.id ? { ...r, isLiked: !r.isLiked } : r))
+                      )
+                    }
+                    onSave={() => void handleSaveOriginal(item)}
+                    onRegenerate={() => void handleRegenerateOne(item)}
+                    onFeedLearning={(starred) =>
+                      void handleFeedToLearning(
+                        `orig-${item.id}`,
+                        { text: item.fullText, draft: item.initialDraft, starred },
+                        (state) =>
+                          setOriginalResults((prev) =>
+                            prev.map((r) => (r.id === item.id ? { ...r, learnedState: state } : r))
+                          )
+                      )
+                    }
+                  />
+                ))}
               </div>
             )}
 
-            {/* setup 视图：上传与识别挂画 */}
-            {view === 'setup' && (
-              <section className={cn('rounded-2xl p-5 sm:p-6', UI.card)}>
-                <div className="mb-5 flex items-center gap-3">
-                  <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-indigo-50 text-[11px] font-bold text-indigo-700 ring-1 ring-indigo-200/70">
-                    1
-                  </span>
-                  <div>
-                    <h2 className="text-sm font-semibold text-slate-900">上传挂画并识别档案</h2>
-                    <p className="text-xs text-slate-500">上传产品图，豆包多模态自动提取画面、寓意与核心卖点</p>
+            {/* TAB 2: REWRITE */}
+            {activeTab === 'rewrite' && (
+              <div className="space-y-4">
+                <div className="rounded-2xl border border-slate-200/85 bg-white p-5">
+                  <label className="block text-sm font-semibold text-slate-900">
+                    粘贴参考爆款文案
+                    <textarea
+                      value={rewriteSource}
+                      onChange={(e) => setRewriteSource(e.target.value)}
+                      rows={5}
+                      placeholder="粘贴抖音/视频号里跑量好的同行口播文案，模型会先拆解结构，再按当前「挂画 / 贴画 / 摆件」事实与我们团队的口语风格重写 3 个版本"
+                      className={`${inputClass} mt-2 resize-y leading-6`}
+                    />
+                  </label>
+                  <div className="mt-3 flex items-center justify-between">
+                    <span className="text-xs text-slate-400">当前字数：{countCopyChars(rewriteSource)} 字</span>
+                    <button
+                      type="button"
+                      disabled={rewriting || !rewriteSource.trim()}
+                      onClick={() => void handleRewrite()}
+                      className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-zinc-900 px-4 py-2 text-sm font-medium text-white hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-45"
+                    >
+                      {rewriting ? <Loader2 className="size-4 animate-spin" /> : <Sparkles className="size-4" />}
+                      {rewriting ? '正在拆解并重写 3 个版本…' : `用团队风格仿写为${meta.shortLabel}`}
+                    </button>
                   </div>
                 </div>
 
-                <div className="flex flex-col gap-5 md:flex-row">
-                  {/* 图片上传区 */}
-                  <div className="flex shrink-0 flex-col items-center gap-2.5">
+                {rewriteAnalysis && (
+                  <div className="rounded-2xl border border-slate-200/85 bg-white p-5">
+                    <h3 className="text-sm font-semibold text-slate-900">原爆款结构拆解</h3>
+                    <div className="mt-3 grid gap-2.5 sm:grid-cols-2">
+                      {REWRITE_ANALYSIS_LABELS.map(({ key, label }) => {
+                        const val = valueToText(rewriteAnalysis[key]);
+                        if (!val) return null;
+                        return (
+                          <div key={key} className="rounded-xl bg-[#FAFAFA] px-3.5 py-2.5 text-xs">
+                            <div className="font-medium text-slate-500">{label}</div>
+                            <div className="mt-1 leading-5 text-slate-800">{val}</div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {rewriteResults.map((item, idx) => (
+                  <ScriptCard
+                    key={`${item.version}-${idx}`}
+                    index={idx}
+                    badge="爆款仿写"
+                    badgeTone="zinc"
+                    direction={item.version}
+                    fullText={item.content}
+                    initialDraft={item.initialDraft}
+                    isLiked={item.isLiked}
+                    savedId={item.savedId}
+                    learnedState={item.learnedState}
+                    feedBusy={feedingKey === `rew-${idx}`}
+                    onEditCommit={(nextText) =>
+                      setRewriteResults((prev) =>
+                        prev.map((r, i) => (i === idx ? { ...r, content: nextText, learnedState: 'idle' } : r))
+                      )
+                    }
+                    onToggleLike={() =>
+                      setRewriteResults((prev) =>
+                        prev.map((r, i) => (i === idx ? { ...r, isLiked: !r.isLiked } : r))
+                      )
+                    }
+                    onSave={() => void handleSaveRewrite(item, idx)}
+                    onFeedLearning={(starred) =>
+                      void handleFeedToLearning(
+                        `rew-${idx}`,
+                        { text: item.content, draft: item.initialDraft, original: rewriteSource, starred },
+                        (state) =>
+                          setRewriteResults((prev) =>
+                            prev.map((r, i) => (i === idx ? { ...r, learnedState: state } : r))
+                          )
+                      )
+                    }
+                  />
+                ))}
+              </div>
+            )}
+
+            {/* TAB 3: LIBRARY */}
+            {activeTab === 'library' && (
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center gap-2.5 rounded-2xl border border-slate-200/85 bg-white p-4">
+                  <label className="relative min-w-52 flex-1">
+                    <Search className="pointer-events-none absolute left-3 top-2.5 size-4 text-slate-400" />
                     <input
-                      ref={fileInputRef}
-                      type="file"
-                      accept="image/*"
-                      className="hidden"
-                      onChange={(event) => handleFileChange(event.target.files?.[0] || null)}
+                      value={librarySearch}
+                      onChange={(e) => setLibrarySearch(e.target.value)}
+                      placeholder="搜索产品名或文案内容"
+                      className={`${inputClass} pl-9`}
                     />
-                    <button
-                      type="button"
-                      onClick={() => fileInputRef.current?.click()}
-                      onDragOver={handlePaintingDragOver}
-                      onDragLeave={handlePaintingDragLeave}
-                      onDrop={handlePaintingDrop}
-                      className={cn(
-                        'group flex h-48 w-48 cursor-pointer flex-col items-center justify-center gap-2.5 rounded-2xl border border-dashed text-center transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40',
-                        paintingPreviewUrl
-                          ? 'border-indigo-300 bg-white p-1.5 shadow-xs'
-                          : draggingPainting
-                            ? 'border-indigo-500 bg-indigo-50/70 shadow-inner'
-                            : 'border-indigo-200/90 bg-gradient-to-b from-indigo-50/35 to-white hover:border-indigo-400 hover:from-indigo-50/60'
-                      )}
-                    >
-                      {paintingPreviewUrl ? (
-                        <img src={paintingPreviewUrl} alt="挂画预览" className="h-full w-full rounded-xl object-contain" />
-                      ) : (
-                        <>
-                          <span className="flex size-10 items-center justify-center rounded-xl border border-indigo-100 bg-white text-indigo-600 shadow-2xs transition-colors group-hover:border-indigo-200 group-hover:bg-indigo-50/70">
-                            <Upload className="size-4" />
-                          </span>
-                          <span className="text-xs font-medium text-slate-800">点击或拖拽上传挂画</span>
-                          <span className="text-[11px] text-slate-400">JPG / PNG / WebP</span>
-                        </>
-                      )}
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setHistoryOpen((v) => !v)}
-                      className={cn(
-                        'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors',
-                        historyOpen
-                          ? 'border-indigo-200 bg-indigo-50/70 text-indigo-700'
-                          : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-                      )}
-                    >
-                      <History className="size-3.5" />
-                      历史图片
-                    </button>
-
-                    {historyOpen && historyImages.length > 0 && (
-                      <div className="flex max-h-40 w-48 flex-wrap gap-1.5 overflow-y-auto rounded-xl border border-slate-200 bg-white p-2 shadow-sm">
-                        {historyImages.map((img) => (
-                          <button
-                            key={img.id}
-                            type="button"
-                            onClick={() => void handlePickHistory(img.id)}
-                            className="h-14 w-14 cursor-pointer overflow-hidden rounded-lg border border-slate-200 bg-slate-50 transition-all hover:border-indigo-400 hover:ring-2 hover:ring-indigo-500/20"
-                            title={img.name}
-                          >
-                            <img src={img.previewUrl} alt={img.name} className="h-full w-full object-cover" />
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                    {historyOpen && historyImages.length === 0 && (
-                      <div className="w-48 rounded-xl border border-slate-200 bg-slate-50/80 p-3 text-center text-[11px] text-slate-400">
-                        暂无历史图片
-                      </div>
-                    )}
-                  </div>
-
-                  {/* 可选补充字段 */}
-                  <div className="grid flex-1 grid-cols-1 gap-3.5 sm:grid-cols-2">
-                    <label className="block">
-                      <span className="mb-1.5 block text-xs font-medium text-slate-700">
-                        挂画名称 <span className="font-normal text-slate-400">（可选）</span>
-                      </span>
-                      <input
-                        value={name}
-                        onChange={(event) => setName(event.target.value)}
-                        placeholder="例如：家和万事兴书法挂画"
-                        className={cn(UI.input, 'h-10')}
-                      />
-                    </label>
-                    <label className="block">
-                      <span className="mb-1.5 block text-xs font-medium text-slate-700">
-                        核心寓意或卖点 <span className="font-normal text-slate-400">（可选）</span>
-                      </span>
-                      <input
-                        value={sellingPoints}
-                        onChange={(event) => setSellingPoints(event.target.value)}
-                        placeholder="例如：家和万事兴、适合乔迁送礼"
-                        className={cn(UI.input, 'h-10')}
-                      />
-                    </label>
-                    <label className="block sm:col-span-2">
-                      <span className="mb-1.5 block text-xs font-medium text-slate-700">
-                        补充产品信息 <span className="font-normal text-slate-400">（可选）</span>
-                      </span>
-                      <textarea
-                        value={extraInfo}
-                        onChange={(event) => setExtraInfo(event.target.value)}
-                        rows={2}
-                        placeholder="材质、尺寸、工艺、销售场景等补充说明"
-                        className={cn(UI.input, 'resize-none py-2.5')}
-                      />
-                    </label>
-                    <label className="block sm:col-span-2">
-                      <span className="mb-1.5 block text-xs font-medium text-slate-700">
-                        禁止出现的内容 <span className="font-normal text-slate-400">（可选）</span>
-                      </span>
-                      <textarea
-                        value={forbidden}
-                        onChange={(event) => setForbidden(event.target.value)}
-                        rows={2}
-                        placeholder="例如：不得出现风水、招财、治病等夸大表述"
-                        className={cn(UI.input, 'resize-none py-2.5')}
-                      />
-                    </label>
-                  </div>
-                </div>
-
-                {analyzing && (
-                  <div
-                    role="status"
-                    aria-live="polite"
-                    className="relative mt-5 overflow-hidden rounded-xl border border-indigo-200/80 bg-gradient-to-r from-indigo-50/55 via-white to-violet-50/45 p-4"
-                  >
-                    <div className="copy-transfer-scan pointer-events-none absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-indigo-200/35 to-transparent" />
-                    <div className="relative flex items-center gap-3">
-                      <span className="flex size-8 shrink-0 items-end justify-center gap-[2.5px] rounded-lg bg-gradient-to-br from-indigo-50 to-violet-50 pb-2 ring-1 ring-indigo-200/60">
-                        <span className="ai-wave-bar h-3 w-[2.5px] rounded-full bg-indigo-500" />
-                        <span className="ai-wave-bar h-3.5 w-[2.5px] rounded-full bg-violet-500" />
-                        <span className="ai-wave-bar h-2.5 w-[2.5px] rounded-full bg-indigo-500" />
-                        <span className="ai-wave-bar h-3.5 w-[2.5px] rounded-full bg-cyan-500" />
-                      </span>
-                      <div>
-                        <p className="text-xs font-semibold text-slate-900">豆包多模态正在识别挂画信息…</p>
-                        <p className="mt-0.5 text-xs text-slate-500">正在提取画面主体、材质结构、适用场景与核心卖点</p>
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                <div className="mt-5 flex items-center justify-end border-t border-slate-100 pt-4">
+                  </label>
                   <button
                     type="button"
-                    onClick={() => void handleAnalyze()}
-                    disabled={!paintingFile || analyzing}
+                    onClick={() => setLibraryLikedOnly((v) => !v)}
                     className={cn(
-                      'inline-flex h-10 cursor-pointer items-center gap-2 rounded-xl px-5 text-xs font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none',
-                      UI.accent
+                      'inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition-colors',
+                      libraryLikedOnly
+                        ? 'border-amber-300 bg-amber-50 text-amber-800'
+                        : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
                     )}
                   >
-                    {analyzing ? <Loader2 className="size-4 animate-spin motion-reduce:animate-none" /> : <Wand2 className="size-4" />}
-                    {analyzing ? '豆包分析中…' : '分析产品并生成档案'}
+                    <Star className={cn('size-3.5', libraryLikedOnly && 'fill-current')} />
+                    只看星标
                   </button>
                 </div>
-              </section>
-            )}
 
-            {/* profile 视图：核对挂画档案 */}
-            {view === 'profile' && (
-              <section className={cn('rounded-2xl p-5 sm:p-6', UI.card)}>
-                <div className="mb-5 flex flex-wrap items-center justify-between gap-2.5">
-                  <div className="flex items-center gap-3">
-                    <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-indigo-50 text-[11px] font-bold text-indigo-700 ring-1 ring-indigo-200/70">
-                      2
-                    </span>
-                    <div>
-                      <h2 className="text-sm font-semibold text-slate-900">核对并确认挂画档案</h2>
-                      <p className="text-xs text-slate-500">
-                        {profileConfirmed ? '档案已锁定，生成文案时将严格以此为准' : '请核对并微调产品事实，确认后进入创作工作台'}
-                      </p>
-                    </div>
+                {libraryLoading ? (
+                  <div className="flex items-center justify-center rounded-2xl border border-slate-200 bg-white py-14 text-sm text-slate-500">
+                    <Loader2 className="mr-2 size-4 animate-spin" />读取文案库…
                   </div>
-                  {profileConfirmed && (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-700 ring-1 ring-emerald-200/70">
-                      <CheckCircle2 className="size-3.5" />
-                      已确认
-                    </span>
-                  )}
-                </div>
-
-                {profileConfirmed ? (
-                  <motion.div
-                    initial={{ opacity: 0, y: 8 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    className="rounded-xl border border-indigo-200/80 bg-indigo-50/40 p-4"
-                  >
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="ai-lamp-glow size-2 rounded-full bg-emerald-500" />
-                      <span className="text-sm font-semibold text-slate-900">
-                        {profileDraft.name || '挂画档案'} 已确认
-                      </span>
-                    </div>
-                    {confirmedSummary && confirmedSummary.length > 0 && (
-                      <div className="mt-2.5 flex flex-wrap gap-1.5">
-                        {confirmedSummary.map((chip) => (
-                          <span key={chip} className="rounded-lg bg-white px-2.5 py-1 text-xs font-medium text-slate-600 ring-1 ring-slate-200/80">
-                            {chip}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                    <button
-                      type="button"
-                      onClick={handleEditProfile}
-                      className="mt-3 inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50"
-                    >
-                      <PencilLine className="size-3.5" />
-                      修改档案
-                    </button>
-                  </motion.div>
+                ) : filteredLibrary.length === 0 ? (
+                  <div className="rounded-2xl border border-dashed border-slate-300 bg-white py-14 text-center text-sm text-slate-500">
+                    暂无已保存文案。在原创口播或爆款仿写中点击「存文案库」即可归档。
+                  </div>
                 ) : (
-                  <>
-                    <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
-                      {PROFILE_TEXT_FIELDS.map((field) => (
-                        <label key={field.key} className={cn('block', field.rows && field.rows >= 2 && 'sm:col-span-2')}>
-                          <span className="mb-1.5 block text-xs font-medium text-slate-700">{field.label}</span>
-                          {field.rows ? (
-                            <textarea
-                              value={profileDraft[field.key]}
-                              onChange={(event) => setProfileDraft((prev) => ({ ...prev, [field.key]: event.target.value }))}
-                              rows={field.rows}
-                              className={cn(UI.input, 'resize-y py-2.5')}
-                            />
-                          ) : (
-                            <input
-                              value={profileDraft[field.key]}
-                              onChange={(event) => setProfileDraft((prev) => ({ ...prev, [field.key]: event.target.value }))}
-                              className={cn(UI.input, 'h-10')}
-                            />
-                          )}
-                        </label>
-                      ))}
-                    </div>
-
-                    <div className="mt-4 grid grid-cols-1 gap-3.5 border-t border-slate-100 pt-4 sm:grid-cols-2">
-                      {PROFILE_LIST_FIELDS.map((field) => (
-                        <label key={field.key} className="block">
-                          <span className="mb-1.5 block text-xs font-medium text-slate-700">{field.label}</span>
-                          <textarea
-                            value={profileDraft[field.key]}
-                            onChange={(event) => setProfileDraft((prev) => ({ ...prev, [field.key]: event.target.value }))}
-                            rows={field.rows || 2}
-                            className={cn(UI.input, 'resize-y py-2.5')}
-                          />
-                        </label>
-                      ))}
-                    </div>
-
-                    <div className="mt-5 flex items-center justify-end border-t border-slate-100 pt-4">
-                      <button
-                        type="button"
-                        onClick={handleConfirmProfile}
-                        className={cn(
-                          'inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-xl px-5 text-xs font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40',
-                          UI.accent
-                        )}
-                      >
-                        <Check className="size-4" />
-                        确认档案并进入创作
-                      </button>
-                    </div>
-                  </>
-                )}
-              </section>
-            )}
-
-            {/* workspace 视图：原创文案 + 爆款仿写 + 文案库 */}
-            {view === 'workspace' && (
-              <>
-                {/* 当前挂画档案摘要条 */}
-                <div className={cn('flex flex-wrap items-center gap-3.5 rounded-2xl p-3.5 sm:px-4', UI.card)}>
-                  {paintingPreviewUrl && (
-                    <img
-                      src={paintingPreviewUrl}
-                      alt={profileDraft.name}
-                      className="h-14 w-12 shrink-0 rounded-xl object-cover ring-1 ring-slate-900/5"
-                    />
-                  )}
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
-                      <span className="ai-lamp-glow size-2 shrink-0 rounded-full bg-emerald-500" />
-                      <h2 className="truncate text-sm font-semibold text-slate-900">
-                        {profileDraft.name || '挂画档案'}
-                      </h2>
-                    </div>
-                    <div className="mt-1.5 flex flex-wrap gap-1.5">
-                      {(confirmedSummary || []).map((chip) => (
-                        <span
-                          key={chip}
-                          className="rounded-md bg-slate-100/90 px-2 py-0.5 text-[11px] font-medium text-slate-600"
-                        >
-                          {chip}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={handleEditProfile}
-                    className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 transition-colors hover:border-indigo-300 hover:bg-indigo-50/50 hover:text-indigo-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/30"
-                  >
-                    <PencilLine className="size-3.5" />
-                    编辑档案
-                  </button>
-                </div>
-
-                {/* 功能一：AI 原创 10 条 */}
-                <section className={cn('rounded-2xl p-5 sm:p-6', UI.card)}>
-                  <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex items-center gap-3">
-                      <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-600 to-violet-600 text-white shadow-[0_4px_12px_-4px_rgba(79,70,229,0.5)]">
-                        <PenLine className="size-4" />
-                      </span>
-                      <div>
-                        <h3 className="text-sm font-semibold text-slate-900">AI 原创 10 条口播文案</h3>
-                        <p className="text-xs text-slate-500">7×350 字 + 3×250 字 · 6 条稳定型 + 4 条探索型</p>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={handleGenerateOriginal}
-                      disabled={generateDisabled}
-                      className={cn(
-                        'inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl px-4 text-xs font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none',
-                        UI.accent
-                      )}
-                    >
-                      {generating ? <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" /> : <Sparkles className="size-3.5" />}
-                      {generating ? (generateProgress ? `生成中 ${generateProgress}` : '生成中…') : originalItems.length ? '重新生成一批' : '生成 10 条文案'}
-                    </button>
-                  </div>
-
-                  {!profileConfirmed ? (
-                    <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 px-4 py-3 text-xs text-slate-500">
-                      请先确认挂画档案，再生成原创文案。
-                    </div>
-                  ) : generating ? (
-                    <div
-                      role="status"
-                      aria-live="polite"
-                      className="relative overflow-hidden rounded-xl border border-indigo-200/80 bg-gradient-to-br from-indigo-50/55 via-white to-violet-50/45 p-5 shadow-[0_4px_16px_-8px_rgba(79,70,229,0.2)]"
-                    >
-                      <div className="copy-transfer-scan pointer-events-none absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-indigo-200/35 to-transparent" />
-                      <div className="relative flex items-center justify-between gap-3">
-                        <div className="flex items-center gap-3">
-                          <span className="flex size-9 shrink-0 items-end justify-center gap-[2.5px] rounded-xl bg-gradient-to-br from-indigo-50 to-violet-50 pb-2.5 ring-1 ring-indigo-200/60">
-                            <span className="ai-wave-bar h-3.5 w-[2.5px] rounded-full bg-indigo-500" />
-                            <span className="ai-wave-bar h-4 w-[2.5px] rounded-full bg-violet-500" />
-                            <span className="ai-wave-bar h-3 w-[2.5px] rounded-full bg-indigo-500" />
-                            <span className="ai-wave-bar h-4 w-[2.5px] rounded-full bg-cyan-500" />
-                          </span>
-                          <div>
-                            <p className="text-xs font-semibold text-slate-900">豆包正在批量创作 10 条口播文案…</p>
-                            <p className="mt-0.5 text-xs text-slate-500">预计需要 1～3 分钟，完成后可直接编辑、复制或入库</p>
+                  <div className="space-y-3">
+                    {filteredLibrary.map((item) => (
+                      <article key={item.id} className="rounded-2xl border border-slate-200/85 bg-white p-5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-semibold text-slate-900">{item.profile?.name || '未命名产品'}</span>
+                            <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
+                              {item.type === 'rewrite' ? `仿写 · ${item.version || ''}` : item.direction || '原创'}
+                            </span>
+                            <span className="font-mono text-xs text-slate-400 tabular-nums">{item.wordCount} 字</span>
                           </div>
-                        </div>
-                        {generateProgress && (
-                          <span className="rounded-full bg-white px-2.5 py-0.5 font-mono text-xs font-bold text-indigo-700 ring-1 ring-indigo-200/70 tabular-nums">
-                            {generateProgress}
-                          </span>
-                        )}
-                      </div>
-                      <div className="relative mt-3.5 h-1.5 overflow-hidden rounded-full bg-indigo-100/80">
-                        <div
-                          className="relative h-full overflow-hidden rounded-full bg-gradient-to-r from-indigo-600 via-violet-500 to-cyan-500 transition-[width] duration-500"
-                          style={{
-                            width: (() => {
-                              const parts = generateProgress.split('/').map(Number);
-                              if (parts.length === 2 && parts[1] > 0) {
-                                return `${Math.max(8, Math.round((parts[0] / parts[1]) * 100))}%`;
-                              }
-                              return '32%';
-                            })(),
-                          }}
-                        >
-                          <div className="ai-progress-shimmer absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-white/45 to-transparent" />
-                        </div>
-                      </div>
-                    </div>
-                  ) : originalItems.length > 0 ? (
-                    <div className="space-y-3.5">
-                      {/* 筛选与重新生成控制条 */}
-                      <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl bg-slate-50/80 px-3 py-2 ring-1 ring-slate-200/60">
-                        <div className="inline-flex flex-wrap items-center gap-1">
-                          {([
-                            ['all', `全部 (${originalItems.length})`],
-                            ['stable', `稳定型 (${originalItems.filter((item) => item.mode === 'stable').length})`],
-                            ['explore', `探索型 (${originalItems.filter((item) => item.mode === 'explore').length})`],
-                            ['liked', `星标 (${originalItems.filter((item) => item.isLiked).length})`],
-                          ] as const).map(([key, label]) => (
+                          <div className="flex items-center gap-1.5">
                             <button
-                              key={key}
                               type="button"
-                              onClick={() => setOriginalFilter(key)}
-                              className={cn(
-                                'cursor-pointer rounded-lg px-2.5 py-1 text-xs font-medium transition-colors tabular-nums',
-                                originalFilter === key
-                                  ? 'bg-white text-indigo-700 shadow-2xs ring-1 ring-indigo-100'
-                                  : 'text-slate-500 hover:text-slate-800'
-                              )}
+                              onClick={() => void copyToClipboard(item.fullText).then(() => setNotice('已复制文案'))}
+                              className="cursor-pointer rounded-lg border border-slate-200 px-2.5 py-1 text-xs text-slate-600 hover:bg-slate-50"
                             >
-                              {label}
+                              复制
                             </button>
-                          ))}
-                        </div>
-
-                        <button
-                          type="button"
-                          onClick={handleConfirmRegenerateBatch}
-                          disabled={generating}
-                          className={cn(
-                            'inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors',
-                            confirmRegenerate
-                              ? 'border-rose-200 bg-rose-50 text-rose-600'
-                              : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:text-slate-900'
-                          )}
-                        >
-                          <RefreshCw className={cn('size-3', generating && 'animate-spin motion-reduce:animate-none')} />
-                          {confirmRegenerate ? '再次点击确认覆盖' : '重新生成一批'}
-                        </button>
-                      </div>
-
-                      {filteredOriginalItems.length === 0 ? (
-                        <div className="rounded-xl border border-dashed border-slate-200 py-8 text-center text-xs text-slate-400">
-                          当前筛选下暂无文案
-                        </div>
-                      ) : (
-                        <div className="space-y-3">
-                          {filteredOriginalItems.map((item) => {
-                            const realIndex = originalItems.findIndex((x) => x.id === item.id) + 1;
-                            return (
-                              <ResultCard
-                                key={item.id}
-                                index={realIndex}
-                                badge={item.mode === 'stable' ? '稳定型' : '探索型'}
-                                badgeClass={
-                                  item.mode === 'stable'
-                                    ? 'bg-slate-100 text-slate-700'
-                                    : 'bg-violet-50 text-violet-700 ring-1 ring-violet-200/60'
-                                }
-                                direction={item.direction}
-                                fullText={item.fullText}
-                                wordCount={countCopyChars(item.fullText)}
-                                isLiked={item.isLiked}
-                                savedId={item.savedId}
-                                onEditCommit={(newText) => handleEditOriginal(item.id, newText)}
-                                onToggleLike={() => handleToggleLike('original', item.id)}
-                                onSave={() => void handleSaveItem(item, 'original', item.id)}
-                                onRegenerate={() => void handleRegenerateOne(item)}
-                                regenerateBusy={regeneratingId === item.id}
-                              />
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
-                  ) : (
-                    <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 bg-slate-50/40 px-6 py-10 text-center">
-                      <span className="flex size-10 items-center justify-center rounded-xl bg-indigo-50 text-indigo-500">
-                        <Sparkles className="size-5" />
-                      </span>
-                      <p className="mt-3 text-sm font-medium text-slate-700">档案已就绪，点击右上角「生成 10 条文案」</p>
-                      <p className="mt-1 text-xs text-slate-400">将结合当前挂画事实，自动输出 6 条稳定转化 + 4 条探索角度口播</p>
-                    </div>
-                  )}
-                </section>
-
-                {/* 功能二：爆款文案仿写 */}
-                <section className={cn('overflow-hidden rounded-2xl', UI.card)}>
-                  <button
-                    type="button"
-                    onClick={() => setRewriteOpen((v) => !v)}
-                    aria-expanded={rewriteOpen}
-                    className="flex w-full cursor-pointer items-center justify-between px-5 py-4 text-left transition-colors hover:bg-slate-50/60 sm:px-6"
-                  >
-                    <div className="flex items-center gap-3">
-                      <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-violet-50 text-violet-600 ring-1 ring-violet-200/70">
-                        <Wand2 className="size-4" />
-                      </span>
-                      <div>
-                        <h3 className="text-sm font-semibold text-slate-900">爆款文案仿写</h3>
-                        <p className="text-xs text-slate-500">拆解优秀短视频原文结构，结合当前挂画仿写 3 个版本</p>
-                      </div>
-                    </div>
-                    {rewriteOpen ? <ChevronUp className="size-4 text-slate-400" /> : <ChevronDown className="size-4 text-slate-400" />}
-                  </button>
-
-                  {rewriteOpen && (
-                    <div className="border-t border-slate-100 p-5 sm:p-6">
-                      <label className="block">
-                        <span className="mb-1.5 block text-xs font-medium text-slate-700">
-                          粘贴一条已在短视频平台取得较好效果的原文
-                        </span>
-                        <textarea
-                          value={rewriteOriginalText}
-                          onChange={(event) => setRewriteOriginalText(event.target.value)}
-                          rows={5}
-                          placeholder="粘贴爆款口播原文…"
-                          className={cn(UI.input, 'resize-y py-3 leading-relaxed')}
-                        />
-                      </label>
-                      <div className="mt-3 flex items-center justify-end">
-                        <button
-                          type="button"
-                          onClick={() => void handleRewrite()}
-                          disabled={rewriteDisabled}
-                          className={cn(
-                            'inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl px-4 text-xs font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none',
-                            UI.accent
-                          )}
-                        >
-                          {rewriting ? <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" /> : <Sparkles className="size-3.5" />}
-                          {rewriting ? '正在仿写 3 个版本…' : '仿写 3 个版本'}
-                        </button>
-                      </div>
-
-                      {rewriteItems.length > 0 && (
-                        <div className="mt-4 space-y-3">
-                          {rewriteItems.map((item, index) => (
-                            <ResultCard
-                              key={index}
-                              index={index + 1}
-                              badge={item.version}
-                              badgeClass="bg-violet-50 text-violet-700 ring-1 ring-violet-200/60"
-                              direction="仿写版本"
-                              fullText={item.content}
-                              wordCount={countCopyChars(item.content)}
-                              isLiked={item.isLiked}
-                              savedId={item.savedId}
-                              onEditCommit={(newText) => handleEditRewrite(index, newText)}
-                              onToggleLike={() => handleToggleLike('rewrite', index)}
-                              onSave={() =>
-                                void handleSaveItem(
-                                  { version: item.version, direction: item.version, fullText: item.content, isLiked: item.isLiked },
-                                  'rewrite',
-                                  index
-                                )
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void feedCopyToModelLearning({
+                                  text: item.fullText,
+                                  product: { name: item.profile?.name },
+                                  starred: item.isLiked,
+                                }).then(() => setNotice('已存入「模型学习」'))
                               }
-                            />
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </section>
-
-                {/* 功能三：文案库 */}
-                <section className={cn('overflow-hidden rounded-2xl', UI.card)}>
-                  <button
-                    type="button"
-                    onClick={() => setLibraryOpen((v) => !v)}
-                    aria-expanded={libraryOpen}
-                    className="flex w-full cursor-pointer items-center justify-between px-5 py-4 text-left transition-colors hover:bg-slate-50/60 sm:px-6"
-                  >
-                    <div className="flex items-center gap-3">
-                      <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600 ring-1 ring-emerald-200/70">
-                        <BookOpenText className="size-4" />
-                      </span>
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <h3 className="text-sm font-semibold text-slate-900">文案库</h3>
-                          <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600 tabular-nums">
-                            {library.length}
-                          </span>
-                        </div>
-                        <p className="text-xs text-slate-500">已保存的精选文案，支持多设备同步查阅</p>
-                      </div>
-                    </div>
-                    {libraryOpen ? <ChevronUp className="size-4 text-slate-400" /> : <ChevronDown className="size-4 text-slate-400" />}
-                  </button>
-
-                  {libraryOpen && (
-                    <div className="space-y-3 border-t border-slate-100 p-5 sm:p-6">
-                      {library.length === 0 ? (
-                        <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/50 px-4 py-6 text-center text-xs text-slate-400">
-                          还没有保存的文案。生成后点击「存文案库」即可在此同步管理。
-                        </div>
-                      ) : (
-                        library.map((item) => (
-                          <div key={item.id} className="rounded-xl border border-slate-200/80 bg-slate-50/40 p-4 transition-colors hover:bg-white">
-                            <div className="mb-2.5 flex items-center justify-between gap-2">
-                              <div className="flex min-w-0 items-center gap-2">
-                                <span
-                                  className={cn(
-                                    'shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium',
-                                    item.type === 'original'
-                                      ? item.mode === 'explore'
-                                        ? 'bg-violet-50 text-violet-700 ring-1 ring-violet-200/60'
-                                        : 'bg-slate-100 text-slate-700'
-                                      : 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200/60'
-                                  )}
-                                >
-                                  {item.type === 'original' ? (item.mode === 'explore' ? '探索型' : '稳定型') : item.version}
-                                </span>
-                                {item.direction && <span className="truncate text-xs font-medium text-slate-600">{item.direction}</span>}
-                              </div>
-                              <div className="flex shrink-0 items-center gap-1.5">
-                                <button
-                                  type="button"
-                                  onClick={() => void handleCopyLibraryItem(item)}
-                                  className={cn(
-                                    'inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg border px-2 text-xs font-medium transition-colors',
-                                    copiedLibraryId === item.id
-                                      ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                                      : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-                                  )}
-                                >
-                                  {copiedLibraryId === item.id ? <Check className="size-3" /> : <Copy className="size-3" />}
-                                  {copiedLibraryId === item.id ? '已复制' : '复制'}
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => void handleToggleLibraryLike(item)}
-                                  className={cn(
-                                    'flex size-7 cursor-pointer items-center justify-center rounded-lg border transition-colors',
-                                    item.isLiked
-                                      ? 'border-amber-200 bg-amber-50 text-amber-500'
-                                      : 'border-slate-200 bg-white text-slate-400 hover:text-amber-500'
-                                  )}
-                                  title="标记精选"
-                                >
-                                  <Star className={cn('size-3.5', item.isLiked && 'fill-current')} />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => void handleDeleteLibraryItem(item.id)}
-                                  className="flex size-7 cursor-pointer items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-400 transition-colors hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600"
-                                  title="删除"
-                                >
-                                  <Trash2 className="size-3.5" />
-                                </button>
-                              </div>
-                            </div>
-                            <p className="whitespace-pre-wrap text-sm leading-7 text-slate-800">{item.fullText}</p>
-                            <div className="mt-2.5 flex items-center justify-between text-xs text-slate-400 tabular-nums">
-                              <span>{item.wordCount} 字</span>
-                              <span>{formatHistoryTime(new Date(item.createdAt).getTime())}</span>
-                            </div>
+                              className="cursor-pointer rounded-lg border border-teal-200 bg-teal-50/70 px-2.5 py-1 text-xs font-medium text-teal-800 hover:bg-teal-100"
+                            >
+                              喂给学习
+                            </button>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await deleteCopyLibraryItem(item.id);
+                                setLibraryItems((prev) => prev.filter((x) => x.id !== item.id));
+                              }}
+                              aria-label="删除文案"
+                              className="cursor-pointer rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                            >
+                              <Trash2 className="size-3.5" />
+                            </button>
                           </div>
-                        ))
-                      )}
+                        </div>
+                        <p className="mt-3 whitespace-pre-wrap text-sm leading-7 text-slate-700">{item.fullText}</p>
+                        <p className="mt-2 text-[11px] text-slate-400">{new Date(item.updatedAt).toLocaleString('zh-CN')}</p>
+                      </article>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </section>
+        </div>
+      </main>
+
+      {/* History Picker Modal */}
+      {historyOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/35 p-4" onClick={() => setHistoryOpen(false)}>
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="选择历史上传的产品图"
+            className="max-h-[80vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="text-base font-semibold text-slate-900">历史上传的产品图</h3>
+              <button type="button" onClick={() => setHistoryOpen(false)} className="cursor-pointer text-slate-400 hover:text-slate-700" aria-label="关闭">
+                <X className="size-5" />
+              </button>
+            </div>
+            {historyItems.length === 0 ? (
+              <p className="py-12 text-center text-sm text-slate-500">暂无历史上传记录。</p>
+            ) : (
+              <div className="mt-4 grid grid-cols-3 gap-3 sm:grid-cols-4">
+                {historyItems.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => void pickFromHistory(item.id)}
+                    className="group cursor-pointer overflow-hidden rounded-xl border border-slate-200 bg-slate-50 text-left transition-colors hover:border-zinc-900"
+                  >
+                    {item.previewDataUrl ? (
+                      <img src={item.previewDataUrl} alt={item.name} className="aspect-square w-full object-cover" />
+                    ) : (
+                      <div className="flex aspect-square items-center justify-center text-xs text-slate-400">无预览</div>
+                    )}
+                    <div className="p-2">
+                      <div className="truncate text-xs font-medium text-slate-700">{item.name}</div>
+                      <div className="mt-0.5 text-[10px] text-slate-400">{formatHistoryTime(item.createdAt)}</div>
                     </div>
-                  )}
-                </section>
-              </>
+                  </button>
+                ))}
+              </div>
             )}
           </div>
         </div>
-      </main>
+      )}
     </div>
   );
 }

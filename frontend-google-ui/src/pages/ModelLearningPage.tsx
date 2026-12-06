@@ -10,6 +10,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  Flame,
   GitMerge,
   Layers,
   Pencil,
@@ -30,6 +31,7 @@ type Analysis = {
   product: Record<string, string>;
   expressions: string[];
   rules: string[];
+  diffPreferences?: string[];
   blueprint?: Blueprint;
   uncertain: boolean;
 };
@@ -40,6 +42,7 @@ type RecordItem = {
   analysis: Analysis;
   status: string;
   humanEdited: boolean;
+  starred?: boolean;
   createdAt: string;
   updatedAt: string;
   error: string;
@@ -66,6 +69,7 @@ type Result = {
   total: number;
   counts: { status: string; count: number }[];
   sourceCounts?: { source: string; count: number }[];
+  starredCount?: number;
   products?: ProductSummary[];
   playbook?: PlaybookItem[];
   running: boolean;
@@ -86,6 +90,7 @@ const sourceNames: Record<string, string> = {
   'voice-clone': '声音克隆',
   'voice-transfer': '音色转移',
   'copy-transfer': '文案转移',
+  copywriting: '文案创作',
 };
 const fields: Record<string, string> = {
   name: '产品名称',
@@ -100,6 +105,7 @@ const dimensionNames: Record<string, string> = {
   story: '寓意与故事',
   closing: '收尾引导',
   tone: '语言风格',
+  avoid: '去AI味偏好',
   general: '通用原则',
 };
 const dimensionBadgeClass: Record<string, string> = {
@@ -107,10 +113,11 @@ const dimensionBadgeClass: Record<string, string> = {
   story: 'border-cyan-200/80 bg-cyan-50 text-cyan-800',
   closing: 'border-amber-200/80 bg-amber-50 text-amber-800',
   tone: 'border-rose-200/80 bg-rose-50 text-rose-700',
+  avoid: 'border-orange-200/80 bg-orange-50 text-orange-800',
   general: 'border-slate-200 bg-slate-100 text-slate-700',
 };
 const emptyBlueprint: Blueprint = { hook: '', story: '', closing: '' };
-const emptyAnalysis: Analysis = { product: {}, expressions: [], rules: [], blueprint: emptyBlueprint, uncertain: true };
+const emptyAnalysis: Analysis = { product: {}, expressions: [], rules: [], diffPreferences: [], blueprint: emptyBlueprint, uncertain: true };
 
 function getStatusBadge(status: string) {
   switch (status) {
@@ -146,6 +153,7 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
   const [status, setStatus] = useState('');
   const [sourceFilter, setSourceFilter] = useState('');
   const [productFilter, setProductFilter] = useState('');
+  const [starredOnly, setStarredOnly] = useState(false);
   const [offset, setOffset] = useState(0);
   const [refresh, setRefresh] = useState(0);
   const [loading, setLoading] = useState(false);
@@ -158,6 +166,7 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
   const [draft, setDraft] = useState<Analysis>(emptyAnalysis);
   const [expressions, setExpressions] = useState('');
   const [rules, setRules] = useState('');
+  const [diffPreferences, setDiffPreferences] = useState('');
   const [disabled, setDisabled] = useState(false);
 
   // Batch selection on records
@@ -185,6 +194,7 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
         source: sourceFilter,
         product: productFilter,
         offset: String(offset),
+        ...(starredOnly ? { starred: '1' } : {}),
       });
       request<Result>(`/api/model-learning?${params}`)
         .then((result) => {
@@ -205,7 +215,7 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [search, status, sourceFilter, productFilter, offset, refresh]);
+  }, [search, status, sourceFilter, productFilter, starredOnly, offset, refresh]);
 
   const totalCount = data?.counts.reduce((s, c) => s + c.count, 0) || 0;
   const errorCount = data?.counts.find((c) => c.status === 'error')?.count || 0;
@@ -226,6 +236,7 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
     setDraft(a);
     setExpressions((a.expressions || []).join('\n'));
     setRules((a.rules || []).join('\n'));
+    setDiffPreferences((a.diffPreferences || []).join('\n'));
     setDisabled(row.status === 'disabled');
     setNotice('');
   }
@@ -239,6 +250,7 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
         uncertain: forceApprove ? false : draft.uncertain,
         expressions: expressions.split('\n'),
         rules: rules.split('\n'),
+        diffPreferences: diffPreferences.split('\n'),
       };
       await request('/api/model-learning/save', {
         id: editing.id,
@@ -251,6 +263,19 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
       setRefresh((x) => x + 1);
     } catch (e) {
       setError(e instanceof Error ? e.message : '保存失败');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function toggleStar(row: RecordItem) {
+    setSaving(true);
+    try {
+      const res = await request<{ starred: boolean }>('/api/model-learning/star', { id: row.id, starred: !row.starred });
+      setNotice(res.starred ? '已标为爆款/跑量有效（检索与归纳将优先加权）' : '已取消爆款标记');
+      setRefresh((x) => x + 1);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '操作失败');
     } finally {
       setSaving(false);
     }
@@ -616,6 +641,21 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
                 >
                   全部 <span className="ml-0.5 font-mono tabular-nums">{totalCount}</span>
                 </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStarredOnly((v) => !v);
+                    setOffset(0);
+                  }}
+                  className={`flex cursor-pointer items-center gap-1 rounded-full border px-3 py-1.5 font-medium transition-colors ${
+                    starredOnly
+                      ? 'border-amber-400 bg-amber-50 text-amber-800'
+                      : 'border-slate-200 bg-white text-slate-600 hover:border-amber-300 hover:text-amber-700'
+                  }`}
+                >
+                  <Flame className="size-3.5 text-amber-500" />
+                  爆款/跑量 <span className="ml-0.5 font-mono tabular-nums">{data?.starredCount || 0}</span>
+                </button>
                 {data?.counts.map((c) => (
                   <button
                     key={c.status}
@@ -809,6 +849,11 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
                           <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-[#1E1B4B]">
                             {row.analysis?.product?.name || '待识别产品'}
                           </h2>
+                          {row.starred && (
+                            <span className="inline-flex items-center gap-0.5 rounded-md bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
+                              <Flame className="size-3" />爆款
+                            </span>
+                          )}
                           {row.analysis?.product?.category && (
                             <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
                               {row.analysis.product.category}
@@ -844,6 +889,20 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
                         <span className="font-mono tabular-nums">{new Date(row.updatedAt).toLocaleString('zh-CN')}</span>
                         {row.error && <span className="font-medium text-red-600">· {row.error}</span>}
                       </div>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={() => void toggleStar(row)}
+                      title={row.starred ? '取消爆款标记' : '标为爆款 / 跑量有效（检索与归纳高权重）'}
+                      aria-label={row.starred ? '取消爆款标记' : '标为爆款'}
+                      className={`mt-0.5 shrink-0 cursor-pointer rounded-xl border p-2 transition-colors disabled:opacity-40 ${
+                        row.starred
+                          ? 'border-amber-300 bg-amber-50 text-amber-600 hover:bg-amber-100'
+                          : 'border-transparent text-slate-300 hover:border-amber-200 hover:bg-amber-50/60 hover:text-amber-500'
+                      }`}
+                    >
+                      <Flame className="size-4" />
                     </button>
                   </article>
                 );
@@ -1341,6 +1400,15 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
                     className={`${inputClass} mt-1.5 min-h-20 resize-y`}
                     value={rules}
                     onChange={(e) => setRules(e.target.value)}
+                  />
+                </label>
+                <label className="block text-xs font-semibold text-[#1E1B4B]">
+                  改稿去 AI 味偏好（来自初稿→终稿差异）
+                  <textarea
+                    className={`${inputClass} mt-1.5 min-h-20 resize-y`}
+                    placeholder="例：少用“彰显尊贵”，改成“摆在桌上真耐看”"
+                    value={diffPreferences}
+                    onChange={(e) => setDiffPreferences(e.target.value)}
                   />
                 </label>
 

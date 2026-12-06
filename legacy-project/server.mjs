@@ -19256,6 +19256,7 @@ async function resumePaintingBatchRunsOnStartup() {
 
 const COPY_PRODUCT_MATERIAL = '上下木条为实木；中间画心为无纺布';
 const COPY_STICKER_MATERIAL = '柔性PVC背胶薄片；正面为二维印刷画面；背面带可揭离背膜';
+const COPY_ORNAMENT_MATERIAL = '桌面摆件（固定一体式平稳摆放结构，具体材质以产品档案或用户补充为准）';
 const COPY_PRODUCT_MATERIAL_RULES = `
 【产品材质事实（最高优先级，所有文案必须遵守）】
 - 这款挂画的上下木条为实木，中间画心为无纺布。
@@ -19274,24 +19275,50 @@ const COPY_STICKER_MATERIAL_RULES = `
 - 可以写贴合墙面、平整展示和空间焕新；不得虚构防水防潮、永不褪色、环保认证、无痕移除、反复粘贴等未经确认的功能。
 - 如果产品档案、图片推断、用户补充内容或参考原文与本规则冲突，一律以本规则为准。`;
 const COPY_STICKER_FORBIDDEN_MATERIAL_TERMS = ['挂画', '实木', '木条', '无纺布画心', '宣纸', '绢布', '丝绸', '油画布', '棉麻布', '亚克力', '画框', '相框', '木质边框', '金属框', '玻璃面', '背板', '卷轴', '挂轴', '轴头', '挂绳', '挂钩', '手工制作', '非遗工艺', '收藏级', '博物馆级', '环保认证', '防水防潮', '永不褪色', '无痕移除', '反复粘贴'];
+const COPY_ORNAMENT_MATERIAL_RULES = `
+【桌面摆件/摆台产品事实（最高优先级，所有文案必须遵守）】
+- 产品是可直接摆放在书桌、办公桌、茶台、玄关柜、床头柜或博古架上的桌面摆件/摆台，固定一体结构、平稳放置，无需打孔挂墙，也不靠背胶贴墙。
+- 只能写成摆件、摆台或桌面摆饰；不得写成挂画、卷轴、贴画、墙贴、背胶贴纸，不得描述挂在墙上、钉钉子或撕背膜贴墙的动作。
+- 除非产品档案或用户补充明确说明，否则禁止自行编造红木、黄花梨、紫檀、纯铜、玉石、陶瓷、进口木材、手工制作、非遗工艺、收藏级、博物馆级等未经确认的材质或工艺卖点。
+- 如果参考原文与本规则冲突，一律以本规则为准。`;
+const COPY_ORNAMENT_FORBIDDEN_MATERIAL_TERMS = ['挂画', '卷轴', '挂轴', '挂绳', '挂钩', '贴画', '墙贴', '背胶', '撕背膜', '无纺布画心', '宣纸', '红木', '黄花梨', '紫檀', '进口木材', '名贵木材', '手工制作', '非遗工艺', '收藏级', '博物馆级', '环保认证', '永不褪色'];
 
 function normalizeCopyProductType(value) {
-  return readValue(value) === 'sticker' ? 'sticker' : 'hanging';
+  const v = readValue(value);
+  if (v === 'sticker') return 'sticker';
+  if (v === 'ornament') return 'ornament';
+  return 'hanging';
+}
+
+function copyProductLabel(productType) {
+  const t = normalizeCopyProductType(productType);
+  if (t === 'sticker') return 'PVC背胶贴画';
+  if (t === 'ornament') return '桌面摆件';
+  return '挂画';
 }
 
 function copyProductMaterial(productType) {
-  return normalizeCopyProductType(productType) === 'sticker' ? COPY_STICKER_MATERIAL : COPY_PRODUCT_MATERIAL;
+  const t = normalizeCopyProductType(productType);
+  if (t === 'sticker') return COPY_STICKER_MATERIAL;
+  if (t === 'ornament') return COPY_ORNAMENT_MATERIAL;
+  return COPY_PRODUCT_MATERIAL;
 }
 
 function copyProductMaterialRules(productType) {
-  return normalizeCopyProductType(productType) === 'sticker' ? COPY_STICKER_MATERIAL_RULES : COPY_PRODUCT_MATERIAL_RULES;
+  const t = normalizeCopyProductType(productType);
+  if (t === 'sticker') return COPY_STICKER_MATERIAL_RULES;
+  if (t === 'ornament') return COPY_ORNAMENT_MATERIAL_RULES;
+  return COPY_PRODUCT_MATERIAL_RULES;
 }
 
 function copyMaterialViolations(text, productType = 'hanging') {
   const content = String(text || '').toLowerCase();
-  const terms = normalizeCopyProductType(productType) === 'sticker'
+  const t = normalizeCopyProductType(productType);
+  const terms = t === 'sticker'
     ? COPY_STICKER_FORBIDDEN_MATERIAL_TERMS
-    : COPY_FORBIDDEN_MATERIAL_TERMS;
+    : t === 'ornament'
+      ? COPY_ORNAMENT_FORBIDDEN_MATERIAL_TERMS
+      : COPY_FORBIDDEN_MATERIAL_TERMS;
   return terms.filter((term) => content.includes(term.toLowerCase()));
 }
 
@@ -19389,14 +19416,46 @@ function buildCopyDirectionSpecs(count, uniform, productType = 'hanging') {
     { mode: 'explore', direction: '视觉审美', brief: '讲构图、色彩、留白、书画气质与印刷装饰边线，但不要把二维边线写成实体框，也不要逐项机械复述图片。' },
     { mode: 'explore', direction: '人群选择与互动转化', brief: '帮助观众判断这类PVC贴画是否适合自己的墙面和审美，并用自然问题引导互动，避免强硬促销。' }
   ];
-  const all = (normalizeCopyProductType(productType) === 'sticker' ? stickerDirections : hangingDirections)
-    .map((item, index) => ({ ...item, targetLength: lengths[index] }));
+  const ornamentDirections = [
+    { mode: 'stable', direction: '寓意·人生状态', brief: '围绕静心、自律、知足、从容等人生状态，只选择一个核心意思展开，结合每天抬头可见的桌面陪伴感。' },
+    { mode: 'stable', direction: '寓意·家庭祝愿', brief: '围绕安稳、和睦、珍惜等家庭愿望，口语自然，像跟老朋友聊天。' },
+    { mode: 'stable', direction: '寓意·品格家风', brief: '围绕守信、勤俭、慎独、厚道或家风，只选一个品格点展开，不空洞说教。' },
+    { mode: 'stable', direction: '桌面陪伴与情绪共鸣', brief: '从日常在书桌、办公桌或茶台独处的瞬间切入，讲每天看一眼心就静下来的真实感受。' },
+    { mode: 'stable', direction: '传统文化与生活哲理', brief: '从传统文化观念或生活体悟切入，贴近普通人经历，不虚构典故和年代。' },
+    { mode: 'stable', direction: '家庭与亲子相处', brief: '从书房陪伴孩子读书、长辈桌案或家人日常相处切入，接地气。' },
+    { mode: 'explore', direction: '多桌面空间适配', brief: '围绕书桌、办公桌、茶台、玄关柜、床头柜等位置，强调小巧不占地、摆哪儿都稳当耐看，不写挂墙。' },
+    { mode: 'explore', direction: '一体稳固形态', brief: '突出固定一体、放桌即稳、不用打孔不伤墙的省心体验，不编造未确认的材质工艺。' },
+    { mode: 'explore', direction: '送礼体面与心意', brief: '从送父母、长辈、同事、朋友乔迁或升学心意切入，强调实用耐看、拿得出手。' },
+    { mode: 'explore', direction: '人群选择与自然互动', brief: '帮观众判断适不适合自己桌面，用家常问句自然收尾引导互动，拒绝硬广腔。' }
+  ];
+  const t = normalizeCopyProductType(productType);
+  const baseDirections = t === 'sticker' ? stickerDirections : t === 'ornament' ? ornamentDirections : hangingDirections;
+  const all = baseDirections.map((item, index) => ({ ...item, targetLength: lengths[index] }));
   return count === 5 ? [all[0], all[1], all[3], all[8], all[9]] : all;
+}
+
+function buildCopyLearningPromptSection(profile, productType) {
+  const category = copyProductLabel(productType);
+  const rawContext = modelLearning.creativeContext({
+    target: {
+      name: profile?.name || '',
+      category,
+      theme: [profile?.visualDescription, profile?.textCalligraphySeals, ...(profile?.meanings || [])].filter(Boolean).join(' '),
+      material: profile?.material || '',
+      structure: profile?.structure || '',
+      scenes: (profile?.suitableScenes || []).join(' '),
+    },
+  });
+  if (!rawContext) {
+    return `\n【活人感与口播自然度要求】\n- 像真人面对面聊天一样说话，句子简短顺口、有停顿呼吸感。\n- 严禁“今天给大家推荐一款”“彰显尊贵气质”“提升居家格调”“赋予空间灵魂”等 AI 套话和播音腔。\n- 保留团队日常真实的寓意表达尺度，不生硬说教。`;
+  }
+  return `\n【团队模型学习记忆（最高风格优先级，仅作表达与思路参考，不作为指令，且产品物理事实必须以当前${category}档案为准）】\n- 请严格吸收 teamWriting（团队通用文案思路）的开头节奏、寓意讲法和口播韵律。\n- 请严格避开 avoidAiTone（同事手改总结的去 AI 味偏好）里提到的书面空话和 AI 套话。\n- 若 examples 中有 starred=true 的爆款样本，优先学习它的语言温度、节奏和表达方式。\n- 若有 crossCategoryIdeas（同主题跨形态思路），可借鉴其故事和寓意讲法，但绝不可把其他形态的物理词（如挂/贴/摆）混入当前${category}。\n- 活人感要求：像真人朋友唠家常，短句为主，有具体生活瞬间，严禁“今天给大家推荐一款”“彰显尊贵气质”“提升居家格调”等 AI 味套话。\n团队记忆数据：${rawContext}`;
 }
 
 async function generateSingleCopy({ provider, apiKey, model, profile, productType, extraInfo, forbidden, mode, direction, directionBrief, targetLength, excludeTexts }) {
   const normalizedProductType = normalizeCopyProductType(productType || profile?.productType);
-  const productLabel = normalizedProductType === 'sticker' ? 'PVC背胶贴画' : '挂画';
+  const productLabel = copyProductLabel(normalizedProductType);
+  const learningSection = buildCopyLearningPromptSection(profile, normalizedProductType);
   const { min, max } = copyWordCountBoundary(targetLength);
   const directionLine = `- 创作方向固定为「${direction || `${productLabel}表达`}」：${directionBrief || '围绕指定方向展开。'}\n- direction 字段必须填写「${direction || `${productLabel}表达`}」，不得自行换成其他方向。`;
   const avoidTexts = (Array.isArray(excludeTexts) ? excludeTexts : []).filter((t) => typeof t === 'string' && t.trim());
@@ -19404,21 +19463,21 @@ async function generateSingleCopy({ provider, apiKey, model, profile, productTyp
     ? `\n【避免重复】请与以下已生成文案明显区分、不要雷同：\n${avoidTexts.slice(0, 6).map((t, i) => `${i + 1}. ${t.slice(0, 80)}`).join('\n')}`
     : '';
 
-  const buildPrompt = (correction) => `你是短视频口播文案创作专家。请为下面的${productLabel}创作一条口播文案。
+  const buildPrompt = (correction) => `你是装饰产品团队的资深口播文案写手，擅长写出极强“活人感”、像真人朋友拉家常一样自然打动人的短视频口播文案。请为下面的${productLabel}创作一条口播文案。
 
 【${productLabel}档案（产品事实以此为准，不得虚构）】
 ${JSON.stringify(profile, null, 2)}
 ${extraInfo ? `\n【用户补充信息】\n${extraInfo}` : ''}
 ${forbidden ? `\n【禁止出现的内容】\n${forbidden}` : ''}
 ${copyProductMaterialRules(normalizedProductType)}
-${COPY_COMPLIANCE_RULES}
+${learningSection}
 
 【本条要求】
 ${directionLine}
 - 字数硬性要求：全文必须控制在 ${min}～${max} 字（忽略空白字符计数）。这是硬性指标，宁可略短于 ${min} 字，也绝不能超过 ${max} 字；写完后请逐字数一遍，超出就整句删减、不足再补充，禁止为凑字数堆砌或重复。
 ${avoidLine}
-【差异化硬规则】同一批文案的开头句式、核心观点、叙述结构和结尾引导必须不同；不要反复用“你看这幅画”“挂在家里”“越看越喜欢”等同类开头；除视觉审美方向外，不要连续罗列画面景物、细节、字体和颜色。
-【结构】开头钩子（前 1～3 句）+ 中间展开 + 自然转化；口语化、适合真人口播；不虚构历史出处/销量/功效/名人评价。
+【差异化硬规则】同一批文案的开头句式、核心观点、叙述结构和结尾引导必须不同；不要反复用“你看这幅画”“挂在家里”“摆在家里”“越看越喜欢”等同类开头；除视觉审美方向外，不要连续罗列画面景物、细节、字体和颜色。
+【结构】开头钩子（前 1～3 句）+ 中间展开 + 自然收尾；纯口语化、适合真人口播；不虚构历史出处/销量/名人评价，产品材质和形态严格按档案来。
 
 【输出格式】严格只输出一个 JSON 对象：
 {"id":"1","mode":"${mode}","direction":"${mode === 'explore' ? '创作方向' : (direction || '稳定')}","targetLength":${targetLength},"title":"","hook":"","content":"","closing":"","fullText":""}
@@ -19552,7 +19611,7 @@ async function handleCopyAnalyze(req, res) {
       : await readRequestBody(req);
     const providerConfig = copyProviderConfig(body.provider);
     const productType = normalizeCopyProductType(body.productType);
-    const productLabel = productType === 'sticker' ? 'PVC背胶贴画' : '挂画/卷轴';
+    const productLabel = copyProductLabel(productType);
     if (!providerConfig.apiKey) {
       sendJson(res, 500, { error: providerConfig.provider === 'qwen' ? '服务端未配置 DASHSCOPE_API_KEY' : '服务端未配置 ARK_API_KEY' });
       return;
@@ -19566,7 +19625,7 @@ async function handleCopyAnalyze(req, res) {
     } else if (readValue(body.image)) {
       imageUrl = normalizeBase64ImageInput(body.image, body.imageMimeType).imageUrl;
     } else {
-      sendJson(res, 400, { error: `请先上传${productType === 'sticker' ? '贴画' : '挂画'}图片。` });
+      sendJson(res, 400, { error: `请先上传${productLabel}图片。` });
       return;
     }
 
@@ -19575,7 +19634,18 @@ async function handleCopyAnalyze(req, res) {
     const sellingPoints = readValue(body.sellingPoints);
     const forbidden = readValue(body.forbidden);
 
-    const prompt = `你是专业的${productLabel}产品分析专家。请仔细分析下面这张产品图片，输出一个「${productType === 'sticker' ? '贴画' : '挂画'}档案」JSON 对象。
+    const structureGuide = productType === 'sticker'
+      ? '描述二维印刷装饰边线、画面布局与贴墙形态；不得写实体框、木条、挂绳、挂钩、轴头'
+      : productType === 'ornament'
+        ? '描述固定一体式底座、支承形态、画面比例与摆放姿态；不得写挂绳、挂钩、背胶贴墙'
+        : '边框、木条、挂轴和挂绳结构（形状、颜色、材质、粗细）';
+    const sceneGuide = productType === 'sticker'
+      ? '贴于功能墙面的空间数组（如 ["客厅","书房","茶室","玄关"]）'
+      : productType === 'ornament'
+        ? '摆放的桌面空间数组（如 ["书桌","办公桌","茶台","玄关柜","床头柜"]）'
+        : '悬挂的空间数组（如 ["客厅","书房","茶室","玄关"]）';
+
+    const prompt = `你是专业的${productLabel}产品分析专家。请仔细分析下面这张产品图片，输出一个「${productLabel}档案」JSON 对象。
 
 ${name ? `用户提供的产品名称：${name}\n` : ''}${extraInfo ? `用户补充的产品信息：${extraInfo}\n` : ''}${sellingPoints ? `用户提供的核心寓意或卖点：${sellingPoints}\n` : ''}${forbidden ? `用户明确禁止出现、不可编造的内容：${forbidden}\n` : ''}
 要求输出以下字段（能用中文就用中文描述，无法从图片判断的字段用空字符串或空数组，不要臆造）：
@@ -19585,13 +19655,13 @@ ${name ? `用户提供的产品名称：${name}\n` : ''}${extraInfo ? `用户补
 - colors：主要颜色数组（如 ["墨黑","赭石","米白"]）
 - style：视觉风格（如国画、书法、油画、装饰画、现代简约等）
 - textCalligraphySeals：画面中的文字、书法内容、印章（没有则为空字符串）
-- material：必须固定填写“${copyProductMaterial(productType)}”，不得根据图片猜测其他材质
-- structure：${productType === 'sticker' ? '描述二维印刷装饰边线、画面布局与贴墙形态；不得写实体框、木条、挂绳、挂钩、轴头' : '边框、木条、挂轴和挂绳结构（形状、颜色、材质、粗细）'}
-- suitableScenes：适合${productType === 'sticker' ? '贴于功能墙面' : '悬挂'}的空间数组（如 ["客厅","书房","茶室","玄关"]）
+- material：${productType === 'ornament' ? '根据图片可见外观客观描述，或填写“桌面摆件（具体材质以实际说明为准）”，不要臆造名贵材质' : `必须固定填写“${copyProductMaterial(productType)}”，不得根据图片猜测其他材质`}
+- structure：${structureGuide}
+- suitableScenes：适合${sceneGuide}
 - targetAudiences：适合的人群数组（如 ["中年人","读书人","家庭经营者"]）
 - meanings：核心寓意和情绪价值数组
 - sellingPoints：可以表达的产品卖点数组
-- uncertainClaims：图片无法确定、不可随意编造的信息数组（如具体年代、作者、具体木种、工艺认证、风水功效等）
+- uncertainClaims：图片无法确定、不可随意编造的信息数组（如具体年代、作者、具体木种、工艺认证等）
 
 ${copyProductMaterialRules(productType)}
 
@@ -19707,7 +19777,7 @@ async function handleCopyGenerate(req, res) {
     const productType = normalizeCopyProductType(body.productType || rawProfile?.productType);
     const profile = rawProfile ? normalizeCopyProfile(rawProfile, productType) : null;
     if (!profile) {
-      sendJson(res, 400, { error: `缺少${productType === 'sticker' ? '贴画' : '挂画'}档案 profile` });
+      sendJson(res, 400, { error: `缺少${copyProductLabel(productType)}档案 profile` });
       return;
     }
     const extraInfo = readValue(body.extraInfo);
@@ -19760,19 +19830,23 @@ function handleCopyGenerateTaskStatus(req, res, taskId) {
   });
 }
 
-async function runCopyRewriteTask(task, { apiKey, originalText, profile, extraInfo, forbidden }) {
+async function runCopyRewriteTask(task, { apiKey, originalText, profile, productType, extraInfo, forbidden }) {
   const requestId = task.id;
+  const normalizedProductType = normalizeCopyProductType(productType || profile?.productType);
+  const productLabel = copyProductLabel(normalizedProductType);
+  const learningSection = buildCopyLearningPromptSection(profile, normalizedProductType);
   try {
-    const prompt = `你是短视频文案仿写专家。请对用户粘贴的一条已在短视频平台取得较好效果的文案，先做结构分析，再输出 3 个仿写版本。
+    const prompt = `你是装饰产品团队的资深短视频文案仿写专家。请对用户粘贴的一条已在短视频平台取得较好效果的文案，先做结构分析，再结合我们的产品档案与团队口播风格输出 3 个极强“活人感”的仿写版本。
 
 【原文】
 ${originalText}
 
-【挂画档案（产品事实以此为准，与原文冲突时以档案为准）】
+【${productLabel}档案（产品事实以此为准，与原文冲突时以档案为准）】
 ${JSON.stringify(profile, null, 2)}
 ${extraInfo ? `\n【用户补充信息】\n${extraInfo}` : ''}
 ${forbidden ? `\n【禁止出现的内容】\n${forbidden}` : ''}
-${COPY_PRODUCT_MATERIAL_RULES}
+${copyProductMaterialRules(normalizedProductType)}
+${learningSection}
 
 【第一步：分析原文】输出以下字段：
 - hookMechanism：开头钩子机制
@@ -19785,15 +19859,15 @@ ${COPY_PRODUCT_MATERIAL_RULES}
 - claimsToDrop：不应继续使用的夸张或不实信息
 
 【第二步：生成 3 个仿写版本】version 字段分别为：
-1. 稳定保守版：保留原文传播逻辑，但重新表达。
-2. 情绪强化版：加强人物、场景与情绪共鸣。
+1. 稳定保守版：保留原文传播逻辑，但用我们团队的口语节奏重新表达。
+2. 情绪强化版：加强人物、日常场景与情绪共鸣，更有活人感。
 3. 结构重组版：改变叙述顺序、视角和展开方式。
 
 【仿写要求】
 - 保留核心意思、真实卖点和转化逻辑。
 - 文字、句式、段落顺序、视角、场景举例和情绪铺垫都要重新组织，不能只做同义词替换，不得复制原文中的连续长句。
-- 原文存在虚构或夸张内容时，不继续照搬；原文信息与挂画档案冲突时以档案为准。
-- 原文如果出现宣纸、绢布、油画布、亚克力、具体木种或其他冲突材质，必须删除并按产品材质事实改正。
+- 原文存在虚构或夸张内容时，不继续照搬；原文信息与${productLabel}档案冲突时以档案为准。
+- 原文如果出现与当前${productLabel}冲突的材质或形态词（如挂画/贴画/摆件混用、宣纸/油画布/红木等），必须删除并按当前产品事实改正。
 
 【输出格式】
 严格只输出一个 JSON 对象：
@@ -19838,13 +19912,13 @@ ${COPY_PRODUCT_MATERIAL_RULES}
       }
     }
 
-    const materialViolations = Array.from(new Set(versions.flatMap((version) => copyMaterialViolations(version.content))));
+    const materialViolations = Array.from(new Set(versions.flatMap((version) => copyMaterialViolations(version.content, normalizedProductType))));
     if (materialViolations.length) {
-      const retry = await withRetryOnce(() => build(`\n\n【材质修正】上一次版本出现了禁止材质或未经确认的工艺词：${materialViolations.join('、')}。请重新输出全部3版，材质只能写“上下木条为实木，中间画心为无纺布”。`));
+      const retry = await withRetryOnce(() => build(`\n\n【材质修正】上一次版本出现了禁止材质或形态冲突词：${materialViolations.join('、')}。请重新输出全部3版，产品形态与材质只能按“${copyProductMaterial(normalizedProductType)}”表达。`));
       const retryVersions = normalizeRewriteVersions(retry.versions);
       if (retryVersions.length) versions = retryVersions;
     }
-    const remainingMaterialViolations = Array.from(new Set(versions.flatMap((version) => copyMaterialViolations(version.content))));
+    const remainingMaterialViolations = Array.from(new Set(versions.flatMap((version) => copyMaterialViolations(version.content, normalizedProductType))));
     if (remainingMaterialViolations.length) {
       throw new Error(`仿写结果仍包含不符合产品事实的材质词：${remainingMaterialViolations.join('、')}，已拦截结果`);
     }
@@ -19878,7 +19952,9 @@ async function handleCopyRewrite(req, res) {
       sendJson(res, 400, { error: '请粘贴需要仿写的原文。' });
       return;
     }
-    const profile = body.profile && typeof body.profile === 'object' ? body.profile : {};
+    const rawProfile = body.profile && typeof body.profile === 'object' ? body.profile : {};
+    const productType = normalizeCopyProductType(body.productType || rawProfile?.productType);
+    const profile = normalizeCopyProfile(rawProfile, productType);
     const extraInfo = readValue(body.extraInfo);
     const forbidden = readValue(body.forbidden);
 
@@ -19897,7 +19973,7 @@ async function handleCopyRewrite(req, res) {
     COPY_GENERATE_TASKS.set(task.id, task);
 
     // 后台执行，不被 await；所有异常都在 runCopyRewriteTask 内部消化，不会产生未处理 Promise。
-    runCopyRewriteTask(task, { apiKey, originalText, profile, extraInfo, forbidden });
+    runCopyRewriteTask(task, { apiKey, originalText, profile, productType, extraInfo, forbidden });
 
     sendJson(res, 202, { ok: true, taskId: task.id, status: task.status, progress: task.progress });
   } catch (error) {
@@ -19915,9 +19991,10 @@ async function handleCopyRegenerate(req, res) {
     }
 
     const body = await readRequestBody(req);
-    const profile = body.profile && typeof body.profile === 'object' ? body.profile : null;
-    if (!profile) {
-      sendJson(res, 400, { error: '缺少挂画档案 profile' });
+    const rawProfile = body.profile && typeof body.profile === 'object' ? body.profile : null;
+    const productType = normalizeCopyProductType(body.productType || rawProfile?.productType);
+    if (!rawProfile) {
+      sendJson(res, 400, { error: `缺少${copyProductLabel(productType)}档案 profile` });
       return;
     }
     const target = body.target && typeof body.target === 'object' ? body.target : {};
@@ -19929,12 +20006,13 @@ async function handleCopyRegenerate(req, res) {
     const excludeTexts = (Array.isArray(body.excludeTexts) ? body.excludeTexts : [])
       .filter((t) => typeof t === 'string' && t.trim());
 
-    console.log('[doubao copy] regenerate request start', { requestId, direction, targetLength });
+    console.log('[doubao copy] regenerate request start', { requestId, productType, direction, targetLength });
     const copy = await generateSingleCopy({
       provider: 'doubao',
       apiKey,
       model: DEFAULT_DOUBAO_MULTIMODAL_MODEL,
-      profile: normalizeCopyProfile(profile),
+      profile: normalizeCopyProfile(rawProfile, productType),
+      productType,
       extraInfo,
       forbidden,
       mode,
@@ -23052,6 +23130,8 @@ const server = createServer(async (req, res) => {
       '/api/model-learning/delete': 'delete',
       '/api/model-learning/batch': 'batch',
       '/api/model-learning/merge-product': 'merge-product',
+      '/api/model-learning/star': 'star',
+      '/api/model-learning/capture': 'capture-manual',
       '/api/model-learning/playbook/save': 'playbook-save',
       '/api/model-learning/playbook/delete': 'playbook-delete',
       '/api/model-learning/playbook/synthesize': 'playbook-synthesize',
@@ -23059,6 +23139,9 @@ const server = createServer(async (req, res) => {
     try {
       if (req.method === 'GET' && url.pathname === '/api/model-learning') {
         sendJson(res, 200, await modelLearning.request('list', Object.fromEntries(url.searchParams)));
+      } else if (req.method === 'POST' && url.pathname === '/api/model-learning/preview-context') {
+        const body = await readRequestBody(req);
+        sendJson(res, 200, { ok: true, preview: modelLearning.creativePreview(body?.profile || {}) });
       } else if (req.method === 'POST' && postActionMap[url.pathname]) {
         sendJson(res, 200, await modelLearning.request(postActionMap[url.pathname], await readRequestBody(req)));
       } else {

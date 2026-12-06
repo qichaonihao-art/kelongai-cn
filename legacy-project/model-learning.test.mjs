@@ -302,3 +302,56 @@ test('playbook synthesis shares foreground priority and single concurrency; inva
   assert.ok(final.some(p => p.id === disabled.id && p.enabled === false));
   assert.ok(final.some(p => p.id === hook.id && p.content === '人工修订的开头要求' && p.source === 'human'));
 });
+
+
+test('starred samples get top retrieval priority, diffPreferences flow into avoidAiTone, and manual copywriting capture works', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'model-learning-v3-'));
+  const service = createModelLearning({ runtimeStateDir: root, apiKey: '', baseUrl: '' });
+  t.after(async () => { await service.close(); await rm(root, { recursive: true, force: true }); });
+
+  // Capture two samples via manual copywriting endpoint, one starred with draft diff.
+  const first = await service.request('capture-manual', {
+    source: 'copywriting',
+    text: '曾国藩桌面摆台放在书桌上天天看真耐看',
+    product: { name: '曾国藩摆台', category: '摆件' },
+  });
+  const second = await service.request('capture-manual', {
+    source: 'copywriting',
+    text: '曾国藩桌面摆台放书桌不占地每天看一眼心就静了',
+    draft: '这款曾国藩摆台彰显尊贵气质提升居家格调',
+    product: { name: '曾国藩摆台', category: '摆件' },
+    starred: true,
+  });
+  assert.ok(first.id && second.id);
+
+  await service.request('save', {
+    id: first.id,
+    analysis: { ...analysis('曾国藩摆台', '摆台'), expressions: ['天天看真耐看'] },
+  });
+  await service.request('save', {
+    id: second.id,
+    analysis: {
+      ...analysis('曾国藩摆台', '摆台'),
+      expressions: ['每天看一眼心就静了'],
+      diffPreferences: ['少用“彰显尊贵气质”，改成家常大白话'],
+    },
+  });
+
+  // Starred filter returns only the starred record.
+  const starredList = await service.request('list', { starred: '1' });
+  assert.equal(starredList.total, 1);
+  assert.equal(starredList.starredCount, 1);
+  assert.equal(starredList.records[0].id, second.id);
+
+  // Retrieval prioritizes starred sample first and exposes avoidAiTone.
+  await waitFor(() => service.creativePreview('曾国藩摆台').starredCount === 1);
+  const ctx = JSON.parse(service.creativeContext({ target: { name: '曾国藩摆台', category: '摆件' } }));
+  assert.equal(ctx.examples[0].recordId, second.id);
+  assert.equal(ctx.examples[0].starred, true);
+  assert.ok(ctx.avoidAiTone.includes('少用“彰显尊贵气质”，改成家常大白话'));
+
+  // Toggle star off via star action.
+  const toggled = await service.request('star', { id: second.id, starred: false });
+  assert.equal(toggled.starred, false);
+  assert.equal((await service.request('list')).starredCount, 0);
+});
