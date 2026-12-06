@@ -301,23 +301,6 @@
   }
 }
 
-@keyframes light-sweep-periodic {
-  0%, 76% {
-    transform: translateX(-160%) skewX(-22deg);
-    opacity: 0;
-  }
-  82% {
-    opacity: 0.95;
-  }
-  94% {
-    opacity: 0.95;
-  }
-  100% {
-    transform: translateX(240%) skewX(-22deg);
-    opacity: 0;
-  }
-}
-
 @keyframes light-flow-dash {
   0% {
     transform: translateX(-100%);
@@ -399,31 +382,6 @@
   animation: light-sweep-once 720ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
-/* Subtle periodic diagonal light sweep for AI hero mark */
-.ai-hero-light-sweep {
-  position: absolute;
-  inset: -4px -8px;
-  pointer-events: none;
-  overflow: hidden;
-  border-radius: 10px;
-}
-
-.ai-hero-light-sweep::after {
-  content: '';
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  width: 48%;
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    rgba(255, 255, 255, 0.72) 50%,
-    transparent 100%
-  );
-  transform: translateX(-160%) skewX(-22deg);
-  animation: light-sweep-periodic 6.5s ease-in-out 1.4s infinite;
-}
-
 /* Horizontal energy beam bar for active AI processing */
 .ai-energy-beam-track {
   position: relative;
@@ -443,7 +401,6 @@
 @media (prefers-reduced-motion: reduce) {
   .light-border-beam-spinner,
   .btn-light-sweep::after,
-  .ai-hero-light-sweep::after,
   .ai-energy-beam-pulse {
     animation: none !important;
   }

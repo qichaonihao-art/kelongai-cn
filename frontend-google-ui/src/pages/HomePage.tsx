@@ -278,7 +278,7 @@ export default function HomePage({ onNavigate, onLogout }: HomePageProps) {
         @keyframes ai-stroke-draw {
           0% {
             stroke-dashoffset: 360;
-            opacity: 0.95;
+            opacity: 1;
           }
           72% {
             stroke-dashoffset: 0;
@@ -286,31 +286,60 @@ export default function HomePage({ onNavigate, onLogout }: HomePageProps) {
           }
           100% {
             stroke-dashoffset: 0;
-            opacity: 0.28;
+            opacity: 0;
           }
         }
         @keyframes ai-fill-ignite {
-          0%, 42% {
+          0%, 36% {
             opacity: 0;
-            filter: drop-shadow(0 0 0 rgba(6, 182, 212, 0));
+            filter: drop-shadow(0 0 0 rgba(56, 189, 248, 0));
           }
-          78% {
+          76% {
             opacity: 1;
-            filter: drop-shadow(0 0 18px rgba(6, 182, 212, 0.45));
+            filter: drop-shadow(0 0 14px rgba(56, 189, 248, 0.42));
           }
           100% {
             opacity: 1;
-            filter: drop-shadow(0 6px 16px rgba(37, 99, 235, 0.22));
+            filter: drop-shadow(0 4px 12px rgba(37, 99, 235, 0.22));
+          }
+        }
+        @keyframes ai-outline-orbit {
+          0% {
+            stroke-dashoffset: 320;
+          }
+          100% {
+            stroke-dashoffset: 0;
+          }
+        }
+        @keyframes ai-outline-reveal {
+          0%, 75% {
+            opacity: 0;
+          }
+          100% {
+            opacity: 0.95;
           }
         }
         .home-ai-stroke {
           stroke-dasharray: 360;
           stroke-dashoffset: 360;
-          animation: ai-stroke-draw 1.65s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+          animation: ai-stroke-draw 1.55s cubic-bezier(0.22, 1, 0.36, 1) forwards;
         }
         .home-ai-fill {
           opacity: 0;
-          animation: ai-fill-ignite 1.85s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+          animation: ai-fill-ignite 1.75s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+        }
+        .home-ai-orbit {
+          stroke-dasharray: 46 274;
+          opacity: 0;
+          animation:
+            ai-outline-reveal 1.8s ease-out forwards,
+            ai-outline-orbit 3.6s linear 1.35s infinite;
+        }
+        @media (prefers-reduced-motion: reduce) {
+          .home-ai-orbit {
+            animation: none;
+            opacity: 0;
+          }
         }
       `}</style>
       {/* 纵向全屏滚动字幕：位于模块图层之下，淡雅克制不遮挡内容 */}
@@ -417,21 +446,37 @@ export default function HomePage({ onNavigate, onLogout }: HomePageProps) {
               >
                 <defs>
                   <linearGradient id="home-ai-grad" x1="0%" y1="0%" x2="100%" y2="100%">
-                    <stop offset="0%" stopColor="#1d4ed8">
-                      <animate attributeName="stop-color" values="#1d4ed8;#06b6d4;#7c3aed;#1d4ed8" dur="5s" repeatCount="indefinite" />
+                    <stop offset="0%" stopColor="#1e3a8a">
+                      <animate attributeName="stop-color" values="#1e3a8a;#2563eb;#4f46e5;#1e3a8a" dur="6s" repeatCount="indefinite" />
                     </stop>
-                    <stop offset="50%" stopColor="#06b6d4">
-                      <animate attributeName="stop-color" values="#06b6d4;#7c3aed;#2563eb;#06b6d4" dur="5s" repeatCount="indefinite" />
+                    <stop offset="52%" stopColor="#0284c7">
+                      <animate attributeName="stop-color" values="#0284c7;#4f46e5;#06b6d4;#0284c7" dur="6s" repeatCount="indefinite" />
                     </stop>
-                    <stop offset="100%" stopColor="#7c3aed">
-                      <animate attributeName="stop-color" values="#7c3aed;#2563eb;#06b6d4;#7c3aed" dur="5s" repeatCount="indefinite" />
+                    <stop offset="100%" stopColor="#6d28d9">
+                      <animate attributeName="stop-color" values="#6d28d9;#0891b2;#2563eb;#6d28d9" dur="6s" repeatCount="indefinite" />
                     </stop>
                   </linearGradient>
                   <linearGradient id="home-ai-stroke-grad" x1="0%" y1="0%" x2="100%" y2="0%">
-                    <stop offset="0%" stopColor="#2563eb" />
-                    <stop offset="50%" stopColor="#06b6d4" />
-                    <stop offset="100%" stopColor="#7c3aed" />
+                    <stop offset="0%" stopColor="#38bdf8" />
+                    <stop offset="50%" stopColor="#ffffff" />
+                    <stop offset="100%" stopColor="#818cf8" />
                   </linearGradient>
+                  <linearGradient id="home-ai-glint" x1="0%" y1="0%" x2="100%" y2="0%">
+                    <stop offset="0%" stopColor="#ffffff" stopOpacity="0" />
+                    <stop offset="45%" stopColor="#e0f2fe" stopOpacity="0.85" />
+                    <stop offset="55%" stopColor="#ffffff" stopOpacity="0.95" />
+                    <stop offset="100%" stopColor="#ffffff" stopOpacity="0" />
+                  </linearGradient>
+                  <clipPath id="home-ai-text-clip">
+                    <text
+                      x="58"
+                      y="68"
+                      textAnchor="middle"
+                      style={{ fontSize: '74px', fontWeight: 900, fontStyle: 'italic', letterSpacing: '-0.04em' }}
+                    >
+                      AI
+                    </text>
+                  </clipPath>
                 </defs>
                 {/* 充能点亮填充层 */}
                 <text
@@ -444,7 +489,20 @@ export default function HomePage({ onNavigate, onLogout }: HomePageProps) {
                 >
                   AI
                 </text>
-                {/* 激光描边逐笔重绘层 */}
+                {/* 严格裁剪在 AI 笔画内部的金属高光扫过（字外绝对透明，不露白块） */}
+                <g clipPath="url(#home-ai-text-clip)" className="home-ai-fill">
+                  <rect x="-70" y="-10" width="38" height="106" fill="url(#home-ai-glint)" transform="skewX(-22)">
+                    <animate
+                      attributeName="x"
+                      values="-70;-70;155;155"
+                      keyTimes="0;0.74;0.96;1"
+                      dur="4.8s"
+                      begin="1.6s"
+                      repeatCount="indefinite"
+                    />
+                  </rect>
+                </g>
+                {/* 进场激光描边逐笔重绘层 */}
                 <text
                   x="58"
                   y="68"
@@ -459,8 +517,22 @@ export default function HomePage({ onNavigate, onLogout }: HomePageProps) {
                 >
                   AI
                 </text>
+                {/* 轮廓游走细光束：沿 AI 字母边缘持续巡航 */}
+                <text
+                  x="58"
+                  y="68"
+                  textAnchor="middle"
+                  fill="none"
+                  stroke="url(#home-ai-stroke-grad)"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  className="home-ai-orbit"
+                  style={{ fontSize: '74px', fontWeight: 900, fontStyle: 'italic', letterSpacing: '-0.04em' }}
+                >
+                  AI
+                </text>
               </svg>
-              <span aria-hidden="true" className="ai-hero-light-sweep" />
             </span>
             <span className="text-transparent bg-clip-text bg-gradient-to-r from-slate-900 via-slate-500 to-slate-900 animate-shimmer">创意工作台</span>
           </h1>
