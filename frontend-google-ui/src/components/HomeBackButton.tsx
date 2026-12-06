@@ -10,12 +10,13 @@ export default function HomeBackButton({ onClick }: HomeBackButtonProps) {
       type="button"
       onClick={onClick}
       title="返回主页"
-      className="group inline-flex h-9 shrink-0 items-center gap-2 rounded-xl border border-slate-300 bg-white px-1.5 pr-3 text-xs font-black text-slate-700 shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-slate-400 hover:bg-slate-50 hover:shadow-md"
+      aria-label="返回主页"
+      className="group inline-flex h-9 shrink-0 cursor-pointer items-center gap-2 rounded-full border border-slate-200/90 bg-white pl-1.5 pr-3.5 text-xs font-semibold text-slate-700 shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition-all duration-200 hover:border-slate-300 hover:bg-slate-50 hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900/20"
     >
-      <span className="flex size-6.5 items-center justify-center rounded-lg bg-slate-900 text-white transition-transform group-hover:scale-105">
-        <House className="size-3.5" />
+      <span className="flex size-6 items-center justify-center rounded-full bg-slate-900 text-white transition-transform duration-200 group-hover:scale-105">
+        <House className="size-3.5" strokeWidth={2.1} />
       </span>
-      返回主页
+      <span className="whitespace-nowrap">返回主页</span>
     </button>
   );
 }

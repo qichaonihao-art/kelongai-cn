@@ -1279,7 +1279,7 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
   }
 
   return (
-    <main className="min-h-screen bg-slate-100 px-3 py-4 text-slate-900 md:px-6">
+    <div className="min-h-screen bg-slate-100 text-slate-900">
       {notice && (
         <div
           role="status"
@@ -1292,42 +1292,43 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
           </div>
         </div>
       )}
-      <section className="mx-auto max-w-7xl rounded-2xl border border-white/80 bg-white/90 p-3 shadow-sm md:p-4">
-        <div className={cn('flex min-w-0 items-center gap-2', (selectedFolder || error || isFolderHome) && 'mb-3 border-b border-slate-100 pb-3')}>
+      <header className="sticky top-0 z-30 flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-white/90 px-4 py-2 backdrop-blur-md md:px-6">
+        <div className="flex min-w-0 flex-wrap items-center gap-2.5">
           <HomeBackButton onClick={onBack} />
-          <div className="min-w-0 flex-1 overflow-hidden">
-            <ModuleQuickNav current="video-library" onNavigate={onNavigate} />
-          </div>
-          <div className="ml-auto flex shrink-0 items-center gap-2">
-            <button
-              type="button"
-              onClick={() => void refresh()}
-              className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border border-sky-200 bg-sky-50 px-3 text-xs font-black text-sky-700 shadow-xs transition-all hover:border-sky-300 hover:bg-sky-100"
-              title="刷新素材库"
-            >
-              <RotateCw className={cn('size-3.5', isRefreshing && 'animate-spin')} strokeWidth={2.4} />
-              <span>刷新</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => void handleMarkAllRead()}
-              disabled={isMarkingAllRead || unreadVideoIds.size === 0}
-              className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-black text-slate-700 shadow-xs transition-all hover:border-slate-300 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-45"
-              title="将视频素材库中所有未读视频标为已读"
-            >
-              {isMarkingAllRead ? <Loader2 className="size-3.5 animate-spin" /> : <CheckCheck className="size-3.5 text-emerald-600" strokeWidth={2.4} />}
-              <span className="hidden sm:inline">全部标为已读</span><span className="sm:hidden">全部已读</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => { setError(''); setNewFolderDraft(''); setIsFolderOpen(true); }}
-              className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 text-xs font-black text-white shadow-xs transition-all hover:bg-slate-800"
-            >
-              <FolderPlus className="size-3.5" strokeWidth={2.4} />
-              <span>新建文件夹</span>
-            </button>
-          </div>
+          <ModuleQuickNav current="video-library" onNavigate={onNavigate} />
         </div>
+        <div className="flex shrink-0 items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void refresh()}
+            className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border border-sky-200 bg-sky-50 px-3 text-xs font-semibold text-sky-700 shadow-2xs transition-all hover:border-sky-300 hover:bg-sky-100"
+            title="刷新素材库"
+          >
+            <RotateCw className={cn('size-3.5', isRefreshing && 'animate-spin')} strokeWidth={2.2} />
+            <span>刷新</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleMarkAllRead()}
+            disabled={isMarkingAllRead || unreadVideoIds.size === 0}
+            className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 shadow-2xs transition-all hover:border-slate-300 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-45"
+            title="将视频素材库中所有未读视频标为已读"
+          >
+            {isMarkingAllRead ? <Loader2 className="size-3.5 animate-spin" /> : <CheckCheck className="size-3.5 text-emerald-600" strokeWidth={2.2} />}
+            <span className="hidden sm:inline">全部标为已读</span><span className="sm:hidden">全部已读</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => { setError(''); setNewFolderDraft(''); setIsFolderOpen(true); }}
+            className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 text-xs font-semibold text-white shadow-2xs transition-all hover:bg-slate-800"
+          >
+            <FolderPlus className="size-3.5" strokeWidth={2.2} />
+            <span>新建文件夹</span>
+          </button>
+        </div>
+      </header>
+      <main className="px-3 py-4 md:px-6">
+      <section className="mx-auto max-w-7xl rounded-2xl border border-white/80 bg-white/90 p-3 shadow-sm md:p-4">
         {error && (
           <div className={cn('flex items-center justify-between gap-3 rounded-2xl bg-red-50 px-4 py-2.5 text-xs font-bold text-red-600', (selectedFolder || isFolderHome) && 'mb-3')}>
             <span>{error}</span>
@@ -1762,6 +1763,7 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
       )}
 
       {selectedItem && <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4" onMouseDown={() => setSelectedItem(null)}><div className="w-full max-w-3xl rounded-3xl bg-white p-4 shadow-2xl" onMouseDown={(event) => event.stopPropagation()}><div className="flex items-center justify-between gap-3 px-2 pb-3"><div className="min-w-0"><h2 className="truncate text-lg font-black">{selectedItem.originalName}</h2><p className="text-xs font-semibold text-slate-400">{selectedItem.folderName} · {formatVideoLibrarySize(selectedItem.fileSize)}</p></div><button type="button" onClick={() => setSelectedItem(null)} className="rounded-xl p-2 text-slate-400 hover:bg-slate-100"><X className="size-5" /></button></div><video key={selectedItem.id} src={selectedItem.streamUrl} poster={selectedItem.thumbnailUrl} controls autoPlay playsInline preload="auto" className="max-h-[65vh] w-full rounded-2xl bg-black" /><div className="mt-4 flex gap-2"><input defaultValue={selectedItem.note} onKeyDown={(event) => { if (event.key === 'Enter') void handleSaveNote(selectedItem, event.currentTarget.value); }} placeholder="输入备注后按回车保存" className="h-11 min-w-0 flex-1 rounded-2xl border border-slate-200 bg-slate-50 px-3 text-sm font-semibold outline-none focus:border-sky-300 focus:bg-white" /><button type="button" onClick={() => handleSingleVideoDownload(selectedItem)} disabled={isDeleting} className="inline-flex items-center gap-2 rounded-2xl bg-slate-900 px-4 text-sm font-black text-white disabled:cursor-wait disabled:opacity-60"><Download className="size-4" />下载</button></div></div></div>}
-    </main>
+      </main>
+    </div>
   );
 }

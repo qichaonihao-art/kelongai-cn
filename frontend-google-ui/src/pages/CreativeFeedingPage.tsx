@@ -461,8 +461,8 @@ export default function CreativeFeedingPage({ onBack, onNavigate }: CreativeFeed
 
   return (
     <div className="min-h-screen bg-background text-slate-900">
-      <header className="sticky top-0 z-30 flex h-16 items-center justify-between border-b border-slate-200/60 bg-white/50 px-6 backdrop-blur-xl">
-        <div className="flex items-center gap-3">
+      <header className="sticky top-0 z-30 flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-white/90 px-4 py-2 backdrop-blur-md md:px-6">
+        <div className="flex min-w-0 flex-wrap items-center gap-2.5">
           <HomeBackButton onClick={onBack} />
           <ModuleQuickNav current="feeding" onNavigate={onNavigate} />
         </div>

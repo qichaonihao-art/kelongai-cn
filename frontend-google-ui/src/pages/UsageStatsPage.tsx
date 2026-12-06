@@ -23,6 +23,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import UsageInsightsPanel from '../components/UsageInsightsPanel';
+import HomeBackButton from '../components/HomeBackButton';
 import ModuleQuickNav, { type ModuleId } from '../components/ModuleQuickNav';
 import {
   fetchErrorStats,
@@ -328,31 +329,14 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
   return (
     <div className="min-h-screen bg-[#F8FAFC] text-slate-900">
       {/* Top Header */}
-      <header className="sticky top-0 z-30 border-b border-[#DBEAFE] bg-white/95 backdrop-blur">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              onClick={onBack}
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 transition-colors duration-150 hover:border-[#3B82F6] hover:bg-blue-50/60 hover:text-[#1E40AF] focus:outline-none focus:ring-2 focus:ring-[#1E40AF]/30"
-            >
-              <ArrowLeft className="h-4 w-4" />
-              返回主页
-            </button>
-            <div className="flex items-center gap-2">
-              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#1E40AF] text-white">
-                <BarChart3 className="h-4 w-4" />
-              </div>
-              <div>
-                <h1 className="text-base font-bold tracking-tight text-[#1E3A8A]">动态统计</h1>
-                <p className="text-xs text-slate-500">模型消耗估算、异常报错监控与使用洞察</p>
-              </div>
-            </div>
-          </div>
+      <header className="sticky top-0 z-30 flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-white/90 px-4 py-2 backdrop-blur-md md:px-6">
+        <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+          <HomeBackButton onClick={onBack} />
+          {onNavigate && <ModuleQuickNav current="collection" onNavigate={onNavigate} />}
+        </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            {onNavigate && <ModuleQuickNav current="collection" onNavigate={onNavigate} />}
-            <div className="inline-flex overflow-hidden rounded-lg border border-[#1E40AF]/20 shadow-2xs">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex overflow-hidden rounded-lg border border-[#1E40AF]/20 shadow-2xs">
               <button
                 type="button"
                 disabled={exporting}
@@ -394,7 +378,6 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
               <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
               刷新
             </button>
-          </div>
         </div>
       </header>
       {exportNotice && (

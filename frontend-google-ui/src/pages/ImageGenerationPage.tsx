@@ -1758,9 +1758,13 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
       )}
 
       {/* Top Header */}
-      <header className="flex h-14 shrink-0 items-center justify-between border-b border-slate-200/80 bg-white/90 px-4 backdrop-blur-md md:px-6">
-        <div className="flex items-center gap-2.5">
+      <header className="sticky top-0 z-30 flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-white/90 px-4 py-2 backdrop-blur-md md:px-6">
+        <div className="flex min-w-0 flex-wrap items-center gap-2.5">
           <HomeBackButton onClick={onBack} />
+          <ModuleQuickNav current="image" onNavigate={onNavigate} />
+        </div>
+
+        <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={() => setShowSidebar((v) => !v)}
@@ -1810,12 +1814,6 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
               )}
             </div>
           )}
-        </div>
-
-        <div className="flex items-center gap-2">
-          <div className="hidden sm:flex">
-            <ModuleQuickNav current="image" onNavigate={onNavigate} />
-          </div>
         </div>
       </header>
 
