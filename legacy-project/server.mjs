@@ -16126,11 +16126,12 @@ function handlePaintingTaskStatus(req, res, taskId) {
 const PAINTING_BATCH_MODEL = 'doubao-seedance-2-0-mini-260615';
 const PAINTING_BATCH_MODELS = new Set([
   'doubao-seedance-2-0-mini-260615',
+  'MiniMax-H3-Lite',
   'wan3.0-video',
   APIMART_WAN_MODEL,
 ]);
-const PAINTING_BATCH_RESOLUTIONS = new Set(['480p', '720p']);
-const PAINTING_BATCH_MODEL_REJECT_MESSAGE = '全自动批量生成仅支持 Seedance 2.0 Mini、千问 Wan3.0 Video 或万相3（第三方测试）。';
+const PAINTING_BATCH_RESOLUTIONS = new Set(['480p', '720p', '768p']);
+const PAINTING_BATCH_MODEL_REJECT_MESSAGE = '全自动批量生成仅支持 Seedance 2.0 Mini、MiniMax H3 Lite、千问 Wan3.0 Video 或万相3（第三方测试）。';
 
 function getPaintingBatchProviderLabel(model) {
   if (model === APIMART_WAN_MODEL) return '万相3（第三方测试）';
@@ -16148,10 +16149,14 @@ function getPaintingBatchTaskErrorMessage(message, model) {
 }
 
 function getPaintingBatchSupportedResolutions(model) {
+  if (model === 'MiniMax-H3-Lite') return ['480p', '768p'];
+  if (model === 'MiniMax-H3') return ['768p'];
   return ['480p', '720p'];
 }
 
 function getPaintingBatchDefaultResolution(model) {
+  if (model === 'MiniMax-H3-Lite') return '480p';
+  if (model === 'MiniMax-H3') return '768p';
   return isWanVideoModel(String(model || '')) ? '480p' : '720p';
 }
 
@@ -16361,21 +16366,22 @@ async function handleCreatePaintingBatchRun(req, res) {
       return;
     }
     const model = requestedModel;
-    const modelApiKey = model === APIMART_WAN_MODEL ? readValue(SERVER_CONFIG.gptImageApiKey) : model === 'MiniMax-H3'
+    const modelApiKey = model === APIMART_WAN_MODEL ? readValue(SERVER_CONFIG.gptImageApiKey) : isMiniMaxH3Model(model)
       ? readValue(SERVER_CONFIG.minimaxApiKey)
       : model === 'wan3.0-video'
         ? readValue(SERVER_CONFIG.dashscopeApiKey)
         : seedanceApiKey;
     if (!modelApiKey) {
-      sendJson(res, 500, { error: `服务端未配置 ${model === APIMART_WAN_MODEL ? 'GPT_IMAGE_API_KEY' : model === 'MiniMax-H3' ? 'MINIMAX_API_KEY' : model === 'wan3.0-video' ? 'DASHSCOPE_API_KEY' : 'SEEDANCE_API_KEY'}` });
+      sendJson(res, 500, { error: `服务端未配置 ${model === APIMART_WAN_MODEL ? 'GPT_IMAGE_API_KEY' : isMiniMaxH3Model(model) ? 'MINIMAX_API_KEY' : model === 'wan3.0-video' ? 'DASHSCOPE_API_KEY' : 'SEEDANCE_API_KEY'}` });
       return;
     }
     const resolution = String(readValue(body.resolution) || getPaintingBatchDefaultResolution(model)).toLowerCase();
     if (!isPaintingBatchResolutionSupported(model, resolution)) {
-      sendJson(res, 400, { error: `${model === 'MiniMax-H3' ? 'MiniMax H3' : '所选模型'}仅支持${getPaintingBatchSupportedResolutions(model).map((item) => item.toUpperCase()).join('或')}。` });
+      sendJson(res, 400, { error: `${isMiniMaxH3Model(model) ? getPaintingBatchProviderLabel(model) : '所选模型'}仅支持${getPaintingBatchSupportedResolutions(model).map((item) => item.toUpperCase()).join('或')}。` });
       return;
     }
-    const ratio = readValue(body.ratio) || '9:16';
+    const rawRatio = readValue(body.ratio) || '9:16';
+    const ratio = model === 'MiniMax-H3-Lite' && rawRatio === 'adaptive' ? '9:16' : rawRatio;
     // 创意轮次允许持续递增。前端会在四组方向循环完后进入下一轮，不能把第4轮及以后
     // 强行折算为第3轮，否则同一产品反复测试时会错误命中旧轮次的“已使用方向”。
     const variationRound = Math.max(0, Math.min(9999, Math.trunc(Number(body.variationRound) || 0)));
@@ -16387,7 +16393,9 @@ async function handleCreatePaintingBatchRun(req, res) {
     const onlyUnused = body.onlyUnused === 'true' || body.onlyUnused === true;
     // 全自动批量入库同样固定检测并增强480P视频。
     const autoEnhance480p = true;
-    const generateAudio = body.generateAudio === 'true' || body.generateAudio === true || (!isWanVideoModel(model) && body.generateAudio !== 'false' && body.generateAudio !== false);
+    const generateAudio = isMiniMaxH3Model(model)
+      ? false
+      : body.generateAudio === 'true' || body.generateAudio === true || (!isWanVideoModel(model) && body.generateAudio !== 'false' && body.generateAudio !== false);
     const watermark = body.watermark === 'true' || body.watermark === true;
     const stylePreset = readValue(body.stylePreset) || plan.stylePreset || 'modern-minimal';
     const uploadHistoryId = Number(body.uploadHistoryId) || null;
@@ -16983,7 +16991,7 @@ async function handleGetPaintingBatchRunEstimate(req, res) {
     const model = requestedModel;
     const resolution = String(readValue(params.get('resolution')) || getPaintingBatchDefaultResolution(model)).toLowerCase();
     if (!isPaintingBatchResolutionSupported(model, resolution)) {
-      sendJson(res, 400, { error: `${model === 'MiniMax-H3' ? 'MiniMax H3' : '所选模型'}仅支持${getPaintingBatchSupportedResolutions(model).map((item) => item.toUpperCase()).join('或')}。` });
+      sendJson(res, 400, { error: `${isMiniMaxH3Model(model) ? getPaintingBatchProviderLabel(model) : '所选模型'}仅支持${getPaintingBatchSupportedResolutions(model).map((item) => item.toUpperCase()).join('或')}。` });
       return;
     }
     const ratePerSecond = getSeedanceRatePerSecond(model, resolution);

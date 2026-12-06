@@ -1412,14 +1412,16 @@ export interface PaintingBatchRunEstimate {
 export const SEEDANCE_BATCH_MODEL = 'doubao-seedance-2-0-mini-260615';
 export const SEEDANCE_BATCH_RESOLUTION = '480p';
 export const SEEDANCE_BATCH_MODEL_OPTIONS = [
+  { value: 'MiniMax-H3-Lite', label: 'MiniMax H3 Lite（480P/768P）' },
   { value: 'wan3.0-video', label: '千问 Wan3.0 Video（官方）' },
   { value: 'apimart-wan3.0-video', label: '万相3（第三方测试）' },
   { value: 'doubao-seedance-2-0-mini-260615', label: 'Seedance 2.0 Mini' },
 ] as const;
-export function getPaintingBatchResolutionOptions(_model: string): readonly string[] {
+export function getPaintingBatchResolutionOptions(model: string): readonly string[] {
+  if (model === 'MiniMax-H3-Lite') return ['480p', '768p'];
   return ['480p', '720p'];
 }
-export function getPaintingBatchDefaultResolution(_model: string): '480p' | '720p' {
+export function getPaintingBatchDefaultResolution(_model: string): '480p' | '720p' | '768p' {
   return '480p';
 }
 export const SEEDANCE_PRICING_NOTE = '费用按所选模型、分辨率与时长估算，实际以平台账单为准。';

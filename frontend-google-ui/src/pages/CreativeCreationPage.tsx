@@ -5093,10 +5093,10 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
       requestedCount,
       model: paintingBatchModel,
       resolution: paintingBatchResolution,
-      ratio: paintingPlan.ratio || seedanceRatio,
+      ratio: paintingBatchModel === 'MiniMax-H3-Lite' && (paintingPlan.ratio || seedanceRatio) === 'adaptive' ? '9:16' : (paintingPlan.ratio || seedanceRatio),
       variationRound: paintingVariationRound,
       creativeSessionId: paintingCreativeSessionId,
-      generateAudio: isWanVideoModel(paintingBatchModel) ? paintingWanGenerateAudio : seedanceGenerateAudio,
+      generateAudio: isMiniMaxModel(paintingBatchModel) ? false : isWanVideoModel(paintingBatchModel) ? paintingWanGenerateAudio : seedanceGenerateAudio,
       watermark: seedanceWatermark,
       stylePreset: paintingPlan.stylePreset,
       uploadHistoryId: paintingUploadHistoryId,
@@ -5180,6 +5180,12 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
       return;
     }
     if (paintingBatchCreating || paintingBatchConfirming) return;
+    if (isMiniMaxModel(paintingBatchModel) && !minimaxApiConfigured) {
+      const message = '服务端尚未配置 MINIMAX_API_KEY，暂时不能使用 MiniMax H3 Lite 批量生成。';
+      setPaintingError(message);
+      setPaintingBatchSubmitError(message);
+      return;
+    }
     setPaintingBatchSubmitError('');
     const requestedCount = parsePaintingBatchRequestedCount(paintingBatchRequestedCount, isOrnament ? 44 : 40);
     if (requestedCount === null) {
@@ -9220,6 +9226,16 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
             </div>
 
             {isWanVideoModel(paintingBatchModel) && <button type="button" disabled={paintingBatchCreating || paintingBatchConfirming} onClick={() => { setPaintingWanGenerateAudio(value => !value); batchCreationRequestIdRef.current = null; }} className="mt-3 w-full rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-3 text-sm font-bold text-indigo-700">千问3声音：{paintingWanGenerateAudio ? '开启' : '关闭'}（点击切换，默认关闭）</button>}
+            {isMiniMaxModel(paintingBatchModel) && (
+              <div className={cn(
+                'mt-3 rounded-xl border px-3 py-2 text-xs leading-5',
+                minimaxApiConfigured ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-red-200 bg-red-50 text-red-700 font-bold'
+              )}>
+                {minimaxApiConfigured
+                  ? 'MiniMax H3 Lite：默认 480P（0.16元/秒），可选 768P（0.26元/秒），输出静音视频。'
+                  : '服务端尚未配置 MINIMAX_API_KEY，配置并重启后才能使用 MiniMax H3 Lite。'}
+              </div>
+            )}
 
             <div className="mt-3 grid grid-cols-2 gap-3">
               <label className="block">
@@ -9276,7 +9292,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
                 ['画面比例', paintingPlan.ratio || seedanceRatio],
                 ['单条时长', `${paintingPlan.durationMin}-${paintingPlan.durationMax} 秒`],
                 ['本轮风格', paintingPlan.stylePreset === 'new-year' ? `新年主题 · ${getPaintingStyleLabel(paintingPlan.newYearBaseStyle || 'modern-minimal')}` : getPaintingStyleLabel(paintingPlan.stylePreset)],
-                ['生成声音', (isWanVideoModel(paintingBatchModel) ? paintingWanGenerateAudio : seedanceGenerateAudio) ? '开启' : '关闭'],
+                ['生成声音', isMiniMaxModel(paintingBatchModel) ? '关闭（静音）' : (isWanVideoModel(paintingBatchModel) ? paintingWanGenerateAudio : seedanceGenerateAudio) ? '开启' : '关闭'],
               ].map(([label, value]) => (
                 <div key={label} className="rounded-xl bg-slate-50 px-3 py-2">
                   <div className="text-[10px] font-bold text-slate-400">{label}</div>
