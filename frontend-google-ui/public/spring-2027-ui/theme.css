@@ -254,4 +254,221 @@
         url("./firecracker-tassel.png") left 126px / 25px 21px no-repeat;
     }
   }
+
+  /* When interactive ornament DOM nodes are mounted, suppress static pseudo-elements. */
+  & > div:has(> .spring-home-ornaments)::before,
+  & > div:has(> .spring-home-ornaments)::after {
+    display: none;
+  }
+}
+
+/* Interactive spring ornaments on HomePage (hidden unless data-theme="spring" is active) */
+.spring-home-ornaments {
+  display: none;
+}
+
+#root[data-theme="spring"] .spring-home-ornaments {
+  display: block;
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 2;
+}
+
+#root[data-theme="spring"] .spring-ornament-cluster {
+  position: absolute;
+  bottom: -56px;
+  width: 56px;
+  height: 86px;
+  pointer-events: none;
+}
+
+#root[data-theme="spring"] .spring-ornament-cluster-left {
+  left: -10px;
+}
+
+#root[data-theme="spring"] .spring-ornament-cluster-right {
+  right: -10px;
+}
+
+/* Lantern: pixel-identical at rest, warm candlelight bloom + gentle sway when hovered/passed */
+#root[data-theme="spring"] .spring-lantern-item {
+  position: absolute;
+  top: 0;
+  width: 34px;
+  height: 58px;
+  pointer-events: auto;
+  cursor: pointer;
+  transform-origin: 50% 4%;
+  transition: transform 420ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+#root[data-theme="spring"] .spring-lantern-left {
+  left: 0;
+}
+
+#root[data-theme="spring"] .spring-lantern-right {
+  right: 0;
+}
+
+#root[data-theme="spring"] .spring-lantern-art {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: url("./lantern-ink.png") center top / 100% 100% no-repeat;
+  transition: filter 360ms cubic-bezier(0.22, 1, 0.36, 1);
+  z-index: 1;
+}
+
+#root[data-theme="spring"] .spring-lantern-ambient {
+  position: absolute;
+  left: 50%;
+  top: 40%;
+  width: 175%;
+  height: 115%;
+  transform: translate(-50%, -50%) scale(0.72);
+  border-radius: 9999px;
+  background: radial-gradient(
+    circle,
+    rgba(255, 222, 125, 0.72) 0%,
+    rgba(255, 146, 48, 0.38) 42%,
+    rgba(220, 62, 34, 0.12) 68%,
+    rgba(220, 62, 34, 0) 100%
+  );
+  opacity: 0;
+  pointer-events: none;
+  z-index: 0;
+  transition:
+    opacity 360ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 420ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+#root[data-theme="spring"] .spring-lantern-core {
+  position: absolute;
+  left: 50%;
+  top: 41%;
+  width: 72%;
+  height: 44%;
+  transform: translate(-50%, -50%) scale(0.8);
+  border-radius: 9999px;
+  background: radial-gradient(
+    circle,
+    rgba(255, 250, 212, 0.92) 0%,
+    rgba(255, 198, 88, 0.62) 48%,
+    rgba(255, 128, 36, 0) 100%
+  );
+  mix-blend-mode: screen;
+  opacity: 0;
+  pointer-events: none;
+  z-index: 2;
+  transition:
+    opacity 320ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 360ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+#root[data-theme="spring"] .spring-lantern-item.is-lit {
+  animation: spring-lantern-sway 2.1s ease-in-out infinite;
+}
+
+#root[data-theme="spring"] .spring-lantern-item.is-lit .spring-lantern-art {
+  filter:
+    brightness(1.22)
+    saturate(1.24)
+    drop-shadow(0 0 14px rgba(255, 174, 58, 0.78))
+    drop-shadow(0 0 30px rgba(235, 86, 36, 0.42));
+}
+
+#root[data-theme="spring"] .spring-lantern-item.is-lit .spring-lantern-ambient {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1.06);
+  animation: spring-lantern-breathe 1.6s ease-in-out infinite alternate;
+}
+
+#root[data-theme="spring"] .spring-lantern-item.is-lit .spring-lantern-core {
+  opacity: 0.95;
+  transform: translate(-50%, -50%) scale(1);
+}
+
+/* Firecracker: purely static artwork */
+#root[data-theme="spring"] .spring-firecracker-item {
+  position: absolute;
+  top: 6px;
+  width: 18px;
+  height: 84px;
+  pointer-events: none;
+}
+
+#root[data-theme="spring"] .spring-firecracker-left {
+  right: 0;
+}
+
+#root[data-theme="spring"] .spring-firecracker-right {
+  left: 0;
+}
+
+#root[data-theme="spring"] .spring-firecracker-art {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  background:
+    url("./firecracker-plaque.png") center 0 / 18px 29px no-repeat,
+    url("./firecracker-strand.png") center 29px / 18px 40px no-repeat,
+    url("./firecracker-tassel.png") center 69px / 18px 15px no-repeat;
+  z-index: 1;
+}
+
+@media (min-width: 64rem) {
+  #root[data-theme="spring"] .spring-ornament-cluster {
+    top: 24px;
+    bottom: auto;
+    width: 112px;
+    height: 156px;
+  }
+
+  #root[data-theme="spring"] .spring-ornament-cluster-left {
+    left: -126px;
+  }
+
+  #root[data-theme="spring"] .spring-ornament-cluster-right {
+    right: -126px;
+  }
+
+  #root[data-theme="spring"] .spring-lantern-item {
+    width: 72px;
+    height: 130px;
+  }
+
+  #root[data-theme="spring"] .spring-firecracker-item {
+    top: 28px;
+    width: 25px;
+    height: 119px;
+  }
+
+  #root[data-theme="spring"] .spring-firecracker-art {
+    background:
+      url("./firecracker-plaque.png") center 0 / 25px 41px no-repeat,
+      url("./firecracker-strand.png") center 41px / 25px 57px no-repeat,
+      url("./firecracker-tassel.png") center 98px / 25px 21px no-repeat;
+  }
+}
+
+@keyframes spring-lantern-sway {
+  0% { transform: rotate(0deg); }
+  25% { transform: rotate(3.2deg); }
+  75% { transform: rotate(-3.2deg); }
+  100% { transform: rotate(0deg); }
+}
+
+@keyframes spring-lantern-breathe {
+  0% { opacity: 0.82; transform: translate(-50%, -50%) scale(0.98); }
+  100% { opacity: 1; transform: translate(-50%, -50%) scale(1.12); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #root[data-theme="spring"] .spring-lantern-item.is-lit,
+  #root[data-theme="spring"] .spring-lantern-item.is-lit .spring-lantern-ambient {
+    animation: none !important;
+  }
 }

@@ -5,6 +5,7 @@ import { cn } from "@/src/lib/utils";
 import { motion } from "motion/react";
 import type { ModuleId } from "@/src/components/ModuleQuickNav";
 import { BorderBeam } from "@/src/components/LightBeamEffects";
+import SpringHomeOrnaments from "@/src/components/SpringHomeOrnaments";
 import {
   calculateVideoLibraryUnread,
   getVideoLibrarySummary,
@@ -435,6 +436,7 @@ export default function HomePage({ onNavigate, onLogout }: HomePageProps) {
         animate={{ opacity: 1, y: 0 }}
         className="text-center mb-8 relative z-10 mt-4"
       >
+        <SpringHomeOrnaments />
         <h1 className="text-6xl md:text-7xl font-black tracking-tighter leading-tight flex flex-wrap items-center justify-center gap-x-3">
             <span className="text-transparent bg-clip-text bg-gradient-to-r from-slate-900 via-slate-500 to-slate-900 animate-shimmer">欢迎来到</span>
             <span className="relative inline-flex items-center justify-center px-1" aria-label="AI">
