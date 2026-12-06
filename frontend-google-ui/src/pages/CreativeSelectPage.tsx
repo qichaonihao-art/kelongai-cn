@@ -1,4 +1,4 @@
-import { AudioLines, Brain, FileAudio, FileText, Scissors, Video } from 'lucide-react';
+import { AudioLines, FileAudio, FileText, Scissors, Video } from 'lucide-react';
 import { motion } from 'motion/react';
 import ModuleQuickNav, { type ModuleId } from '@/src/components/ModuleQuickNav';
 import HomeBackButton from '@/src/components/HomeBackButton';
@@ -19,14 +19,12 @@ const tools = [
   { id: 'copy' as const, title: '文案创作', icon: FileText, surface: 'border-[#ddcbb1] bg-[#f2e8d8] hover:bg-[#ecdfcc]', iconColor: 'bg-[#dfc69f] text-[#674624]', titleColor: 'text-[#62472d]' },
   { id: 'voice-transfer' as const, title: '音色转移', icon: AudioLines, surface: 'border-[#cfc1df] bg-[#ece5f4] hover:bg-[#e5daef]', iconColor: 'bg-[#cdb9df] text-[#50396d]', titleColor: 'text-[#55436a]' },
   { id: 'copy-transfer' as const, title: '文案转移', icon: FileAudio, surface: 'border-[#b1d3ca] bg-[#dceee9] hover:bg-[#d1e7e0]', iconColor: 'bg-[#afd8cb] text-[#235d4e]', titleColor: 'text-[#25594d]' },
-  { id: 'learning' as const, title: '模型学习', icon: Brain, surface: 'border-[#cec3dc] bg-[#ece6f2] hover:bg-[#e4dbee]', iconColor: 'bg-[#cbbbdc] text-[#543c70]', titleColor: 'text-[#55436a]' },
 ];
 
 export default function CreativeSelectPage({
   onBack, onNavigate, onSelectVideo, onSelectClip, onSelectCopy, onSelectVoiceTransfer, onSelectCopyTransfer,
 }: CreativeSelectPageProps) {
   const actions = {
-    learning: () => onNavigate('learning'),
     video: onSelectVideo,
     clip: onSelectClip,
     copy: onSelectCopy,
@@ -62,7 +60,7 @@ export default function CreativeSelectPage({
             },
           }}
         >
-          {tools.map((tool) => {
+          {tools.map((tool, index) => {
             const Icon = tool.icon;
             return (
               <motion.button
@@ -85,7 +83,7 @@ export default function CreativeSelectPage({
                   transition: { type: 'spring', stiffness: 300, damping: 20 },
                 }}
                 whileTap={{ scale: 0.985 }}
-                className={`flex min-h-[152px] flex-col items-start justify-between rounded-[14px] border p-5 text-left shadow-[0_8px_18px_-14px_rgba(29,57,48,0.35)] transition-[background-color,box-shadow] duration-200 hover:shadow-[0_16px_28px_-18px_rgba(29,57,48,0.35)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3d8660] focus-visible:ring-offset-2 sm:min-h-[164px] sm:p-6 sm:col-span-2 ${tool.surface}`}
+                className={`flex min-h-[152px] flex-col items-start justify-between rounded-[14px] border p-5 text-left shadow-[0_8px_18px_-14px_rgba(29,57,48,0.35)] transition-[background-color,box-shadow] duration-200 hover:shadow-[0_16px_28px_-18px_rgba(29,57,48,0.35)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3d8660] focus-visible:ring-offset-2 sm:min-h-[164px] sm:p-6 ${index < 3 ? 'sm:col-span-2' : 'sm:col-span-3'} ${tool.surface}`}
               >
                 <span className={`flex size-11 items-center justify-center rounded-[11px] ${tool.iconColor}`}><Icon className="size-[21px]" strokeWidth={1.75} /></span>
                 <span className={`text-[18px] font-semibold tracking-[-0.018em] ${tool.titleColor}`}>{tool.title}</span>
