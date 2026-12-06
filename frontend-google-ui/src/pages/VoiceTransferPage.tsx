@@ -23,6 +23,7 @@ import {
 import HomeBackButton from '@/src/components/HomeBackButton';
 import ModuleQuickNav, { type ModuleId } from '@/src/components/ModuleQuickNav';
 import CreativeSubNav from '@/src/components/CreativeSubNav';
+import { BorderBeam, EnergyBeamBar } from '@/src/components/LightBeamEffects';
 import './copy-transfer.css';
 import { resolveCpExtract, type DouyinDownloadCandidate, type DouyinResolveResult } from '@/src/lib/douyin';
 import { usageSession } from '@/src/lib/usageTelemetry';
@@ -1421,6 +1422,20 @@ export default function VoiceTransferPage({
                   role="status"
                   aria-live="polite"
                 >
+                  <BorderBeam
+                    trigger="always"
+                    active
+                    colorFrom="#7c3aed"
+                    colorTo="#06b6d4"
+                    borderWidth={2}
+                    duration={2.8}
+                  />
+                  <EnergyBeamBar
+                    active
+                    colorFrom="#7c3aed"
+                    colorTo="#06b6d4"
+                    className="absolute top-0 left-0 right-0"
+                  />
                   <div className="copy-transfer-scan pointer-events-none absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-violet-200/35 to-transparent" />
                   <div className="relative flex items-center justify-between gap-2 text-xs font-semibold text-slate-900">
                     <span className="flex items-center gap-2.5">
@@ -1485,7 +1500,7 @@ export default function VoiceTransferPage({
                 type="button"
                 disabled={isBusy || !source || !text.trim() || needsSpeakerConfirmation}
                 onClick={() => void handleGenerateMp3()}
-                className="mt-4 flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 px-5 text-sm font-semibold text-white shadow-[0_6px_16px_-6px_rgba(124,58,237,0.55)] transition-all hover:from-violet-500 hover:to-indigo-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500/40 disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none"
+                className="btn-light-sweep mt-4 flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 px-5 text-sm font-semibold text-white shadow-[0_6px_16px_-6px_rgba(124,58,237,0.55)] transition-all hover:from-violet-500 hover:to-indigo-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500/40 disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none"
               >
                 {stage !== 'idle' ? (
                   <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" />

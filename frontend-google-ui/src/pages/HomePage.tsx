@@ -4,6 +4,7 @@ import SiteFooter from "@/src/components/SiteFooter";
 import { cn } from "@/src/lib/utils";
 import { motion } from "motion/react";
 import type { ModuleId } from "@/src/components/ModuleQuickNav";
+import { BorderBeam } from "@/src/components/LightBeamEffects";
 import {
   calculateVideoLibraryUnread,
   getVideoLibrarySummary,
@@ -27,6 +28,8 @@ const modules = [
     gradient: 'from-indigo-500 to-violet-600',
     bgLight: 'bg-indigo-50/50',
     borderHover: 'hover:border-indigo-300/60',
+    beamFrom: '#6366f1',
+    beamTo: '#a78bfa',
   },
   {
     id: 'creative' as const,
@@ -37,6 +40,8 @@ const modules = [
     gradient: 'from-emerald-500 to-teal-600',
     bgLight: 'bg-emerald-50/50',
     borderHover: 'hover:border-emerald-300/60',
+    beamFrom: '#10b981',
+    beamTo: '#2dd4bf',
   },
   {
     id: 'image' as const,
@@ -47,6 +52,8 @@ const modules = [
     gradient: 'from-amber-500 to-orange-600',
     bgLight: 'bg-amber-50/50',
     borderHover: 'hover:border-amber-300/60',
+    beamFrom: '#f59e0b',
+    beamTo: '#fb923c',
   },
   {
     id: 'douyin' as const,
@@ -57,6 +64,8 @@ const modules = [
     gradient: 'from-sky-500 to-blue-600',
     bgLight: 'bg-sky-50/50',
     borderHover: 'hover:border-sky-300/60',
+    beamFrom: '#0ea5e9',
+    beamTo: '#38bdf8',
   },
   {
     id: 'collection' as const,
@@ -67,6 +76,8 @@ const modules = [
     gradient: 'from-blue-600 to-indigo-700',
     bgLight: 'bg-blue-50/50',
     borderHover: 'hover:border-blue-300/60',
+    beamFrom: '#2563eb',
+    beamTo: '#60a5fa',
   },
   {
     id: 'learning' as const,
@@ -77,6 +88,8 @@ const modules = [
     gradient: 'from-fuchsia-500 to-purple-600',
     bgLight: 'bg-fuchsia-50/50',
     borderHover: 'hover:border-fuchsia-300/60',
+    beamFrom: '#d946ef',
+    beamTo: '#a855f7',
   },
   {
     id: 'feeding' as const,
@@ -87,6 +100,8 @@ const modules = [
     gradient: 'from-orange-500 to-rose-500',
     bgLight: 'bg-orange-50/50',
     borderHover: 'hover:border-orange-300/60',
+    beamFrom: '#f97316',
+    beamTo: '#fb7185',
   },
   {
     id: 'timeline' as const,
@@ -97,6 +112,8 @@ const modules = [
     gradient: 'from-teal-500 to-emerald-600',
     bgLight: 'bg-teal-50/50',
     borderHover: 'hover:border-teal-300/60',
+    beamFrom: '#14b8a6',
+    beamTo: '#34d399',
   },
   {
     id: 'video-library' as const,
@@ -107,6 +124,8 @@ const modules = [
     gradient: 'from-sky-500 to-cyan-600',
     bgLight: 'bg-sky-50/50',
     borderHover: 'hover:border-sky-300/60',
+    beamFrom: '#0284c7',
+    beamTo: '#22d3ee',
   },
 ];
 
@@ -441,6 +460,7 @@ export default function HomePage({ onNavigate, onLogout }: HomePageProps) {
                   AI
                 </text>
               </svg>
+              <span aria-hidden="true" className="ai-hero-light-sweep" />
             </span>
             <span className="text-transparent bg-clip-text bg-gradient-to-r from-slate-900 via-slate-500 to-slate-900 animate-shimmer">创意工作台</span>
           </h1>
@@ -498,6 +518,15 @@ export default function HomePage({ onNavigate, onLogout }: HomePageProps) {
                 if (!isDisabled) onNavigate(module.id);
               }}
             >
+              {!isDisabled && (
+                <BorderBeam
+                  trigger="hover"
+                  colorFrom={module.beamFrom}
+                  colorTo={module.beamTo}
+                  borderWidth={1.75}
+                  duration={3.2}
+                />
+              )}
               <div className="flex flex-col items-center text-center">
                 {/* Icon with animated ring */}
                 <div className="relative mb-5">

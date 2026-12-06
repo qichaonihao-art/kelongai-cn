@@ -28,6 +28,7 @@ import {
 import HomeBackButton from '@/src/components/HomeBackButton';
 import ModuleQuickNav, { type ModuleId } from '@/src/components/ModuleQuickNav';
 import CreativeSubNav from '@/src/components/CreativeSubNav';
+import { BorderBeam, EnergyBeamBar } from '@/src/components/LightBeamEffects';
 import { resolveCpExtract, type DouyinDownloadCandidate, type DouyinResolveResult } from '@/src/lib/douyin';
 import {
   blobToFile,
@@ -2230,7 +2231,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
                 type="button"
                 disabled={busy || onlineLoading || !canStartBatch}
                 onClick={analyzeAll}
-                className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-4 text-xs font-semibold text-white shadow-[0_6px_16px_-6px_rgba(79,70,229,0.55)] transition-all hover:from-indigo-500 hover:to-violet-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none"
+                className="btn-light-sweep inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-4 text-xs font-semibold text-white shadow-[0_6px_16px_-6px_rgba(79,70,229,0.55)] transition-all hover:from-indigo-500 hover:to-violet-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none"
               >
                 {busy ? <LoaderCircle className="size-3.5 animate-spin motion-reduce:animate-none" /> : <Sparkles className="size-3.5" />}
                 开始批量处理
@@ -2350,11 +2351,25 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
                     key={row.key}
                     data-copy-transfer-row-key={row.key}
                     className={cn(
-                      'overflow-hidden rounded-2xl border border-slate-200/90 border-l-4 bg-white p-4 shadow-sm transition-shadow hover:shadow-md sm:p-5',
+                      'relative overflow-hidden rounded-2xl border border-slate-200/90 border-l-4 bg-white p-4 shadow-sm transition-shadow hover:shadow-md sm:p-5',
                       stageAccentBar,
                       isRowActive && 'ring-1 ring-indigo-200/70'
                     )}
                   >
+                    <BorderBeam
+                      trigger="always"
+                      active={isRowActive}
+                      colorFrom="#4f46e5"
+                      colorTo="#06b6d4"
+                      borderWidth={1.75}
+                      duration={2.8}
+                    />
+                    <EnergyBeamBar
+                      active={isRowActive}
+                      colorFrom="#6366f1"
+                      colorTo="#22d3ee"
+                      className="absolute top-0 left-0 right-0"
+                    />
                     {/* 单条顶栏：清晰任务序号 + 文件名 + 状态 + 主操作 */}
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div className="flex min-w-0 items-center gap-3">

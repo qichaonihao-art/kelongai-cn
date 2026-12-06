@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   AlertCircle,
@@ -17,6 +17,7 @@ import {
 import { cn } from '@/src/lib/utils';
 import ModuleQuickNav, { type ModuleId } from '@/src/components/ModuleQuickNav';
 import HomeBackButton from '@/src/components/HomeBackButton';
+import { BorderBeam, TracingBeamSpine } from '@/src/components/LightBeamEffects';
 
 interface TeamTimelinePageProps {
   onBack: () => void;
@@ -83,6 +84,125 @@ function sortRecords(records: TimelineRecord[], order: 'asc' | 'desc' = 'desc') 
     const cmp = a.date.localeCompare(b.date) || a.createdAt.localeCompare(b.createdAt);
     return order === 'desc' ? -cmp : cmp;
   });
+}
+
+function TimelineYearSection({
+  year,
+  items,
+  onEdit,
+}: {
+  year: string;
+  items: TimelineRecord[];
+  onEdit: (record: TimelineRecord) => void;
+}) {
+  const spineContainerRef = useRef<HTMLDivElement>(null);
+
+  return (
+    <section aria-label={`${year}年轨迹`}>
+      {/* Year Chapter Header */}
+      <div className="mb-5 flex items-center gap-3">
+        <span className="font-mono text-2xl font-bold tracking-tight text-slate-900 tabular-nums">
+          {year}
+        </span>
+        <span className="h-px flex-1 bg-slate-200/90" />
+        <span className="rounded-full bg-slate-200/60 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-slate-500 tabular-nums">
+          {items.length} 条记录
+        </span>
+      </div>
+
+      {/* Vertical Timeline Spine + Scroll Tracing Beam + Cards */}
+      <div ref={spineContainerRef} className="relative space-y-5 pl-6 sm:pl-24">
+        {/* Base Static Spine Line */}
+        <div
+          aria-hidden="true"
+          className="absolute bottom-3 left-[7px] top-3 w-px bg-slate-200 sm:left-[76px]"
+        />
+        {/* Scroll-linked Warm Orange Tracing Beam */}
+        <TracingBeamSpine
+          containerRef={spineContainerRef}
+          color="#EA580C"
+          trailColor="#FDBA74"
+          className="bottom-3 left-[6.5px] top-3 sm:left-[75.5px]"
+        />
+
+        {items.map((record, idx) => (
+          <motion.article
+            key={record.id}
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: Math.min(idx * 0.04, 0.25), duration: 0.25 }}
+            className="group relative"
+          >
+            {/* Desktop Month Label on the Left of Spine */}
+            <div className="pointer-events-none absolute -left-24 top-5 hidden w-16 text-right font-mono text-xs font-bold text-slate-400 tabular-nums transition-colors group-hover:text-[#EA580C] sm:block">
+              {formatMonthOnly(record.date)}
+            </div>
+
+            {/* Timeline Anchor Dot */}
+            <span
+              aria-hidden="true"
+              className="absolute -left-[22px] top-[23px] z-10 flex size-3.5 items-center justify-center rounded-full border-2 border-[#EA580C] bg-white shadow-2xs transition-transform duration-200 group-hover:scale-125 sm:-left-[27px]"
+            >
+              <span className="size-1.5 rounded-full bg-[#EA580C]" />
+            </span>
+
+            {/* Milestone Card */}
+            <div
+              onDoubleClick={() => onEdit(record)}
+              className="relative overflow-hidden rounded-[20px] border border-black/[0.06] bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_10px_28px_-14px_rgba(15,23,42,0.08)] transition-all duration-200 hover:border-orange-200/90 hover:shadow-[0_4px_12px_rgba(15,23,42,0.05),0_16px_36px_-18px_rgba(234,88,12,0.16)] sm:p-6"
+            >
+              <BorderBeam
+                trigger="hover"
+                colorFrom="#EA580C"
+                colorTo="#FDBA74"
+                borderWidth={1.5}
+                duration={3.4}
+              />
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-600 tabular-nums">
+                      <Calendar className="size-3 text-slate-400" />
+                      {formatDate(record.date)}
+                    </span>
+                  </div>
+                  <h2 className="mt-2.5 text-lg font-bold leading-snug tracking-[-0.02em] text-slate-950">
+                    {highlightTeamPhrase(record.title)}
+                  </h2>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => onEdit(record)}
+                  title={`编辑“${record.title}”`}
+                  aria-label={`编辑${record.title}`}
+                  className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-transparent text-slate-400 transition-colors hover:border-orange-200 hover:bg-orange-50 hover:text-[#EA580C] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#EA580C]/30"
+                >
+                  <Pencil className="size-3.5" />
+                </button>
+              </div>
+
+              <p className="mt-3 whitespace-pre-wrap break-words text-sm leading-7 text-slate-600">
+                {record.content ? highlightTeamPhrase(record.content) : '暂无详细记录'}
+              </p>
+
+              {record.challenge && (
+                <div className="mt-4 rounded-xl border-l-2 border-[#EA580C] bg-[#FFF7ED]/75 px-4 py-3 text-xs leading-6 text-[#9A3412]">
+                  <div className="mb-1 flex items-center gap-1.5 font-bold text-[#C2410C]">
+                    <Lightbulb className="size-3.5 shrink-0" />
+                    <span>困难 / 思考</span>
+                  </div>
+                  <p className="whitespace-pre-wrap break-words font-medium text-[#7C2D12]">
+                    {highlightTeamPhrase(record.challenge)}
+                  </p>
+                </div>
+              )}
+            </div>
+          </motion.article>
+        ))}
+      </div>
+    </section>
+  );
 }
 
 export default function TeamTimelinePage({ onBack, onNavigate }: TeamTimelinePageProps) {
@@ -266,7 +386,7 @@ export default function TeamTimelinePage({ onBack, onNavigate }: TeamTimelinePag
           <button
             type="button"
             onClick={openCreate}
-            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-xl bg-[#EA580C] px-3.5 text-xs font-semibold text-white shadow-2xs transition-colors hover:bg-[#C2410C] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#EA580C]/40"
+            className="btn-light-sweep inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-xl bg-[#EA580C] px-3.5 text-xs font-semibold text-white shadow-2xs transition-colors hover:bg-[#C2410C] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#EA580C]/40"
           >
             <Plus className="size-3.5" strokeWidth={2.5} />
             新增轨迹
@@ -449,96 +569,12 @@ export default function TeamTimelinePage({ onBack, onNavigate }: TeamTimelinePag
             ) : (
               <div className="space-y-10">
                 {groupedByYear.map((group) => (
-                  <section key={group.year} aria-label={`${group.year}年轨迹`}>
-                    {/* Year Chapter Header */}
-                    <div className="mb-5 flex items-center gap-3">
-                      <span className="font-mono text-2xl font-bold tracking-tight text-slate-900 tabular-nums">
-                        {group.year}
-                      </span>
-                      <span className="h-px flex-1 bg-slate-200/90" />
-                      <span className="rounded-full bg-slate-200/60 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-slate-500 tabular-nums">
-                        {group.items.length} 条记录
-                      </span>
-                    </div>
-
-                    {/* Vertical Timeline Spine + Cards */}
-                    <div className="relative space-y-5 pl-6 sm:pl-24">
-                      {/* Spine Line */}
-                      <div
-                        aria-hidden="true"
-                        className="absolute bottom-3 left-[7px] top-3 w-px bg-slate-200 sm:left-[76px]"
-                      />
-
-                      {group.items.map((record, idx) => (
-                        <motion.article
-                          key={record.id}
-                          initial={{ opacity: 0, y: 12 }}
-                          animate={{ opacity: 1, y: 0 }}
-                          transition={{ delay: Math.min(idx * 0.04, 0.25), duration: 0.25 }}
-                          className="group relative"
-                        >
-                          {/* Desktop Month Label on the Left of Spine */}
-                          <div className="pointer-events-none absolute -left-24 top-5 hidden w-16 text-right font-mono text-xs font-bold text-slate-400 tabular-nums transition-colors group-hover:text-[#EA580C] sm:block">
-                            {formatMonthOnly(record.date)}
-                          </div>
-
-                          {/* Timeline Anchor Dot */}
-                          <span
-                            aria-hidden="true"
-                            className="absolute -left-[22px] top-[23px] flex size-3.5 items-center justify-center rounded-full border-2 border-[#EA580C] bg-white shadow-2xs transition-transform duration-200 group-hover:scale-125 sm:-left-[27px]"
-                          >
-                            <span className="size-1.5 rounded-full bg-[#EA580C]" />
-                          </span>
-
-                          {/* Milestone Card */}
-                          <div
-                            onDoubleClick={() => openEdit(record)}
-                            className="rounded-[20px] border border-black/[0.06] bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_10px_28px_-14px_rgba(15,23,42,0.08)] transition-all duration-200 hover:border-orange-200/90 hover:shadow-[0_4px_12px_rgba(15,23,42,0.05),0_16px_36px_-18px_rgba(234,88,12,0.16)] sm:p-6"
-                          >
-                            <div className="flex items-start justify-between gap-3">
-                              <div className="min-w-0">
-                                <div className="flex flex-wrap items-center gap-2">
-                                  <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-600 tabular-nums">
-                                    <Calendar className="size-3 text-slate-400" />
-                                    {formatDate(record.date)}
-                                  </span>
-                                </div>
-                                <h2 className="mt-2.5 text-lg font-bold leading-snug tracking-[-0.02em] text-slate-950">
-                                  {highlightTeamPhrase(record.title)}
-                                </h2>
-                              </div>
-
-                              <button
-                                type="button"
-                                onClick={() => openEdit(record)}
-                                title={`编辑“${record.title}”`}
-                                aria-label={`编辑${record.title}`}
-                                className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-transparent text-slate-400 transition-colors hover:border-orange-200 hover:bg-orange-50 hover:text-[#EA580C] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#EA580C]/30"
-                              >
-                                <Pencil className="size-3.5" />
-                              </button>
-                            </div>
-
-                            <p className="mt-3 whitespace-pre-wrap break-words text-sm leading-7 text-slate-600">
-                              {record.content ? highlightTeamPhrase(record.content) : '暂无详细记录'}
-                            </p>
-
-                            {record.challenge && (
-                              <div className="mt-4 rounded-xl border-l-2 border-[#EA580C] bg-[#FFF7ED]/75 px-4 py-3 text-xs leading-6 text-[#9A3412]">
-                                <div className="mb-1 flex items-center gap-1.5 font-bold text-[#C2410C]">
-                                  <Lightbulb className="size-3.5 shrink-0" />
-                                  <span>困难 / 思考</span>
-                                </div>
-                                <p className="whitespace-pre-wrap break-words font-medium text-[#7C2D12]">
-                                  {highlightTeamPhrase(record.challenge)}
-                                </p>
-                              </div>
-                            )}
-                          </div>
-                        </motion.article>
-                      ))}
-                    </div>
-                  </section>
+                  <TimelineYearSection
+                    key={group.year}
+                    year={group.year}
+                    items={group.items}
+                    onEdit={openEdit}
+                  />
                 ))}
 
                 {/* End-of-timeline Quick Add Action */}
