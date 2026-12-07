@@ -33,7 +33,7 @@ export function createInsightsStore(file) {
   db.prepare("UPDATE reports SET status='queued',attempts=0,next_attempt=0,error='',truncations=1 WHERE status='error' AND error=?")
     .run('建议输出截断，已有建议已保留');
   // In-flight requests interrupted by a restart have unknown outcomes, never invented failures.
-  db.exec("UPDATE operations SET status='unknown' WHERE status IN ('running','queued'); UPDATE reports SET status='queued' WHERE status='running';");
+  db.exec("UPDATE operations SET status='unknown',data=json_set(data,'$.outcomeReason','service_restarted') WHERE status IN ('running','queued'); UPDATE reports SET status='queued' WHERE status='running';");
   function applyEvent(e) {
     if (!e || !MODULES[e.module] || !/^[\w-]{1,100}$/.test(e.id || '')) return;
     const at = Number(e.at) || Date.now();
@@ -66,7 +66,7 @@ export function createInsightsStore(file) {
 
   function summary(from, to) {
     const r = insightRange(from, to);
-    const rows = db.prepare('SELECT * FROM operations WHERE started>=? AND started<? ORDER BY started,id').all(r.start, r.end);
+    const rows = db.prepare('SELECT * FROM operations WHERE started>=? AND started<? ORDER BY started,rowid').all(r.start, r.end);
     const stageEvents = db.prepare("SELECT at,kind,data FROM events WHERE at>=? AND at<? AND kind IN ('stage','retry') ORDER BY at,rowid").all(r.start, r.end);
     const stageByOperation = new Map();
     for (const event of stageEvents) {
@@ -82,12 +82,13 @@ export function createInsightsStore(file) {
       const cohortId = 'cohort:' + row.module + ':' + (meta.browser || 'unknown') + ':' + (meta.model || 'unknown');
       const cohort = cohortMap.get(cohortId) || { id: cohortId, module: row.module, browser: meta.browser || 'unknown', model: meta.model || 'unknown', calls: 0, failed: 0, succeeded: 0 };
       cohort.calls++; if (row.status === 'failed') cohort.failed++; if (row.status === 'succeeded') cohort.succeeded++; cohortMap.set(cohortId, cohort);
-      const m = grouped.get(row.module) || { id: row.module, label: MODULES[row.module], calls: 0, succeeded: 0, failed: 0, unknown: 0, cancelled: 0, queued: 0, durations: [], waits: [] };
-      m.calls++; if (['succeeded', 'failed', 'cancelled'].includes(row.status)) m[row.status]++; else m.unknown++;
+      const m = grouped.get(row.module) || { id: row.module, label: MODULES[row.module], calls: 0, succeeded: 0, failed: 0, unknown: 0, cancelled: 0, queued: 0, running: 0, durations: [], waits: [] };
+      m.calls++; if (['succeeded', 'failed', 'cancelled', 'queued', 'running'].includes(row.status)) m[row.status]++; else m.unknown++;
       if (row.ended && ['succeeded', 'failed'].includes(row.status)) m.durations.push(row.ended - row.started);
       m.waits.push(row.queued); grouped.set(row.module, m);
-      const flow = workflows.get(row.workflow) || { id: row.workflow, module: row.module, steps: [], failedAt: 0, completedAt: 0 };
+      const flow = workflows.get(row.workflow) || { id: row.workflow, module: row.module, steps: [], failedAt: 0, completedAt: 0, operations: [] };
       flow.steps.push(row.stage);
+      flow.operations.push(row);
       if (row.status === 'failed') flow.failedAt = Math.max(flow.failedAt, row.ended || row.started);
       if (row.terminal && row.status === 'succeeded') flow.completedAt = Math.max(flow.completedAt, row.ended);
       workflows.set(row.workflow, flow);
@@ -126,17 +127,50 @@ export function createInsightsStore(file) {
     const modules = [...grouped.values()].map(({ durations, waits, ...m }) => ({ ...m, successRate: m.succeeded + m.failed ? m.succeeded / (m.succeeded + m.failed) : null, p95Ms: p95(durations), queueP95Ms: p95(waits) }));
     const stageStats = [...stages.values()].map(({ durations, ...s }) => ({ ...s, p95Ms: p95(durations) }));
     const flows = [...workflows.values()];
-    const flowStats = { observed: flows.length, completed: flows.filter(f => f.completedAt > f.failedAt).length, recovered: flows.filter(f => f.failedAt && f.completedAt > f.failedAt).length, unresolved: flows.filter(f => !f.completedAt || f.failedAt > f.completedAt).length };
+    const flowStats = { observed: flows.length, completed: 0, recovered: 0, failed: 0, cancelled: 0, inProgress: 0, unknown: 0, unresolved: 0, successRate: null };
+    const workflowModules = new Map();
+    for (const flow of flows) {
+      // Use the latest product-producing attempt, never an HTTP receipt as a final result.
+      const terminal = flow.operations.filter(o => o.terminal).at(-1);
+      const latest = terminal || flow.operations.at(-1);
+      const status = terminal?.status === 'succeeded' ? 'completed'
+        : terminal?.status === 'failed' ? 'failed'
+        : terminal?.status === 'cancelled' ? 'cancelled'
+        : ['running', 'queued'].includes(latest.status) ? 'inProgress' : 'unknown';
+      flow.outcome = status;
+      flowStats[status]++;
+      const module = workflowModules.get(flow.module) || { id: flow.module, label: MODULES[flow.module], observed: 0, completed: 0, failed: 0, cancelled: 0, inProgress: 0, unknown: 0, recovered: 0 };
+      module.observed++; module[status]++;
+      if (status === 'completed' && flow.operations.some(o => o.status === 'failed' && (o.ended || o.started) <= (terminal.ended || terminal.started))) { flowStats.recovered++; module.recovered++; }
+      workflowModules.set(flow.module, module);
+    }
+    flowStats.unresolved = flowStats.observed - flowStats.completed;
+    flowStats.successRate = flowStats.completed + flowStats.failed ? flowStats.completed / (flowStats.completed + flowStats.failed) : null;
+    const workflowByModule = [...workflowModules.values()].map(m => ({ ...m, successRate: m.completed + m.failed ? m.completed / (m.completed + m.failed) : null }));
+    const unknownBreakdown = { total: 0, linkedToFinalResult: 0, serviceRestarted: 0, responseInterrupted: 0, streamIncomplete: 0, resultNotObserved: 0, unclassified: 0, queuedOperations: rows.filter(o => o.status === 'queued').length, runningOperations: rows.filter(o => o.status === 'running').length };
+    const flowMap = new Map(flows.map(f => [f.id, f]));
+    for (const row of rows.filter(o => o.status === 'unknown')) {
+      unknownBreakdown.total++;
+      const reason = parse(row.data).outcomeReason;
+      const resolved = ['completed', 'failed', 'cancelled'].includes(flowMap.get(row.workflow)?.outcome);
+      const bucket = !row.terminal && resolved ? 'linkedToFinalResult'
+        : ({ service_restarted: 'serviceRestarted', response_interrupted: 'responseInterrupted', stream_incomplete: 'streamIncomplete', result_not_observed: 'resultNotObserved' })[reason] || 'unclassified';
+      unknownBreakdown[bucket]++;
+    }
+    const measurement = { id: 'measurement', version: 2, zeroDurationFailureRecords: rows.filter(o => o.status === 'failed' && o.ended === o.started).length,
+      note: '操作次数包含提交、处理步骤和重试，不能当作不同视频数。历史记录可能含重复失败，不改写历史。零耗时失败仅为待核查线索，不能自动认定全是重复。最终完成不代表成片满意。刷新与重试只是行为总量，未建立与等待原因的因果关系。阶段耗时由状态事件间隔估计，不是纯模型耗时或预计剩余时间。' };
+
     const phases = [...phaseMap.values()].map(({ durations, ...p }) => ({ ...p, p95Ms: p95(durations) }));
     const facts = [
-      { id: 'workflows', ...flowStats }, { id: 'habits', ...habits },
+      { id: 'workflows', ...flowStats }, { id: 'unknown_results', ...unknownBreakdown }, measurement,
+      ...workflowByModule.map(m => ({ ...m, id: 'workflow_module:' + m.id })), { id: 'habits', ...habits },
       { id: 'profile_reuse', profilesUsedAcrossMultipleFlows: [...profileReuse.values()].filter(flows => flows.size > 1).length, note: '相同目标产品设置用于多个流程，不代表重复手工填写' },
-      ...modules.map(m => ({ id: 'module:' + m.id, ...m })), ...stageStats, ...phases, ...cohortMap.values(),
+      ...modules.map(m => ({ ...m, id: 'module:' + m.id })), ...stageStats, ...phases, ...cohortMap.values(),
     ];
     const earliestEvent = db.prepare('SELECT MIN(at) at FROM events').get().at;
-    return { from, to, eventCoverageFrom: earliestEvent ? beijingDay(earliestEvent) : null, modules, stages: stageStats, phases, workflows: flowStats, habits, facts,
+    return { from, to, eventCoverageFrom: earliestEvent ? beijingDay(earliestEvent) : null, modules, stages: stageStats, phases, workflows: flowStats, workflowByModule, unknownBreakdown, measurement, habits, facts,
       recent: rows.slice(-40).reverse().map(row => ({ ...row, data: parse(row.data), stages: stageByOperation.get(row.id) || [] })),
-      coverage: '仅统计接入后的关键操作。排队、取消及未知不计入接口成功率；整条流程完成需观测到明确成品结果。跨日或未带相同任务标识的重试可能无法关联。行为明细最多保留90天或最近10万条，更早的明细可能已清理；报告证据快照另行保留。播放/下载不代表满意，活跃时间和修订字符范围为估计值。' };
+      coverage: '最终结果按所选范围内同流程最新成品尝试统计，仅明确完成和最终失败计入流程成功率。未知与正常排队分别列示；旧版历史未知原因可能无法补回。仅统计接入后的关键操作。排队、取消及未知不计入接口成功率；整条流程完成需观测到明确成品结果。跨日或未带相同任务标识的重试可能无法关联。行为明细最多保留90天或最近10万条，更早的明细可能已清理；报告证据快照另行保留。播放/下载不代表满意，活跃时间和修订字符范围为估计值。' };
   }
   function enqueue(kind, from, to) {
     insightRange(from, to);
@@ -161,8 +195,8 @@ export function createInsightsStore(file) {
     const facts = new Set(snapshot.facts.map(f => f.id));
     const items = output.suggestions.map(item => {
       if (!item || !Array.isArray(item.evidenceIds) || !item.evidenceIds.length || item.evidenceIds.some(id => !facts.has(id))) throw new Error('建议缺少可核查的证据');
-      for (const key of ['title', 'impact', 'action', 'validation']) if (typeof item[key] !== 'string' || !item[key].trim()) throw new Error('建议字段不完整');
-      return Object.fromEntries(['title', 'impact', 'action', 'validation', 'confidence', 'evidenceIds'].map(k => [k, k === 'evidenceIds' ? item[k].slice(0, 5) : k === 'confidence' ? (['high', 'medium', 'low'].includes(item[k]) ? item[k] : 'low') : String(item[k] || '').slice(0, 600)]));
+      for (const key of ['title', 'impact', 'action', 'validation', 'existingCapability', 'gap', 'missingEvidence']) if (typeof item[key] !== 'string' || !item[key].trim()) throw new Error('建议字段不完整');
+      return Object.fromEntries(['title', 'impact', 'action', 'validation', 'existingCapability', 'gap', 'missingEvidence', 'confidence', 'evidenceIds'].map(k => [k, k === 'evidenceIds' ? item[k].slice(0, 5) : k === 'confidence' ? (['high', 'medium', 'low'].includes(item[k]) ? item[k] : 'low') : String(item[k] || '').slice(0, 600)]));
     });
     db.exec('BEGIN IMMEDIATE');
     try {

@@ -198,7 +198,7 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
       const response = await fetch(`/api/usage-insights/export?${new URLSearchParams({ range, from: customFrom, to: customTo })}`, { credentials: 'include' });
       const bundle = await response.json();
       if (!response.ok) throw new Error(bundle.error || '诊断包生成失败');
-      const suffix = bundle.faultCompleteness?.truncated || bundle.insights?.completeness?.truncated || bundle.insights?.incomplete || bundle.insights?.dropped ? ' 包内已标注数据缺失或截取情况，缩小日期可补充明细。' : '';
+      const suffix = bundle.faultCompleteness?.truncated || bundle.insights?.completeness?.truncated || bundle.insights?.incomplete || bundle.insights?.dropped || bundle.learningReferences?.incomplete || bundle.learningReferences?.truncated || bundle.learningReferences?.dropped || bundle.learningReferences?.pending ? ' 包内已标注数据缺失或截取情况，缩小日期可补充明细。' : '';
       const text = JSON.stringify(bundle, null, 2);
       const blob = new Blob([text], { type: 'application/json;charset=utf-8' });
       const saveFile = () => {

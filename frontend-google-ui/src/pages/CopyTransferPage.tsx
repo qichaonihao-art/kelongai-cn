@@ -1,3 +1,4 @@
+import LearningReferenceReceipt, { type LearningReceipt } from '../components/LearningReferenceReceipt';
 import { usageSession } from '../lib/usageTelemetry';
 import { useEffect, useRef, useState, type DragEvent } from 'react';
 import {
@@ -63,6 +64,7 @@ interface Sentence {
   needsReview: boolean;
 }
 interface Row {
+  learningUsage?: LearningReceipt;
   key: string;
   file?: File;
   fileName: string;
@@ -965,13 +967,13 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
       const stoppedAfterAnalyze = stopRequestedRef.current;
       const doneAnalyzeProgress = advanceProgress(analyzeMax);
       const reviewedRow: Row = {
-        ...row, sourceId, sourceUrl, planId: plan.planId, sentences: plan.sentences, speakers: plan.speakers,
+        ...row, sourceId, sourceUrl, planId: plan.planId, learningUsage: plan.learningUsage, sentences: plan.sentences, speakers: plan.speakers,
         revisions: plan.sentences.map((s: Sentence) => s.revised), needsReview: pauseForReview,
         humanConfirmed: false, approved: !pauseForReview, stage: pauseForReview ? '待确认' : '待生成', detail: stoppedAfterAnalyze ? '已停止后续生成（文案分析已保留，可随时继续）' : pauseForReview ? '等待试听并核对文案' : '文案分析完成，自动生成 MP3', progress: doneAnalyzeProgress,
         analyzeElapsedMs,
       };
       patch(row.key, {
-        planId: plan.planId, sentences: plan.sentences, speakers: plan.speakers, revisions: plan.sentences.map((s: Sentence) => s.revised), reviewImages: images?.target ? images : undefined,
+        planId: plan.planId, learningUsage: plan.learningUsage, sentences: plan.sentences, speakers: plan.speakers, revisions: plan.sentences.map((s: Sentence) => s.revised), reviewImages: images?.target ? images : undefined,
         needsReview: pauseForReview, humanConfirmed: false, stage: pauseForReview ? '待确认' : '待生成', approved: !pauseForReview, detail: stoppedAfterAnalyze ? '已停止后续生成（文案分析已保留，可随时继续）' : pauseForReview ? '等待试听并核对文案' : '文案分析完成，自动生成 MP3', progress: doneAnalyzeProgress,
         analyzeElapsedMs,
       });
@@ -2416,6 +2418,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
                               </span>
                             )}
                           </div>
+                          <LearningReferenceReceipt receipt={row.learningUsage} />
                           {row.detail && row.stage !== '已完成' && (
                             <p className={cn('mt-0.5 text-xs', row.stage === '失败' ? 'text-rose-600' : 'text-slate-500')}>
                               {row.detail}

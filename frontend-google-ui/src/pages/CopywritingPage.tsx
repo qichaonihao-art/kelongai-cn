@@ -1,3 +1,4 @@
+import LearningReferenceReceipt, { type LearningReceipt } from '../components/LearningReferenceReceipt';
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import {
   AlertCircle,
@@ -243,6 +244,7 @@ function ScriptCard({
   direction,
   title,
   fullText,
+  learningUsage,
   initialDraft,
   isLiked,
   savedId,
@@ -261,6 +263,7 @@ function ScriptCard({
   direction: string;
   title?: string;
   fullText: string;
+  learningUsage?: LearningReceipt;
   initialDraft: string;
   isLiked: boolean;
   savedId: string | null;
@@ -379,6 +382,7 @@ function ScriptCard({
         )}
       </div>
 
+      <LearningReferenceReceipt receipt={learningUsage} />
       <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
         <div className="flex flex-wrap items-center gap-1.5">
           <button
@@ -668,7 +672,7 @@ export default function CopywritingPage({
           learnedState: 'idle',
         }))
       );
-      setNotice(`已结合团队记忆生成 ${copies.length} 条${meta.shortLabel}口播文案。点击正文即可直接修改。`);
+      setNotice(`已生成 ${copies.length} 条${meta.shortLabel}口播文案。点击正文即可直接修改。`);
     } catch (e) {
       setError(e instanceof Error ? e.message : '原创文案生成失败');
     } finally {
@@ -925,7 +929,7 @@ export default function CopywritingPage({
           <div className="flex flex-wrap items-center gap-2">
             <span className="inline-flex items-center gap-1.5 font-semibold text-teal-900">
               <Brain className="size-4 text-teal-700" />
-              当前已自动加载的团队记忆
+              当前可匹配的团队记忆（生成前预览）
             </span>
             {hasBrainMemory && learningPreview ? (
               <>
@@ -1317,6 +1321,7 @@ export default function CopywritingPage({
                     direction={item.direction}
                     title={item.title}
                     fullText={item.fullText}
+                    learningUsage={item.learningUsage}
                     initialDraft={item.initialDraft}
                     isLiked={item.isLiked}
                     savedId={item.savedId}
@@ -1404,6 +1409,7 @@ export default function CopywritingPage({
                     badgeTone="zinc"
                     direction={item.version}
                     fullText={item.content}
+                    learningUsage={item.learningUsage}
                     initialDraft={item.initialDraft}
                     isLiked={item.isLiked}
                     savedId={item.savedId}

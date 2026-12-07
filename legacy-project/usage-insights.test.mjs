@@ -8,6 +8,7 @@ import { Worker } from 'node:worker_threads';
 import { createInsightsStore, beijingDay, insightRange } from './usage-insights-store.mjs';
 import { classifyInsightRoute, createUsageInsights } from './usage-insights.mjs';
 
+const reviewContext = { existingCapability: '已有阶段进度与失败重试', gap: '当前结果关联情况待核查', missingEvidence: '需核对任务最终产物与阶段记录' };
 const day = '2026-12-05', base = Date.parse(day + 'T10:00:00+08:00');
 let seq = 0;
 function emit(store, kind, data, at = base, module = 'copy_transfer') { store.ingest({ id: 'event-' + (++seq), at, module, kind, data }); }
@@ -71,7 +72,7 @@ test('reports require real evidence, keep reviewed suggestions and snapshot hist
     emit(store, 'finish', { operation: 'one', status: 'succeeded' }, base + 100);
     const snapshot = store.summary(day, day);
     const report = store.enqueue('manual', day, day);
-    const item = { title: '核查流程', evidenceIds: ['workflows'], impact: '样本少，影响待核查', action: '继续观察', confidence: 'low', validation: '比较后续一周结果' };
+    const item = { ...reviewContext, title: '核查流程', evidenceIds: ['workflows'], impact: '样本少，影响待核查', action: '继续观察', confidence: 'low', validation: '比较后续一周结果' };
     assert.throws(() => store.saveSuggestions(report, snapshot, { suggestions: [{ ...item, evidenceIds: ['invented-id'] }] }), /证据/);
     store.saveSuggestions(report, snapshot, { suggestions: [item] });
     const suggestion = store.reportList()[0].suggestions[0];
@@ -132,7 +133,7 @@ test('background analysis yields to real requests, validates suggestions and rec
   assert.equal((await service.request('get')).reports[0].attempts, 0);
   interruption.res.emit('finish');
   await until(() => calls === 2);
-  worker.postMessage({ type: 'test-response', output: { suggestions: [{ title: '继续核查', evidenceIds: ['workflows'], impact: '样本少', action: '观察后续使用', confidence: 'low', validation: '比较下周数据' }] } });
+  worker.postMessage({ type: 'test-response', output: { suggestions: [{ ...reviewContext, title: '继续核查', evidenceIds: ['workflows'], impact: '样本少', action: '观察后续使用', confidence: 'low', validation: '比较下周数据' }] } });
   const report = await until(async () => { const d = await service.request('get'); return d.reports[0].status === 'ready' && d; });
   assert.equal(report.reports[0].suggestions.length, 1);
   assert.equal(JSON.stringify(report).includes('PRIVATE'), false);
@@ -153,6 +154,12 @@ test('truncated analysis retries with more room and fewer suggestions without sa
   await service.request('analyze', { from: today, to: today });
   await until(() => calls.length === 1);
   assert.equal(calls[0].max_tokens, 4096);
+  const analysisInput = JSON.parse(calls[0].messages.at(-1).content);
+  assert.ok(analysisInput.facts.some(f => f.id === 'unknown_results'));
+  assert.ok(analysisInput.facts.some(f => f.id === 'measurement'));
+  assert.ok(analysisInput.existingCapabilities.some(c => c.includes('后台执行')));
+  assert.match(calls[0].messages[0].content, /不能用刷新.*总量推断/);
+  assert.match(calls[0].messages[0].content, /existingCapability/);
   for (let i = 1; i <= 2; i++) {
     worker.postMessage({ type: 'test-response', finishReason: 'length', content: '{"suggestions":[' });
     await until(() => calls.length === i + 1);
@@ -163,7 +170,7 @@ test('truncated analysis retries with more room and fewer suggestions without sa
     assert.equal(calls[i].max_tokens, 6144);
     assert.match(calls[i].messages[1].content, new RegExp(`最多输出${i === 1 ? 3 : 1}条`));
   }
-  worker.postMessage({ type: 'test-response', output: { suggestions: [{ title: '核查耗时', evidenceIds: ['workflows'], impact: '样本有限', action: '观察慢任务', confidence: 'low', validation: '比较次日耗时' }] } });
+  worker.postMessage({ type: 'test-response', output: { suggestions: [{ ...reviewContext, title: '核查耗时', evidenceIds: ['workflows'], impact: '样本有限', action: '观察慢任务', confidence: 'low', validation: '比较次日耗时' }] } });
   const report = await until(async () => { const r = (await service.request('get')).reports[0]; return r.status === 'ready' && r; });
   assert.equal(report.suggestions.length, 1);
   assert.equal(report.error, '');
@@ -178,7 +185,7 @@ test('old exhausted truncation reports recover once and retain evidence and revi
   emit(store, 'start', { operation: 'migration-one', stage: 'render', terminal: true });
   emit(store, 'finish', { operation: 'migration-one', status: 'succeeded' }, base + 100);
   const report = store.enqueue('manual', day, day);
-  store.saveSuggestions(report, store.summary(day, day), { suggestions: [{ title: '旧建议', evidenceIds: ['workflows'], impact: '保留依据', action: '继续观察', confidence: 'low', validation: '比较下周' }] });
+  store.saveSuggestions(report, store.summary(day, day), { suggestions: [{ ...reviewContext, title: '旧建议', evidenceIds: ['workflows'], impact: '保留依据', action: '继续观察', confidence: 'low', validation: '比较下周' }] });
   const suggestion = store.reportList()[0].suggestions[0];
   store.decide(suggestion.id, 'implemented', '等待验证');
   const snapshot = store.reportList()[0].snapshot;
@@ -343,4 +350,80 @@ test('terminal retry counter update closes the last attempt without inventing a 
   assert.equal(result.summary.habits.observedRetries, 2);
   assert.equal(result.operations.filter(o => o.started === o.ended).length, 0);
   assert.equal(result.operations.at(-1).data.failure, 'final failure');
+});
+
+test('final workflow outcomes distinguish attempts, cancellation, pending work and same-millisecond recovery', () => {
+  const store = createInsightsStore(':memory:');
+  try {
+    emit(store, 'start', { operation: 'first', workflow: 'retried', terminal: true });
+    emit(store, 'finish', { operation: 'first', status: 'failed' });
+    emit(store, 'start', { operation: 'second', workflow: 'retried', terminal: true });
+    emit(store, 'finish', { operation: 'second', status: 'succeeded' });
+    emit(store, 'start', { operation: 'cancel', workflow: 'cancelled', terminal: true });
+    emit(store, 'finish', { operation: 'cancel', status: 'cancelled' });
+    emit(store, 'start', { operation: 'waiting', workflow: 'pending', terminal: true, queued: true });
+    emit(store, 'start', { operation: 'uncertain', workflow: 'unknown', terminal: true });
+    emit(store, 'finish', { operation: 'uncertain', status: 'unknown' });
+    emit(store, 'start', { operation: 'last-failed', workflow: 'failed', terminal: true });
+    emit(store, 'finish', { operation: 'last-failed', status: 'failed' });
+    const s = store.summary(day, day);
+    assert.equal(s.workflows.observed, 5);
+    assert.equal(s.workflows.completed, 1);
+    assert.equal(s.workflows.recovered, 1);
+    assert.equal(s.workflows.failed, 1);
+    assert.equal(s.workflows.cancelled, 1);
+    assert.equal(s.workflows.inProgress, 1);
+    assert.equal(s.workflows.unknown, 1);
+    assert.equal(s.workflows.successRate, 0.5);
+    assert.equal(s.workflowByModule[0].observed, 5);
+    assert.equal(s.modules[0].failed, 2, 'attempt failures are not final failed tasks');
+    assert.ok(s.facts.some(f => f.id === 'module:copy_transfer'));
+    assert.ok(s.facts.some(f => f.id === 'workflow_module:copy_transfer'));
+    assert.equal(s.measurement.zeroDurationFailureRecords, 2);
+  } finally { store.close(); }
+});
+
+test('unknown operation reasons do not turn linked final results or accepted work into unknown faults', () => {
+  const store = createInsightsStore(':memory:');
+  try {
+    emit(store, 'start', { operation: 'receipt', workflow: 'finished' });
+    emit(store, 'finish', { operation: 'receipt', status: 'unknown', meta: { outcomeReason: 'service_restarted' } });
+    emit(store, 'start', { operation: 'artifact', workflow: 'finished', terminal: true });
+    emit(store, 'finish', { operation: 'artifact', status: 'succeeded' }, base + 1);
+    for (const reason of ['service_restarted', 'response_interrupted', 'stream_incomplete', 'result_not_observed', 'unclassified']) {
+      emit(store, 'start', { operation: reason, terminal: true });
+      emit(store, 'finish', { operation: reason, status: 'unknown', meta: { outcomeReason: reason } });
+    }
+    emit(store, 'start', { operation: 'accepted', terminal: true });
+    emit(store, 'finish', { operation: 'accepted', status: 'queued', meta: { submissionAccepted: true } });
+    const s = store.summary(day, day);
+    assert.equal(s.unknownBreakdown.total, 6);
+    for (const key of ['linkedToFinalResult', 'serviceRestarted', 'responseInterrupted', 'streamIncomplete', 'resultNotObserved', 'unclassified', 'queuedOperations']) assert.equal(s.unknownBreakdown[key], 1, key);
+    assert.equal(s.workflows.completed, 1);
+    assert.equal(s.workflows.unknown, 5);
+    assert.equal(s.workflows.inProgress, 1);
+    assert.equal(s.workflows.failed, 0);
+  } finally { store.close(); }
+});
+
+test('new suggestions require existing capability, specific gap and missing evidence without replacing reviewed reports', () => {
+  const store = createInsightsStore(':memory:');
+  try {
+    const report = store.enqueue('manual', day, day);
+    const snapshot = store.summary(day, day);
+    const item = { ...reviewContext, title: '核查未知结果', evidenceIds: ['unknown_results'], impact: '结果需要核对', action: '先核对产物和任务记录', validation: '比较最终状态的一致性', confidence: 'low' };
+    store.saveSuggestions(report, snapshot, { suggestions: [item] });
+    const suggestion = store.reportList()[0].suggestions[0];
+    store.decide(suggestion.id, 'implemented', '保留人工备注');
+    for (const key of ['existingCapability', 'gap', 'missingEvidence']) {
+      const incomplete = { ...item }; delete incomplete[key];
+      assert.throws(() => store.saveSuggestions(report, snapshot, { suggestions: [incomplete] }), /字段不完整/);
+    }
+    const saved = store.reportList()[0];
+    assert.equal(saved.suggestions[0].content.existingCapability, item.existingCapability);
+    assert.equal(saved.suggestions[0].content.gap, item.gap);
+    assert.equal(saved.suggestions[0].content.missingEvidence, item.missingEvidence);
+    assert.equal(saved.suggestions[0].note, '保留人工备注');
+    assert.equal(saved.snapshot.measurement.version, 2);
+  } finally { store.close(); }
 });

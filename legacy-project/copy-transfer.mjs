@@ -290,20 +290,21 @@ export function createCopyTransferService({ uploadTempDir, voiceService, exec, e
     onProgress('核对转写时间轴', 74);
     const sentences = normalizeCopySentences(separated.sentences, separated.endSeconds);
     onProgress('Flash 对照产品信息修改文案', 78);
-    const edits = await editText({ sentences, profile, painting, onProgress });
+    const planId = randomBytes(12).toString('hex');
+    let learningUsage;
+    const edits = await editText({ sentences, profile, painting, onProgress, learningTaskId: planId, onLearningUsage: receipt => { learningUsage = receipt; } });
     const revised = applyCopyEdits(sentences, edits);
     const speakerMap = new Map(separated.speakers.map((sp) => [String(sp.speakerId), sp]));
     const needsReview = Boolean(painting) || separated.speakers.length > 1 || revised.some((s) => s.needsReview || (s.changes.length && (!speakerMap.has(s.speakerId) || speakerMap.get(s.speakerId).durationSeconds < 3)));
-    const planId = randomBytes(12).toString('hex');
     const plan = {
-      sourceId, planId, profile, sentences: revised, speakers: separated.speakers,
+      sourceId, planId, learningUsage, profile, sentences: revised, speakers: separated.speakers,
       vocalId: separated.vocalId, musicId: separated.musicId,
       duration: separated.endSeconds, expiresAt: Date.now() + TTL_MS,
     };
     plans.set(planId, plan);
     setTimeout(() => plans.delete(planId), TTL_MS).unref?.();
     onProgress('文案分析完成', 100);
-    return { planId, profile, sentences: revised, speakers: separated.speakers.map(({ speakerId, label, durationSeconds, vocalUrl }) => ({ speakerId, label, durationSeconds, vocalUrl })), needsReview, duration: plan.duration };
+    return { planId, learningUsage, profile, sentences: revised, speakers: separated.speakers.map(({ speakerId, label, durationSeconds, vocalUrl }) => ({ speakerId, label, durationSeconds, vocalUrl })), needsReview, duration: plan.duration };
   }
 
   async function render(body, req, onProgress = () => {}) {

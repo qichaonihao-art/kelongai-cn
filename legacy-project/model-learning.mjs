@@ -152,6 +152,7 @@ export function buildLearningContext(records, profile, options = {}) {
 
   // Cross-category theme ideas (same theme across 挂画/贴画/摆台): only share abstract blueprint/storytelling, never physical form claims.
   const crossCategoryIdeas = [];
+  const crossSources = [];
   if (targetCategory && queryCore.size > 0) {
     const crossCandidates = scored
       .filter(x => !x.sameOrCompatibleCategory && x.coreOverlap >= 2)
@@ -160,6 +161,7 @@ export function buildLearningContext(records, profile, options = {}) {
       const bp = normalizeBlueprint(r.analysis.blueprint);
       const hasIdea = bp.hook || bp.story || bp.closing || (r.analysis.rules && r.analysis.rules.length);
       if (!hasIdea) continue;
+      crossSources.push(r);
       crossCategoryIdeas.push({
         theme: r.analysis.product?.theme || r.analysis.product?.name || '',
         ...(r.starred ? { starred: true } : {}),
@@ -179,12 +181,15 @@ export function buildLearningContext(records, profile, options = {}) {
   const stylePlaybook = activePlaybook.filter(item => item.dimension !== 'avoid');
 
   const avoidAiTone = [];
+  const avoidSources = [];
+  const teamSources = [];
   const seenAvoid = new Set();
   for (const item of avoidItems) {
     const c = trim(item.content, 180);
     if (!c || seenAvoid.has(c)) continue;
     seenAvoid.add(c);
     avoidAiTone.push(c);
+    avoidSources.push({ kind: 'playbook', id: item.id, title: '团队去AI味偏好', excerpt: c, version: item.updatedAt, referenceType: 'avoid' });
     if (avoidAiTone.length >= (mode === 'creative' ? 8 : 4)) break;
   }
   if (avoidAiTone.length < (mode === 'creative' ? 8 : 4)) {
@@ -195,6 +200,7 @@ export function buildLearningContext(records, profile, options = {}) {
         if (!c || seenAvoid.has(c)) continue;
         seenAvoid.add(c);
         avoidAiTone.push(c);
+        avoidSources.push({ kind: 'sample', id: r.id, title: r.analysis.product?.name || '学习记录', excerpt: c, version: r.updatedAt, referenceType: 'avoid' });
         if (avoidAiTone.length >= (mode === 'creative' ? 8 : 4)) break;
       }
       if (avoidAiTone.length >= (mode === 'creative' ? 8 : 4)) break;
@@ -203,6 +209,7 @@ export function buildLearningContext(records, profile, options = {}) {
 
   let teamWriting = [];
   if (stylePlaybook.length > 0) {
+    teamSources.push(...stylePlaybook.slice(0, mode === 'creative' ? 10 : 6).map(item => ({ kind: 'playbook', id: item.id, title: '团队通用写法', excerpt: trim(item.content, 180), version: item.updatedAt, referenceType: 'writing' })));
     teamWriting = stylePlaybook.slice(0, mode === 'creative' ? 10 : 6).map(item =>
       item.dimension && item.dimension !== 'general' ? `[${item.dimension}] ${trim(item.content, 180)}` : trim(item.content, 180)
     );
@@ -214,6 +221,7 @@ export function buildLearningContext(records, profile, options = {}) {
         if (!rule || seenRules.has(rule)) continue;
         seenRules.add(rule);
         teamWriting.push(rule);
+        teamSources.push({ kind: 'sample', id: r.id, title: r.analysis.product?.name || '学习记录', excerpt: rule, version: r.updatedAt, referenceType: 'writing' });
         if (teamWriting.length >= 4) break;
       }
       if (teamWriting.length >= 4) break;
@@ -231,9 +239,16 @@ export function buildLearningContext(records, profile, options = {}) {
   while (payload.crossCategoryIdeas?.length && JSON.stringify(payload).length > maxChars) payload.crossCategoryIdeas.pop();
   if (payload.crossCategoryIdeas && !payload.crossCategoryIdeas.length) delete payload.crossCategoryIdeas;
 
-  return payload.examples.length || payload.teamWriting.length || payload.avoidAiTone?.length || payload.crossCategoryIdeas?.length
-    ? JSON.stringify(payload)
-    : '';
+  const text = payload.examples.length || payload.teamWriting.length || payload.avoidAiTone?.length || payload.crossCategoryIdeas?.length ? JSON.stringify(payload) : '';
+  if (typeof options.onSelection === 'function') {
+    const references = [
+      ...payload.examples.map(item => ({ kind: 'sample', id: item.recordId, title: item.product?.name || '学习记录', referenceType: 'example', excerpt: [...item.expressions, ...item.rules].join('；').slice(0, 400), version: readyRecords.find(r => r.id === item.recordId)?.updatedAt || '' })),
+      ...crossSources.slice(0, payload.crossCategoryIdeas?.length || 0).map(r => ({ kind: 'sample', id: r.id, title: r.analysis.product?.name || '跨品类思路', referenceType: 'cross_category', excerpt: JSON.stringify({ blueprint: r.analysis.blueprint, rules: (r.analysis.rules || []).slice(0, 2) }).slice(0, 400), version: r.updatedAt })),
+      ...teamSources, ...avoidSources,
+    ];
+    options.onSelection({ references: text ? references : [], selectionStatus: text ? 'matched' : readyRecords.length || activePlaybook.length ? 'no_match' : 'no_enabled_reference' });
+  }
+  return text;
 }
 
 export function createModelLearning({
@@ -249,6 +264,9 @@ export function createModelLearning({
   let unavailable = '';
   let nextId = 0;
   const pending = new Map();
+  const pendingReferenceUses = new Map();
+  let droppedReferenceUses = 0;
+  let cacheReady = false;
   let closing = false;
   let worker = null;
   let restartAttempts = 0;
@@ -303,11 +321,14 @@ export function createModelLearning({
       });
       nextWorker.on('message', message => {
         if (worker !== nextWorker) return;
+        if (message.type === 'reference-use-ack') pendingReferenceUses.delete(message.useId);
         if (message.type === 'ready') {
+          for (const receipt of pendingReferenceUses.values()) { try { nextWorker.postMessage({ type: 'reference-use', receipt }); } catch {} }
           restartAttempts = 0;
           try { nextWorker.postMessage({ type: 'foreground', count: foregroundCount }); } catch {}
         }
         if (message.type === 'cache') {
+          cacheReady = true;
           cache = message.records || [];
           if (Array.isArray(message.playbook)) playbookCache = message.playbook;
         }
@@ -319,7 +340,7 @@ export function createModelLearning({
           pending.delete(message.id);
           clearTimeout(p.timer);
           if (message.error) p.reject(new Error(message.error));
-          else p.resolve(message.result);
+          else p.resolve(p.action === 'reference-uses' ? { ...message.result, pending: pendingReferenceUses.size, dropped: droppedReferenceUses } : message.result);
         }
       });
       nextWorker.unref?.();
@@ -336,6 +357,7 @@ export function createModelLearning({
       foreground() {},
       context: () => '',
       creativeContext: () => '',
+      recordReferenceUse: () => ({ status: 'tracking_unavailable', references: [] }),
       creativePreview: () => ({ examplesCount: 0, starredCount: 0, teamWritingCount: 0, avoidCount: 0, crossCategoryCount: 0, totalReady: 0, matchedProducts: [] }),
       request: () => Promise.reject(new Error('模型学习后台未启动')),
       close: async () => {},
@@ -355,16 +377,23 @@ export function createModelLearning({
 
   return {
     capture(sample) { post({ type: 'capture', sample }); },
+    recordReferenceUse(selection, details) {
+      const receipt = { id: randomUUID(), createdAt: new Date().toISOString(), taskId: trim(details?.taskId, 120), module: trim(details?.module, 40), stage: trim(details?.stage, 60), status: details?.status === 'sent' ? 'sent' : 'unconfirmed', selectionStatus: selection?.selectionStatus || 'tracking_unavailable', references: selection?.references || [] };
+      if (pendingReferenceUses.size >= 300) { pendingReferenceUses.delete(pendingReferenceUses.keys().next().value); droppedReferenceUses++; }
+      pendingReferenceUses.set(receipt.id, receipt);
+      receipt.recorded = post({ type: 'reference-use', receipt });
+      return receipt;
+    },
     foreground(delta) {
       foregroundCount = Math.max(0, foregroundCount + (Number(delta) || 0));
       post({ type: 'foreground', count: foregroundCount });
     },
     context(profile, options = {}) {
-      return buildLearningContext(cache, profile, { ...options, playbook: playbookCache });
+      return buildLearningContext(cache, profile, { ...options, onSelection: selection => options.onSelection?.({ ...selection, selectionStatus: cacheReady ? selection.selectionStatus : 'tracking_unavailable' }), playbook: playbookCache });
     },
-    creativeContext(topicOrProfile) {
+    creativeContext(topicOrProfile, options = {}) {
       const profile = typeof topicOrProfile === 'string' ? { target: { name: topicOrProfile } } : topicOrProfile;
-      return buildLearningContext(cache, profile, { mode: 'creative', playbook: playbookCache });
+      return buildLearningContext(cache, profile, { ...options, onSelection: selection => options.onSelection?.({ ...selection, selectionStatus: cacheReady ? selection.selectionStatus : 'tracking_unavailable' }), mode: 'creative', playbook: playbookCache });
     },
     creativePreview(topicOrProfile) {
       const profile = typeof topicOrProfile === 'string' ? { target: { name: topicOrProfile } } : topicOrProfile;
@@ -401,7 +430,7 @@ export function createModelLearning({
         const id = ++nextId;
         const timeoutMs = action === 'playbook-synthesize' ? 50000 : 10000;
         const timer = setTimeout(() => { pending.delete(id); reject(new Error('模型学习响应超时')); }, timeoutMs);
-        pending.set(id, { resolve, reject, timer });
+        pending.set(id, { resolve, reject, timer, action });
         if (!post({ type: 'request', id, action, data })) {
           pending.delete(id);
           clearTimeout(timer);
@@ -464,6 +493,21 @@ if (!isMainThread && workerData?.modelLearning) {
   // Version timestamps must differ even for edits within the same millisecond.
   const latestStored = db.prepare('SELECT MAX(updatedAt) latest FROM (SELECT updatedAt FROM samples UNION ALL SELECT updatedAt FROM team_playbook)').get().latest;
   let lastMutationMs = Math.max(Date.now(), Date.parse(latestStored || '') || 0);
+  db.exec(`CREATE TABLE IF NOT EXISTS reference_uses (id TEXT PRIMARY KEY, createdAt TEXT NOT NULL, taskId TEXT NOT NULL, module TEXT NOT NULL, stage TEXT NOT NULL, status TEXT NOT NULL, selectionStatus TEXT NOT NULL, refs TEXT NOT NULL); CREATE INDEX IF NOT EXISTS reference_uses_created ON reference_uses(createdAt);`);
+  let referencePrunedAt = 0;
+  function referenceUses(data = {}) {
+    const from = /^\d{4}-\d{2}-\d{2}$/.test(data.from || '') ? data.from + 'T00:00:00+08:00' : '';
+    const to = /^\d{4}-\d{2}-\d{2}$/.test(data.to || '') ? new Date(Date.parse(data.to + 'T00:00:00+08:00') + 86400000).toISOString() : '';
+    const args = [from ? new Date(from).toISOString() : '', to];
+    const where = "WHERE (?='' OR createdAt>=?) AND (?='' OR createdAt<?) AND (?='' OR EXISTS (SELECT 1 FROM json_each(refs) WHERE json_extract(value,'$.id')=?))";
+    const params = [args[0], args[0], args[1], args[1], trim(data.recordId, 120), trim(data.recordId, 120)];
+    const all = db.prepare(`SELECT * FROM reference_uses ${where} ORDER BY createdAt DESC LIMIT 1000`).all(...params).map(r => ({ ...r, references: JSON.parse(r.refs), refs: undefined }));
+    const total = db.prepare(`SELECT count(*) n FROM reference_uses ${where}`).get(...params).n;
+    return { records: all, total, included: all.length, truncated: total > all.length, note: '仅从接入后记录；sent表示携带所列参考的请求返回成功，不代表模型采纳或效果提升。unconfirmed不计入已发送次数。' };
+  }
+  function sampleUsage() {
+    return new Map(db.prepare(`SELECT json_extract(j.value,'$.id') id, count(DISTINCT u.id) count, count(DISTINCT u.taskId) taskCount, max(u.createdAt) lastUsedAt FROM reference_uses u, json_each(u.refs) j WHERE u.status='sent' AND json_extract(j.value,'$.kind')='sample' GROUP BY json_extract(j.value,'$.id')`).all().map(r => [r.id, r]));
+  }
   function mutationTimestamp() {
     lastMutationMs = Math.max(Date.now(), lastMutationMs + 1);
     return new Date(lastMutationMs).toISOString();
@@ -675,7 +719,9 @@ if (!isMainThread && workerData?.modelLearning) {
   }
 
   async function request(action, data = {}) {
+    if (action === 'reference-uses') return referenceUses(data);
     if (action === 'list') {
+      const useStats = sampleUsage();
       const offset = Math.max(0, Math.floor(Number(data.offset) || 0));
       const limit = Math.min(100, Math.max(10, Math.floor(Number(data.limit) || 30)));
       const search = trim(data.search, 120);
@@ -686,7 +732,7 @@ if (!isMainThread && workerData?.modelLearning) {
       const where = `WHERE (?='' OR status=?) AND (?='' OR source=?) AND (?='' OR json_extract(analysis,'$.product.name')=?) AND (?=0 OR starred=1) AND (?='' OR instr(text,?)>0 OR instr(analysis,?)>0)`;
       const args = [status, status, source, source, product, product, starredOnly, search, search, search];
       return {
-        records: db.prepare(`SELECT * FROM samples ${where} ORDER BY starred DESC, updatedAt DESC LIMIT ? OFFSET ?`).all(...args, limit, offset).map(decode),
+        records: db.prepare(`SELECT * FROM samples ${where} ORDER BY starred DESC, updatedAt DESC LIMIT ? OFFSET ?`).all(...args, limit, offset).map(row => ({ ...decode(row), referenceUsage: useStats.get(row.id) || { count: 0, taskCount: 0, lastUsedAt: '' } })),
         total: db.prepare(`SELECT count(*) n FROM samples ${where}`).get(...args).n,
         counts: db.prepare('SELECT status,count(*) count FROM samples GROUP BY status').all(),
         sourceCounts: db.prepare('SELECT source,count(*) count FROM samples GROUP BY source').all(),
@@ -908,6 +954,20 @@ if (!isMainThread && workerData?.modelLearning) {
   }
 
   parentPort.on('message', m => {
+    if (m.type === 'reference-use') {
+      try {
+        const r = m.receipt;
+        if (!r?.id || !Array.isArray(r.references)) return;
+        db.prepare('INSERT OR IGNORE INTO reference_uses VALUES(?,?,?,?,?,?,?,?)').run(r.id, r.createdAt, r.taskId, r.module, r.stage, r.status, r.selectionStatus, JSON.stringify(r.references));
+        if (Date.now() - referencePrunedAt > 60000) {
+          db.prepare('DELETE FROM reference_uses WHERE createdAt<?').run(new Date(Date.now() - 90 * 86400000).toISOString());
+          db.exec('DELETE FROM reference_uses WHERE id IN (SELECT id FROM reference_uses ORDER BY createdAt DESC LIMIT -1 OFFSET 20000)');
+          referencePrunedAt = Date.now();
+        }
+        parentPort.postMessage({ type: 'reference-use-ack', useId: r.id });
+      } catch (e) { lastError = trim(e.message, 200); }
+      return;
+    }
     if (m.type === 'capture') {
       try { capture(m.sample); } catch (e) { lastError = trim(e.message, 200); }
       return;

@@ -355,3 +355,89 @@ test('starred samples get top retrieval priority, diffPreferences flow into avoi
   assert.equal(toggled.starred, false);
   assert.equal((await service.request('list')).starredCount, 0);
 });
+
+test('reference provenance follows the final bounded payload and preview never records a send', () => {
+  const rows = [
+    { id: 'kept', status: 'ready', updatedAt: '2026-12-07', analysis: analysis('五路财神摆件') },
+    { id: 'disabled', status: 'disabled', updatedAt: '2026-12-07', analysis: analysis('五路财神摆件') },
+  ];
+  let selection;
+  const raw = buildLearningContext(rows, { target: { name: '五路财神摆件' } }, { onSelection: value => { selection = value; } });
+  assert.ok(raw);
+  assert.equal(raw, buildLearningContext(rows, { target: { name: '五路财神摆件' } }));
+  assert.equal(selection.selectionStatus, 'matched');
+  assert.deepEqual(selection.references.filter(r => r.referenceType === 'example').map(r => r.id), JSON.parse(raw).examples.map(r => r.recordId));
+  assert.ok(selection.references.every(r => r.id !== 'disabled'));
+  const large = rows.map(r => ({ ...r, analysis: { ...r.analysis, expressions: ['长'.repeat(4000)] } }));
+  const bounded = JSON.parse(buildLearningContext(large, { target: { name: '五路财神摆件' } }, { onSelection: value => { selection = value; } }));
+  assert.equal(selection.references.filter(r => r.referenceType === 'example').length, bounded.examples.length);
+  buildLearningContext([], {}, { onSelection: value => { selection = value; } });
+  assert.equal(selection.selectionStatus, 'no_enabled_reference');
+});
+
+test('actual reference receipts persist, deduplicate source roles per request, count tasks and exclude unconfirmed requests', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'learning-use-'));
+  let service = createModelLearning({ runtimeStateDir: root, apiKey: '', baseUrl: '' });
+  t.after(async () => { await service.close(); await rm(root, { recursive: true, force: true }); });
+  service.capture({ source: 'voice-clone', text: '五路财神摆件放在桌上真耐看，放在玄关也很合适。' });
+  const row = (await service.request('list')).records[0];
+  await service.request('save', { id: row.id, analysis: analysis('五路财神摆件') });
+  let selection;
+  await waitFor(() => service.context({ target: { name: '五路财神摆件' } }, { onSelection: value => { selection = value; } }));
+  service.creativePreview({ target: { name: '五路财神摆件' } });
+  assert.equal((await service.request('reference-uses')).total, 0);
+  service.recordReferenceUse(selection, { taskId: 'task-1', module: 'copy_transfer', stage: '局部修改', status: 'sent' });
+  service.recordReferenceUse(selection, { taskId: 'task-1', module: 'copy_transfer', stage: '局部修改重试', status: 'sent' });
+  service.recordReferenceUse(selection, { taskId: 'task-2', module: 'copywriting', stage: '创作', status: 'unconfirmed' });
+  const stats = (await service.request('list')).records[0].referenceUsage;
+  assert.equal(stats.count, 2);
+  assert.equal(stats.taskCount, 1);
+  const history = await service.request('reference-uses', { recordId: row.id });
+  assert.equal(history.total, 3);
+  assert.equal(history.records.filter(r => r.status === 'sent').length, 2);
+  assert.ok(history.records.every(r => r.references.some(ref => ref.id === row.id && ref.version)));
+  assert.equal((await service.request('reference-uses', { recordId: 'not-a-record' })).total, 0);
+  await service.close();
+  service = createModelLearning({ runtimeStateDir: root, apiKey: '', baseUrl: '' });
+  assert.equal((await service.request('list')).records[0].referenceUsage.count, 2);
+  assert.equal((await service.request('reference-uses')).total, 3);
+});
+
+test('reference receipt replay after a lost acknowledgement does not double count', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'learning-replay-'));
+  let worker, dropAck = true;
+  const service = createModelLearning({ runtimeStateDir: root, apiKey: '', baseUrl: '', workerFactory: (url, options) => {
+    worker = new Worker(url, options);
+    const emit = worker.emit.bind(worker);
+    worker.emit = (name, message, ...args) => {
+      if (name === 'message' && message?.type === 'reference-use-ack' && dropAck) { dropAck = false; return true; }
+      return emit(name, message, ...args);
+    };
+    return worker;
+  } });
+  t.after(async () => { await service.close(); await rm(root, { recursive: true, force: true }); });
+  await service.request('list');
+  service.recordReferenceUse({ selectionStatus: 'matched', references: [{ kind: 'sample', id: 'source-a', referenceType: 'example', title: '记录A', version: 'v1' }] }, { module: 'copywriting', taskId: 'replay-task', stage: '生成', status: 'sent' });
+  assert.equal((await service.request('reference-uses')).total, 1);
+  await worker.terminate();
+  const recovered = await waitFor(async () => {
+    try { const result = await service.request('reference-uses'); return !result.pending && result; } catch { return false; }
+  });
+  assert.equal(recovered.total, 1);
+  assert.equal(recovered.records[0].taskId, 'replay-task');
+});
+
+test('copy transfer carries a reference receipt with its real analysis plan identifier', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'learning-plan-receipt-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const vocalId = 'c'.repeat(24);
+  await writeFile(path.join(root, `${vocalId}_vt_vocal.wav`), 'vocal');
+  let taskId;
+  const service = createCopyTransferService({ uploadTempDir: root, scheduleCleanup() {},
+    voiceService: { separateForCopy: async () => ({ vocalId, endSeconds: 5, sentences: [{ text: '这款摆台放在桌上真耐看。', speaker_id: 0, begin_time: 0, end_time: 4000 }], speakers: [{ speakerId: 0, vocalId, durationSeconds: 5 }] }) },
+    editText: async ({ learningTaskId, onLearningUsage }) => { taskId = learningTaskId; onLearningUsage({ id: 'receipt-a', taskId, status: 'sent', references: [] }); return []; },
+  });
+  const plan = await service.analyze({ sourceId: 'a'.repeat(24), profile: { source: { name: '摆台', usage: '摆在桌上' }, target: { name: '摆台', usage: '摆在桌上' } } });
+  assert.equal(plan.learningUsage.taskId, plan.planId);
+  assert.equal(plan.planId, taskId);
+});

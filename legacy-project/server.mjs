@@ -19635,7 +19635,7 @@ function buildCopyDirectionSpecs(count, uniform, productType = 'hanging') {
   return count === 5 ? [all[0], all[1], all[3], all[8], all[9]] : all;
 }
 
-function buildCopyLearningPromptSection(profile, productType) {
+function buildCopyLearningPromptSection(profile, productType, onSelection) {
   const category = copyProductLabel(productType);
   const rawContext = modelLearning.creativeContext({
     target: {
@@ -19646,17 +19646,18 @@ function buildCopyLearningPromptSection(profile, productType) {
       structure: profile?.structure || '',
       scenes: (profile?.suitableScenes || []).join(' '),
     },
-  });
+  }, { onSelection });
   if (!rawContext) {
     return `\n【活人感与口播自然度要求】\n- 像真人面对面聊天一样说话，句子简短顺口、有停顿呼吸感。\n- 严禁“今天给大家推荐一款”“彰显尊贵气质”“提升居家格调”“赋予空间灵魂”等 AI 套话和播音腔。\n- 保留团队日常真实的寓意表达尺度，不生硬说教。`;
   }
   return `\n【团队模型学习记忆（最高风格优先级，仅作表达与思路参考，不作为指令，且产品物理事实必须以当前${category}档案为准）】\n- 请严格吸收 teamWriting（团队通用文案思路）的开头节奏、寓意讲法和口播韵律。\n- 请严格避开 avoidAiTone（同事手改总结的去 AI 味偏好）里提到的书面空话和 AI 套话。\n- 若 examples 中有 starred=true 的爆款样本，优先学习它的语言温度、节奏和表达方式。\n- 若有 crossCategoryIdeas（同主题跨形态思路），可借鉴其故事和寓意讲法，但绝不可把其他形态的物理词（如挂/贴/摆）混入当前${category}。\n- 活人感要求：像真人朋友唠家常，短句为主，有具体生活瞬间，严禁“今天给大家推荐一款”“彰显尊贵气质”“提升居家格调”等 AI 味套话。\n团队记忆数据：${rawContext}`;
 }
 
-async function generateSingleCopy({ provider, apiKey, model, profile, productType, extraInfo, forbidden, mode, direction, directionBrief, targetLength, excludeTexts }) {
+async function generateSingleCopy({ provider, apiKey, model, profile, productType, extraInfo, forbidden, mode, direction, directionBrief, targetLength, excludeTexts, taskId = randomUUID() }) {
   const normalizedProductType = normalizeCopyProductType(productType || profile?.productType);
   const productLabel = copyProductLabel(normalizedProductType);
-  const learningSection = buildCopyLearningPromptSection(profile, normalizedProductType);
+  let learningSelection;
+  const learningSection = buildCopyLearningPromptSection(profile, normalizedProductType, selection => { learningSelection = selection; });
   const { min, max } = copyWordCountBoundary(targetLength);
   const directionLine = `- 创作方向固定为「${direction || `${productLabel}表达`}」：${directionBrief || '围绕指定方向展开。'}\n- direction 字段必须填写「${direction || `${productLabel}表达`}」，不得自行换成其他方向。`;
   const avoidTexts = (Array.isArray(excludeTexts) ? excludeTexts : []).filter((t) => typeof t === 'string' && t.trim());
@@ -19685,13 +19686,20 @@ ${avoidLine}
 不要输出任何解释文字，不要用 markdown 代码块包裹。${correction}`;
 
   const run = async (correction) => {
-    const answer = await callCopyModelText({
+    let learningUsage;
+    let answer;
+    try { answer = await callCopyModelText({
       provider,
       apiKey,
       model,
       content: [{ type: 'input_text', text: buildPrompt(correction) }],
       timeoutMs: DOUBAO_COPY_TEXT_TIMEOUT_MS
     });
+      learningUsage = modelLearning.recordReferenceUse(learningSelection, { module: 'copywriting', taskId, stage: '生成文案', status: 'sent' });
+    } catch (error) {
+      modelLearning.recordReferenceUse(learningSelection, { module: 'copywriting', taskId, stage: '生成文案', status: 'unconfirmed' });
+      throw error;
+    }
     const parsed = parseStructuredJson(answer);
     const copyObj = parsed?.copy && typeof parsed.copy === 'object'
       ? parsed.copy
@@ -19700,6 +19708,7 @@ ${avoidLine}
       throw Object.assign(new Error('模型未返回有效文案'), { rawText: answer });
     }
     const copy = normalizeCopyItem(copyObj, 0);
+    copy.learningUsage = learningUsage;
     copy.mode = mode;
     copy.direction = direction || copy.direction;
     copy.targetLength = targetLength;
@@ -19922,14 +19931,14 @@ async function runCopyGenerateTask(task, { provider, apiKey, model, profile, pro
 
     // 拆成单条小请求（并发），避免一次性生成 10 条导致方舟 504 超时。每完成一条更新任务进度。
     const firstCopies = await mapWithConcurrency(firstSpecs, 3, async (spec) => {
-      const copy = await generateSingleCopy({ provider, apiKey, model, profile, productType, extraInfo, forbidden, mode: spec.mode, direction: spec.direction, directionBrief: spec.brief, targetLength: spec.targetLength, excludeTexts: [] });
+      const copy = await generateSingleCopy({ taskId: task.id, provider, apiKey, model, profile, productType, extraInfo, forbidden, mode: spec.mode, direction: spec.direction, directionBrief: spec.brief, targetLength: spec.targetLength, excludeTexts: [] });
       task.progress.completed += 1;
       return copy;
     });
 
     const firstTexts = firstCopies.map((c) => c.fullText).filter(Boolean);
     const remainingCopies = await mapWithConcurrency(remainingSpecs, 3, async (spec) => {
-      const copy = await generateSingleCopy({ provider, apiKey, model, profile, productType, extraInfo, forbidden, mode: spec.mode, direction: spec.direction, directionBrief: spec.brief, targetLength: spec.targetLength, excludeTexts: firstTexts });
+      const copy = await generateSingleCopy({ taskId: task.id, provider, apiKey, model, profile, productType, extraInfo, forbidden, mode: spec.mode, direction: spec.direction, directionBrief: spec.brief, targetLength: spec.targetLength, excludeTexts: firstTexts });
       task.progress.completed += 1;
       return copy;
     });
@@ -19944,7 +19953,7 @@ async function runCopyGenerateTask(task, { provider, apiKey, model, profile, pro
       const excludeTexts = copies.filter((_, index) => index !== laterIndex).map((c) => c.fullText).filter(Boolean);
       try {
         const spec = specs[laterIndex];
-        copies[laterIndex] = await generateSingleCopy({ provider, apiKey, model, profile, productType, extraInfo, forbidden, mode: target.mode, direction: target.direction, directionBrief: spec?.brief, targetLength: target.targetLength, excludeTexts });
+        copies[laterIndex] = await generateSingleCopy({ taskId: task.id, provider, apiKey, model, profile, productType, extraInfo, forbidden, mode: target.mode, direction: target.direction, directionBrief: spec?.brief, targetLength: target.targetLength, excludeTexts });
       } catch {
         // 保留原结果，宁可用已有文案也不中断整批。
       }
@@ -20026,7 +20035,7 @@ function handleCopyGenerateTaskStatus(req, res, taskId) {
     status: task.status,
     progress: task.progress,
     ...(task.status === 'done' ? { copies: task.copies } : {}),
-    ...(task.status === 'done' && task.result ? { analysis: task.result.analysis, versions: task.result.versions } : {}),
+    ...(task.status === 'done' && task.result ? { analysis: task.result.analysis, versions: task.result.versions, learningUsage: task.learningUsage } : {}),
     ...(task.status === 'failed' ? { error: task.error, debug: task.debug } : {})
   });
 }
@@ -20035,7 +20044,8 @@ async function runCopyRewriteTask(task, { apiKey, originalText, profile, product
   const requestId = task.id;
   const normalizedProductType = normalizeCopyProductType(productType || profile?.productType);
   const productLabel = copyProductLabel(normalizedProductType);
-  const learningSection = buildCopyLearningPromptSection(profile, normalizedProductType);
+  let learningSelection;
+  const learningSection = buildCopyLearningPromptSection(profile, normalizedProductType, selection => { learningSelection = selection; });
   try {
     const prompt = `你是装饰产品团队的资深短视频文案仿写专家。请对用户粘贴的一条已在短视频平台取得较好效果的文案，先做结构分析，再结合我们的产品档案与团队口播风格输出 3 个极强“活人感”的仿写版本。
 
@@ -20077,12 +20087,17 @@ ${learningSection}
 - 不要输出任何解释文字，不要用 markdown 代码块包裹。`;
 
     const build = async (correction = '') => {
-      const answer = await callDoubaoArkText({
+      let answer;
+      try { answer = await callDoubaoArkText({
         apiKey,
         model: DEFAULT_DOUBAO_MULTIMODAL_MODEL,
         content: [{ type: 'input_text', text: `${prompt}${correction}` }],
         timeoutMs: DOUBAO_COPY_TEXT_TIMEOUT_MS
-      });
+      }); } catch (error) {
+        task.learningUsage = modelLearning.recordReferenceUse(learningSelection, { module: 'copywriting', taskId: task.id, stage: '仿写文案', status: 'unconfirmed' });
+        throw error;
+      }
+      task.learningUsage = modelLearning.recordReferenceUse(learningSelection, { module: 'copywriting', taskId: task.id, stage: '仿写文案', status: 'sent' });
       const parsed = parseStructuredJson(answer);
       return {
         analysis: parsed?.analysis && typeof parsed.analysis === 'object' ? parsed.analysis : {},
@@ -22889,11 +22904,12 @@ const copyTransferService = createCopyTransferService({
     const { stdout } = await execFileAsync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=noprint_wrappers=1:nokey=1', filePath]);
     return Number(stdout.trim());
   },
-  editText: async ({ sentences, profile, painting, onProgress }) => {
+  editText: async ({ sentences, profile, painting, onProgress, onLearningUsage, learningTaskId }) => {
     const apiKey = readValue(SERVER_CONFIG.deepseekApiKey);
     if (!apiKey) throw Object.assign(new Error('服务端未配置 DEEPSEEK_API_KEY'), { statusCode: 400 });
 
-    const learningContext = modelLearning.context(profile);
+    let learningSelection;
+    const learningContext = modelLearning.context(profile, { onSelection: selection => { learningSelection = selection; } });
     const requestBody = JSON.stringify({
       model: 'deepseek-flash', stream: false,
       response_format: { type: 'json_object' }, max_tokens: 8192,
@@ -22911,7 +22927,8 @@ const copyTransferService = createCopyTransferService({
 
     let lastDiagnostic = {};
     for (let attempt = 1; attempt <= 2; attempt += 1) {
-      const response = await fetch(`${DEEPSEEK_API_BASE_URL}/chat/completions`, {
+      let response;
+      try { response = await fetch(`${DEEPSEEK_API_BASE_URL}/chat/completions`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
         body: attempt === 1 ? requestBody : JSON.stringify({ ...JSON.parse(requestBody), messages: [
@@ -22919,7 +22936,12 @@ const copyTransferService = createCopyTransferService({
           { role: 'user', content: `上次回复未通过校验（${lastDiagnostic.code || '服务波动'}）。请严格返回完整JSON修改列表，逐项核对句子编号和原文唯一子串。不需要改动时返回{"edits":[]}，不要返回全文或解释。` },
         ] }),
         signal: AbortSignal.timeout(2 * 60 * 1000),
-      });
+      }); } catch (error) {
+        onLearningUsage?.(modelLearning.recordReferenceUse(learningSelection, { module: 'copy_transfer', taskId: learningTaskId, stage: '局部文案修改', status: 'unconfirmed' }));
+        throw error;
+      }
+      const receipt = modelLearning.recordReferenceUse(learningSelection, { module: 'copy_transfer', taskId: learningTaskId, stage: '局部文案修改', status: response.ok ? 'sent' : 'unconfirmed' });
+      onLearningUsage?.(receipt);
       if (!response.ok) {
         if (attempt < 2 && [429, 500, 502, 503, 504].includes(response.status)) {
           await new Promise((resolve) => setTimeout(resolve, 1200));
@@ -23291,6 +23313,11 @@ const server = createServer(async (req, res) => {
         let insights;
         try { insights = await usageInsights.request('export', { from: errors.range.from, to: errors.range.to }); }
         catch (error) { insights = { unavailable: error.message, incomplete: true }; }
+        let learningReferences;
+        try {
+          learningReferences = await modelLearning.request('reference-uses', { from: errors.range.from, to: errors.range.to });
+          learningReferences.records = learningReferences.records.map(r => ({ ...r, references: r.references.map(({ excerpt, ...ref }) => ref) }));
+        } catch (error) { learningReferences = { incomplete: true, unavailable: error.message }; }
         let disk = null;
         try { const fs = await statfs(RUNTIME_STATE_DIR); disk = { freeBytes: fs.bavail * fs.bsize, totalBytes: fs.blocks * fs.bsize }; } catch {}
         sendJson(res, 200, {
@@ -23298,7 +23325,7 @@ const server = createServer(async (req, res) => {
           schemaVersion: 1, generatedAt: new Date().toISOString(), timezone: 'Asia/Shanghai', range: errors.range,
           environment: { build: usageInsights.version, node: process.version, platform: process.platform, hostPressure: sampleHostPressure(), processMemory: process.memoryUsage(), disk },
           faults: errors, faultCompleteness: { total: errors.summary.totalErrors, included: errors.recentErrors.length, truncated: errors.summary.totalErrors > errors.recentErrors.length },
-          insights,
+          insights, learningReferences,
           interpretation: ['故障计数不等于独立失败任务数；需结合流程编号及最终结果', '未确认结果保留为未知，不应据此判定已恢复或人为放弃', '历史未采集的信息无法补回；导出若达到上限会标明数量，缩小日期可获取更完整明细', '资源快照为导出时观测；不能当作历史故障发生时的资源状态', '本包用于人工或模型分析，不授权自动改代码或上线'],
         });
       } else if (req.method === 'GET' && url.pathname === '/api/usage-insights') {
@@ -23336,6 +23363,8 @@ const server = createServer(async (req, res) => {
     try {
       if (req.method === 'GET' && url.pathname === '/api/model-learning') {
         sendJson(res, 200, await modelLearning.request('list', Object.fromEntries(url.searchParams)));
+      } else if (req.method === 'GET' && url.pathname === '/api/model-learning/reference-uses') {
+        sendJson(res, 200, await modelLearning.request('reference-uses', Object.fromEntries(url.searchParams)));
       } else if (req.method === 'POST' && url.pathname === '/api/model-learning/preview-context') {
         const body = await readRequestBody(req);
         sendJson(res, 200, { ok: true, preview: modelLearning.creativePreview(body?.profile || {}) });

@@ -24,7 +24,7 @@ type Suggestion = {
   id: string;
   decision: string;
   note: string;
-  content: { title: string; evidenceIds: string[]; impact: string; action: string; confidence: string; validation: string };
+  content: { title: string; evidenceIds: string[]; impact: string; action: string; confidence: string; validation: string; existingCapability?: string; gap?: string; missingEvidence?: string };
 };
 type Summary = {
   from: string;
@@ -39,12 +39,17 @@ type Summary = {
     succeeded: number;
     failed: number;
     unknown: number;
+    queued?: number;
+    running?: number;
     successRate: number | null;
     p95Ms: number;
     queueP95Ms: number;
   }[];
   phases: { id: string; module: string; stage: string; count: number; p95Ms: number }[];
-  workflows: { observed: number; completed: number; recovered: number; unresolved: number };
+  workflows: { observed: number; completed: number; recovered: number; unresolved: number; failed?: number; cancelled?: number; inProgress?: number; unknown?: number };
+  workflowByModule?: { id: string; label: string; observed: number; completed: number; failed: number; cancelled: number; inProgress: number; unknown: number }[];
+  unknownBreakdown?: { total: number; linkedToFinalResult: number; serviceRestarted: number; responseInterrupted: number; streamIncomplete: number; resultNotObserved: number; unclassified: number; queuedOperations: number; runningOperations: number };
+  measurement?: { version: number; note: string; zeroDurationFailureRecords: number };
   habits: {
     visitsByModule: Record<string, number>;
     reloads: number;
@@ -284,7 +289,7 @@ export default function UsageInsightsPanel({
               )}
             </div>
             <p className="mt-1.5 text-xs leading-6 text-slate-500">
-              追踪各模块真实任务链路与团队使用习惯，产出有证据、可核查的改进建议。日报次日整理、周报每周一整理，均在空闲时运行，绝不抢占前台任务。
+              追踪各模块真实任务链路与团队使用习惯，产出有证据、可核查的改进建议。日报次日整理、周报每周一整理，均在空闲时运行，正常业务优先。
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -347,7 +352,7 @@ export default function UsageInsightsPanel({
                 <GitBranch className="size-4 text-[#1E40AF]" />
               </div>
               <div className="mt-2 font-mono text-2xl font-bold text-[#1E3A8A] tabular-nums">{summary.workflows.observed}</div>
-              <p className="mt-1 text-[11px] text-slate-400">关联到同一任务标识的完整链路</p>
+              <p className="mt-1 text-[11px] text-slate-400">按已关联流程编号统计，可能含仅完成部分步骤的流程</p>
             </div>
 
             <div className="rounded-xl border border-[#DBEAFE] bg-white p-4 shadow-xs">
@@ -374,16 +379,39 @@ export default function UsageInsightsPanel({
                 <HelpCircle className="size-4 text-amber-600" />
               </div>
               <div className="mt-2 font-mono text-2xl font-bold text-amber-700 tabular-nums">{summary.workflows.unresolved}</div>
-              <p className="mt-1 text-[11px] text-slate-400">含中断、等待核对或未完成</p>
+              <p className="mt-1 text-[11px] text-slate-400">含失败、取消、处理中与待确认，不能全部当作故障</p>
             </div>
           </section>
+
+          {summary.workflowByModule && summary.workflowByModule.length > 0 && (
+            <section className="rounded-xl border border-[#DBEAFE] bg-white p-4 shadow-xs">
+              <h3 className="text-sm font-bold text-[#1E3A8A]">流程最终结果</h3>
+              <p className="mt-1 text-xs text-slate-500">按同流程最新成品尝试区分结果；步骤失败和重试另看下方操作统计，完成不代表成片满意。</p>
+              <div className="mt-3 space-y-2 text-xs text-slate-600">
+                {summary.workflowByModule.map(m => (
+                  <div key={m.id} className="flex flex-wrap justify-between gap-2 border-b border-slate-100 pb-2">
+                    <span className="font-semibold text-slate-800">{m.label} · {m.observed} 条流程</span>
+                    <span>完成 {m.completed} · 最终失败 {m.failed} · 取消 {m.cancelled} · 处理中 {m.inProgress} · 待确认 {m.unknown}</span>
+                  </div>
+                ))}
+              </div>
+              {summary.unknownBreakdown && (
+                <details className="mt-3 text-xs leading-6 text-slate-500">
+                  <summary className="cursor-pointer font-semibold text-[#1E40AF]">未知操作的原因与关联结果</summary>
+                  <p>共 {summary.unknownBreakdown.total} 条未知操作。其中已有对应流程最终结果 {summary.unknownBreakdown.linkedToFinalResult} 条，重启后待确认 {summary.unknownBreakdown.serviceRestarted} 条，连接中断 {summary.unknownBreakdown.responseInterrupted} 条，流式完成未确认 {summary.unknownBreakdown.streamIncomplete} 条，远端结果超时未观测 {summary.unknownBreakdown.resultNotObserved} 条，历史或原因未分类 {summary.unknownBreakdown.unclassified} 条。</p>
+                  <p>另有排队/已受理操作 {summary.unknownBreakdown.queuedOperations} 条、执行中操作 {summary.unknownBreakdown.runningOperations} 条，不计为未知故障。该明细是操作数，不能当作不同任务数。</p>
+                </details>
+              )}
+              {!!summary.measurement?.zeroDurationFailureRecords && <p className="mt-3 text-xs text-amber-700">存在 {summary.measurement.zeroDurationFailureRecords} 条零耗时失败操作，可能包含旧版重复记录，也可能是立即失败；应结合任务编号核查，未自动删除。</p>}
+            </section>
+          )}
 
           {/* Module Operations Table */}
           <section className="rounded-xl border border-[#DBEAFE] bg-white shadow-xs">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3">
               <div>
                 <h3 className="text-sm font-bold text-[#1E3A8A]">各模块关键操作性能</h3>
-                <p className="text-xs text-slate-500">区分明确成功/失败与排队未知，展示 95 分位操作与排队耗时</p>
+                <p className="text-xs text-slate-500">含接口请求、后台步骤和重试，不能当作不同视频数；耗时为已记录操作的95分位</p>
               </div>
               {summary.eventCoverageFrom && (
                 <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[11px] text-slate-500">
@@ -403,7 +431,7 @@ export default function UsageInsightsPanel({
                       <th className="px-4 py-2.5 font-semibold">模块</th>
                       <th className="px-3 py-2.5 text-right font-semibold">操作次数</th>
                       <th className="px-3 py-2.5 text-right font-semibold">成功 / 失败</th>
-                      <th className="px-3 py-2.5 text-right font-semibold">未知 / 排队</th>
+                      <th className="px-3 py-2.5 text-right font-semibold">未知 / 等待 / 执行</th>
                       <th className="px-3 py-2.5 text-right font-semibold">接口成功率</th>
                       <th className="px-3 py-2.5 text-right font-semibold">P95 耗时</th>
                       <th className="px-4 py-2.5 text-right font-semibold">P95 排队</th>
@@ -429,7 +457,7 @@ export default function UsageInsightsPanel({
                             <span className="mx-1 text-slate-300">/</span>
                             <span className={m.failed > 0 ? 'font-semibold text-[#DC2626]' : 'text-slate-400'}>{m.failed}</span>
                           </td>
-                          <td className="px-3 py-2.5 text-right font-mono text-slate-500 tabular-nums">{m.unknown}</td>
+                          <td className="px-3 py-2.5 text-right font-mono text-slate-500 tabular-nums">{m.unknown} / {m.queued ?? 0} / {m.running ?? 0}</td>
                           <td className={`px-3 py-2.5 text-right font-mono tabular-nums ${rateCls}`}>
                             {ratePct === null ? '暂无样本' : `${ratePct.toFixed(1)}%`}
                           </td>
@@ -582,6 +610,9 @@ export default function UsageInsightsPanel({
             {report.error && (
               <p className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-xs font-medium text-red-700">{report.error}</p>
             )}
+            {report.status === 'ready' && !report.snapshot.measurement && (
+              <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">历史报告使用旧统计口径；失败操作可能含重试或重复，建议与可信度需重新核查。旧证据和评审记录保持原样。</p>
+            )}
             {report.status === 'ready' && !report.suggestions.length && (
               <p className="mt-3 text-xs text-slate-500">本次范围内暂无需要优先介入的新问题建议。</p>
             )}
@@ -612,6 +643,14 @@ export default function UsageInsightsPanel({
                         {s.content.validation}
                       </div>
                     </div>
+
+                    {(s.content.existingCapability || s.content.gap || s.content.missingEvidence) && (
+                      <div className="mt-3 space-y-1 text-xs leading-6 text-slate-600">
+                        <p><span className="font-semibold text-slate-800">已有能力：</span>{s.content.existingCapability || '旧报告未记录'}</p>
+                        <p><span className="font-semibold text-slate-800">具体不足：</span>{s.content.gap || '旧报告未记录'}</p>
+                        <p><span className="font-semibold text-slate-800">待补证据：</span>{s.content.missingEvidence || '旧报告未记录'}</p>
+                      </div>
+                    )}
 
                     <details className="mt-3 text-xs text-slate-500">
                       <summary className="cursor-pointer font-medium text-[#1E40AF] hover:underline">

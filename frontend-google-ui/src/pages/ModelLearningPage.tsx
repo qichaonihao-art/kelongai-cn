@@ -24,6 +24,7 @@ import {
   X,
 } from 'lucide-react';
 import ModuleQuickNav, { type ModuleId } from '@/src/components/ModuleQuickNav';
+import LearningReferenceReceipt, { type LearningReceipt } from '../components/LearningReferenceReceipt';
 import HomeBackButton from '@/src/components/HomeBackButton';
 
 type Blueprint = { hook: string; story: string; closing: string };
@@ -36,6 +37,7 @@ type Analysis = {
   uncertain: boolean;
 };
 type RecordItem = {
+  referenceUsage?: { count: number; taskCount: number; lastUsedAt: string };
   id: string;
   source: string;
   text: string;
@@ -170,6 +172,15 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
   const [disabled, setDisabled] = useState(false);
 
   // Batch selection on records
+  const [usageHistory, setUsageHistory] = useState<Record<string, { records?: LearningReceipt[]; error?: string; truncated?: boolean }>>({});
+  async function loadUsageHistory(id: string) {
+    try {
+      const res = await fetch(`/api/model-learning/reference-uses?${new URLSearchParams({ recordId: id })}`, { credentials: 'include' });
+      const result = await res.json();
+      if (!res.ok) throw new Error(result.error || '使用记录暂不可用');
+      setUsageHistory(prev => ({ ...prev, [id]: result }));
+    } catch (error) { setUsageHistory(prev => ({ ...prev, [id]: { error: error instanceof Error ? error.message : '读取失败' } })); }
+  }
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 
   // Product merge state
@@ -554,7 +565,7 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
               <CheckCircle2 className="size-3.5 text-emerald-600" />
             </div>
             <div className="mt-2 font-mono text-2xl font-bold tracking-tight text-emerald-700 tabular-nums">{readyCount}</div>
-            <p className="mt-1 text-[11px] text-slate-400">正在为改写与创作提供上下文</p>
+            <p className="mt-1 text-[11px] text-slate-400">可参与改写与创作参考，不代表已实际发送</p>
           </button>
 
           <button
@@ -839,10 +850,11 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
                       {checked ? <CheckSquare className="size-4 text-[#7C3AED]" /> : <Square className="size-4" />}
                     </button>
 
+                    <div className="min-w-0 flex-1">
                     <button
                       type="button"
                       onClick={() => open(row)}
-                      className="min-w-0 flex-1 cursor-pointer text-left focus-visible:outline-none"
+                      className="w-full min-w-0 cursor-pointer text-left focus-visible:outline-none"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-2">
@@ -890,6 +902,15 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
                         {row.error && <span className="font-medium text-red-600">· {row.error}</span>}
                       </div>
                     </button>
+                    <details className="mt-2 text-xs leading-6 text-slate-500" onToggle={event => { if (event.currentTarget.open) void loadUsageHistory(row.id); }}>
+                      <summary className="cursor-pointer text-violet-700">近90天已记录发送 {row.referenceUsage?.count || 0} 次 · 关联 {row.referenceUsage?.taskCount || 0} 个任务{row.referenceUsage?.lastUsedAt ? ` · 最近 ${new Date(row.referenceUsage.lastUsedAt).toLocaleString('zh-CN')}` : ' · 接入后尚无发送记录'}</summary>
+                      <p>仅统计接入后保留期内的成功请求，不代表模型采纳；历史使用无法补回，过期记录会清理。</p>
+                      {usageHistory[row.id]?.error && <p className="text-red-600">{usageHistory[row.id].error}</p>}
+                      {!usageHistory[row.id] && <p>正在读取…</p>}
+                      {usageHistory[row.id]?.records?.map(receipt => <LearningReferenceReceipt key={receipt.id} receipt={receipt} />)}
+                      {usageHistory[row.id]?.truncated && <p>仅展示最近1000条关联请求。</p>}
+                    </details>
+                    </div>
                     <button
                       type="button"
                       disabled={saving}

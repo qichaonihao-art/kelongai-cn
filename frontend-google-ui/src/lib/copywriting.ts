@@ -1,3 +1,4 @@
+import type { LearningReceipt } from '../components/LearningReferenceReceipt';
 export type CopyProductType = 'hanging' | 'sticker' | 'ornament';
 
 export interface CopyProfile {
@@ -18,6 +19,7 @@ export interface CopyProfile {
 }
 
 export interface CopyOriginalItem {
+  learningUsage?: LearningReceipt;
   id: string;
   mode: 'stable' | 'explore';
   direction: string;
@@ -42,6 +44,7 @@ export interface CopyRewriteAnalysis {
 }
 
 export interface CopyRewriteVersion {
+  learningUsage?: LearningReceipt;
   version: string;
   content: string;
 }
@@ -307,7 +310,7 @@ export async function rewriteCopy(
     if (pollJson?.status === 'done') {
       return {
         analysis: (pollJson?.analysis && typeof pollJson.analysis === 'object' ? pollJson.analysis : {}) as CopyRewriteAnalysis,
-        versions: Array.isArray(pollJson?.versions) ? (pollJson.versions as CopyRewriteVersion[]) : [],
+        versions: Array.isArray(pollJson?.versions) ? pollJson.versions.map((v: CopyRewriteVersion) => ({ ...v, learningUsage: pollJson.learningUsage })) : [],
       };
     }
   }
