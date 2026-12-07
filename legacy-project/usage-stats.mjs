@@ -210,8 +210,9 @@ export const DEFAULT_PRICING_CATALOG = [
   { key: 'image:kling-v4-image:2K', category: 'image', provider: 'APIMart', label: 'Kling v4 生图 (2K)', unitLabel: '元/张', defaultPrice: 0.38 },
   { key: 'image:kling-v4-image:4K', category: 'image', provider: 'APIMart', label: 'Kling v4 生图 (4K)', unitLabel: '元/张', defaultPrice: 0.57 },
   { key: 'image:kling-v4-image:8K', category: 'image', provider: 'APIMart', label: 'Kling v4 生图 (8K)', unitLabel: '元/张', defaultPrice: 0.95 },
+  { key: 'image:doubao-seedream-5-5:1K', category: 'image', provider: '火山引擎', label: '豆包 Seedream 5.5 (1K)', unitLabel: '元/张', defaultPrice: 0.15 },
+  { key: 'image:doubao-seedream-5-5:1.5K', category: 'image', provider: '火山引擎', label: '豆包 Seedream 5.5 (1.5K)', unitLabel: '元/张', defaultPrice: 0.20 },
   { key: 'image:doubao-seedream-5-5:2K', category: 'image', provider: '火山引擎', label: '豆包 Seedream 5.5 (2K)', unitLabel: '元/张', defaultPrice: 0.25 },
-  { key: 'image:doubao-seedream-5-5:3K', category: 'image', provider: '火山引擎', label: '豆包 Seedream 5.5 (3K)', unitLabel: '元/张', defaultPrice: 0.45 },
 
   // 声音与语音（TTS 元/万字符 或 元/百万tok，ASR 元/小时）
   { key: 'audio:qwen-audio-3.1-tts-plus:per_10k_chars', category: 'audio', provider: '阿里云千问', label: '千问语音 3.1 Plus 配音', unitLabel: '元/万字', defaultPrice: 1.4 },

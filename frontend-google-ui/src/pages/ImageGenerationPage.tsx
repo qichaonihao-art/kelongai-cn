@@ -61,7 +61,7 @@ interface ImageGenerationPageProps {
 
 type ImageModelFamily = 'gpt' | 'kling' | 'seedream';
 type KlingResolution = '2K' | '4K' | '8K';
-type SeedreamResolution = '2K' | '3K';
+type SeedreamResolution = '1K' | '1.5K' | '2K';
 
 const SEEDREAM_MODEL_ID = 'doubao-seedream-5-5-261028';
 
@@ -73,7 +73,7 @@ const IMAGE_MODELS: Array<{
 }> = [
   { value: 'gpt', label: 'ChatGPT 2.6', badge: '1K-4K', description: 'GPT Image 2.6 Sunburst，支持 5:4 等全比例与最高画质' },
   { value: 'kling', label: '可灵 Kling V4', badge: '2K-8K', description: 'Kling V4 Image，支持 2K / 4K / 原生 8K PNG' },
-  { value: 'seedream', label: '豆包 Seedream 5.5', badge: '2K-3K', description: 'Doubao-Seedream-5.5（火山方舟），支持 2K / 3K PNG 与原生透明背景' },
+  { value: 'seedream', label: '豆包 Seedream 5.5', badge: '1K-2K', description: 'Doubao-Seedream-5.5（火山方舟），支持 1K / 1.5K / 2K PNG 与原生透明背景' },
 ];
 
 const GPT_SIZE_OPTIONS = [
@@ -121,8 +121,9 @@ const SEEDREAM_RESOLUTIONS: Array<{
   label: string;
   description: string;
 }> = [
-  { value: '2K', label: '2K', description: '2K 高清（默认，输出 PNG）' },
-  { value: '3K', label: '3K', description: '3K 超清（更高细节，输出 PNG）' },
+  { value: '1K', label: '1K', description: '1K 快速预览（默认，低成本，输出 PNG）' },
+  { value: '1.5K', label: '1.5K', description: '1.5K 标准高清（均衡速度与画质，输出 PNG）' },
+  { value: '2K', label: '2K', description: '2K 高清成品（最高官方预设，输出 PNG）' },
 ];
 
 type GenerationMode = 'quick' | 'standard' | 'fine' | 'print';
@@ -229,8 +230,9 @@ function getGptAspectTokenFactor(size: string): number {
 }
 
 const SEEDREAM_CNY_BY_RES: Record<SeedreamResolution, number> = {
+  '1K': 0.15,
+  '1.5K': 0.20,
   '2K': 0.25,
-  '3K': 0.45,
 };
 
 function estimateImageGenerationPrice(params: {
@@ -294,7 +296,7 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
   const [size, setSize] = useState('1:1');
   const [generationMode, setGenerationMode] = useState<GenerationMode>(GENERATION_MODES[0].value);
   const [klingResolution, setKlingResolution] = useState<KlingResolution>('2K');
-  const [seedreamResolution, setSeedreamResolution] = useState<SeedreamResolution>('2K');
+  const [seedreamResolution, setSeedreamResolution] = useState<SeedreamResolution>('1K');
   const [seedreamTransparent, setSeedreamTransparent] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [tasks, setTasks] = useState<ImageTask[]>([]);

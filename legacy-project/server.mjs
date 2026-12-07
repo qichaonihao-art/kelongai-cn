@@ -78,8 +78,30 @@ const KLING_IMAGE_SIZES = new Set(['auto', '16:9', '9:16', '1:1', '4:3', '3:4', 
 const KLING_IMAGE_RESOLUTIONS = new Set(['2K', '4K', '8K']);
 const ARK_IMAGE_API_URL = String(process.env.ARK_IMAGE_API_URL || 'https://ark.cn-beijing.volces.com/api/v3/images/generations').trim();
 const ARK_SEEDREAM_IMAGE_MODEL = String(process.env.ARK_SEEDREAM_IMAGE_MODEL || 'doubao-seedream-5-5-261028').trim();
-const SEEDREAM_IMAGE_RESOLUTIONS = new Set(['2K', '3K']);
+const SEEDREAM_IMAGE_RESOLUTIONS = new Set(['1K', '1.5K', '2K']);
 const SEEDREAM_PIXEL_SIZES_BY_RES = {
+  '1K': {
+    auto: '1K',
+    '1:1': '1024x1024',
+    '4:3': '1152x864',
+    '3:4': '864x1152',
+    '16:9': '1280x720',
+    '9:16': '720x1280',
+    '3:2': '1248x832',
+    '2:3': '832x1248',
+    '21:9': '1512x648',
+  },
+  '1.5K': {
+    auto: '1.5K',
+    '1:1': '1536x1536',
+    '4:3': '1728x1296',
+    '3:4': '1296x1728',
+    '16:9': '1920x1080',
+    '9:16': '1080x1920',
+    '3:2': '1872x1248',
+    '2:3': '1248x1872',
+    '21:9': '2268x972',
+  },
   '2K': {
     auto: '2K',
     '1:1': '2048x2048',
@@ -90,17 +112,6 @@ const SEEDREAM_PIXEL_SIZES_BY_RES = {
     '3:2': '2496x1664',
     '2:3': '1664x2496',
     '21:9': '3024x1296',
-  },
-  '3K': {
-    auto: '3K',
-    '1:1': '3072x3072',
-    '4:3': '3456x2592',
-    '3:4': '2592x3456',
-    '16:9': '3840x2160',
-    '9:16': '2160x3840',
-    '3:2': '3744x2496',
-    '2:3': '2496x3744',
-    '21:9': '4096x1756',
   },
 };
 const SEEDREAM_IMAGE_FETCH_TIMEOUT_MS = 3 * 60 * 1000;
@@ -6207,8 +6218,8 @@ async function handleCreateImageTask(req, res) {
 
       const rawSize = String(body.size || 'auto').trim();
       const seedreamSize = KLING_IMAGE_SIZES.has(rawSize) ? rawSize : 'auto';
-      const rawResolution = String(body.resolution || '2K').trim().toUpperCase();
-      const seedreamResolution = SEEDREAM_IMAGE_RESOLUTIONS.has(rawResolution) ? rawResolution : '2K';
+      const rawResolution = String(body.resolution || '1K').trim().toUpperCase();
+      const seedreamResolution = SEEDREAM_IMAGE_RESOLUTIONS.has(rawResolution) ? rawResolution : '1K';
       const isTransparent = String(body.background || '').trim().toLowerCase() === 'transparent';
       const resolvedArkSize = SEEDREAM_PIXEL_SIZES_BY_RES[seedreamResolution]?.[seedreamSize] || seedreamResolution;
 
