@@ -139,6 +139,70 @@ test('background analysis yields to real requests, validates suggestions and rec
   assert.equal(report.summary.habits.revisions, 1);
 });
 
+test('truncated analysis retries with more room and fewer suggestions without saving partial JSON', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'insight-truncated-'));
+  let worker;
+  const calls = [];
+  const service = createUsageInsights({ runtimeStateDir: dir, apiKey: 'fake', baseUrl: 'https://unused.invalid', timing: { intervalMs: 10, idleMs: 0, timeoutMs: 2000, retryMs: 50 },
+    workerFactory: (_url, options) => { worker = new Worker(new URL('./test-fixtures/usage-insights-worker.mjs', import.meta.url), options); worker.on('message', m => { if (m.type === 'test-call') calls.push(m.request); }); return worker; },
+  });
+  t.after(async () => { await service.close(); await rm(dir, { recursive: true, force: true }); });
+  await until(async () => { try { return await service.request('get'); } catch { return false; } });
+  const operation = fakeRequest(); service.observe(operation.req, operation.res, operation.route); operation.res.emit('finish');
+  const today = beijingDay();
+  await service.request('analyze', { from: today, to: today });
+  await until(() => calls.length === 1);
+  assert.equal(calls[0].max_tokens, 4096);
+  for (let i = 1; i <= 2; i++) {
+    worker.postMessage({ type: 'test-response', finishReason: 'length', content: '{"suggestions":[' });
+    await until(() => calls.length === i + 1);
+    const report = (await service.request('get')).reports[0];
+    assert.equal(report.truncations, i);
+    assert.equal(report.suggestions.length, 0);
+    assert.match(report.error, /本次未生成完整报告/);
+    assert.equal(calls[i].max_tokens, 6144);
+    assert.match(calls[i].messages[1].content, new RegExp(`最多输出${i === 1 ? 3 : 1}条`));
+  }
+  worker.postMessage({ type: 'test-response', output: { suggestions: [{ title: '核查耗时', evidenceIds: ['workflows'], impact: '样本有限', action: '观察慢任务', confidence: 'low', validation: '比较次日耗时' }] } });
+  const report = await until(async () => { const r = (await service.request('get')).reports[0]; return r.status === 'ready' && r; });
+  assert.equal(report.suggestions.length, 1);
+  assert.equal(report.error, '');
+  assert.equal(report.attempts, 2);
+});
+
+test('old exhausted truncation reports recover once and retain evidence and reviewed decisions', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'insight-migration-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'usage-insights.sqlite');
+  let store = createInsightsStore(file);
+  emit(store, 'start', { operation: 'migration-one', stage: 'render', terminal: true });
+  emit(store, 'finish', { operation: 'migration-one', status: 'succeeded' }, base + 100);
+  const report = store.enqueue('manual', day, day);
+  store.saveSuggestions(report, store.summary(day, day), { suggestions: [{ title: '旧建议', evidenceIds: ['workflows'], impact: '保留依据', action: '继续观察', confidence: 'low', validation: '比较下周' }] });
+  const suggestion = store.reportList()[0].suggestions[0];
+  store.decide(suggestion.id, 'implemented', '等待验证');
+  const snapshot = store.reportList()[0].snapshot;
+  store.db.prepare("UPDATE reports SET status='error',attempts=3,error=? WHERE id=?").run('建议输出截断，已有建议已保留', report.id);
+  store.db.exec('ALTER TABLE reports DROP COLUMN truncations');
+  store.close();
+  store = createInsightsStore(file);
+  let recovered = store.reportList()[0];
+  assert.equal(recovered.status, 'queued');
+  assert.equal(recovered.attempts, 0);
+  assert.equal(recovered.truncations, 1);
+  assert.deepEqual(recovered.snapshot, snapshot);
+  assert.equal(recovered.suggestions[0].decision, 'implemented');
+  assert.equal(recovered.suggestions[0].note, '等待验证');
+  store.db.prepare("UPDATE reports SET status='error',attempts=3,error='分析回答达到长度上限，本次未生成完整报告' WHERE id=?").run(report.id);
+  store.close();
+  store = createInsightsStore(file);
+  try {
+    recovered = store.reportList()[0];
+    assert.equal(recovered.status, 'error');
+    assert.equal(recovered.attempts, 3);
+  } finally { store.close(); }
+});
+
 test('asynchronous submission is not completed work; provider polling records a single terminal result', async t => {
   const dir = await mkdtemp(path.join(tmpdir(), 'insight-remote-'));
   const service = createUsageInsights({ runtimeStateDir: dir, apiKey: '', baseUrl: '' });
@@ -255,4 +319,28 @@ test('automatic video batch journeys preserve failed attempts even when retry co
   assert.ok(result.operations.some(op => op.data.providerTaskId === 'provider-task-a'));
   assert.equal(JSON.stringify(result).includes('PRIVATE'), false);
   assert.equal(JSON.stringify(result).includes('secret.invalid'), false);
+});
+
+test('terminal retry counter update closes the last attempt without inventing a zero-duration failure', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'insight-final-count-'));
+  const service = createUsageInsights({ runtimeStateDir: dir, apiKey: '', baseUrl: '' });
+  t.after(async () => { await service.close(); await rm(dir, { recursive: true, force: true }); });
+  await until(async () => { try { return await service.request('get'); } catch { return false; } });
+  const task = { id: 456, batchRunId: 'final-count', saveRetryCount: 0, duration: 8 };
+  service.recordBatchTask({ ...task, status: 'generating_prompt', retryCount: 0 });
+  for (const retryCount of [1, 2]) {
+    await new Promise(r => setTimeout(r, 5));
+    service.recordBatchTask({ ...task, status: 'prompt_ready', retryCount, errorMessage: 'failed attempt' });
+  }
+  await new Promise(r => setTimeout(r, 5));
+  service.recordBatchTask({ ...task, status: 'failed', retryCount: 3, errorMessage: 'final failure' });
+  service.recordBatchTask({ ...task, status: 'failed', retryCount: 3, errorMessage: 'final failure' });
+  const result = await service.request('export');
+  assert.equal(result.operations.length, 3);
+  assert.equal(result.summary.modules[0].failed, 3);
+  assert.equal(result.summary.workflows.observed, 1);
+  assert.equal(result.summary.workflows.completed, 0);
+  assert.equal(result.summary.habits.observedRetries, 2);
+  assert.equal(result.operations.filter(o => o.started === o.ended).length, 0);
+  assert.equal(result.operations.at(-1).data.failure, 'final failure');
 });

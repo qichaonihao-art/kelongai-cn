@@ -4,6 +4,7 @@ import { validateReplacementPrompt } from './product-replacement.mjs';
 import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, readFileSync } from 'node:fs';
 import { Readable } from 'node:stream';
+import { EventEmitter } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ORNAMENT_FRAMEWORKS, ORNAMENT_MARKER, ORNAMENT_RED_CLOTH_DIRECTION, buildOrnamentVideoRequest, buildOrnamentIdeasRequest, normalizeOrnamentProfile, ornamentScaleRules, inspectOrnamentPromptIssues, inspectOrnamentMotionIssues, ensureOrnamentPrompt, ornamentProfileFromPrompt, ornamentReferenceGuide, ornamentVideoReferenceGuide, ornamentWanVideoMotionLock } from './ornament-creative.mjs';
@@ -86,7 +87,7 @@ const req = body => {
  const listeners = {}; const request = { url: '/api/seedance/tasks', headers: { host: 'localhost' }, on(event, cb) { listeners[event] = cb; return request; }, destroy() {} };
  queueMicrotask(() => { listeners.data?.(JSON.stringify(body)); listeners.end?.(); }); return request;
 };
-const res = () => ({ status: 0, body: '', writeHead(status, headers) { this.status = status; this.headers = headers; }, end(body) { this.body = String(body); } });
+const res = () => Object.assign(new EventEmitter(), { status: 0, body: '', writeHead(status, headers) { this.status = status; this.headers = headers; }, end(body) { this.body = String(body); this.emit('finish'); } });
 assert.equal(ORNAMENT_FRAMEWORKS.length, 44);
 assert.match(ornamentReferenceGuide(false), /图2是同一款的背面/);
 assert.match(ornamentReferenceGuide(true), /图3是同一款的侧面/);
@@ -466,8 +467,10 @@ await server.handleSeedanceCreateTask(await ornamentReq({ model: 'wan3.0-video',
 assert.equal(rejected.status, 400, '手动无人方向错误动作须在付费提交前拦截');
 assert.match(rejected.body, /摆台应从首帧原位站稳/);
 assert.equal(payloads.length, rejectedCount);
+replies.push('一位女人把摆台拿起放到桌上。', '一位女人把摆台拿起放到桌上。');
 await assert.rejects(server.submitSeedanceTaskForBatchTask({ directionNumber: 3, prompt: ensureOrnamentPrompt('0-2秒一位女人把摆台拿起放到桌上。', customProfile, 3), duration: 6 }, { model: 'wan3.0-video', profile: customProfile, imagePath, options: batchOptions, resolution: '480p', ratio: '9:16' }), /摆台应从首帧原位站稳/);
-assert.equal(payloads.length, rejectedCount, '批量无人方向错误动作须在付费提交前拦截');
+assert.equal(payloads.length, rejectedCount + 2, '批量仅尝试两次文本纠正');
+assert.ok(payloads.slice(rejectedCount).every(p => p.url.endsWith('/responses')), '纠正失败不发视频请求');
 for (const audio of [false, true]) {
  const response = res();
  await server.handleSeedanceCreateTask(req({ model: 'wan3.0-video', prompt: '普通反推：人物展示。背景音乐为古风音乐。', resolution: '480p', duration: 6, generateAudio: audio }), response);
@@ -679,7 +682,7 @@ for (const [stylePreset, label, feature] of styleCases) {
  assert.ok(firstRequest.includes('旧版灰色沙发与白衣组合'));
  assert.match(firstRequest, /至少2—3件/); assert.match(firstRequest, /第2轮/);
  assert.ok(prepared.ideas[0].summary.includes(sceneDetail));
- reply = '创意内容：摆台在柜上原位站稳，镜头按方向移动。\n总时长：6秒';
+ reply = '创意内容：摆台在柜上原位站稳，镜头固定记录。\n总时长：6秒';
  await server.generatePaintingIdeaPromptCore('expanded-' + stylePreset, 'test', profile, prepared.ideas[0], { ...plan, stylePreset });
  const secondRequest = JSON.stringify(payloads.at(-1).payload);
  assert.ok(secondRequest.includes(sceneDetail), '完整提示词必须使用第一阶段已经展开的具体方案');
@@ -744,5 +747,54 @@ replies.push('0-6秒：一位女人把摆台拿起放到书桌上。\n总时长�
 const motionRecovered = await server.generatePaintingIdeaPromptCore('motion-auto-retry', 'test', profile, { directionNumber: 3, productType: 'ornament' }, plan);
 assert.deepEqual(inspectOrnamentMotionIssues(motionRecovered.prompt, 3), []);
 assert.match(motionRecovered.prompt, /无人书房固定中景展示原位摆台/);
+
+// Framing changes are allowed without exempting real product or furniture movement.
+const framing = '摄影机沿桌边缓移，画面由摆台整体转向边框特写。';
+assert.deepEqual(inspectOrnamentMotionIssues(ensureOrnamentPrompt(framing, profile, 13), 13), []);
+for (const wrong of [
+  '摆台整体转向左侧。',
+  '人物将摆台转动后移到桌子右侧。',
+  '画面由摆台整体转向边框特写并将摆台转动。',
+  '画面由摆台整体转向边框特写，摆台自行移动。',
+  '画面由摆台整体转向边框特写，桌子自行移动。',
+]) assert.ok(inspectOrnamentMotionIssues(ensureOrnamentPrompt(wrong, profile, 13), 13).length, wrong);
+assert.ok(inspectOrnamentMotionIssues(ensureOrnamentPrompt(framing.replace('缓移', '横移'), profile, 3), 3).length, '固定机位仍不允许横移');
+const invalidBody = '0-6秒：女人将摆台拿起放到书桌上。\n总时长：6秒';
+const validBody = '0-6秒：无人书房固定中景展示原位摆台。\n总时长：6秒';
+replies.push(invalidBody, invalidBody, validBody);
+const beforeSecondCorrection = payloads.length;
+const twiceRecovered = await server.generatePaintingIdeaPromptCore('two-corrections', 'test', profile, { directionNumber: 3, productType: 'ornament' }, plan);
+assert.equal(payloads.length - beforeSecondCorrection, 3);
+assert.deepEqual(inspectOrnamentMotionIssues(twiceRecovered.prompt, 3), []);
+assert.match(JSON.stringify(payloads.at(-1).payload), /待纠正正文/);
+replies.push(invalidBody, invalidBody, invalidBody);
+const beforeExhausted = payloads.length;
+await assert.rejects(server.generatePaintingIdeaPromptCore('exhausted-corrections', 'test', profile, { directionNumber: 3, productType: 'ornament' }, plan), e => e.code === 'ORNAMENT_PROMPT_INVALID');
+assert.equal(payloads.length - beforeExhausted, 3, '纠正最多两次');
+// Cached prompts are corrected before any video request, then persisted through the callback.
+replies.push(invalidBody, validBody);
+let correctedPrompt;
+const beforeCached = payloads.length;
+await server.submitSeedanceTaskForBatchTask({ directionNumber: 3, prompt: ensureOrnamentPrompt(invalidBody, profile, 3), duration: 6 }, {
+  model: 'wan3.0-video', profile, plan, imagePath, options: { ornamentReferences: { back: { imagePath: backPath } } },
+}, () => true, corrected => { correctedPrompt = corrected.prompt; });
+assert.deepEqual(inspectOrnamentMotionIssues(correctedPrompt, 3), []);
+const cachedCalls = payloads.slice(beforeCached);
+assert.equal(cachedCalls.filter(p => p.url.endsWith('/responses')).length, 2);
+assert.equal(cachedCalls.filter(p => p.url.includes('video-generation')).length, 1);
+assert.deepEqual(sentVideoImages(), [frontUrl, backUrl]);
+// A cached prompt that cannot be corrected terminates without the generic submission retry loop.
+const failRun = server.dbInsertPaintingBatchRun({ batchRunId: 'ornament-validation-exhausted', model: 'wan3.0-video', profile, plan, imagePath, status: 'running', controlStatus: 'running', options: { ornamentReferences: { back: { imagePath: backPath } } } });
+const failTask = server.dbInsertPaintingBatchTask({ batchRunId: failRun.batchRunId, directionNumber: 3, prompt: ensureOrnamentPrompt(invalidBody, profile, 3), duration: 6, status: 'prompt_ready' });
+replies.push(invalidBody, invalidBody);
+const beforeBatchFailure = payloads.length;
+await server.processBatchTask(failTask.id);
+const stoppedTask = server.dbGetPaintingBatchTask(failTask.id);
+assert.equal(stoppedTask.status, 'failed');
+assert.match(stoppedTask.errorMessage, /纠正2次/);
+assert.equal(payloads.length - beforeBatchFailure, 2, '仅两次文本纠正，无视频提交或重复纠正');
+assert.equal(stoppedTask.retryCount, 0);
+console.log('PASS: framing false positive fixed; corrections revalidated and bounded; invalid cached batch prompts stop before paid submission.');
+
 console.log('PASS: two-stage ornament ideation matches hanging workflow; five batches, ten styles, summary inheritance, JSON/count recovery.');
 process.exit(0);

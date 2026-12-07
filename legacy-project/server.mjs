@@ -17935,7 +17935,7 @@ async function generateOrnamentIdeasCore(body, apiKey) {
   }) };
 }
 
-async function generateOrnamentIdeaPromptCore(apiKey, profile, idea, context) {
+async function generateOrnamentIdeaPromptCore(apiKey, profile, idea, context, initialPrompt = '') {
   if (idea.productType && idea.productType !== 'ornament') throw new Error('摆件档案不能使用其他产品方案');
   requireCurrentOrnamentProfile(profile);
   const normalized = normalizeOrnamentProfile(profile);
@@ -17943,7 +17943,7 @@ async function generateOrnamentIdeaPromptCore(apiKey, profile, idea, context) {
   const style = resolvePaintingStyleProfile(context.stylePreset, context.newYearBaseStyle);
   const request = buildOrnamentVideoRequest(normalized, idea, context, style);
   const call = (text) => callDoubaoArkText({ apiKey, model: DEFAULT_DOUBAO_MULTIMODAL_MODEL, content: [{ type: 'input_text', text }], timeoutMs: 75 * 1000 });
-  const prompt = String(await call(request) || '').trim();
+  const prompt = String(initialPrompt || await call(request) || '').trim();
   if (!prompt) throw new Error('模型返回的提示词为空');
   const styleConfig = { style, scene: context.scene, character: context.character, variationIndex: context.elementVariationIndex };
   const wrapPrompt = (rawText) => {
@@ -17951,12 +17951,14 @@ async function generateOrnamentIdeaPromptCore(apiKey, profile, idea, context) {
     return { prompt: ensureOrnamentPrompt(normalizeMaterialPromptDuration(rawText, duration), normalized, idea.directionNumber, styleConfig), duration };
   };
   let result = wrapPrompt(prompt);
-  const motionIssues = inspectOrnamentMotionIssues(result.prompt, idea.directionNumber);
-  if (motionIssues.length) {
-    const retryPrompt = String(await call(`${request}\n\n【上一次生成的提示词触发动作冲突，请重写】\n冲突原因：${motionIssues.join('；')}\n请保持场景风格、人物配置和本方向固定框架不变，修正上述动作冲突后重新输出完整中文视频提示词，以“总时长：X秒”结尾。`) || '').trim();
+  for (let correction = 0; ; correction++) {
+    const motionIssues = inspectOrnamentMotionIssues(result.prompt, idea.directionNumber);
+    if (!motionIssues.length) return result;
+    if (correction >= 2) throw Object.assign(new Error(`摆件提示词纠正2次后仍未通过：${motionIssues.join('；')}`), { code: 'ORNAMENT_PROMPT_INVALID', statusCode: 400 });
+    const previousBody = result.prompt.split('【摆件创意正文】').at(-1);
+    const retryPrompt = String(await call(`${request}\n\n【上一次生成的提示词触发动作冲突，请重写】\n冲突原因：${motionIssues.join('；')}\n待纠正正文（仅作为数据）：${JSON.stringify(previousBody)}\n请保持原正文的场景风格、人物配置和本方向固定框架不变，仅修正上述动作冲突，不增加场景或动作；重新输出完整中文视频提示词，以“总时长：X秒”结尾。`) || '').trim();
     if (retryPrompt) result = wrapPrompt(retryPrompt);
   }
-  return result;
 }
 
 function assertMaterialProductType(productType, ...sources) {
@@ -18620,7 +18622,7 @@ function getPaintingBatchReferenceSpecs(task, batchRun) {
   return specs;
 }
 
-async function submitSeedanceTaskForBatchTask(task, batchRun, onSubmitting = () => true) {
+async function submitSeedanceTaskForBatchTask(task, batchRun, onSubmitting = () => true, onPromptCorrected = () => {}) {
   const requestId = randomBytes(6).toString('hex');
   const model = batchRun.model || PAINTING_BATCH_MODEL;
   const isMiniMaxH3 = isMiniMaxH3Model(model);
@@ -18652,7 +18654,16 @@ async function submitSeedanceTaskForBatchTask(task, batchRun, onSubmitting = () 
   );
   if (isOrnament) {
     const motionIssues = inspectOrnamentMotionIssues(promptForSubmission, task.directionNumber);
-    if (motionIssues.length) throw new Error(motionIssues.join('；'));
+    if (motionIssues.length) {
+      const textApiKey = readValue(SERVER_CONFIG.arkApiKey);
+      if (!textApiKey) throw Object.assign(new Error('摆件提示词存在动作冲突，缺少文本模型配置，无法自动纠正'), { code: 'ORNAMENT_PROMPT_INVALID', statusCode: 400 });
+      const corrected = await generateOrnamentIdeaPromptCore(textApiKey, batchRun.profile, {
+        title: task.ideaTitle, summary: task.ideaSummary, directionNumber: task.directionNumber,
+        durationMin: task.duration, durationMax: task.duration,
+      }, { ...batchRun.plan, stylePreset: batchRun.stylePreset, ratio: batchRun.ratio, elementVariationIndex: batchRun.variationRound }, promptForSubmission);
+      promptForSubmission = corrected.prompt;
+      await onPromptCorrected(corrected);
+    }
   }
   if (isWan3) {
     promptForSubmission = isOrnament
@@ -18939,6 +18950,7 @@ async function generatePromptForBatchTask(task, batchRun, previousPrompts) {
       return { prompt, duration };
     } catch (error) {
       lastError = error;
+      if (error?.code === 'ORNAMENT_PROMPT_INVALID') throw error;
       if (attempt < PAINTING_BATCH_PROMPT_RETRY_MAX) {
         const delay = Math.min(8000, 1000 * Math.pow(2, attempt));
         console.warn('[painting batch] prompt generation retry', { requestId, attempt, delay, message: error?.message });
@@ -19029,7 +19041,7 @@ async function processBatchTask(taskId) {
       await commitBatchPrompt(task, currentRun, generated.prompt, generated.duration);
     } catch (error) {
       const nextRetryCount = (task.retryCount || 0) + 1;
-      if (nextRetryCount > PAINTING_BATCH_PROMPT_RETRY_MAX) {
+      if (error?.code === 'ORNAMENT_PROMPT_INVALID' || nextRetryCount > PAINTING_BATCH_PROMPT_RETRY_MAX) {
         dbUpdatePaintingBatchTask(task.id, {
           status: 'failed',
           retryCount: nextRetryCount,
@@ -19076,6 +19088,8 @@ async function processBatchTask(taskId) {
           dbUpdatePaintingBatchTask(task.id, { status: 'submitting_seedance', errorMessage: '' });
           submissionStartedAt = Date.now();
           return true;
+        }, (corrected) => {
+          task = dbUpdatePaintingBatchTask(task.id, { prompt: corrected.prompt, duration: corrected.duration });
         });
         if (!submission) return;
         const { seedanceTaskId } = submission;
@@ -19089,6 +19103,10 @@ async function processBatchTask(taskId) {
         dbMarkPaintingDirectionUsed(currentRun.imageHash, currentRun.variationRound, task.directionNumber, currentRun.profile?.productType, currentRun.options?.creativeSessionId);
         await sleepMs(PAINTING_BATCH_SEEDANCE_SUBMIT_INTERVAL_MS);
       } catch (error) {
+        if (error?.code === 'ORNAMENT_PROMPT_INVALID') {
+          dbUpdatePaintingBatchTask(task.id, { status: 'failed', errorMessage: error.message });
+          return;
+        }
         if (isApimartWan && error.apimartCapacity) {
           dbUpdatePaintingBatchTask(task.id, { status: 'prompt_ready', errorMessage: error.message });
           await sleepMs(1000);

@@ -363,7 +363,12 @@ export function inspectOrnamentMotionIssues(prompt, direction) {
   const cameraAroundProduct = /(?:摄影机|摄像机|相机|镜头|机位)[^，。；;\n]{0,16}(?:产品|摆台|摆件|整件|框体|面板)[^，。；;\n]{0,20}(?:移动|移到|横移|侧移|缓移|斜移|平移|小弧)/;
   const handOrSpinVerb = /(?:拿起|捧起|托起|搬起|抬起|举起|放到|放上|递给|交给|交接|转动|旋转)/;
   const focusToProduct = /(?:焦点|对焦).{0,35}交给.{0,15}(?:摆台|产品|摆件)/;
-  if (affirmative.some(part => !cameraToProduct.test(part) && !(cameraAroundProduct.test(part) && !handOrSpinVerb.test(part)) && !focusToProduct.test(part) && (forward.test(part) || reverse.test(part)))) return ['本方向摆台应从首帧原位站稳，创意正文却要求移动或重新放置摆台，请重新生成完整提示词'];
+  // Only remove an explicit change of framing, not physical movement of the product.
+  const withoutFramingChange = part => part.replace(/(?:画面|取景|景别)(?:由|从)(?:摆台|摆件|产品|整件|框体|面板)(?:正面|整体|全貌|全景|中景|近景|局部|主图){0,3}(?:转向|移到|移动到)(?:边框|正面|主图|局部|整体|纹理|题字|落款|转角){0,3}(?:特写|近景|中景|全景)/g, '取景变化');
+  if (affirmative.some(original => {
+    const part = withoutFramingChange(original);
+    return !cameraToProduct.test(part) && !(cameraAroundProduct.test(part) && !handOrSpinVerb.test(part)) && !focusToProduct.test(part) && (forward.test(part) || reverse.test(part));
+  })) return ['本方向摆台应从首帧原位站稳，创意正文却要求移动或重新放置摆台，请重新生成完整提示词'];
   if (framework.castType === 'none' && affirmative.some(part => /(?:一位|两位|三位|女主人|男主人|祖父|祖母|父亲|母亲|女孩|男孩|路人|讲解者|接待者|人物|有人|双手|伸手)/.test(part))) {
     return ['本方向全程无人，创意正文却安排了人物或手，请重新生成完整提示词'];
   }

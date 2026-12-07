@@ -27,6 +27,11 @@ export function createInsightsStore(file) {
       snapshot TEXT DEFAULT '{}', error TEXT DEFAULT '', attempts INTEGER DEFAULT 0, next_attempt INTEGER DEFAULT 0, created INTEGER, updated INTEGER);
     CREATE TABLE IF NOT EXISTS suggestions(id TEXT PRIMARY KEY, report TEXT, content TEXT, decision TEXT DEFAULT 'pending', note TEXT DEFAULT '', updated INTEGER);
   `);
+  const reportColumns = db.prepare('PRAGMA table_info(reports)').all();
+  if (!reportColumns.some(c => c.name === 'truncations')) db.exec('ALTER TABLE reports ADD COLUMN truncations INTEGER NOT NULL DEFAULT 0');
+  // Recover the old fixed-budget failures once, without touching their evidence or decisions.
+  db.prepare("UPDATE reports SET status='queued',attempts=0,next_attempt=0,error='',truncations=1 WHERE status='error' AND error=?")
+    .run('建议输出截断，已有建议已保留');
   // In-flight requests interrupted by a restart have unknown outcomes, never invented failures.
   db.exec("UPDATE operations SET status='unknown' WHERE status IN ('running','queued'); UPDATE reports SET status='queued' WHERE status='running';");
   function applyEvent(e) {
