@@ -198,8 +198,6 @@ export const DEFAULT_PRICING_CATALOG = [
   { key: 'video:apimart-wan3.0-video:480p', category: 'video', provider: 'APIMart', label: '万相3（第三方测试）(480P)', unitLabel: '元/秒', defaultPrice: 0.21 },
   { key: 'video:apimart-wan3.0-video:720p', category: 'video', provider: 'APIMart', label: '万相3（第三方测试）(720P)', unitLabel: '元/秒', defaultPrice: 0.42 },
   { key: 'video:apimart-wan3.0-video:1080p', category: 'video', provider: 'APIMart', label: '万相3（第三方测试）(1080P)', unitLabel: '元/秒', defaultPrice: 0.84 },
-  { key: 'video:MiniMax-H3-Lite:480p', category: 'video', provider: 'MiniMax', label: 'MiniMax H3 Lite (480P)', unitLabel: '元/秒', defaultPrice: 0.16 },
-  { key: 'video:MiniMax-H3-Lite:768p', category: 'video', provider: 'MiniMax', label: 'MiniMax H3 Lite (768P)', unitLabel: '元/秒', defaultPrice: 0.26 },
   { key: 'video:MiniMax-H3:768p', category: 'video', provider: 'MiniMax', label: 'MiniMax H3 (768P)', unitLabel: '元/秒', defaultPrice: 0.5 },
 
   // 图片生成（元/张，默认值对齐 ImageGenerationPage 的 APIMart 估算公式）
@@ -261,7 +259,6 @@ export function getModelDisplayName(model) {
     'doubao-seedance-2-5-260628': 'Seedance 2.5',
     'wan3.0-video': '万相 3.0 (Wan3.0)',
     'apimart-wan3.0-video': '万相3（第三方测试）',
-    'MiniMax-H3-Lite': 'MiniMax H3 Lite',
     'MiniMax-H3': 'MiniMax H3',
     'doubao-seed-2-1-pro-260628': '豆包 Seed 2.1 Pro',
     'qwen3.8-max': '千问 Qwen3.8-Max',

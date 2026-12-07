@@ -6,7 +6,9 @@ import {
   Calendar,
   Compass,
   Lightbulb,
+  Pause,
   Pencil,
+  Play,
   Plus,
   RefreshCw,
   Save,
@@ -42,6 +44,7 @@ interface TimelineDraft {
 }
 
 const EMPTY_DRAFT: TimelineDraft = { date: '', title: '', content: '', challenge: '' };
+const AUTO_SCROLL_SPEED_PX_PER_SEC = 44;
 
 function formatDate(value: string) {
   const [year, month] = value.split('-');
@@ -62,7 +65,7 @@ function highlightTeamPhrase(value: string) {
     <span key={`${part}-${index}`}>
       {part}
       {index < parts.length - 1 && (
-        <span className="rounded bg-orange-50 px-1 font-bold text-[#EA580C]">天塌了</span>
+        <span className="rounded bg-amber-50 px-1 font-bold text-amber-700 ring-1 ring-amber-200/70">天塌了</span>
       )}
     </span>
   ));
@@ -79,7 +82,7 @@ async function requestTimeline<T>(path: string, init?: RequestInit): Promise<T> 
   return json as T;
 }
 
-function sortRecords(records: TimelineRecord[], order: 'asc' | 'desc' = 'desc') {
+function sortRecords(records: TimelineRecord[], order: 'asc' | 'desc' = 'asc') {
   return [...records].sort((a, b) => {
     const cmp = a.date.localeCompare(b.date) || a.createdAt.localeCompare(b.createdAt);
     return order === 'desc' ? -cmp : cmp;
@@ -101,11 +104,12 @@ function TimelineYearSection({
     <section aria-label={`${year}年轨迹`}>
       {/* Year Chapter Header */}
       <div className="mb-5 flex items-center gap-3">
-        <span className="font-mono text-2xl font-bold tracking-tight text-slate-900 tabular-nums">
+        <span className="inline-flex items-center gap-2 font-mono text-2xl font-bold tracking-tight text-[#0C2920] tabular-nums">
+          <span className="h-2.5 w-2.5 rounded-full bg-gradient-to-br from-emerald-500 to-teal-500 shadow-[0_0_0_4px_rgba(16,185,129,0.14)]" />
           {year}
         </span>
-        <span className="h-px flex-1 bg-slate-200/90" />
-        <span className="rounded-full bg-slate-200/60 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-slate-500 tabular-nums">
+        <span className="h-px flex-1 bg-emerald-200/80" />
+        <span className="rounded-full border border-emerald-200/80 bg-emerald-50/80 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-emerald-700 tabular-nums">
           {items.length} 条记录
         </span>
       </div>
@@ -115,13 +119,13 @@ function TimelineYearSection({
         {/* Base Static Spine Line */}
         <div
           aria-hidden="true"
-          className="absolute bottom-3 left-[7px] top-3 w-px bg-slate-200 sm:left-[76px]"
+          className="absolute bottom-3 left-[7px] top-3 w-px bg-emerald-200/90 sm:left-[76px]"
         />
-        {/* Scroll-linked Warm Orange Tracing Beam */}
+        {/* Scroll-linked Emerald Tracing Beam */}
         <TracingBeamSpine
           containerRef={spineContainerRef}
-          color="#EA580C"
-          trailColor="#FDBA74"
+          color="#059669"
+          trailColor="#6EE7B7"
           className="bottom-3 left-[6.5px] top-3 sm:left-[75.5px]"
         />
 
@@ -134,39 +138,39 @@ function TimelineYearSection({
             className="group relative"
           >
             {/* Desktop Month Label on the Left of Spine */}
-            <div className="pointer-events-none absolute -left-24 top-5 hidden w-16 text-right font-mono text-xs font-bold text-slate-400 tabular-nums transition-colors group-hover:text-[#EA580C] sm:block">
+            <div className="pointer-events-none absolute -left-24 top-5 hidden w-16 text-right font-mono text-xs font-bold text-emerald-800/45 tabular-nums transition-colors group-hover:text-emerald-700 sm:block">
               {formatMonthOnly(record.date)}
             </div>
 
             {/* Timeline Anchor Dot */}
             <span
               aria-hidden="true"
-              className="absolute -left-[22px] top-[23px] z-10 flex size-3.5 items-center justify-center rounded-full border-2 border-[#EA580C] bg-white shadow-2xs transition-transform duration-200 group-hover:scale-125 sm:-left-[27px]"
+              className="absolute -left-[22px] top-[23px] z-10 flex size-3.5 items-center justify-center rounded-full border-2 border-emerald-600 bg-white shadow-2xs transition-transform duration-200 group-hover:scale-125 sm:-left-[27px]"
             >
-              <span className="size-1.5 rounded-full bg-[#EA580C]" />
+              <span className="size-1.5 rounded-full bg-emerald-600" />
             </span>
 
             {/* Milestone Card */}
             <div
               onDoubleClick={() => onEdit(record)}
-              className="relative overflow-hidden rounded-[20px] border border-black/[0.06] bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_10px_28px_-14px_rgba(15,23,42,0.08)] transition-all duration-200 hover:border-orange-200/90 hover:shadow-[0_4px_12px_rgba(15,23,42,0.05),0_16px_36px_-18px_rgba(234,88,12,0.16)] sm:p-6"
+              className="relative overflow-hidden rounded-[20px] border border-emerald-950/[0.07] bg-white p-5 shadow-[0_1px_2px_rgba(6,78,59,0.04),0_10px_28px_-16px_rgba(6,78,59,0.10)] transition-all duration-200 hover:border-emerald-300/90 hover:shadow-[0_4px_12px_rgba(6,78,59,0.05),0_18px_36px_-18px_rgba(5,150,105,0.18)] sm:p-6"
             >
               <BorderBeam
                 trigger="hover"
-                colorFrom="#EA580C"
-                colorTo="#FDBA74"
+                colorFrom="#059669"
+                colorTo="#34D399"
                 borderWidth={1.5}
                 duration={3.4}
               />
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-600 tabular-nums">
-                      <Calendar className="size-3 text-slate-400" />
+                    <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50/90 px-2 py-0.5 font-mono text-[11px] font-semibold text-emerald-800 ring-1 ring-emerald-200/60 tabular-nums">
+                      <Calendar className="size-3 text-emerald-600/80" />
                       {formatDate(record.date)}
                     </span>
                   </div>
-                  <h2 className="mt-2.5 text-lg font-bold leading-snug tracking-[-0.02em] text-slate-950">
+                  <h2 className="mt-2.5 text-lg font-bold leading-snug tracking-[-0.02em] text-[#0C2920]">
                     {highlightTeamPhrase(record.title)}
                   </h2>
                 </div>
@@ -176,7 +180,7 @@ function TimelineYearSection({
                   onClick={() => onEdit(record)}
                   title={`编辑“${record.title}”`}
                   aria-label={`编辑${record.title}`}
-                  className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-transparent text-slate-400 transition-colors hover:border-orange-200 hover:bg-orange-50 hover:text-[#EA580C] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#EA580C]/30"
+                  className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-transparent text-slate-400 transition-colors hover:border-emerald-200 hover:bg-emerald-50 hover:text-emerald-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600/30"
                 >
                   <Pencil className="size-3.5" />
                 </button>
@@ -187,12 +191,12 @@ function TimelineYearSection({
               </p>
 
               {record.challenge && (
-                <div className="mt-4 rounded-xl border-l-2 border-[#EA580C] bg-[#FFF7ED]/75 px-4 py-3 text-xs leading-6 text-[#9A3412]">
-                  <div className="mb-1 flex items-center gap-1.5 font-bold text-[#C2410C]">
-                    <Lightbulb className="size-3.5 shrink-0" />
+                <div className="mt-4 rounded-xl border-l-2 border-emerald-600 bg-[#ECFDF5]/80 px-4 py-3 text-xs leading-6 text-emerald-950">
+                  <div className="mb-1 flex items-center gap-1.5 font-bold text-emerald-800">
+                    <Lightbulb className="size-3.5 shrink-0 text-emerald-600" />
                     <span>困难 / 思考</span>
                   </div>
-                  <p className="whitespace-pre-wrap break-words font-medium text-[#7C2D12]">
+                  <p className="whitespace-pre-wrap break-words font-medium text-emerald-950/85">
                     {highlightTeamPhrase(record.challenge)}
                   </p>
                 </div>
@@ -208,7 +212,9 @@ function TimelineYearSection({
 export default function TeamTimelinePage({ onBack, onNavigate }: TeamTimelinePageProps) {
   const [records, setRecords] = useState<TimelineRecord[]>([]);
   const [selectedYear, setSelectedYear] = useState<string>('all');
-  const [sortOrder, setSortOrder] = useState<'desc' | 'asc'>('desc');
+  // 默认按时间顺序（最早在前 -> 一路演进到最新），配合进页自动下滑浏览
+  const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('asc');
+  const [isAutoScrolling, setIsAutoScrolling] = useState(true);
   const [isLoading, setIsLoading] = useState(true);
   const [pageError, setPageError] = useState('');
   const [editorError, setEditorError] = useState('');
@@ -283,6 +289,71 @@ export default function TeamTimelinePage({ onBack, onNavigate }: TeamTimelinePag
     return groups;
   }, [visibleRecords]);
 
+  // 进页自动平滑滚动；鼠标点击任意位置、滚轮、触控或方向键均立即停止
+  useEffect(() => {
+    if (!isAutoScrolling || isLoading || isEditorOpen || visibleRecords.length === 0) {
+      return;
+    }
+
+    let rafId = 0;
+    let lastTimestamp = 0;
+    let currentY = window.scrollY;
+
+    const stopAutoScroll = () => {
+      setIsAutoScrolling(false);
+    };
+
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('[data-auto-scroll-toggle="true"]')) return;
+      stopAutoScroll();
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Space', ' ', 'Home', 'End'].includes(event.key)) {
+        stopAutoScroll();
+      }
+    };
+
+    const tick = (timestamp: number) => {
+      if (!lastTimestamp) {
+        lastTimestamp = timestamp;
+        currentY = window.scrollY;
+      }
+      const deltaSec = Math.min((timestamp - lastTimestamp) / 1000, 0.1);
+      lastTimestamp = timestamp;
+
+      const maxScrollY = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+      if (maxScrollY <= 2 || currentY >= maxScrollY - 1) {
+        setIsAutoScrolling(false);
+        return;
+      }
+
+      currentY = Math.min(maxScrollY, currentY + AUTO_SCROLL_SPEED_PX_PER_SEC * deltaSec);
+      window.scrollTo(0, currentY);
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    // 稍作 350ms 停顿让首屏渲染稳住后立即平滑下滑
+    const startTimer = window.setTimeout(() => {
+      rafId = window.requestAnimationFrame(tick);
+    }, 350);
+
+    window.addEventListener('pointerdown', handlePointerDown, { capture: true, passive: true });
+    window.addEventListener('wheel', stopAutoScroll, { passive: true });
+    window.addEventListener('touchstart', stopAutoScroll, { passive: true });
+    window.addEventListener('keydown', handleKeyDown);
+
+    return () => {
+      window.clearTimeout(startTimer);
+      window.cancelAnimationFrame(rafId);
+      window.removeEventListener('pointerdown', handlePointerDown, { capture: true });
+      window.removeEventListener('wheel', stopAutoScroll);
+      window.removeEventListener('touchstart', stopAutoScroll);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isAutoScrolling, isLoading, isEditorOpen, visibleRecords.length]);
+
   const dateSpanLabel = useMemo(() => {
     if (records.length === 0) return '';
     const asc = sortRecords(records, 'asc');
@@ -291,7 +362,20 @@ export default function TeamTimelinePage({ onBack, onNavigate }: TeamTimelinePag
     return first === last ? first : `${first} — ${last}`;
   }, [records]);
 
+  function toggleAutoScroll() {
+    if (isAutoScrolling) {
+      setIsAutoScrolling(false);
+      return;
+    }
+    const maxScrollY = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+    if (window.scrollY >= maxScrollY - 4) {
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    }
+    setIsAutoScrolling(true);
+  }
+
   function openCreate() {
+    setIsAutoScrolling(false);
     setEditingId(null);
     const defaultYear = selectedYear !== 'all' ? selectedYear : String(new Date().getFullYear());
     const defaultMonth = String(new Date().getMonth() + 1).padStart(2, '0');
@@ -301,6 +385,7 @@ export default function TeamTimelinePage({ onBack, onNavigate }: TeamTimelinePag
   }
 
   function openEdit(record: TimelineRecord) {
+    setIsAutoScrolling(false);
     setEditingId(record.id);
     setDraft({ date: record.date, title: record.title, content: record.content, challenge: record.challenge });
     setEditorError('');
@@ -367,26 +452,52 @@ export default function TeamTimelinePage({ onBack, onNavigate }: TeamTimelinePag
   }
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#f7f8fa] text-slate-900">
+    <div className="flex min-h-screen flex-col bg-[#F3F8F5] bg-[radial-gradient(ellipse_85%_45%_at_50%_-10%,rgba(16,185,129,0.11),transparent)] text-[#0C2920]">
       {/* Unified Sticky Top Navigation */}
-      <header className="sticky top-0 z-30 flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-black/[0.06] bg-white/85 px-4 py-2 backdrop-blur-md md:px-6">
-        <div className="flex min-w-0 flex-wrap items-center gap-3">
+      <header className="sticky top-0 z-30 flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-white/90 px-4 py-2 backdrop-blur-md md:px-6">
+        <div className="flex min-w-0 flex-wrap items-center gap-2.5">
           <HomeBackButton onClick={onBack} />
           <ModuleQuickNav current="timeline" onNavigate={onNavigate} />
         </div>
         <div className="flex items-center gap-2">
+          {!isLoading && visibleRecords.length > 0 && (
+            <button
+              type="button"
+              data-auto-scroll-toggle="true"
+              onClick={toggleAutoScroll}
+              title={isAutoScrolling ? '正在自动下滑浏览，点击任意处可暂停' : '重新开启自动下滑浏览'}
+              className={cn(
+                'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600/30',
+                isAutoScrolling
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100/80'
+                  : 'border-slate-200 bg-white text-slate-600 hover:border-emerald-200 hover:bg-emerald-50/50 hover:text-emerald-700',
+              )}
+            >
+              {isAutoScrolling ? (
+                <>
+                  <Pause className="size-3" />
+                  <span>自动浏览中</span>
+                </>
+              ) : (
+                <>
+                  <Play className="size-3" />
+                  <span>自动浏览</span>
+                </>
+              )}
+            </button>
+          )}
           <button
             type="button"
-            onClick={() => setSortOrder((prev) => (prev === 'desc' ? 'asc' : 'desc'))}
-            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-medium text-slate-600 transition-colors hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#EA580C]/30"
+            onClick={() => setSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'))}
+            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-medium text-slate-600 transition-colors hover:border-emerald-200 hover:bg-emerald-50/50 hover:text-emerald-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600/30"
           >
             <ArrowDownUp className="size-3.5" />
-            <span>{sortOrder === 'desc' ? '最新在前' : '最早在前'}</span>
+            <span>{sortOrder === 'asc' ? '最早在前' : '最新在前'}</span>
           </button>
           <button
             type="button"
             onClick={openCreate}
-            className="btn-light-sweep inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-xl bg-[#EA580C] px-3.5 text-xs font-semibold text-white shadow-2xs transition-colors hover:bg-[#C2410C] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#EA580C]/40"
+            className="btn-light-sweep inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 text-xs font-semibold text-white shadow-2xs transition-colors hover:bg-emerald-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600/40"
           >
             <Plus className="size-3.5" strokeWidth={2.5} />
             新增轨迹
@@ -394,33 +505,33 @@ export default function TeamTimelinePage({ onBack, onNavigate }: TeamTimelinePag
         </div>
       </header>
 
-      <main className="mx-auto w-full max-w-[68rem] flex-1 px-4 pb-24 pt-8 md:px-6">
-        {/* Swiss Editorial Hero Header */}
-        <section className="border-b border-slate-200/80 pb-6">
+      <main className="mx-auto w-full max-w-[68rem] flex-1 px-4 pb-28 pt-8 md:px-6">
+        {/* Emerald Swiss Editorial Hero Header */}
+        <section className="border-b border-emerald-900/[0.08] pb-6">
           <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
             <div>
-              <div className="inline-flex items-center gap-2 text-xs font-semibold tracking-wider text-[#EA580C]">
+              <div className="inline-flex items-center gap-2 rounded-full border border-emerald-200/80 bg-emerald-50/90 px-3 py-1 text-[11px] font-semibold tracking-wider text-emerald-700">
                 <Compass className="size-3.5" />
                 <span>团队轨迹 · MILESTONES</span>
               </div>
-              <h1 className="mt-2 text-2xl font-bold tracking-[-0.03em] text-slate-950 sm:text-3xl">
+              <h1 className="mt-3 text-2xl font-bold tracking-[-0.03em] text-[#0C2920] sm:text-3xl">
                 时间是一条河，经过的地方都会留下痕迹
               </h1>
-              <p className="mt-1.5 text-sm text-slate-500">
-                记录团队每一年的关键选择、踩过的坑与阶段突破，随时回看复盘。
+              <p className="mt-1.5 text-sm text-[#4F6B61]">
+                从起点一路走到现在，记录团队每一年的关键选择、踩过的坑与阶段突破。
               </p>
             </div>
 
             {records.length > 0 && (
-              <div className="flex shrink-0 items-center gap-4 rounded-2xl border border-black/[0.06] bg-white px-4 py-2.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+              <div className="flex shrink-0 items-center gap-4 rounded-2xl border border-emerald-950/[0.07] bg-white/95 px-4 py-2.5 shadow-[0_1px_2px_rgba(6,78,59,0.04)]">
                 <div>
-                  <div className="text-[11px] font-medium text-slate-400">记录节点</div>
-                  <div className="font-mono text-lg font-bold text-slate-900 tabular-nums">{records.length}</div>
+                  <div className="text-[11px] font-medium text-[#5B776D]">记录节点</div>
+                  <div className="font-mono text-lg font-bold text-emerald-700 tabular-nums">{records.length}</div>
                 </div>
-                <span className="h-7 w-px bg-slate-200/80" />
+                <span className="h-7 w-px bg-emerald-900/10" />
                 <div>
-                  <div className="text-[11px] font-medium text-slate-400">时间跨度</div>
-                  <div className="font-mono text-xs font-semibold text-slate-700 tabular-nums">{dateSpanLabel}</div>
+                  <div className="text-[11px] font-medium text-[#5B776D]">时间跨度</div>
+                  <div className="font-mono text-xs font-semibold text-[#0C2920] tabular-nums">{dateSpanLabel}</div>
                 </div>
               </div>
             )}
@@ -436,8 +547,8 @@ export default function TeamTimelinePage({ onBack, onNavigate }: TeamTimelinePag
                 className={cn(
                   'h-8 cursor-pointer rounded-full border px-3 text-xs font-semibold transition-colors',
                   selectedYear === 'all'
-                    ? 'border-[#EA580C] bg-[#EA580C] text-white'
-                    : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300',
+                    ? 'border-emerald-600 bg-emerald-600 text-white'
+                    : 'border-emerald-900/10 bg-white text-slate-600 hover:border-emerald-300',
                 )}
               >
                 全部 ({records.length})
@@ -451,8 +562,8 @@ export default function TeamTimelinePage({ onBack, onNavigate }: TeamTimelinePag
                   className={cn(
                     'h-8 cursor-pointer rounded-full border px-3 font-mono text-xs font-semibold tabular-nums transition-colors',
                     selectedYear === year
-                      ? 'border-[#EA580C] bg-[#EA580C] text-white'
-                      : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300',
+                      ? 'border-emerald-600 bg-emerald-600 text-white'
+                      : 'border-emerald-900/10 bg-white text-slate-600 hover:border-emerald-300',
                   )}
                 >
                   {year}年 ({count})
@@ -487,8 +598,8 @@ export default function TeamTimelinePage({ onBack, onNavigate }: TeamTimelinePag
         <div className="mt-8 grid items-start gap-8 lg:grid-cols-[176px_minmax(0,1fr)]">
           {/* Desktop Sticky Year Navigation */}
           <aside className="sticky top-20 hidden lg:block">
-            <div className="rounded-2xl border border-black/[0.06] bg-white p-3 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
-              <div className="px-2.5 pb-2 text-[11px] font-semibold tracking-wider text-slate-400">年份目录</div>
+            <div className="rounded-2xl border border-emerald-950/[0.07] bg-white/95 p-3 shadow-[0_1px_2px_rgba(6,78,59,0.04)]">
+              <div className="px-2.5 pb-2 text-[11px] font-semibold tracking-wider text-[#5B776D]">年份目录</div>
               <nav className="space-y-1" aria-label="年份筛选">
                 <button
                   type="button"
@@ -497,8 +608,8 @@ export default function TeamTimelinePage({ onBack, onNavigate }: TeamTimelinePag
                   className={cn(
                     'flex w-full cursor-pointer items-center justify-between rounded-xl px-2.5 py-2 text-xs font-semibold transition-colors',
                     selectedYear === 'all'
-                      ? 'bg-orange-50 text-[#EA580C]'
-                      : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900',
+                      ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200/70'
+                      : 'text-slate-600 hover:bg-emerald-50/50 hover:text-[#0C2920]',
                   )}
                 >
                   <span>全部年份</span>
@@ -515,8 +626,8 @@ export default function TeamTimelinePage({ onBack, onNavigate }: TeamTimelinePag
                       className={cn(
                         'flex w-full cursor-pointer items-center justify-between rounded-xl px-2.5 py-2 font-mono text-xs font-semibold tabular-nums transition-colors',
                         active
-                          ? 'bg-orange-50 text-[#EA580C]'
-                          : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900',
+                          ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200/70'
+                          : 'text-slate-600 hover:bg-emerald-50/50 hover:text-[#0C2920]',
                       )}
                     >
                       <span>{year} 年</span>
@@ -531,26 +642,26 @@ export default function TeamTimelinePage({ onBack, onNavigate }: TeamTimelinePag
           {/* Vertical Editorial Timeline Column */}
           <div className="min-w-0">
             {isLoading ? (
-              <div className="flex flex-col items-center justify-center rounded-[22px] border border-black/[0.06] bg-white py-20 text-center shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
-                <RefreshCw className="size-6 animate-spin text-[#EA580C] motion-reduce:animate-none" />
-                <p className="mt-3 text-sm font-medium text-slate-500">正在读取团队时间线…</p>
+              <div className="flex flex-col items-center justify-center rounded-[22px] border border-emerald-950/[0.07] bg-white py-20 text-center shadow-[0_1px_2px_rgba(6,78,59,0.04)]">
+                <RefreshCw className="size-6 animate-spin text-emerald-600 motion-reduce:animate-none" />
+                <p className="mt-3 text-sm font-medium text-[#5B776D]">正在读取团队时间线…</p>
               </div>
             ) : visibleRecords.length === 0 ? (
-              <div className="rounded-[22px] border border-dashed border-slate-300 bg-white/80 px-6 py-16 text-center">
-                <span className="mx-auto flex size-12 items-center justify-center rounded-2xl bg-orange-50 text-[#EA580C]">
+              <div className="rounded-[22px] border border-dashed border-emerald-300/80 bg-white/85 px-6 py-16 text-center">
+                <span className="mx-auto flex size-12 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-600">
                   <Sparkles className="size-5" />
                 </span>
-                <h2 className="mt-4 text-base font-bold text-slate-900">
+                <h2 className="mt-4 text-base font-bold text-[#0C2920]">
                   {selectedYear === 'all' ? '还没有写下团队轨迹' : `${selectedYear}年还没有记录`}
                 </h2>
-                <p className="mx-auto mt-1.5 max-w-sm text-xs leading-6 text-slate-500">
+                <p className="mx-auto mt-1.5 max-w-sm text-xs leading-6 text-[#5B776D]">
                   把团队的关键选择、踩过的坑和突破时刻留在这里，供随时复盘。
                 </p>
                 <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
                   <button
                     type="button"
                     onClick={openCreate}
-                    className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-xl bg-[#EA580C] px-5 text-xs font-semibold text-white transition-colors hover:bg-[#C2410C]"
+                    className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-xl bg-emerald-600 px-5 text-xs font-semibold text-white transition-colors hover:bg-emerald-700"
                   >
                     <Plus className="size-4" />
                     记录第一个重要时刻
@@ -559,7 +670,7 @@ export default function TeamTimelinePage({ onBack, onNavigate }: TeamTimelinePag
                     <button
                       type="button"
                       onClick={() => setSelectedYear('all')}
-                      className="inline-flex h-10 cursor-pointer items-center rounded-xl border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-600 transition-colors hover:bg-slate-50"
+                      className="inline-flex h-10 cursor-pointer items-center rounded-xl border border-emerald-200 bg-white px-4 text-xs font-semibold text-slate-600 transition-colors hover:bg-emerald-50/50"
                     >
                       查看全部年份
                     </button>
@@ -582,7 +693,7 @@ export default function TeamTimelinePage({ onBack, onNavigate }: TeamTimelinePag
                   <button
                     type="button"
                     onClick={openCreate}
-                    className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-[20px] border border-dashed border-slate-300 bg-white/75 py-4 text-xs font-semibold text-slate-600 transition-colors hover:border-[#EA580C] hover:bg-orange-50/40 hover:text-[#EA580C] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#EA580C]/30"
+                    className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-[20px] border border-dashed border-emerald-300/90 bg-white/80 py-4 text-xs font-semibold text-emerald-800/80 transition-colors hover:border-emerald-500 hover:bg-emerald-50/60 hover:text-emerald-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600/30"
                   >
                     <Plus className="size-4" />
                     写下新的团队节点
@@ -594,6 +705,24 @@ export default function TeamTimelinePage({ onBack, onNavigate }: TeamTimelinePag
         </div>
       </main>
 
+      {/* Subtle Floating Auto-Scroll Hint Pill */}
+      <AnimatePresence>
+        {isAutoScrolling && !isLoading && !isEditorOpen && visibleRecords.length > 0 && (
+          <motion.div
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 12 }}
+            transition={{ duration: 0.22 }}
+            className="pointer-events-none fixed inset-x-0 bottom-5 z-20 flex justify-center px-4"
+          >
+            <div className="inline-flex items-center gap-2 rounded-full border border-emerald-200/90 bg-white/90 px-4 py-2 text-xs font-medium text-emerald-900 shadow-[0_8px_24px_-10px_rgba(6,78,59,0.22)] backdrop-blur-md">
+              <span className="size-2 rounded-full bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.75)]" />
+              <span>正在自动浏览团队轨迹 · 点击页面任意处暂停</span>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       {/* Create / Edit Record Modal */}
       <AnimatePresence>
         {isEditorOpen && (
@@ -601,37 +730,37 @@ export default function TeamTimelinePage({ onBack, onNavigate }: TeamTimelinePag
             role="dialog"
             aria-modal="true"
             aria-labelledby="timeline-editor-title"
-            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4 backdrop-blur-xs"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-[#062018]/45 p-4 backdrop-blur-xs"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             onMouseDown={closeEditor}
           >
             <motion.div
-              className="w-full max-w-2xl overflow-hidden rounded-[24px] border border-black/[0.08] bg-white shadow-2xl"
+              className="w-full max-w-2xl overflow-hidden rounded-[24px] border border-emerald-950/[0.08] bg-white shadow-2xl"
               initial={{ opacity: 0, y: 16, scale: 0.98 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 16, scale: 0.98 }}
               transition={{ duration: 0.18 }}
               onMouseDown={(event) => event.stopPropagation()}
             >
-              <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
+              <div className="flex items-center justify-between border-b border-emerald-100/80 px-6 py-4">
                 <div className="flex items-center gap-3">
-                  <span className="flex size-9 items-center justify-center rounded-xl bg-orange-50 text-[#EA580C]">
+                  <span className="flex size-9 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600">
                     <Calendar className="size-4" />
                   </span>
                   <div>
-                    <h2 id="timeline-editor-title" className="text-base font-bold text-slate-950">
+                    <h2 id="timeline-editor-title" className="text-base font-bold text-[#0C2920]">
                       {editingId ? '编辑轨迹记录' : '新增轨迹记录'}
                     </h2>
-                    <p className="text-xs text-slate-500">保存后所有设备实时同步到团队时间线</p>
+                    <p className="text-xs text-[#5B776D]">保存后所有设备实时同步到团队时间线</p>
                   </div>
                 </div>
                 <button
                   type="button"
                   onClick={closeEditor}
                   aria-label="关闭弹窗"
-                  className="cursor-pointer rounded-xl p-2 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#EA580C]/30"
+                  className="cursor-pointer rounded-xl p-2 text-slate-400 transition-colors hover:bg-emerald-50 hover:text-emerald-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600/30"
                 >
                   <X className="size-5" />
                 </button>
@@ -648,7 +777,7 @@ export default function TeamTimelinePage({ onBack, onNavigate }: TeamTimelinePag
                         setDraft({ ...draft, date: event.target.value });
                         if (editorError) setEditorError('');
                       }}
-                      className="mt-1.5 h-10 w-full rounded-xl border border-slate-200 bg-[#f8f9fb] px-3.5 text-sm font-semibold text-slate-900 tabular-nums outline-none transition-colors focus:border-[#EA580C] focus:bg-white focus:ring-4 focus:ring-[#EA580C]/10"
+                      className="mt-1.5 h-10 w-full rounded-xl border border-slate-200 bg-[#F7FAF8] px-3.5 text-sm font-semibold text-slate-900 tabular-nums outline-none transition-colors focus:border-emerald-600 focus:bg-white focus:ring-4 focus:ring-emerald-600/10"
                     />
                   </label>
                   <label className="block text-xs font-semibold text-slate-700">
@@ -661,7 +790,7 @@ export default function TeamTimelinePage({ onBack, onNavigate }: TeamTimelinePag
                         if (editorError) setEditorError('');
                       }}
                       placeholder="例如：第一次遇到增长瓶颈"
-                      className="mt-1.5 h-10 w-full rounded-xl border border-slate-200 bg-[#f8f9fb] px-3.5 text-sm font-semibold text-slate-900 outline-none transition-colors focus:border-[#EA580C] focus:bg-white focus:ring-4 focus:ring-[#EA580C]/10"
+                      className="mt-1.5 h-10 w-full rounded-xl border border-slate-200 bg-[#F7FAF8] px-3.5 text-sm font-semibold text-slate-900 outline-none transition-colors focus:border-emerald-600 focus:bg-white focus:ring-4 focus:ring-emerald-600/10"
                     />
                   </label>
                 </div>
@@ -673,18 +802,18 @@ export default function TeamTimelinePage({ onBack, onNavigate }: TeamTimelinePag
                     onChange={(event) => setDraft({ ...draft, content: event.target.value })}
                     placeholder="记录事情的经过、当时的判断和阶段成果"
                     rows={4}
-                    className="mt-1.5 w-full resize-y rounded-xl border border-slate-200 bg-[#f8f9fb] px-3.5 py-2.5 text-sm leading-6 text-slate-900 outline-none transition-colors focus:border-[#EA580C] focus:bg-white focus:ring-4 focus:ring-[#EA580C]/10"
+                    className="mt-1.5 w-full resize-y rounded-xl border border-slate-200 bg-[#F7FAF8] px-3.5 py-2.5 text-sm leading-6 text-slate-900 outline-none transition-colors focus:border-emerald-600 focus:bg-white focus:ring-4 focus:ring-emerald-600/10"
                   />
                 </label>
 
-                <label className="block text-xs font-semibold text-[#9A3412]">
+                <label className="block text-xs font-semibold text-emerald-800">
                   困难 / 思考（可选）
                   <textarea
                     value={draft.challenge}
                     onChange={(event) => setDraft({ ...draft, challenge: event.target.value })}
                     placeholder="遇到了什么困难？后来怎样解决或沉淀？"
                     rows={3}
-                    className="mt-1.5 w-full resize-y rounded-xl border border-orange-200/80 bg-[#FFF7ED]/50 px-3.5 py-2.5 text-sm leading-6 text-slate-900 outline-none transition-colors focus:border-[#EA580C] focus:bg-white focus:ring-4 focus:ring-[#EA580C]/10"
+                    className="mt-1.5 w-full resize-y rounded-xl border border-emerald-200/80 bg-[#ECFDF5]/55 px-3.5 py-2.5 text-sm leading-6 text-slate-900 outline-none transition-colors focus:border-emerald-600 focus:bg-white focus:ring-4 focus:ring-emerald-600/10"
                   />
                 </label>
 
@@ -699,7 +828,7 @@ export default function TeamTimelinePage({ onBack, onNavigate }: TeamTimelinePag
                 )}
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 bg-slate-50/70 px-6 py-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-emerald-100/80 bg-[#F7FAF8] px-6 py-4">
                 <div>
                   {editingId && (
                     <button
@@ -726,7 +855,7 @@ export default function TeamTimelinePage({ onBack, onNavigate }: TeamTimelinePag
                     type="button"
                     onClick={() => void saveRecord()}
                     disabled={isSaving || isDeleting}
-                    className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl bg-[#EA580C] px-5 text-xs font-semibold text-white shadow-2xs transition-colors hover:bg-[#C2410C] disabled:opacity-60"
+                    className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl bg-emerald-600 px-5 text-xs font-semibold text-white shadow-2xs transition-colors hover:bg-emerald-700 disabled:opacity-60"
                   >
                     <Save className="size-3.5" />
                     {isSaving ? '保存中…' : '保存记录'}

@@ -713,15 +713,14 @@ const SEEDANCE_RATIOS = ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9', 'adaptive'
 const SEEDANCE_RESOLUTIONS_2_0 = ['480p', '720p', '1080p', '4k'] as const;
 const SEEDANCE_RESOLUTIONS_2_0_MINI = ['480p', '720p'] as const;
 const SEEDANCE_RESOLUTIONS_2_5 = ['480p', '720p'] as const;
-const MINIMAX_H3_LITE_RESOLUTIONS = ['480p', '768p'] as const;
 const MINIMAX_H3_RESOLUTIONS = ['768p'] as const;
 const WAN3_RESOLUTIONS = ['480p', '720p', '1080p'] as const;
 const SEEDANCE_DURATIONS = Array.from({ length: 12 }, (_, index) => index + 4);
 const SEEDANCE_DURATIONS_2_5 = Array.from({ length: 27 }, (_, index) => index + 4);
 const WAN3_DURATIONS = Array.from({ length: 29 }, (_, index) => index + 2);
-type SeedanceModelId = 'doubao-seedance-2-0-260128' | 'doubao-seedance-2-0-fast-260128' | 'doubao-seedance-2-0-mini-260615' | 'doubao-seedance-2-5-260628' | 'MiniMax-H3' | 'MiniMax-H3-Lite' | 'wan3.0-video' | 'apimart-wan3.0-video';
+type SeedanceModelId = 'doubao-seedance-2-0-260128' | 'doubao-seedance-2-0-fast-260128' | 'doubao-seedance-2-0-mini-260615' | 'doubao-seedance-2-5-260628' | 'MiniMax-H3' | 'wan3.0-video' | 'apimart-wan3.0-video';
 function isMiniMaxModel(model: unknown): boolean {
-  return model === 'MiniMax-H3' || model === 'MiniMax-H3-Lite';
+  return model === 'MiniMax-H3';
 }
 // Temporarily retired; retain existing task playback, polling and library saving.
 const VIDEO_DIRECT_PAINTING_ENABLED = false;
@@ -809,7 +808,6 @@ function appendClipAudioDirective(prompt: string, mode: ClipAudioMode, dialogueL
 }
 
 function getSeedanceModelLabel(model: SeedanceModelId) {
-  if (model === 'MiniMax-H3-Lite') return 'MiniMax H3 Lite';
   if (model === 'MiniMax-H3') return 'MiniMax H3 试验版';
   if (model === 'apimart-wan3.0-video') return '万相3（第三方测试）';
   if (isWanVideoModel(model)) return '千问 Wan3.0 Video（官方）';
@@ -820,7 +818,6 @@ function getSeedanceModelLabel(model: SeedanceModelId) {
 }
 
 function getSeedanceResolutions(model: SeedanceModelId) {
-  if (model === 'MiniMax-H3-Lite') return MINIMAX_H3_LITE_RESOLUTIONS;
   if (model === 'MiniMax-H3') return MINIMAX_H3_RESOLUTIONS;
   if (isWanVideoModel(model)) return WAN3_RESOLUTIONS;
   if (model === 'doubao-seedance-2-5-260628') return SEEDANCE_RESOLUTIONS_2_5;
@@ -839,7 +836,6 @@ function isSeedanceModelId(value: unknown): value is SeedanceModelId {
     'doubao-seedance-2-0-fast-260128',
     'doubao-seedance-2-0-mini-260615',
     'doubao-seedance-2-5-260628',
-    'MiniMax-H3-Lite',
     'wan3.0-video',
     'apimart-wan3.0-video',
   ].includes(String(value));
@@ -3625,7 +3621,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
     }
 
     if (isMiniMaxH3 && !minimaxApiConfigured) {
-      setSeedanceError('服务端尚未配置 MINIMAX_API_KEY，暂时不能使用 MiniMax H3 Lite。');
+      setSeedanceError('服务端尚未配置 MINIMAX_API_KEY，暂时不能使用 MiniMax H3。');
       return;
     }
     if (isWan3 && !(generationModel === 'apimart-wan3.0-video' ? apimartApiConfigured : dashscopeApiConfigured)) {
@@ -5094,10 +5090,10 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
       requestedCount,
       model: paintingBatchModel,
       resolution: paintingBatchResolution,
-      ratio: paintingBatchModel === 'MiniMax-H3-Lite' && (paintingPlan.ratio || seedanceRatio) === 'adaptive' ? '9:16' : (paintingPlan.ratio || seedanceRatio),
+      ratio: paintingPlan.ratio || seedanceRatio,
       variationRound: paintingVariationRound,
       creativeSessionId: paintingCreativeSessionId,
-      generateAudio: isMiniMaxModel(paintingBatchModel) ? false : isWanVideoModel(paintingBatchModel) ? paintingWanGenerateAudio : seedanceGenerateAudio,
+      generateAudio: isWanVideoModel(paintingBatchModel) ? paintingWanGenerateAudio : seedanceGenerateAudio,
       watermark: seedanceWatermark,
       stylePreset: paintingPlan.stylePreset,
       uploadHistoryId: paintingUploadHistoryId,
@@ -5181,12 +5177,6 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
       return;
     }
     if (paintingBatchCreating || paintingBatchConfirming) return;
-    if (isMiniMaxModel(paintingBatchModel) && !minimaxApiConfigured) {
-      const message = '服务端尚未配置 MINIMAX_API_KEY，暂时不能使用 MiniMax H3 Lite 批量生成。';
-      setPaintingError(message);
-      setPaintingBatchSubmitError(message);
-      return;
-    }
     setPaintingBatchSubmitError('');
     const requestedCount = parsePaintingBatchRequestedCount(paintingBatchRequestedCount, isOrnament ? 44 : 40);
     if (requestedCount === null) {
@@ -7922,10 +7912,8 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
                     onChange={(event) => {
                       const nextModel = event.target.value as SeedanceModelId;
                       setSeedanceModel(nextModel);
-                      const nextResolution = nextModel === 'apimart-wan3.0-video' || nextModel === 'MiniMax-H3-Lite' ? '480p' : undefined;
+                      const nextResolution = nextModel === 'apimart-wan3.0-video' ? '480p' : undefined;
                       if (nextResolution) setSeedanceResolution(nextResolution);
-                      const nextRatio = nextModel === 'MiniMax-H3-Lite' && seedanceRatio === 'adaptive' ? '9:16' : undefined;
-                      if (nextRatio) setSeedanceRatio(nextRatio);
                       if (isWanVideoModel(nextModel)) {
                         const fromMaterial = paintingSeedanceSourceRef.current?.prompt.trim() === seedancePrompt.trim();
                         const audio = fromMaterial ? paintingWanGenerateAudio : extractExplicitAudioPreference(seedancePrompt);
@@ -7934,7 +7922,6 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
                       rememberManualSeedancePreference({
                         model: nextModel,
                         ...(nextResolution ? { resolution: nextResolution } : {}),
-                        ...(nextRatio ? { ratio: nextRatio } : {}),
                       });
                     }}
                     disabled={isSeedanceLoading || seedanceTaskMode === 'video-edit-painting'}
@@ -7958,7 +7945,6 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
                     <option className="bg-white text-slate-800" value="doubao-seedance-2-0-fast-260128">Seedance 2.0 Fast</option>
                     <option className="bg-white text-slate-800" value="doubao-seedance-2-0-mini-260615">Seedance 2.0 mini</option>
                     <option className="bg-white text-slate-800" value="doubao-seedance-2-5-260628">Seedance 2.5 测试版</option>
-                    <option className="bg-white text-slate-800" value="MiniMax-H3-Lite">MiniMax H3 Lite（480P/768P）</option>
                     <option className="bg-white text-slate-800" value="wan3.0-video">千问 Wan3.0 Video（官方）</option>
                     <option className="bg-white text-slate-800" value="apimart-wan3.0-video">万相3（第三方测试）</option>
                   </select>
@@ -8002,8 +7988,8 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
                     : "border-amber-200 bg-amber-50 text-amber-700"
                 )}>
                   {minimaxApiConfigured
-                    ? 'MiniMax H3 Lite：默认 480P（0.16元/秒），可选 768P（0.26元/秒），输出静音视频；最多支持5张参考图，不支持智能比例。'
-                    : '需要先在服务端配置 MINIMAX_API_KEY，重启服务后才能提交 MiniMax H3 Lite 任务。'}
+                    ? 'MiniMax H3 试验版：固定 768P（0.5元/秒），最多支持5张参考图。'
+                    : '需要先在服务端配置 MINIMAX_API_KEY，重启服务后才能提交 MiniMax H3 任务。'}
                 </div>
               )}
               {seedanceTaskMode === 'generate' && isWanVideoModel(seedanceModel) && (
@@ -8417,20 +8403,16 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
                         {seedanceTaskMode === 'generate' && <div>
                           <div className="mb-2 mt-4 text-xs font-black text-slate-700">视频比例</div>
                           <div className="grid grid-cols-4 gap-2 sm:grid-cols-7">
-                            {SEEDANCE_RATIOS.map((ratio) => {
-                              const ratioDisabled = seedanceModel === 'MiniMax-H3-Lite' && ratio === 'adaptive';
-                              return (
+                            {SEEDANCE_RATIOS.map((ratio) => (
                               <button
                                 key={ratio}
                                 type="button"
-                                disabled={ratioDisabled}
-                                title={ratioDisabled ? 'MiniMax H3 Lite 暂不支持智能比例' : undefined}
                                 onClick={() => {
                                   setSeedanceRatio(ratio);
                                   rememberManualSeedancePreference({ ratio });
                                 }}
                                 className={cn(
-                                  "rounded-xl border px-2 py-2 text-xs font-black transition-colors disabled:cursor-not-allowed disabled:opacity-40",
+                                  "rounded-xl border px-2 py-2 text-xs font-black transition-colors",
                                   seedanceRatio === ratio
                                     ? "border-violet-300 bg-violet-50 text-violet-700"
                                     : "border-slate-200 bg-slate-50 text-slate-500 hover:border-violet-200 hover:bg-white"
@@ -8438,8 +8420,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
                               >
                                 {getSeedanceRatioLabel(ratio)}
                               </button>
-                              );
-                            })}
+                            ))}
                           </div>
                         </div>}
 
@@ -9219,16 +9200,6 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
             </div>
 
             {isWanVideoModel(paintingBatchModel) && <button type="button" disabled={paintingBatchCreating || paintingBatchConfirming} onClick={() => { setPaintingWanGenerateAudio(value => !value); batchCreationRequestIdRef.current = null; }} className="mt-3 w-full rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-3 text-sm font-bold text-indigo-700">千问3声音：{paintingWanGenerateAudio ? '开启' : '关闭'}（点击切换，默认关闭）</button>}
-            {isMiniMaxModel(paintingBatchModel) && (
-              <div className={cn(
-                'mt-3 rounded-xl border px-3 py-2 text-xs leading-5',
-                minimaxApiConfigured ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-red-200 bg-red-50 text-red-700 font-bold'
-              )}>
-                {minimaxApiConfigured
-                  ? 'MiniMax H3 Lite：默认 480P（0.16元/秒），可选 768P（0.26元/秒），输出静音视频。'
-                  : '服务端尚未配置 MINIMAX_API_KEY，配置并重启后才能使用 MiniMax H3 Lite。'}
-              </div>
-            )}
 
             <div className="mt-3 grid grid-cols-2 gap-3">
               <label className="block">

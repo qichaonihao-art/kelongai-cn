@@ -4415,7 +4415,6 @@ async function readVideoLibraryRemoteBuffer(response) {
 function getVideoLibraryModelLabel(model, provider = '') {
   const normalizedModel = readValue(model);
   const normalizedProvider = readValue(provider);
-  if (normalizedModel === 'MiniMax-H3-Lite') return 'MiniMax H3 Lite';
   if (normalizedProvider === 'minimax-h3' || normalizedModel === 'MiniMax-H3') return 'MiniMax H3';
   if (normalizedProvider === 'apimart-wan3' || normalizedModel === APIMART_WAN_MODEL) return '万相3（第三方测试）';
   if (normalizedProvider === 'wan3' || normalizedModel === 'wan3.0-video') return '千问 Wan3.0 Video';
@@ -16317,17 +16316,15 @@ function handlePaintingTaskStatus(req, res, taskId) {
 const PAINTING_BATCH_MODEL = 'doubao-seedance-2-0-mini-260615';
 const PAINTING_BATCH_MODELS = new Set([
   'doubao-seedance-2-0-mini-260615',
-  'MiniMax-H3-Lite',
   'wan3.0-video',
   APIMART_WAN_MODEL,
 ]);
-const PAINTING_BATCH_RESOLUTIONS = new Set(['480p', '720p', '768p']);
-const PAINTING_BATCH_MODEL_REJECT_MESSAGE = '全自动批量生成仅支持 Seedance 2.0 Mini、MiniMax H3 Lite、千问 Wan3.0 Video 或万相3（第三方测试）。';
+const PAINTING_BATCH_RESOLUTIONS = new Set(['480p', '720p']);
+const PAINTING_BATCH_MODEL_REJECT_MESSAGE = '全自动批量生成仅支持 Seedance 2.0 Mini、千问 Wan3.0 Video 或万相3（第三方测试）。';
 
 function getPaintingBatchProviderLabel(model) {
   if (model === APIMART_WAN_MODEL) return '万相3（第三方测试）';
   if (model === WAN3_VIDEO_MODEL) return '千问 3（Wan3.0 Video）';
-  if (model === MINIMAX_H3_LITE_MODEL) return 'MiniMax H3 Lite';
   if (model === MINIMAX_H3_MODEL) return 'MiniMax H3';
   return 'Seedance';
 }
@@ -16340,13 +16337,11 @@ function getPaintingBatchTaskErrorMessage(message, model) {
 }
 
 function getPaintingBatchSupportedResolutions(model) {
-  if (model === 'MiniMax-H3-Lite') return ['480p', '768p'];
   if (model === 'MiniMax-H3') return ['768p'];
   return ['480p', '720p'];
 }
 
 function getPaintingBatchDefaultResolution(model) {
-  if (model === 'MiniMax-H3-Lite') return '480p';
   if (model === 'MiniMax-H3') return '768p';
   return isWanVideoModel(String(model || '')) ? '480p' : '720p';
 }
@@ -16361,7 +16356,6 @@ function getSeedanceRatePerSecond(model, resolution = '720p') {
   const res = String(resolution || '720p').toLowerCase();
   if (m === 'doubao-seedance-2-0-mini-260615') return res === '480p' ? 0.1 : res === '720p' ? 0.2 : null;
   if (m === 'doubao-seedance-2-0-fast-260128') return res === '480p' ? 0.278 : res === '720p' ? 0.598 : null;
-  if (m === 'MiniMax-H3-Lite') return res === '480p' ? 0.16 : res === '768p' ? 0.26 : null;
   if (m === 'MiniMax-H3') return res === '768p' ? 0.5 : null;
   if (m === 'doubao-seedance-2-0-260128') return res === '480p' ? 0.46 : res === '720p' ? 1.0 : null;
   if (m === 'doubao-seedance-2-5-260628') return res === '720p' ? 1.5 : null;
@@ -16571,8 +16565,7 @@ async function handleCreatePaintingBatchRun(req, res) {
       sendJson(res, 400, { error: `${isMiniMaxH3Model(model) ? getPaintingBatchProviderLabel(model) : '所选模型'}仅支持${getPaintingBatchSupportedResolutions(model).map((item) => item.toUpperCase()).join('或')}。` });
       return;
     }
-    const rawRatio = readValue(body.ratio) || '9:16';
-    const ratio = model === 'MiniMax-H3-Lite' && rawRatio === 'adaptive' ? '9:16' : rawRatio;
+    const ratio = readValue(body.ratio) || '9:16';
     // 创意轮次允许持续递增。前端会在四组方向循环完后进入下一轮，不能把第4轮及以后
     // 强行折算为第3轮，否则同一产品反复测试时会错误命中旧轮次的“已使用方向”。
     const variationRound = Math.max(0, Math.min(9999, Math.trunc(Number(body.variationRound) || 0)));
@@ -18693,10 +18686,9 @@ async function submitSeedanceTaskForBatchTask(task, batchRun, onSubmitting = () 
   const requestPayload = isApimartWan ? buildApimartWanPayload({ prompt: content[0].text, media: content.slice(1).map(item => ({ type: 'reference_image', url: item.image_url.url })), resolution, ratio, duration, audio: generateAudio, watermark }) : isMiniMaxH3 ? {
     model,
     content,
-    resolution: model === MINIMAX_H3_LITE_MODEL ? resolution.toUpperCase() : '768P',
-    ratio: model === MINIMAX_H3_LITE_MODEL && ratio === 'adaptive' ? '9:16' : ratio,
+    resolution: '768P',
+    ratio,
     duration,
-    ...(model === MINIMAX_H3_LITE_MODEL ? { generate_audio: false } : {}),
     aigc_watermark: watermark,
   } : isWan3 ? {
     model: WAN3_VIDEO_MODEL,
@@ -20734,10 +20726,9 @@ function extractSeedanceStatus(payload) {
 }
 
 const MINIMAX_H3_MODEL = 'MiniMax-H3';
-const MINIMAX_H3_LITE_MODEL = 'MiniMax-H3-Lite';
 const MINIMAX_H3_TASK_PREFIX = 'minimax-h3_';
 function isMiniMaxH3Model(model) {
-  return model === MINIMAX_H3_MODEL || model === MINIMAX_H3_LITE_MODEL;
+  return model === MINIMAX_H3_MODEL;
 }
 const WAN3_VIDEO_MODEL = 'wan3.0-video';
 const WAN3_TASK_PREFIX = 'wan3_';
@@ -20963,7 +20954,7 @@ async function handleSeedanceCreateTask(req, res) {
     stage = 'prepare_media';
     const model = readValue(body?.model) || 'doubao-seedance-2-0-260128';
     const taskMode = readValue(body?.taskMode) || 'generate';
-    const resolution = readValue(body?.resolution) || (model === APIMART_WAN_MODEL || model === MINIMAX_H3_LITE_MODEL ? '480p' : '720p');
+    const resolution = readValue(body?.resolution) || (model === APIMART_WAN_MODEL ? '480p' : '720p');
     const ratio = readValue(body?.ratio) || '16:9';
     const duration = Number.parseInt(String(body?.duration || 5), 10);
     const isSeedance25 = model === 'doubao-seedance-2-5-260628';
@@ -21022,7 +21013,7 @@ async function handleSeedanceCreateTask(req, res) {
       if (stickerProfile) prompt = ensureWan3StickerCoplanarLock(prompt);
     }
     if (replacementType && replacementType !== 'generic') prompt += `\n${replacementStructureRule(replacementType, body.prompt)}`;
-    const modelLabel = isApimartWan ? '万相3（第三方测试）' : model === MINIMAX_H3_LITE_MODEL ? 'MiniMax H3 Lite' : isMiniMaxH3 ? 'MiniMax H3' : isWan3 ? 'Wan3.0 Video' : isSeedance25 ? 'Seedance 2.5' : isSeedanceMini ? 'Seedance 2.0 mini' : isSeedanceFast ? 'Seedance 2.0 Fast' : 'Seedance 2.0';
+    const modelLabel = isApimartWan ? '万相3（第三方测试）' : isMiniMaxH3 ? 'MiniMax H3' : isWan3 ? 'Wan3.0 Video' : isSeedance25 ? 'Seedance 2.5' : isSeedanceMini ? 'Seedance 2.0 mini' : isSeedanceFast ? 'Seedance 2.0 Fast' : 'Seedance 2.0';
     const resolvedApiKey = isApimartWan ? readValue(SERVER_CONFIG.gptImageApiKey) : isMiniMaxH3
       ? readValue(SERVER_CONFIG.minimaxApiKey)
       : isWan3
@@ -21067,7 +21058,7 @@ async function handleSeedanceCreateTask(req, res) {
       return;
     }
 
-    if (!['doubao-seedance-2-0-260128', 'doubao-seedance-2-0-fast-260128', 'doubao-seedance-2-0-mini-260615', 'doubao-seedance-2-5-260628', MINIMAX_H3_MODEL, MINIMAX_H3_LITE_MODEL, WAN3_VIDEO_MODEL, APIMART_WAN_MODEL].includes(model)) {
+    if (!['doubao-seedance-2-0-260128', 'doubao-seedance-2-0-fast-260128', 'doubao-seedance-2-0-mini-260615', 'doubao-seedance-2-5-260628', MINIMAX_H3_MODEL, WAN3_VIDEO_MODEL, APIMART_WAN_MODEL].includes(model)) {
       sendJson(res, 400, { error: '不支持的视频生成模型' });
       return;
     }
@@ -21077,10 +21068,8 @@ async function handleSeedanceCreateTask(req, res) {
       return;
     }
 
-    const supportedResolutions = model === MINIMAX_H3_LITE_MODEL
-      ? ['480p', '768p']
-      : isMiniMaxH3
-        ? ['768p']
+    const supportedResolutions = isMiniMaxH3
+      ? ['768p']
       : isWan3
         ? ['480p', '720p', '1080p']
       : isSeedance25 || isSeedanceMini || isSeedanceFast
@@ -21308,10 +21297,9 @@ async function handleSeedanceCreateTask(req, res) {
       ? {
           model,
           content,
-          resolution: model === MINIMAX_H3_LITE_MODEL ? resolution.toUpperCase() : '768P',
-          ratio: model === MINIMAX_H3_LITE_MODEL && ratio === 'adaptive' ? '9:16' : ratio,
+          resolution: '768P',
+          ratio,
           duration,
-          ...(model === MINIMAX_H3_LITE_MODEL ? { generate_audio: false } : {}),
           aigc_watermark: watermark,
         }
       : isWan3 ? {

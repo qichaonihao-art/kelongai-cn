@@ -836,7 +836,7 @@ export async function sendCreativeMessage(options: {
 
 export async function createSeedanceTask(options: {
   productType?: PaintingProductType;
-  model: 'doubao-seedance-2-0-260128' | 'doubao-seedance-2-0-fast-260128' | 'doubao-seedance-2-0-mini-260615' | 'doubao-seedance-2-5-260628' | 'MiniMax-H3' | 'MiniMax-H3-Lite' | 'wan3.0-video' | 'apimart-wan3.0-video';
+  model: 'doubao-seedance-2-0-260128' | 'doubao-seedance-2-0-fast-260128' | 'doubao-seedance-2-0-mini-260615' | 'doubao-seedance-2-5-260628' | 'MiniMax-H3' | 'wan3.0-video' | 'apimart-wan3.0-video';
   taskMode?: 'generate' | 'video_edit';
   prompt: string;
   resolution: '480p' | '720p' | '768p' | '1080p' | '4k';
@@ -908,7 +908,7 @@ export async function createSeedanceTask(options: {
 
   const json = await response.json().catch(() => null);
   if (!response.ok) {
-    const providerLabel = options.model === 'MiniMax-H3-Lite' ? 'MiniMax H3 Lite' : options.model === 'MiniMax-H3' ? 'MiniMax H3' : options.model === 'apimart-wan3.0-video' ? '万相3（第三方测试）' : options.model === 'wan3.0-video' ? 'Wan3.0 Video' : 'Seedance';
+    const providerLabel = options.model === 'MiniMax-H3' ? 'MiniMax H3' : options.model === 'apimart-wan3.0-video' ? '万相3（第三方测试）' : options.model === 'wan3.0-video' ? 'Wan3.0 Video' : 'Seedance';
     let message = `${providerLabel} 创建任务失败（HTTP ${response.status}）`;
     if (json?.error) {
       message = String(json.error);
@@ -925,7 +925,7 @@ export async function createSeedanceTask(options: {
 
   const taskId = String(json?.taskId || json?.id || '');
   if (!taskId) {
-    const providerLabel = options.model === 'MiniMax-H3-Lite' ? 'MiniMax H3 Lite' : options.model === 'MiniMax-H3' ? 'MiniMax H3' : options.model === 'apimart-wan3.0-video' ? '万相3（第三方测试）' : options.model === 'wan3.0-video' ? 'Wan3.0 Video' : 'Seedance';
+    const providerLabel = options.model === 'MiniMax-H3' ? 'MiniMax H3' : options.model === 'apimart-wan3.0-video' ? '万相3（第三方测试）' : options.model === 'wan3.0-video' ? 'Wan3.0 Video' : 'Seedance';
     throw new Error(`${providerLabel} 创建任务失败：服务端未返回任务编号。`);
   }
 
@@ -1412,16 +1412,14 @@ export interface PaintingBatchRunEstimate {
 export const SEEDANCE_BATCH_MODEL = 'doubao-seedance-2-0-mini-260615';
 export const SEEDANCE_BATCH_RESOLUTION = '480p';
 export const SEEDANCE_BATCH_MODEL_OPTIONS = [
-  { value: 'MiniMax-H3-Lite', label: 'MiniMax H3 Lite（480P/768P）' },
   { value: 'wan3.0-video', label: '千问 Wan3.0 Video（官方）' },
   { value: 'apimart-wan3.0-video', label: '万相3（第三方测试）' },
   { value: 'doubao-seedance-2-0-mini-260615', label: 'Seedance 2.0 Mini' },
 ] as const;
-export function getPaintingBatchResolutionOptions(model: string): readonly string[] {
-  if (model === 'MiniMax-H3-Lite') return ['480p', '768p'];
+export function getPaintingBatchResolutionOptions(_model: string): readonly string[] {
   return ['480p', '720p'];
 }
-export function getPaintingBatchDefaultResolution(_model: string): '480p' | '720p' | '768p' {
+export function getPaintingBatchDefaultResolution(_model: string): '480p' | '720p' {
   return '480p';
 }
 export const SEEDANCE_PRICING_NOTE = '费用按所选模型、分辨率与时长估算，实际以平台账单为准。';
@@ -1429,7 +1427,6 @@ export const SEEDANCE_PRICING_NOTE = '费用按所选模型、分辨率与时长
 // 按秒估算单价（元/秒），与后端 getSeedanceRatePerSecond 保持一致。
 export function getSeedanceRatePerSecond(model: string, resolution = '720p'): number | null {
   const res = String(resolution || '720p').toLowerCase();
-  if (model === 'MiniMax-H3-Lite') return res === '480p' ? 0.16 : res === '768p' ? 0.26 : null;
   if (model === 'MiniMax-H3') return res === '768p' ? 0.5 : null;
   if (model === 'doubao-seedance-2-0-mini-260615') return res === '480p' ? 0.1 : res === '720p' ? 0.2 : null;
   if (model === 'doubao-seedance-2-0-fast-260128') return res === '480p' ? 0.278 : res === '720p' ? 0.598 : null;
@@ -1898,8 +1895,8 @@ export function resolveAutoAudioSetting(options: {
 }): boolean | null {
   const { hasSpeech, explicitPreference, mode, model } = options;
   if (!AUTO_AUDIO_IN_SCOPE_MODES.has(mode)) return null;
-  // MiniMax H3 / H3 Lite 声音开关保持关闭，不参与自动声音切换。
-  if (model === 'MiniMax-H3' || model === 'MiniMax-H3-Lite') return null;
+  // MiniMax H3 声音开关保持关闭，不参与自动声音切换。
+  if (model === 'MiniMax-H3') return null;
   // 用户在额外调整中的明确要求，高于对原素材是否有人声的判断。
   if (typeof explicitPreference === 'boolean') return explicitPreference;
   // 历史记录或 AI 未按格式输出时保持现状，不猜。
