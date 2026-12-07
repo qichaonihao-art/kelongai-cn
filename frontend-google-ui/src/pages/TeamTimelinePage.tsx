@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, motion, useScroll, useSpring, useTransform } from 'motion/react';
 import {
   AlertCircle,
+  ArrowDown,
   ArrowDownUp,
   Calendar,
   Compass,
@@ -19,7 +20,6 @@ import {
 import { cn } from '@/src/lib/utils';
 import ModuleQuickNav, { type ModuleId } from '@/src/components/ModuleQuickNav';
 import HomeBackButton from '@/src/components/HomeBackButton';
-import { BorderBeam, TracingBeamSpine } from '@/src/components/LightBeamEffects';
 
 interface TeamTimelinePageProps {
   onBack: () => void;
@@ -89,123 +89,158 @@ function sortRecords(records: TimelineRecord[], order: 'asc' | 'desc' = 'asc') {
   });
 }
 
-function TimelineYearSection({
-  year,
-  items,
+function ContinuousTimelineTrack({
+  groupedByYear,
   onEdit,
+  onCreate,
 }: {
-  year: string;
-  items: TimelineRecord[];
+  groupedByYear: { year: string; items: TimelineRecord[] }[];
   onEdit: (record: TimelineRecord) => void;
+  onCreate: () => void;
 }) {
-  const spineContainerRef = useRef<HTMLDivElement>(null);
+  const trackRef = useRef<HTMLDivElement>(null);
+
+  // 单一全局进度：从整个时间轴最顶部一路连贯滑向最底部，与自动下滑完全同频
+  const { scrollYProgress } = useScroll({
+    target: trackRef,
+    offset: ['start 22%', 'end 82%'],
+  });
+
+  const smoothProgress = useSpring(scrollYProgress, {
+    stiffness: 140,
+    damping: 26,
+    mass: 0.3,
+  });
+
+  const headTop = useTransform(smoothProgress, (v) => `${Math.max(0, Math.min(100, v * 100))}%`);
 
   return (
-    <section aria-label={`${year}年轨迹`}>
-      {/* Year Chapter Header */}
-      <div className="mb-5 flex items-center gap-3">
-        <span className="inline-flex items-center gap-2 font-mono text-2xl font-bold tracking-tight text-[#0C2920] tabular-nums">
-          <span className="h-2.5 w-2.5 rounded-full bg-gradient-to-br from-emerald-500 to-teal-500 shadow-[0_0_0_4px_rgba(16,185,129,0.14)]" />
-          {year}
-        </span>
-        <span className="h-px flex-1 bg-emerald-200/80" />
-        <span className="rounded-full border border-emerald-200/80 bg-emerald-50/80 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-emerald-700 tabular-nums">
-          {items.length} 条记录
-        </span>
+    <div ref={trackRef} className="relative pl-8 sm:pl-24">
+      {/* 贯穿所有年份的唯一连续主干轨道 */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute bottom-16 left-[11px] top-4 w-[2px] rounded-full bg-emerald-200/80 sm:left-[76px]"
+      >
+        {/* 已走过的连续翡翠绿进度线 */}
+        <motion.div
+          className="h-full w-full origin-top rounded-full bg-gradient-to-b from-emerald-300 via-emerald-500 to-emerald-600"
+          style={{ scaleY: smoothProgress }}
+        />
+
+        {/* 唯一的向下流动指引箭头（同步页面滚动方向，绝不反复横跳） */}
+        <motion.div
+          className="absolute left-1/2 -translate-x-1/2 -translate-y-1/2 z-20 flex size-6 items-center justify-center rounded-full border-2 border-white bg-emerald-600 text-white shadow-[0_4px_12px_rgba(5,150,105,0.42)]"
+          style={{ top: headTop }}
+        >
+          <ArrowDown className="size-3" strokeWidth={2.75} />
+        </motion.div>
       </div>
 
-      {/* Vertical Timeline Spine + Scroll Tracing Beam + Cards */}
-      <div ref={spineContainerRef} className="relative space-y-5 pl-6 sm:pl-24">
-        {/* Base Static Spine Line */}
-        <div
-          aria-hidden="true"
-          className="absolute bottom-3 left-[7px] top-3 w-px bg-emerald-200/90 sm:left-[76px]"
-        />
-        {/* Scroll-linked Emerald Tracing Beam */}
-        <TracingBeamSpine
-          containerRef={spineContainerRef}
-          color="#059669"
-          trailColor="#6EE7B7"
-          className="bottom-3 left-[6.5px] top-3 sm:left-[75.5px]"
-        />
-
-        {items.map((record, idx) => (
-          <motion.article
-            key={record.id}
-            initial={{ opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: Math.min(idx * 0.04, 0.25), duration: 0.25 }}
-            className="group relative"
-          >
-            {/* Desktop Month Label on the Left of Spine */}
-            <div className="pointer-events-none absolute -left-24 top-5 hidden w-16 text-right font-mono text-xs font-bold text-emerald-800/45 tabular-nums transition-colors group-hover:text-emerald-700 sm:block">
-              {formatMonthOnly(record.date)}
+      <div className="space-y-10">
+        {groupedByYear.map((group) => (
+          <section key={group.year} aria-label={`${group.year}年轨迹`}>
+            {/* 年份里程碑章节头：直接锚定在连续主干线上 */}
+            <div className="relative mb-5 flex items-center gap-3">
+              <span
+                aria-hidden="true"
+                className="absolute -left-[27px] top-1/2 z-10 flex size-3.5 -translate-y-1/2 items-center justify-center rounded-full border-2 border-emerald-600 bg-[#F3F8F5] sm:-left-[26px]"
+              >
+                <span className="size-1.5 rounded-full bg-emerald-600" />
+              </span>
+              <span className="font-mono text-2xl font-bold tracking-tight text-[#0C2920] tabular-nums">
+                {group.year}
+              </span>
+              <span className="h-px flex-1 bg-emerald-900/10" />
+              <span className="rounded-full border border-emerald-200/80 bg-white/90 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-emerald-700 shadow-2xs tabular-nums">
+                {group.items.length} 条记录
+              </span>
             </div>
 
-            {/* Timeline Anchor Dot */}
-            <span
-              aria-hidden="true"
-              className="absolute -left-[22px] top-[23px] z-10 flex size-3.5 items-center justify-center rounded-full border-2 border-emerald-600 bg-white shadow-2xs transition-transform duration-200 group-hover:scale-125 sm:-left-[27px]"
-            >
-              <span className="size-1.5 rounded-full bg-emerald-600" />
-            </span>
-
-            {/* Milestone Card */}
-            <div
-              onDoubleClick={() => onEdit(record)}
-              className="relative overflow-hidden rounded-[20px] border border-emerald-950/[0.07] bg-white p-5 shadow-[0_1px_2px_rgba(6,78,59,0.04),0_10px_28px_-16px_rgba(6,78,59,0.10)] transition-all duration-200 hover:border-emerald-300/90 hover:shadow-[0_4px_12px_rgba(6,78,59,0.05),0_18px_36px_-18px_rgba(5,150,105,0.18)] sm:p-6"
-            >
-              <BorderBeam
-                trigger="hover"
-                colorFrom="#059669"
-                colorTo="#34D399"
-                borderWidth={1.5}
-                duration={3.4}
-              />
-              <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50/90 px-2 py-0.5 font-mono text-[11px] font-semibold text-emerald-800 ring-1 ring-emerald-200/60 tabular-nums">
-                      <Calendar className="size-3 text-emerald-600/80" />
-                      {formatDate(record.date)}
-                    </span>
+            {/* 该年份下的里程碑卡片列表 */}
+            <div className="space-y-5">
+              {group.items.map((record) => (
+                <article key={record.id} className="group relative">
+                  {/* 左侧月份刻度（桌面端） */}
+                  <div className="pointer-events-none absolute -left-24 top-6 hidden w-14 text-right font-mono text-xs font-bold text-emerald-900/45 tabular-nums transition-colors duration-200 group-hover:text-emerald-700 sm:block">
+                    {formatMonthOnly(record.date)}
                   </div>
-                  <h2 className="mt-2.5 text-lg font-bold leading-snug tracking-[-0.02em] text-[#0C2920]">
-                    {highlightTeamPhrase(record.title)}
-                  </h2>
-                </div>
 
-                <button
-                  type="button"
-                  onClick={() => onEdit(record)}
-                  title={`编辑“${record.title}”`}
-                  aria-label={`编辑${record.title}`}
-                  className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-transparent text-slate-400 transition-colors hover:border-emerald-200 hover:bg-emerald-50 hover:text-emerald-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600/30"
-                >
-                  <Pencil className="size-3.5" />
-                </button>
-              </div>
+                  {/* 主干线上的轻量节点刻点 */}
+                  <span
+                    aria-hidden="true"
+                    className="absolute -left-[25px] top-[27px] z-10 size-2.5 rounded-full border-2 border-emerald-500 bg-white transition-all duration-200 group-hover:scale-125 group-hover:border-emerald-700 group-hover:bg-emerald-600 sm:-left-[24px]"
+                  />
 
-              <p className="mt-3 whitespace-pre-wrap break-words text-sm leading-7 text-slate-600">
-                {record.content ? highlightTeamPhrase(record.content) : '暂无详细记录'}
-              </p>
+                  {/* 沉稳有物理立体层次的里程碑卡片（无花哨旋转流光） */}
+                  <div
+                    onDoubleClick={() => onEdit(record)}
+                    className="relative overflow-hidden rounded-[20px] border border-emerald-950/[0.08] bg-white p-5 shadow-[0_1px_0_rgba(255,255,255,0.9)_inset,0_2px_4px_rgba(6,78,59,0.04),0_12px_28px_-14px_rgba(6,78,59,0.14)] transition-all duration-200 hover:-translate-y-0.5 hover:border-emerald-300/90 hover:shadow-[0_1px_0_rgba(255,255,255,0.95)_inset,0_6px_14px_-4px_rgba(6,78,59,0.08),0_20px_38px_-16px_rgba(5,150,105,0.20)] sm:p-6"
+                  >
+                    {/* 左侧极克制的立体绿边强调条（悬停显现） */}
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-y-4 left-0 w-[3px] rounded-r-full bg-emerald-600 opacity-0 transition-opacity duration-200 group-hover:opacity-100"
+                    />
 
-              {record.challenge && (
-                <div className="mt-4 rounded-xl border-l-2 border-emerald-600 bg-[#ECFDF5]/80 px-4 py-3 text-xs leading-6 text-emerald-950">
-                  <div className="mb-1 flex items-center gap-1.5 font-bold text-emerald-800">
-                    <Lightbulb className="size-3.5 shrink-0 text-emerald-600" />
-                    <span>困难 / 思考</span>
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-2 py-0.5 font-mono text-[11px] font-semibold text-emerald-800 ring-1 ring-emerald-200/70 tabular-nums">
+                            <Calendar className="size-3 text-emerald-600/80" />
+                            {formatDate(record.date)}
+                          </span>
+                        </div>
+                        <h2 className="mt-2.5 text-lg font-bold leading-snug tracking-[-0.02em] text-[#0C2920]">
+                          {highlightTeamPhrase(record.title)}
+                        </h2>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => onEdit(record)}
+                        title={`编辑“${record.title}”`}
+                        aria-label={`编辑${record.title}`}
+                        className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-transparent text-slate-400 transition-colors hover:border-emerald-200 hover:bg-emerald-50 hover:text-emerald-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600/30"
+                      >
+                        <Pencil className="size-3.5" />
+                      </button>
+                    </div>
+
+                    <p className="mt-3 whitespace-pre-wrap break-words text-sm leading-7 text-slate-600">
+                      {record.content ? highlightTeamPhrase(record.content) : '暂无详细记录'}
+                    </p>
+
+                    {record.challenge && (
+                      <div className="mt-4 rounded-xl border border-emerald-200/60 border-l-[3px] border-l-emerald-600 bg-[#F2FBF7] px-4 py-3 text-xs leading-6 text-emerald-950 shadow-[0_1px_2px_rgba(6,78,59,0.03)]">
+                        <div className="mb-1 flex items-center gap-1.5 font-bold text-emerald-800">
+                          <Lightbulb className="size-3.5 shrink-0 text-emerald-600" />
+                          <span>困难 / 思考</span>
+                        </div>
+                        <p className="whitespace-pre-wrap break-words font-medium text-emerald-950/85">
+                          {highlightTeamPhrase(record.challenge)}
+                        </p>
+                      </div>
+                    )}
                   </div>
-                  <p className="whitespace-pre-wrap break-words font-medium text-emerald-950/85">
-                    {highlightTeamPhrase(record.challenge)}
-                  </p>
-                </div>
-              )}
+                </article>
+              ))}
             </div>
-          </motion.article>
+          </section>
         ))}
+
+        {/* 底部快捷新增入口 */}
+        <div className="pt-2">
+          <button
+            type="button"
+            onClick={onCreate}
+            className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-[20px] border border-dashed border-emerald-300/90 bg-white/85 py-4 text-xs font-semibold text-emerald-800/80 shadow-[0_1px_2px_rgba(6,78,59,0.03)] transition-all hover:-translate-y-0.5 hover:border-emerald-500 hover:bg-white hover:text-emerald-700 hover:shadow-[0_10px_24px_-14px_rgba(5,150,105,0.22)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600/30"
+          >
+            <Plus className="size-4" />
+            写下新的团队节点
+          </button>
+        </div>
       </div>
-    </section>
+    </div>
   );
 }
 
@@ -334,7 +369,6 @@ export default function TeamTimelinePage({ onBack, onNavigate }: TeamTimelinePag
       rafId = window.requestAnimationFrame(tick);
     };
 
-    // 稍作 350ms 停顿让首屏渲染稳住后立即平滑下滑
     const startTimer = window.setTimeout(() => {
       rafId = window.requestAnimationFrame(tick);
     }, 350);
@@ -497,7 +531,7 @@ export default function TeamTimelinePage({ onBack, onNavigate }: TeamTimelinePag
           <button
             type="button"
             onClick={openCreate}
-            className="btn-light-sweep inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 text-xs font-semibold text-white shadow-2xs transition-colors hover:bg-emerald-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600/40"
+            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 text-xs font-semibold text-white shadow-[0_2px_8px_-2px_rgba(5,150,105,0.45)] transition-all hover:bg-emerald-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600/40"
           >
             <Plus className="size-3.5" strokeWidth={2.5} />
             新增轨迹
@@ -523,7 +557,7 @@ export default function TeamTimelinePage({ onBack, onNavigate }: TeamTimelinePag
             </div>
 
             {records.length > 0 && (
-              <div className="flex shrink-0 items-center gap-4 rounded-2xl border border-emerald-950/[0.07] bg-white/95 px-4 py-2.5 shadow-[0_1px_2px_rgba(6,78,59,0.04)]">
+              <div className="flex shrink-0 items-center gap-4 rounded-2xl border border-emerald-950/[0.08] bg-white px-4 py-2.5 shadow-[0_1px_0_rgba(255,255,255,0.9)_inset,0_4px_14px_-6px_rgba(6,78,59,0.12)]">
                 <div>
                   <div className="text-[11px] font-medium text-[#5B776D]">记录节点</div>
                   <div className="font-mono text-lg font-bold text-emerald-700 tabular-nums">{records.length}</div>
@@ -594,11 +628,11 @@ export default function TeamTimelinePage({ onBack, onNavigate }: TeamTimelinePag
           </div>
         )}
 
-        {/* Main Content Grid: Sticky Year Index (Left) + Vertical Timeline (Right) */}
+        {/* Main Content Grid: Sticky Year Index (Left) + Continuous Vertical Timeline (Right) */}
         <div className="mt-8 grid items-start gap-8 lg:grid-cols-[176px_minmax(0,1fr)]">
           {/* Desktop Sticky Year Navigation */}
           <aside className="sticky top-20 hidden lg:block">
-            <div className="rounded-2xl border border-emerald-950/[0.07] bg-white/95 p-3 shadow-[0_1px_2px_rgba(6,78,59,0.04)]">
+            <div className="rounded-2xl border border-emerald-950/[0.08] bg-white p-3 shadow-[0_1px_0_rgba(255,255,255,0.9)_inset,0_6px_18px_-10px_rgba(6,78,59,0.12)]">
               <div className="px-2.5 pb-2 text-[11px] font-semibold tracking-wider text-[#5B776D]">年份目录</div>
               <nav className="space-y-1" aria-label="年份筛选">
                 <button
@@ -642,7 +676,7 @@ export default function TeamTimelinePage({ onBack, onNavigate }: TeamTimelinePag
           {/* Vertical Editorial Timeline Column */}
           <div className="min-w-0">
             {isLoading ? (
-              <div className="flex flex-col items-center justify-center rounded-[22px] border border-emerald-950/[0.07] bg-white py-20 text-center shadow-[0_1px_2px_rgba(6,78,59,0.04)]">
+              <div className="flex flex-col items-center justify-center rounded-[22px] border border-emerald-950/[0.08] bg-white py-20 text-center shadow-[0_6px_18px_-10px_rgba(6,78,59,0.10)]">
                 <RefreshCw className="size-6 animate-spin text-emerald-600 motion-reduce:animate-none" />
                 <p className="mt-3 text-sm font-medium text-[#5B776D]">正在读取团队时间线…</p>
               </div>
@@ -678,28 +712,11 @@ export default function TeamTimelinePage({ onBack, onNavigate }: TeamTimelinePag
                 </div>
               </div>
             ) : (
-              <div className="space-y-10">
-                {groupedByYear.map((group) => (
-                  <TimelineYearSection
-                    key={group.year}
-                    year={group.year}
-                    items={group.items}
-                    onEdit={openEdit}
-                  />
-                ))}
-
-                {/* End-of-timeline Quick Add Action */}
-                <div className="pl-6 sm:pl-24">
-                  <button
-                    type="button"
-                    onClick={openCreate}
-                    className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-[20px] border border-dashed border-emerald-300/90 bg-white/80 py-4 text-xs font-semibold text-emerald-800/80 transition-colors hover:border-emerald-500 hover:bg-emerald-50/60 hover:text-emerald-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600/30"
-                  >
-                    <Plus className="size-4" />
-                    写下新的团队节点
-                  </button>
-                </div>
-              </div>
+              <ContinuousTimelineTrack
+                groupedByYear={groupedByYear}
+                onEdit={openEdit}
+                onCreate={openCreate}
+              />
             )}
           </div>
         </div>
@@ -715,8 +732,8 @@ export default function TeamTimelinePage({ onBack, onNavigate }: TeamTimelinePag
             transition={{ duration: 0.22 }}
             className="pointer-events-none fixed inset-x-0 bottom-5 z-20 flex justify-center px-4"
           >
-            <div className="inline-flex items-center gap-2 rounded-full border border-emerald-200/90 bg-white/90 px-4 py-2 text-xs font-medium text-emerald-900 shadow-[0_8px_24px_-10px_rgba(6,78,59,0.22)] backdrop-blur-md">
-              <span className="size-2 rounded-full bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.75)]" />
+            <div className="inline-flex items-center gap-2 rounded-full border border-emerald-200/90 bg-white/95 px-4 py-2 text-xs font-medium text-emerald-900 shadow-[0_8px_24px_-10px_rgba(6,78,59,0.24)] backdrop-blur-md">
+              <ArrowDown className="size-3.5 text-emerald-600" />
               <span>正在自动浏览团队轨迹 · 点击页面任意处暂停</span>
             </div>
           </motion.div>
