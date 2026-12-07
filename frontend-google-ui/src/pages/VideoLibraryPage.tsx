@@ -1,6 +1,6 @@
 import VideoLibraryThumbnail from '../components/VideoLibraryThumbnail';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, CheckCheck, CheckCircle2, Download, Folder, FolderCog, FolderInput, FolderOpen, FolderPlus, Loader2, Pause, Pencil, Play, Plus, RefreshCw, RotateCw, Square, Tag, Trash2, Upload, Video, X } from 'lucide-react';
+import { ArrowLeft, Check, CheckCheck, CheckCircle2, ChevronLeft, ChevronRight, Download, Film, Folder, FolderCog, FolderInput, FolderOpen, FolderPlus, Loader2, Pause, Pencil, Play, Plus, RefreshCw, RotateCw, Square, Tag, Trash2, Upload, Video, X } from 'lucide-react';
 import { cn } from '@/src/lib/utils';
 import ModuleQuickNav, { type ModuleId } from '@/src/components/ModuleQuickNav';
 import HomeBackButton from '@/src/components/HomeBackButton';
@@ -153,6 +153,8 @@ function groupVideosByDate(items: VideoLibraryItem[]) {
 export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPageProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const previewWarmupRef = useRef<{ id: number; video: HTMLVideoElement } | null>(null);
+  const previewVideoRef = useRef<HTMLVideoElement | null>(null);
+  const previewAutoAdvanceTimerRef = useRef<number | null>(null);
   const localDownloadControlRef = useRef<'running' | 'paused' | 'stopped'>('running');
   const localDownloadAbortRef = useRef<AbortController | null>(null);
   const downloadBusyRef = useRef(false);
@@ -173,6 +175,15 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
   const [folderDraft, setFolderDraft] = useState(DEFAULT_FOLDER);
   const [newFolderDraft, setNewFolderDraft] = useState('');
   const [selectedItem, setSelectedItem] = useState<VideoLibraryItem | null>(null);
+  const [autoAdvanceOnCheck, setAutoAdvanceOnCheck] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return true;
+    try {
+      const saved = window.localStorage.getItem('kelongai.videoLibraryAutoAdvance.v1');
+      return saved === null ? true : saved === '1';
+    } catch {
+      return true;
+    }
+  });
   const [movingItem, setMovingItem] = useState<VideoLibraryItem | null>(null);
   const [moveTargetFolder, setMoveTargetFolder] = useState('');
   const [isMoving, setIsMoving] = useState(false);
@@ -386,6 +397,9 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
   }, [notice]);
 
   useEffect(() => () => {
+    if (previewAutoAdvanceTimerRef.current !== null) {
+      window.clearTimeout(previewAutoAdvanceTimerRef.current);
+    }
     const warmed = previewWarmupRef.current?.video;
     if (!warmed) return;
     warmed.removeAttribute('src');
@@ -401,6 +415,58 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
     });
     return Array.from(groups.entries());
   }, [items, shotRoleView]);
+
+  const previewItems = useMemo(
+    () => groupedItems.flatMap(([, folderItems]) => groupVideosByDate(folderItems).flatMap((group) => group.items)),
+    [groupedItems],
+  );
+
+  const selectedItemIndex = useMemo(
+    () => (selectedItem ? previewItems.findIndex((item) => item.id === selectedItem.id) : -1),
+    [previewItems, selectedItem],
+  );
+  const prevPreviewItem = selectedItemIndex > 0 ? previewItems[selectedItemIndex - 1] : null;
+  const nextPreviewItem = selectedItemIndex >= 0 && selectedItemIndex < previewItems.length - 1
+    ? previewItems[selectedItemIndex + 1]
+    : null;
+
+  useEffect(() => {
+    if (!selectedItem || !nextPreviewItem) return;
+    warmVideoPreview(nextPreviewItem);
+  }, [selectedItem?.id, nextPreviewItem?.id]);
+
+  function toggleAutoAdvanceOnCheck() {
+    setAutoAdvanceOnCheck((previous) => {
+      const next = !previous;
+      try {
+        window.localStorage.setItem('kelongai.videoLibraryAutoAdvance.v1', next ? '1' : '0');
+      } catch {
+        // Ignore storage write errors.
+      }
+      return next;
+    });
+  }
+
+  function handleToggleCheckInPreview(item: VideoLibraryItem) {
+    const willCheck = !checkedVideoIds.has(item.id);
+    setCheckedVideoIds((previous) => {
+      const next = new Set(previous);
+      if (willCheck) next.add(item.id);
+      else next.delete(item.id);
+      return next;
+    });
+    if (previewAutoAdvanceTimerRef.current !== null) {
+      window.clearTimeout(previewAutoAdvanceTimerRef.current);
+      previewAutoAdvanceTimerRef.current = null;
+    }
+    if (willCheck && autoAdvanceOnCheck && nextPreviewItem) {
+      const target = nextPreviewItem;
+      previewAutoAdvanceTimerRef.current = window.setTimeout(() => {
+        previewAutoAdvanceTimerRef.current = null;
+        openVideoPreview(target);
+      }, 140);
+    }
+  }
 
   const folderCounts = useMemo(() => {
     if (!selectedFolder) return new Map(Object.entries(overviewCounts));
@@ -828,7 +894,7 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
     await handleDeleteSelected([item]);
   }
 
-  async function handleDeleteSelected(selection: VideoLibraryItem[]) {
+  async function handleDeleteSelected(selection: VideoLibraryItem[], options?: { advancePreviewTo?: VideoLibraryItem | null }) {
     if (deleteBusyRef.current || downloadBusyRef.current || !selection.length) return;
     const targets = [...new Map(selection.map((item) => [item.id, item])).values()];
     const description = targets.length === 1 ? `“${targets[0].originalName}”` : `所选的 ${targets.length} 个视频`;
@@ -845,7 +911,13 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
       const deleted = new Set(deletedIds);
       setItems((previous) => previous.filter((item) => !deleted.has(item.id)));
       setCheckedVideoIds((previous) => new Set([...previous].filter((id) => !deleted.has(id))));
-      setSelectedItem((previous) => previous && deleted.has(previous.id) ? null : previous);
+      if (selectedItem && deleted.has(selectedItem.id)) {
+        const nextTarget = options?.advancePreviewTo && !deleted.has(options.advancePreviewTo.id)
+          ? options.advancePreviewTo
+          : null;
+        if (nextTarget) openVideoPreview(nextTarget);
+        else setSelectedItem(null);
+      }
       retryDownloadRef.current.ids = retryDownloadRef.current.ids.filter((id) => !deleted.has(id));
       setNotice(`已删除 ${deletedIds.length} 个视频${failures.length ? `，${failures.length} 个未删除，可重新勾选或保留勾选后重试` : ''}。`);
       if (failures.length) setError(failures.slice(0, 3).map(({ id, message }) => `${targets.find((item) => item.id === id)?.originalName || id}：${message}`).join('；'));
@@ -886,7 +958,7 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
     }
   }
 
-  async function handleSetShotRole(selection: VideoLibraryItem[], shotRole: 0 | 1) {
+  async function handleSetShotRole(selection: VideoLibraryItem[], shotRole: 0 | 1, options?: { advancePreviewTo?: VideoLibraryItem | null }) {
     if (!selectedFolder || isChangingShotRole || !selection.length) return;
     const targets = [...new Map(selection.map((item) => [item.id, item])).values()];
     setIsChangingShotRole(true);
@@ -900,7 +972,16 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
         targets.forEach((item) => next.delete(item.id));
         return next;
       });
-      setSelectedItem((previous) => previous ? (byId.get(previous.id) || previous) : null);
+      if (selectedItem && byId.has(selectedItem.id)) {
+        const updatedSelected = byId.get(selectedItem.id)!;
+        const leftCurrentView = (shotRoleView === 'shot-one') !== (Number(updatedSelected.shotRole) === 1);
+        if (leftCurrentView && options && 'advancePreviewTo' in options) {
+          if (options.advancePreviewTo) openVideoPreview(options.advancePreviewTo);
+          else setSelectedItem(null);
+        } else {
+          setSelectedItem(updatedSelected);
+        }
+      }
       setNotice(shotRole === 1
         ? `已将 ${updated.length} 个素材移入“${selectedFolder} / 镜头一”，无需重新上传。`
         : `已将 ${updated.length} 个素材移回“${selectedFolder} / 普通素材”。`);
@@ -947,18 +1028,88 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
     setSelectedItem(item);
   }
 
-  function handleSingleVideoDownload(item: VideoLibraryItem) {
+  function handleSingleVideoDownload(item: VideoLibraryItem, options?: { keepPreviewOpen?: boolean }) {
     if (deleteBusyRef.current) return;
     if (!confirmSingleUnenhancedDownload(item)) return;
     setError('');
     try {
       startVideoLibraryBrowserDownload(item);
-      setSelectedItem(null);
+      if (!options?.keepPreviewOpen) setSelectedItem(null);
       setNotice('已交给浏览器下载，保存位置按浏览器设置执行，可在浏览器下载列表查看进度。');
     } catch (downloadError) {
       setError(downloadError instanceof Error ? downloadError.message : '启动下载失败，请重试。');
     }
   }
+
+  useEffect(() => {
+    if (!selectedItem) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      const isEditingField = Boolean(
+        target && (
+          target.tagName === 'INPUT'
+          || target.tagName === 'TEXTAREA'
+          || target.tagName === 'SELECT'
+          || target.isContentEditable
+        ),
+      );
+
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setSelectedItem(null);
+        return;
+      }
+      if (isEditingField) return;
+
+      if (event.key === 'ArrowLeft') {
+        event.preventDefault();
+        if (prevPreviewItem) openVideoPreview(prevPreviewItem);
+        return;
+      }
+      if (event.key === 'ArrowRight') {
+        event.preventDefault();
+        if (nextPreviewItem) openVideoPreview(nextPreviewItem);
+        return;
+      }
+      if (event.key === ' ') {
+        event.preventDefault();
+        const video = previewVideoRef.current;
+        if (video) {
+          if (video.paused) void video.play().catch(() => {});
+          else video.pause();
+        }
+        return;
+      }
+      if (event.key === 'c' || event.key === 'C' || event.key === 'Enter') {
+        event.preventDefault();
+        handleToggleCheckInPreview(selectedItem);
+        return;
+      }
+      if (event.key === '1' && selectedFolder && !isChangingShotRole) {
+        event.preventDefault();
+        const nextShotRole: 0 | 1 = Number(selectedItem.shotRole) === 1 ? 0 : 1;
+        void handleSetShotRole([selectedItem], nextShotRole, { advancePreviewTo: nextPreviewItem || prevPreviewItem });
+        return;
+      }
+      if ((event.key === 'Delete' || event.key === 'Backspace') && !isDeleting && !isDownloadBusy) {
+        event.preventDefault();
+        void handleDeleteSelected([selectedItem], { advancePreviewTo: nextPreviewItem || prevPreviewItem });
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    selectedItem,
+    prevPreviewItem,
+    nextPreviewItem,
+    checkedVideoIds,
+    autoAdvanceOnCheck,
+    selectedFolder,
+    isChangingShotRole,
+    isDeleting,
+    isDownloadBusy,
+  ]);
 
   async function resolveDownloadFolder(forceChoose = false) {
     if (!supportsVideoLibraryLocalDownload()) throw new Error('请选择最新版 Chrome 或 Edge，并通过 HTTPS 打开系统，才能选择电脑保存文件夹。');
@@ -1762,7 +1913,192 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
         </div>
       )}
 
-      {selectedItem && <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4" onMouseDown={() => setSelectedItem(null)}><div className="w-full max-w-3xl rounded-3xl bg-white p-4 shadow-2xl" onMouseDown={(event) => event.stopPropagation()}><div className="flex items-center justify-between gap-3 px-2 pb-3"><div className="min-w-0"><h2 className="truncate text-lg font-black">{selectedItem.originalName}</h2><p className="text-xs font-semibold text-slate-400">{selectedItem.folderName} · {formatVideoLibrarySize(selectedItem.fileSize)}</p></div><button type="button" onClick={() => setSelectedItem(null)} className="rounded-xl p-2 text-slate-400 hover:bg-slate-100"><X className="size-5" /></button></div><video key={selectedItem.id} src={selectedItem.streamUrl} poster={selectedItem.thumbnailUrl} controls autoPlay playsInline preload="auto" className="max-h-[65vh] w-full rounded-2xl bg-black" /><div className="mt-4 flex gap-2"><input defaultValue={selectedItem.note} onKeyDown={(event) => { if (event.key === 'Enter') void handleSaveNote(selectedItem, event.currentTarget.value); }} placeholder="输入备注后按回车保存" className="h-11 min-w-0 flex-1 rounded-2xl border border-slate-200 bg-slate-50 px-3 text-sm font-semibold outline-none focus:border-sky-300 focus:bg-white" /><button type="button" onClick={() => handleSingleVideoDownload(selectedItem)} disabled={isDeleting} className="inline-flex items-center gap-2 rounded-2xl bg-slate-900 px-4 text-sm font-black text-white disabled:cursor-wait disabled:opacity-60"><Download className="size-4" />下载</button></div></div></div>}
+      {selectedItem && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-3 sm:p-5"
+          onMouseDown={() => setSelectedItem(null)}
+        >
+          <div
+            className="w-full max-w-4xl rounded-3xl bg-white p-4 shadow-2xl sm:p-5"
+            onMouseDown={(event) => event.stopPropagation()}
+          >
+            {/* Header: title, progress counter, checked count, close */}
+            <div className="flex items-center justify-between gap-3 px-1 pb-3">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="truncate text-base font-black text-slate-900 sm:text-lg">{selectedItem.originalName}</h2>
+                  {selectedItemIndex >= 0 && (
+                    <span className="inline-flex shrink-0 items-center rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-black text-slate-600 tabular-nums">
+                      第 {selectedItemIndex + 1} / {previewItems.length} 条
+                    </span>
+                  )}
+                  {checkedVideoIds.size > 0 && (
+                    <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-black text-emerald-700 tabular-nums">
+                      <CheckCircle2 className="size-3.5" />
+                      已勾选 {checkedVideoIds.size} 条
+                    </span>
+                  )}
+                </div>
+                <p className="mt-0.5 truncate text-xs font-semibold text-slate-400">
+                  {selectedItem.folderName} · {formatVideoLibrarySize(selectedItem.fileSize)}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedItem(null)}
+                title="关闭预览 (Esc)"
+                aria-label="关闭预览"
+                className="inline-flex size-9 shrink-0 items-center justify-center rounded-xl text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700"
+              >
+                <X className="size-5" />
+              </button>
+            </div>
+
+            {/* Video stage with prev / next navigation */}
+            <div className="relative flex items-center justify-center rounded-2xl bg-black">
+              <video
+                key={selectedItem.id}
+                ref={previewVideoRef}
+                src={selectedItem.streamUrl}
+                poster={selectedItem.thumbnailUrl}
+                controls
+                autoPlay
+                playsInline
+                preload="auto"
+                className="max-h-[60vh] w-full rounded-2xl bg-black"
+              />
+
+              {checkedVideoIds.has(selectedItem.id) && (
+                <span className="pointer-events-none absolute left-3 top-3 inline-flex items-center gap-1 rounded-full bg-emerald-500/95 px-2.5 py-1 text-xs font-black text-white shadow-md">
+                  <Check className="size-3.5" />
+                  已勾选留用
+                </span>
+              )}
+
+              <button
+                type="button"
+                disabled={!prevPreviewItem}
+                onClick={() => prevPreviewItem && openVideoPreview(prevPreviewItem)}
+                title="上一条 (←)"
+                aria-label="上一条视频"
+                className="absolute left-2.5 top-1/2 -translate-y-1/2 inline-flex size-10 items-center justify-center rounded-full bg-slate-950/55 text-white backdrop-blur-sm transition-colors hover:bg-slate-950/80 disabled:pointer-events-none disabled:opacity-20 sm:left-3 sm:size-11"
+              >
+                <ChevronLeft className="size-6" />
+              </button>
+              <button
+                type="button"
+                disabled={!nextPreviewItem}
+                onClick={() => nextPreviewItem && openVideoPreview(nextPreviewItem)}
+                title="下一条 (→)"
+                aria-label="下一条视频"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 inline-flex size-10 items-center justify-center rounded-full bg-slate-950/55 text-white backdrop-blur-sm transition-colors hover:bg-slate-950/80 disabled:pointer-events-none disabled:opacity-20 sm:right-3 sm:size-11"
+              >
+                <ChevronRight className="size-6" />
+              </button>
+            </div>
+
+            {/* Screening triage bar */}
+            <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleToggleCheckInPreview(selectedItem)}
+                  className={cn(
+                    'inline-flex h-10 items-center gap-1.5 rounded-2xl px-4 text-sm font-black transition-colors',
+                    checkedVideoIds.has(selectedItem.id)
+                      ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                      : 'bg-slate-900 text-white hover:bg-slate-800',
+                  )}
+                >
+                  <Check className="size-4" />
+                  {checkedVideoIds.has(selectedItem.id) ? '已勾选留用' : '勾选留用'}
+                  <span className="ml-0.5 text-[11px] font-bold opacity-70">C</span>
+                </button>
+
+                <label className="inline-flex cursor-pointer select-none items-center gap-1.5 rounded-xl px-2 py-1.5 text-xs font-bold text-slate-500 hover:bg-slate-50 hover:text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={autoAdvanceOnCheck}
+                    onChange={toggleAutoAdvanceOnCheck}
+                    className="size-3.5 rounded border-slate-300 accent-emerald-600"
+                  />
+                  勾选后自动下一条
+                </label>
+
+                {selectedFolder && (
+                  <button
+                    type="button"
+                    disabled={isChangingShotRole}
+                    onClick={() => {
+                      const nextShotRole: 0 | 1 = Number(selectedItem.shotRole) === 1 ? 0 : 1;
+                      void handleSetShotRole([selectedItem], nextShotRole, { advancePreviewTo: nextPreviewItem || prevPreviewItem });
+                    }}
+                    className={cn(
+                      'inline-flex h-10 items-center gap-1.5 rounded-2xl border px-3.5 text-xs font-black transition-colors disabled:opacity-50',
+                      Number(selectedItem.shotRole) === 1
+                        ? 'border-amber-300 bg-amber-50 text-amber-700 hover:bg-amber-100'
+                        : 'border-slate-200 bg-white text-slate-700 hover:border-amber-200 hover:bg-amber-50/60 hover:text-amber-700',
+                    )}
+                  >
+                    <Film className="size-3.5" />
+                    {Number(selectedItem.shotRole) === 1 ? '移回普通素材' : '设为镜头一'}
+                    <span className="text-[11px] font-bold opacity-60">1</span>
+                  </button>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={isDeleting || isDownloadBusy}
+                  onClick={() => void handleDeleteSelected([selectedItem], { advancePreviewTo: nextPreviewItem || prevPreviewItem })}
+                  className="inline-flex h-10 items-center gap-1.5 rounded-2xl border border-red-200 bg-red-50 px-3.5 text-xs font-black text-red-600 transition-colors hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {isDeleting ? <Loader2 className="size-3.5 animate-spin" /> : <Trash2 className="size-3.5" />}
+                  删除
+                  <span className="text-[11px] font-bold opacity-65">Del</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSingleVideoDownload(selectedItem, { keepPreviewOpen: true })}
+                  disabled={isDeleting}
+                  className="inline-flex h-10 items-center gap-1.5 rounded-2xl border border-slate-200 bg-white px-3.5 text-xs font-black text-slate-700 transition-colors hover:bg-slate-50 disabled:cursor-wait disabled:opacity-60"
+                >
+                  <Download className="size-3.5" />
+                  下载
+                </button>
+              </div>
+            </div>
+
+            {/* Note row + keyboard shortcut hints */}
+            <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
+              <input
+                key={`note-${selectedItem.id}`}
+                defaultValue={selectedItem.note}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') {
+                    event.stopPropagation();
+                    void handleSaveNote(selectedItem, event.currentTarget.value);
+                  }
+                }}
+                placeholder="输入备注后按回车保存"
+                className="h-10 min-w-0 flex-1 rounded-2xl border border-slate-200 bg-slate-50 px-3 text-sm font-semibold outline-none focus:border-sky-300 focus:bg-white"
+              />
+              <div className="hidden shrink-0 items-center gap-2 text-[11px] font-semibold text-slate-400 lg:flex">
+                <span>←/→ 切片</span>
+                <span>·</span>
+                <span>空格 播放/暂停</span>
+                <span>·</span>
+                <span>C 勾选</span>
+                <span>·</span>
+                <span>Del 删除</span>
+                <span>·</span>
+                <span>Esc 关闭</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
       </main>
     </div>
   );
