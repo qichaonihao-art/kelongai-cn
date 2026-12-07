@@ -59,8 +59,11 @@ interface ImageGenerationPageProps {
   onNavigate: (page: ModuleId) => void;
 }
 
-type ImageModelFamily = 'gpt' | 'kling';
+type ImageModelFamily = 'gpt' | 'kling' | 'seedream';
 type KlingResolution = '2K' | '4K' | '8K';
+type SeedreamResolution = '2K' | '3K';
+
+const SEEDREAM_MODEL_ID = 'doubao-seedream-5-5-261028';
 
 const IMAGE_MODELS: Array<{
   value: ImageModelFamily;
@@ -70,6 +73,7 @@ const IMAGE_MODELS: Array<{
 }> = [
   { value: 'gpt', label: 'ChatGPT 2.6', badge: '1K-4K', description: 'GPT Image 2.6 Sunburst，支持 5:4 等全比例与最高画质' },
   { value: 'kling', label: '可灵 Kling V4', badge: '2K-8K', description: 'Kling V4 Image，支持 2K / 4K / 原生 8K PNG' },
+  { value: 'seedream', label: '豆包 Seedream 5.5', badge: '2K-3K', description: 'Doubao-Seedream-5.5（火山方舟），支持 2K / 3K PNG 与原生透明背景' },
 ];
 
 const GPT_SIZE_OPTIONS = [
@@ -112,6 +116,15 @@ const KLING_RESOLUTIONS: Array<{
   { value: '8K', label: '8K', description: '原生 8K 超清（约 80-130MB PNG，耗时约 2-3 分钟）' },
 ];
 
+const SEEDREAM_RESOLUTIONS: Array<{
+  value: SeedreamResolution;
+  label: string;
+  description: string;
+}> = [
+  { value: '2K', label: '2K', description: '2K 高清（默认，输出 PNG）' },
+  { value: '3K', label: '3K', description: '3K 超清（更高细节，输出 PNG）' },
+];
+
 type GenerationMode = 'quick' | 'standard' | 'fine' | 'print';
 
 const GENERATION_MODES: Array<{
@@ -132,12 +145,15 @@ const MODE_LABELS: Record<string, string> = {
   standard: '标准出图',
   fine: '精细成品',
   print: '印刷顶配',
+  transparent: '透明底',
 };
 
 const MAX_REFERENCE_IMAGES_GPT = 16;
 const MAX_REFERENCE_IMAGES_KLING = 10;
+const MAX_REFERENCE_IMAGES_SEEDREAM = 10;
 const MAX_REFERENCE_IMAGE_BYTES_GPT = 50 * 1024 * 1024;
 const MAX_REFERENCE_IMAGE_BYTES_KLING = 30 * 1024 * 1024;
+const MAX_REFERENCE_IMAGE_BYTES_SEEDREAM = 10 * 1024 * 1024;
 const LARGE_REFERENCE_IMAGE_BYTES = 4 * 1024 * 1024;
 const TARGET_REFERENCE_IMAGE_BYTES = 2.5 * 1024 * 1024;
 const MAX_REFERENCE_IMAGE_EDGE = 2048;
@@ -168,6 +184,7 @@ function getTaskStatusMeta(status: string) {
 }
 
 function getModelDisplayName(model?: string) {
+  if (model?.includes('seedream')) return '豆包 Seedream 5.5';
   if (model?.includes('kling')) return 'Kling V4 Image';
   if (model?.includes('2.6-sunburst')) return 'GPT Image 2.6 Sunburst';
   if (model?.includes('sunburst')) return 'Image 2.5 Sunburst';
@@ -211,14 +228,30 @@ function getGptAspectTokenFactor(size: string): number {
   return 1;
 }
 
+const SEEDREAM_CNY_BY_RES: Record<SeedreamResolution, number> = {
+  '2K': 0.25,
+  '3K': 0.45,
+};
+
 function estimateImageGenerationPrice(params: {
   modelFamily: ImageModelFamily;
   size: string;
   generationMode: GenerationMode;
   klingResolution: KlingResolution;
+  seedreamResolution: SeedreamResolution;
   refImageCount: number;
 }) {
-  const { modelFamily, size, generationMode, klingResolution, refImageCount } = params;
+  const { modelFamily, size, generationMode, klingResolution, seedreamResolution, refImageCount } = params;
+  if (modelFamily === 'seedream') {
+    const cny = SEEDREAM_CNY_BY_RES[seedreamResolution] ?? SEEDREAM_CNY_BY_RES['2K'];
+    const usd = cny / USD_TO_CNY;
+    return {
+      cny,
+      usd,
+      credits: 0,
+      tooltip: `参考火山方舟 Doubao-Seedream-5.5（${seedreamResolution}）价格估算，实际以火山引擎账单为准`,
+    };
+  }
   if (modelFamily === 'kling') {
     const baseCredits = KLING_CREDITS_BY_RES[klingResolution] ?? KLING_CREDITS_BY_RES['2K'];
     const refCredits = refImageCount * 0.0286;
@@ -261,11 +294,13 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
   const [size, setSize] = useState('1:1');
   const [generationMode, setGenerationMode] = useState<GenerationMode>(GENERATION_MODES[0].value);
   const [klingResolution, setKlingResolution] = useState<KlingResolution>('2K');
+  const [seedreamResolution, setSeedreamResolution] = useState<SeedreamResolution>('2K');
+  const [seedreamTransparent, setSeedreamTransparent] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [tasks, setTasks] = useState<ImageTask[]>([]);
   const [isLoadingTasks, setIsLoadingTasks] = useState(false);
   const [error, setError] = useState('');
-  const [configStatus, setConfigStatus] = useState<{ reachable: boolean; gptImageApiKey: boolean } | null>(null);
+  const [configStatus, setConfigStatus] = useState<{ reachable: boolean; gptImageApiKey: boolean; arkApiKey: boolean } | null>(null);
   const [referenceImages, setReferenceImages] = useState<string[]>([]);
   const [isProcessingImages, setIsProcessingImages] = useState(false);
   const [previewItem, setPreviewItem] = useState<{ url: string; originalUrl?: string; task?: ImageTask; index?: number } | null>(null);
@@ -488,9 +523,9 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
     if (nextFamily === modelFamily) return;
     setModelFamily(nextFamily);
     setRatioMenuOpen(false);
-    const nextSizeOptions = nextFamily === 'kling' ? KLING_SIZE_OPTIONS : GPT_SIZE_OPTIONS;
+    const nextSizeOptions = nextFamily === 'gpt' ? GPT_SIZE_OPTIONS : KLING_SIZE_OPTIONS;
     if (!nextSizeOptions.some((opt) => opt.value === size)) {
-      setSize(nextFamily === 'kling' ? 'auto' : '1:1');
+      setSize(nextFamily === 'gpt' ? '1:1' : 'auto');
     }
   }
 
@@ -555,9 +590,10 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
     const shouldSaveToHistory = options?.saveToHistory !== false;
 
     const isKling = modelFamily === 'kling';
-    const maxCount = isKling ? MAX_REFERENCE_IMAGES_KLING : MAX_REFERENCE_IMAGES_GPT;
-    const maxBytes = isKling ? MAX_REFERENCE_IMAGE_BYTES_KLING : MAX_REFERENCE_IMAGE_BYTES_GPT;
-    const maxMbLabel = isKling ? '30MB' : '50MB';
+    const isSeedream = modelFamily === 'seedream';
+    const maxCount = isKling ? MAX_REFERENCE_IMAGES_KLING : isSeedream ? MAX_REFERENCE_IMAGES_SEEDREAM : MAX_REFERENCE_IMAGES_GPT;
+    const maxBytes = isKling ? MAX_REFERENCE_IMAGE_BYTES_KLING : isSeedream ? MAX_REFERENCE_IMAGE_BYTES_SEEDREAM : MAX_REFERENCE_IMAGE_BYTES_GPT;
+    const maxMbLabel = isKling ? '30MB' : isSeedream ? '10MB' : '50MB';
     const supportedTypes = isKling ? SUPPORTED_REFERENCE_IMAGE_TYPES_KLING : SUPPORTED_REFERENCE_IMAGE_TYPES_GPT;
 
     const remainingSlots = maxCount - referenceImages.length;
@@ -691,9 +727,14 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
     if (!trimmed || isSubmitting || isProcessingImages) return;
 
     const isKling = modelFamily === 'kling';
+    const isSeedream = modelFamily === 'seedream';
     const currentRefImages = [...referenceImages];
     if (isKling && currentRefImages.length > MAX_REFERENCE_IMAGES_KLING) {
       setError(`Kling V4 Image 最多支持 ${MAX_REFERENCE_IMAGES_KLING} 张参考图，请先移除多余图片`);
+      return;
+    }
+    if (isSeedream && currentRefImages.length > MAX_REFERENCE_IMAGES_SEEDREAM) {
+      setError(`豆包 Seedream 5.5 最多支持 ${MAX_REFERENCE_IMAGES_SEEDREAM} 张参考图，请先移除多余图片`);
       return;
     }
 
@@ -701,10 +742,18 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
     const currentPrompt = trimmed;
     const currentSize = size;
     const currentMode = GENERATION_MODES.find((mode) => mode.value === generationMode) || GENERATION_MODES[0];
-    const currentResolution = isKling ? klingResolution.toLowerCase() : currentMode.resolution;
-    const currentQuality = isKling ? '' : currentMode.quality;
-    const currentModel = isKling ? 'kling-v4-image' : 'gpt-image-2.6-sunburst';
-    const currentGenerationMode = isKling ? klingResolution.toLowerCase() : currentMode.value;
+    const currentResolution = isKling
+      ? klingResolution.toLowerCase()
+      : isSeedream
+        ? seedreamResolution.toLowerCase()
+        : currentMode.resolution;
+    const currentQuality = isKling ? '' : isSeedream ? (seedreamTransparent ? 'transparent' : '') : currentMode.quality;
+    const currentModel = isKling ? 'kling-v4-image' : isSeedream ? SEEDREAM_MODEL_ID : 'gpt-image-2.6-sunburst';
+    const currentGenerationMode = isKling
+      ? klingResolution.toLowerCase()
+      : isSeedream
+        ? (seedreamTransparent ? 'transparent' : seedreamResolution.toLowerCase())
+        : currentMode.value;
 
     // Optimistic task: immediately show in chat
     const optimisticId = -Date.now();
@@ -742,7 +791,13 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
         optimisticId,
         isKling
           ? { model: 'kling-v4-image', resolution: klingResolution, n: 1 }
-          : undefined
+          : isSeedream
+            ? {
+                model: SEEDREAM_MODEL_ID,
+                resolution: seedreamResolution,
+                ...(seedreamTransparent ? { background: 'transparent' as const } : {}),
+              }
+            : undefined
       );
 
       // Replace optimistic task with real task, preserve reference_images if backend returns empty
@@ -1332,14 +1387,20 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
   }
 
   const isKlingModel = modelFamily === 'kling';
-  const activeSizeOptions = isKlingModel ? KLING_SIZE_OPTIONS : GPT_SIZE_OPTIONS;
-  const activeMaxRefImages = isKlingModel ? MAX_REFERENCE_IMAGES_KLING : MAX_REFERENCE_IMAGES_GPT;
+  const isSeedreamModel = modelFamily === 'seedream';
+  const activeSizeOptions = modelFamily === 'gpt' ? GPT_SIZE_OPTIONS : KLING_SIZE_OPTIONS;
+  const activeMaxRefImages = isKlingModel
+    ? MAX_REFERENCE_IMAGES_KLING
+    : isSeedreamModel
+      ? MAX_REFERENCE_IMAGES_SEEDREAM
+      : MAX_REFERENCE_IMAGES_GPT;
   const activeRatioDims = getRatioPreviewDims(size);
   const priceEstimate = estimateImageGenerationPrice({
     modelFamily,
     size,
     generationMode,
     klingResolution,
+    seedreamResolution,
     refImageCount: referenceImages.length,
   });
 
@@ -1421,10 +1482,10 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
                 aria-label="选择画面比例"
                 className={cn(
                   'absolute bottom-full left-0 z-40 mb-2 rounded-xl border border-slate-200/90 bg-white p-2.5 shadow-[0_14px_36px_-10px_rgba(15,23,42,0.18)] ring-1 ring-slate-900/5',
-                  isKlingModel ? 'w-60' : 'w-72'
+                  modelFamily === 'gpt' ? 'w-72' : 'w-60'
                 )}
               >
-                <div className={cn('grid gap-1.5', isKlingModel ? 'grid-cols-3' : 'grid-cols-5')}>
+                <div className={cn('grid gap-1.5', modelFamily === 'gpt' ? 'grid-cols-5' : 'grid-cols-3')}>
                   {activeSizeOptions.map((opt) => {
                     const dims = getRatioPreviewDims(opt.value);
                     const isSelected = size === opt.value;
@@ -1481,6 +1542,52 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
                   </button>
                 );
               })}
+            </div>
+          ) : isSeedreamModel ? (
+            <div className="inline-flex items-center gap-2">
+              <div className="inline-flex rounded-xl bg-slate-100/90 p-0.5 ring-1 ring-slate-200/60">
+                {SEEDREAM_RESOLUTIONS.map((opt) => {
+                  const isSelected = seedreamResolution === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() => setSeedreamResolution(opt.value)}
+                      title={opt.description}
+                      className={cn(
+                        'inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg px-2.5 text-xs font-medium transition-all',
+                        isSelected
+                          ? 'bg-white text-indigo-700 shadow-2xs ring-1 ring-indigo-100'
+                          : 'text-slate-500 hover:text-slate-800'
+                      )}
+                    >
+                      <span>{opt.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={seedreamTransparent}
+                onClick={() => setSeedreamTransparent((prev) => !prev)}
+                title="开启后输出原生透明背景 PNG（适合贴纸、图标、免抠素材）"
+                className={cn(
+                  'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-xl border px-2.5 text-xs font-medium transition-colors',
+                  seedreamTransparent
+                    ? 'border-indigo-300 bg-indigo-50 text-indigo-700'
+                    : 'border-slate-200 bg-slate-50/70 text-slate-600 hover:border-slate-300 hover:bg-white'
+                )}
+              >
+                <span
+                  className={cn(
+                    'inline-block size-2 rounded-full',
+                    seedreamTransparent ? 'bg-indigo-600' : 'bg-slate-300'
+                  )}
+                  aria-hidden="true"
+                />
+                <span>透明底</span>
+              </button>
             </div>
           ) : (
             <div className="inline-flex rounded-xl bg-slate-100/90 p-0.5 ring-1 ring-slate-200/60">
@@ -1818,10 +1925,12 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
       </header>
 
       {/* Config Warning */}
-      {configStatus && !configStatus.gptImageApiKey && (
+      {configStatus && (isSeedreamModel ? !configStatus.arkApiKey : !configStatus.gptImageApiKey) && (
         <div className="flex shrink-0 items-center gap-2 border-b border-amber-200/80 bg-amber-50 px-4 py-2 text-xs font-medium text-amber-800">
           <AlertCircle className="size-3.5 shrink-0" />
-          未配置 GPT_IMAGE_API_KEY，请在服务端 .env 中设置
+          {isSeedreamModel
+            ? '未配置 ARK_API_KEY，请在服务端 .env 中设置'
+            : '未配置 GPT_IMAGE_API_KEY，请在服务端 .env 中设置'}
         </div>
       )}
 

@@ -18,6 +18,7 @@ export interface ImageTask {
 export interface ImageConfigStatus {
   reachable: boolean;
   gptImageApiKey: boolean;
+  arkApiKey: boolean;
 }
 
 const IMAGE_TASKS_KEY = 'image_generation_tasks';
@@ -110,11 +111,13 @@ export async function getImageConfigStatus(): Promise<ImageConfigStatus> {
     return {
       reachable: true,
       gptImageApiKey: !!json?.serverManaged?.gptImageApiKey,
+      arkApiKey: !!json?.serverManaged?.arkApiKey,
     };
   } catch {
     return {
       reachable: false,
       gptImageApiKey: false,
+      arkApiKey: false,
     };
   }
 }
@@ -129,6 +132,7 @@ export async function createImageTask(
     model?: string;
     resolution?: string;
     n?: number;
+    background?: 'transparent' | 'opaque';
   }
 ): Promise<ImageTask> {
   const response = await fetch('/api/image/tasks', {
@@ -143,6 +147,7 @@ export async function createImageTask(
       ...(options?.model ? { model: options.model } : {}),
       ...(options?.resolution ? { resolution: options.resolution } : {}),
       ...(options?.n !== undefined ? { n: options.n } : {}),
+      ...(options?.background ? { background: options.background } : {}),
     }),
   });
   const json = await parseJsonSafely(response);

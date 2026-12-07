@@ -210,6 +210,8 @@ export const DEFAULT_PRICING_CATALOG = [
   { key: 'image:kling-v4-image:2K', category: 'image', provider: 'APIMart', label: 'Kling v4 生图 (2K)', unitLabel: '元/张', defaultPrice: 0.38 },
   { key: 'image:kling-v4-image:4K', category: 'image', provider: 'APIMart', label: 'Kling v4 生图 (4K)', unitLabel: '元/张', defaultPrice: 0.57 },
   { key: 'image:kling-v4-image:8K', category: 'image', provider: 'APIMart', label: 'Kling v4 生图 (8K)', unitLabel: '元/张', defaultPrice: 0.95 },
+  { key: 'image:doubao-seedream-5-5:2K', category: 'image', provider: '火山引擎', label: '豆包 Seedream 5.5 (2K)', unitLabel: '元/张', defaultPrice: 0.25 },
+  { key: 'image:doubao-seedream-5-5:3K', category: 'image', provider: '火山引擎', label: '豆包 Seedream 5.5 (3K)', unitLabel: '元/张', defaultPrice: 0.45 },
 
   // 声音与语音（TTS 元/万字符 或 元/百万tok，ASR 元/小时）
   { key: 'audio:qwen-audio-3.1-tts-plus:per_10k_chars', category: 'audio', provider: '阿里云千问', label: '千问语音 3.1 Plus 配音', unitLabel: '元/万字', defaultPrice: 1.4 },
@@ -279,6 +281,7 @@ export function getModelDisplayName(model) {
     'mediakit-separate-voice': 'AI MediaKit 人声分离',
     'mediakit-enhance-video': 'AI MediaKit 画质增强',
     'kling-v4-image': 'Kling v4 生图',
+    'doubao-seedream-5-5-261028': '豆包 Seedream 5.5',
     'gpt-image-2.6-sunburst': 'GPT Image 2.6',
     'gpt-image-2': 'GPT Image 2',
   };
@@ -357,6 +360,11 @@ export function computeRecordCostCny(record, priceLookup) {
   if (cat === 'image') {
     const count = Math.max(1, qty || 1);
     const refCount = Math.max(0, Number(meta.refImageCount || 0) || 0);
+    if (model.includes('seedream')) {
+      const sRes = String(record.resolution || '2K').toUpperCase();
+      const base = priceOf(`image:doubao-seedream-5-5:${sRes}`, priceOf('image:doubao-seedream-5-5:2K', 0.25));
+      return Math.round(base * count * 10000) / 10000;
+    }
     if (model.includes('kling')) {
       const kRes = String(record.resolution || meta.klingResolution || '2K').toUpperCase();
       const base = priceOf(`image:kling-v4-image:${kRes}`, priceOf('image:kling-v4-image:2K', 0.38));

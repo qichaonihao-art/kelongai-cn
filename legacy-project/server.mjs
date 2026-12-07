@@ -76,6 +76,47 @@ const APIMART_IMAGE_FALLBACK_MODEL = String(process.env.APIMART_IMAGE_FALLBACK_M
 const APIMART_KLING_IMAGE_MODEL = String(process.env.APIMART_KLING_IMAGE_MODEL || 'kling-v4-image').trim();
 const KLING_IMAGE_SIZES = new Set(['auto', '16:9', '9:16', '1:1', '4:3', '3:4', '3:2', '2:3', '21:9']);
 const KLING_IMAGE_RESOLUTIONS = new Set(['2K', '4K', '8K']);
+const ARK_IMAGE_API_URL = String(process.env.ARK_IMAGE_API_URL || 'https://ark.cn-beijing.volces.com/api/v3/images/generations').trim();
+const ARK_SEEDREAM_IMAGE_MODEL = String(process.env.ARK_SEEDREAM_IMAGE_MODEL || 'doubao-seedream-5-5-261028').trim();
+const SEEDREAM_IMAGE_RESOLUTIONS = new Set(['2K', '3K']);
+const SEEDREAM_PIXEL_SIZES_BY_RES = {
+  '2K': {
+    auto: '2K',
+    '1:1': '2048x2048',
+    '4:3': '2304x1728',
+    '3:4': '1728x2304',
+    '16:9': '2560x1440',
+    '9:16': '1440x2560',
+    '3:2': '2496x1664',
+    '2:3': '1664x2496',
+    '21:9': '3024x1296',
+  },
+  '3K': {
+    auto: '3K',
+    '1:1': '3072x3072',
+    '4:3': '3456x2592',
+    '3:4': '2592x3456',
+    '16:9': '3840x2160',
+    '9:16': '2160x3840',
+    '3:2': '3744x2496',
+    '2:3': '2496x3744',
+    '21:9': '4096x1756',
+  },
+};
+const SEEDREAM_IMAGE_FETCH_TIMEOUT_MS = 3 * 60 * 1000;
+const seedreamInFlightTasks = new Set();
+
+function isSeedreamImageModel(model) {
+  const normalized = String(model || '').trim().toLowerCase();
+  if (!normalized) return false;
+  return (
+    normalized === 'seedream'
+    || normalized === 'seedream-5.5'
+    || normalized === 'doubao-seedream-5.5'
+    || normalized === ARK_SEEDREAM_IMAGE_MODEL.toLowerCase()
+    || normalized.includes('seedream')
+  );
+}
 const APIMART_IMAGE_FETCH_TIMEOUT_MS = 45 * 1000;
 const APIMART_IMAGE_RETRY_DELAYS_MS = [1000];
 const APIMART_CHAT_FETCH_TIMEOUT_MS = 8 * 60 * 1000;
@@ -2681,11 +2722,12 @@ function dbUpdateImageTaskStatus(id, { status, externalTaskId, resultUrls, error
       const refCount = Array.isArray(row.reference_images) ? row.reference_images.length : 0;
       const model = String(row.model || APIMART_IMAGE_TEXT_MODEL);
       const isKling = model.includes('kling');
+      const isSeedream = isSeedreamImageModel(model);
       usageStatsService.recordUsage({
         eventKey: `${isOk ? 'image' : 'image_fail'}:${id}`,
         category: 'image',
-        subType: isKling ? 'kling' : 'gpt_image',
-        provider: 'apimart',
+        subType: isSeedream ? 'seedream' : isKling ? 'kling' : 'gpt_image',
+        provider: isSeedream ? 'volcengine' : 'apimart',
         model,
         status: isOk ? 'succeeded' : 'failed',
         quantity: isOk ? Math.max(1, urls.length || Number(row.n) || 1) : 1,
@@ -6148,10 +6190,132 @@ async function handleCreateImageTask(req, res) {
     const body = await readRequestBody(req);
     const prompt = String(body.prompt || '').trim();
     const requestedModel = String(body.model || '').trim().toLowerCase();
+    const isSeedreamModel = isSeedreamImageModel(requestedModel);
     const isKlingModel = requestedModel === 'kling-v4-image' || requestedModel === 'kling' || requestedModel === APIMART_KLING_IMAGE_MODEL.toLowerCase();
 
     if (!prompt) {
       sendJson(res, 400, { error: '提示词不能为空' });
+      return;
+    }
+
+    if (isSeedreamModel) {
+      const arkKey = readValue(SERVER_CONFIG.arkApiKey);
+      if (!arkKey) {
+        sendJson(res, 500, { error: '未配置 ARK_API_KEY，请在 .env 中设置' });
+        return;
+      }
+
+      const rawSize = String(body.size || 'auto').trim();
+      const seedreamSize = KLING_IMAGE_SIZES.has(rawSize) ? rawSize : 'auto';
+      const rawResolution = String(body.resolution || '2K').trim().toUpperCase();
+      const seedreamResolution = SEEDREAM_IMAGE_RESOLUTIONS.has(rawResolution) ? rawResolution : '2K';
+      const isTransparent = String(body.background || '').trim().toLowerCase() === 'transparent';
+      const resolvedArkSize = SEEDREAM_PIXEL_SIZES_BY_RES[seedreamResolution]?.[seedreamSize] || seedreamResolution;
+
+      const rawImageUrls = Array.isArray(body.image_urls)
+        ? body.image_urls.map((value) => String(value || '').trim()).filter(Boolean)
+        : [];
+      if (rawImageUrls.length > 10) {
+        sendJson(res, 400, { error: '豆包 Seedream 5.5 最多支持 10 张参考图' });
+        return;
+      }
+
+      const task = dbInsertImageTask({
+        prompt,
+        size: seedreamSize,
+        resolution: seedreamResolution.toLowerCase(),
+        quality: isTransparent ? 'transparent' : '',
+        model: ARK_SEEDREAM_IMAGE_MODEL,
+        generationMode: isTransparent ? 'transparent' : seedreamResolution.toLowerCase(),
+        externalTaskId: `ark-seedream-${Date.now()}-${randomBytes(4).toString('hex')}`,
+        referenceImages: rawImageUrls,
+      });
+      dbUpdateImageTaskStatus(task.id, { status: 'processing' });
+      task.status = 'processing';
+      task.result_urls = [];
+      task.error_message = '';
+      task.completed_at = null;
+
+      const arkBody = {
+        model: ARK_SEEDREAM_IMAGE_MODEL,
+        prompt,
+        size: resolvedArkSize,
+        response_format: 'url',
+        output_format: 'png',
+        stream: false,
+        watermark: false,
+        ...(isTransparent ? { background: 'transparent' } : {}),
+        ...(rawImageUrls.length === 1
+          ? { image: rawImageUrls[0] }
+          : rawImageUrls.length > 1
+            ? { image: rawImageUrls }
+            : {}),
+      };
+
+      seedreamInFlightTasks.add(task.id);
+      void (async () => {
+        try {
+          const response = await fetch(ARK_IMAGE_API_URL, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': `Bearer ${arkKey}`,
+            },
+            body: JSON.stringify(arkBody),
+            signal: AbortSignal.timeout(SEEDREAM_IMAGE_FETCH_TIMEOUT_MS),
+          });
+          const text = await response.text();
+          let json = null;
+          try {
+            json = text ? JSON.parse(text) : null;
+          } catch {
+            json = null;
+          }
+          if (!response.ok) {
+            const msg = json?.error?.message || json?.message || text || `豆包生图 API 错误: HTTP ${response.status}`;
+            dbUpdateImageTaskStatus(task.id, {
+              status: 'failed',
+              errorMessage: msg,
+            });
+            return;
+          }
+          const items = Array.isArray(json?.data) ? json.data : [];
+          const urls = items
+            .map((item) => {
+              if (typeof item?.url === 'string' && item.url.trim()) return item.url.trim();
+              if (typeof item?.b64_json === 'string' && item.b64_json.trim()) {
+                return `data:image/png;base64,${item.b64_json.trim()}`;
+              }
+              return '';
+            })
+            .filter(Boolean);
+          if (urls.length === 0) {
+            const firstErr = items.find((item) => item?.error?.message)?.error?.message;
+            dbUpdateImageTaskStatus(task.id, {
+              status: 'failed',
+              errorMessage: firstErr || '豆包生图 API 未返回图片结果',
+            });
+            return;
+          }
+          dbUpdateImageTaskStatus(task.id, {
+            status: 'completed',
+            resultUrls: urls,
+            completedAt: Math.floor(Date.now() / 1000),
+          });
+        } catch (err) {
+          const msg = err?.name === 'TimeoutError'
+            ? '豆包生图请求超时，请稍后重试'
+            : String(err?.message || '豆包生图请求失败');
+          dbUpdateImageTaskStatus(task.id, {
+            status: 'failed',
+            errorMessage: msg,
+          });
+        } finally {
+          seedreamInFlightTasks.delete(task.id);
+        }
+      })();
+
+      sendJson(res, 200, { ok: true, task });
       return;
     }
 
@@ -6343,6 +6507,22 @@ async function handleGetImageTaskStatus(req, res, id) {
 
     // If already completed or failed locally, return cached result
     if (task.status === 'completed' || task.status === 'failed') {
+      sendJson(res, 200, { ok: true, task });
+      return;
+    }
+
+    // Volcengine Ark Seedream tasks are updated asynchronously by the in-process worker
+    if (isSeedreamImageModel(task.model)) {
+      const nowSec = Math.floor(Date.now() / 1000);
+      const ageSec = nowSec - Number(task.created_at || nowSec);
+      if (!seedreamInFlightTasks.has(task.id) && ageSec > 300) {
+        dbUpdateImageTaskStatus(task.id, {
+          status: 'failed',
+          errorMessage: '豆包生图任务已中断，请重新生成',
+        });
+        task.status = 'failed';
+        task.error_message = '豆包生图任务已中断，请重新生成';
+      }
       sendJson(res, 200, { ok: true, task });
       return;
     }
