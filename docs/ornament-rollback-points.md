@@ -12,6 +12,51 @@
 
 ## 后续修改记录
 
+### 2026-12-08 23:08（北京时间）· 12月8号版本基线（扩充至15个人物互动/移动框架修改前）
+
+- **用户命名回滚点**：「12月8号版本」
+- Git 基线 `76f1dea`；摆件方向总数 44（修改前仅 2 个移动摆件：02、41；2 个近距不移摆件：29、43；其余 40 个静态陈列）。
+- 涉及文件：`legacy-project/ornament-creative.mjs`、`legacy-project/test-ornament-creative.mjs`、`frontend-google-ui/src/pages/CreativeCreationPage.tsx`、`docs/ornament-ai-material-frameworks.md`、`docs/ornament-rollback-points.md`。其中 `ornament-creative.mjs`、`test-ornament-creative.mjs`、`ornament-rollback-points.md` 修改前已有未提交改动（另有无关模块 `legacy-project/voice-transfer.mjs` 不触碰）。
+- **修改前完整快照已备份至**：`docs/ornament-checkpoints/20261208-2308-dec8-baseline/`（含全部 5 个文件的修改前原样内容；若用户要求“回滚到 12 月 8 号版本”，直接从该目录复制恢复上述 5 个文件即可，不触碰 `voice-transfer.mjs` 或其他模块）。
+- 计划：保持 44 个方向总数和所有现有 29 个静态方向规则/参考图路由不变，将 12 个场景高度重复的静态方向升级为人物移动/强互动方向，连同现有 02、29、41 合计构成 **15 个人物互动方向（10 移动 + 5 强互动）**；全部分支通过 `ornamentMotionMode` 严格隔离，前端缓存版本 `ornamentFrameworkVersion` 从 8 升至 9。
+
+### 2026-12-08 23:18（北京时间）· 扩充至15个人物互动/移动框架修改后
+
+- 方向总数保持 44 不变，前 42 个方向的无人/单人/多人（14/14/14）配比、前 10/20/30 批分布（`3/4/3`、`6/7/7`、`8/11/11`）、全部 9 条三代同堂场景、35—40 号局部特写、以及其余 29 个静态方向的规则与正背参考图路由均完全保持不变。
+- 15 个人物互动/移动方向（10 移动 + 5 强互动）全部通过 `ornamentMotionMode` 统一分流并同步贯穿参考图说明、真实尺寸比例、场景物理连续性、景别要求、结构锁定、Wan3 运动分工及付费提交前校验器（`inspectOrnamentPromptIssues` + `inspectOrnamentMotionIssues`）：
+  - **A 类 · 走近落台（4 个，固定中景，单人）**：`01` 玄关柜归家落台、`02` 客厅边柜自然落台（保留）、`18` 书房书桌落台布置、`20` 客厅圆台展台落台。
+  - **B 类 · 落台立稳撤手后正面直线缓推（3 个，单人）**：`09` 茶室干燥侧落台缓推、`10` 客厅茶几落台后缓推、`31` 办公桌落台后缓推。
+  - **C 类 · 登门走近双人礼赠交接（3 个，固定中景，双人）**：`05` 乔迁登门赠友交接、`16` 商务茶室拜访赠礼、`41` 双人礼赠交接（保留）。
+  - **D 类 · 红布揭幕系列（3 个）**：`29` 红布揭幕展示（单人，保留）、`25` 托持盖布摆台落台揭幕（单人，固定中景）、`32` 登门托呈盖布摆台揭幕（双人，固定中景）。
+  - **E 类 · 低风险近距轻互动（2 个，单人）**：`11` 侧方轻扶外框微调摆正（固定中景，底边不离台不翻转）、`34` 指尖轻划正面质感特写（极近景正面微移，摆台原位不动）。
+- 前端 `frontend-google-ui/src/pages/CreativeCreationPage.tsx` 中 `ornamentFrameworkVersion` 从 `8` 升至 `9`，自动刷新旧方案缓存；`docs/ornament-ai-material-frameworks.md` 已同步更新。
+- 推送前复核补充修复：`buildOrnamentIdeasRequest` 改用 `ornamentDirectionShotRule(f)`（消除第一阶段 12 个新方向的旧分组景别冲突，并补齐第 25、29、32 号红布说明）；`inspectOrnamentMotionIssues` 对第 34 号（`touch-detail`）精准放行指尖/手部沿正面移动轻划，仍硬拦截拿起、移动、旋转摆台。
+- **验证结果**（全模拟，无付费调用）：
+  - `node --check legacy-project/ornament-creative.mjs && node --check legacy-project/server.mjs`：通过
+  - `node legacy-project/test-ornament-creative.mjs`（含 44 条自带动作零冲突校验、15 个人物互动/移动方向专项回归、14/14/14 人数配比、6 模型手动与批量提交、元素替换及三产品隔离）：通过
+  - `node legacy-project/test-sticker-creative.mjs`：通过
+  - `cd frontend-google-ui && npx tsx test-ornament-creative.ts && npm run build`：通过（`vite build` 1.82s）
+  - `git diff --check`：无空白错误
+- **一键回滚至「12月8号版本」方法**：直接将 `docs/ornament-checkpoints/20261208-2308-dec8-baseline/` 中的 5 个备份文件原样覆盖回：
+  - `legacy-project/ornament-creative.mjs`
+  - `legacy-project/test-ornament-creative.mjs`
+  - `frontend-google-ui/src/pages/CreativeCreationPage.tsx`
+  - `docs/ornament-ai-material-frameworks.md`
+  - `docs/ornament-rollback-points.md`
+  不执行全仓 `git reset`，不触碰 `legacy-project/voice-transfer.mjs` 或其他模块。
+
+### 2026-12-08 22:56（北京时间）· 摆件动作校验误杀收窄修改前
+
+- Git 基线 `76f1dea`；摆件方向数 44。拟涉及 `legacy-project/ornament-creative.mjs`、`legacy-project/test-ornament-creative.mjs` 与本记录；上述文件修改前均无未提交更改，可直接从 `76f1dea` 恢复。
+- 2026-12-08 诊断包显示当日 85 条视频批量任务失败 19 条，其中 18 条全部死于 `inspectOrnamentMotionIssues` 的「本方向摆台应从首帧原位站稳，创意正文却要求移动或重新放置摆台」校验（纠正 2 次仍未通过）。核查发现 `forward`/`reverse` 正则跨 18 字匹配 `移动/移到/放到/放上/转向/转动`，容易把「后景人物放茶杯/餐具/小物件」「视线/光线转向摆台」「未重复写“镜头”二字的运镜句」误判为移动摆台。
+- 计划：不改动 44 个方向动作、正背参考图提交逻辑或任何物理锁定提示词，仅收窄 `inspectOrnamentMotionIssues` 的误杀匹配（精准豁免后景小物件放置、视线/目光/光线转向等非摆台移动句，同时 100% 保持对真正拿起/搬放/移动/转动摆台句的硬拦截），并补充回归测试用例。
+
+### 2026-12-08 22:58（北京时间）· 摆件动作校验误杀收窄修改后
+
+- 44 个方向动作、正背参考图提交逻辑、防背靠背、后撑实拍一致及所有物理锁定提示词均未改动。
+- `legacy-project/ornament-creative.mjs` 中 `inspectOrnamentMotionIssues` 收窄了静态摆台的误杀豁免：新增 `normalizeSafeClauses` 与 `focusOrLightToProduct`，精准豁免后景操作茶杯/茶壶/餐具等小物件、视角/画面/光线/视线转向或掠过摆台、人物转向窗边等合法句子；`cameraAroundProduct` 同步放行不含手部/旋转动词的 `转向`；对真正拿起/搬放/移动/转动摆台的句子仍 100% 硬拦截。
+- 验证：`node --check legacy-project/ornament-creative.mjs` 与 `node legacy-project/test-ornament-creative.mjs`（新增 5 条合法句放行 + 2 条真实搬放/转动仍拦截的回归用例）全部通过。未调用收费模型生成实片，需结合下一日诊断包中的 `creativeBreakdown` 观察实际通过率。回滚本轮仅对照 `76f1dea` 恢复 `legacy-project/ornament-creative.mjs`、`legacy-project/test-ornament-creative.mjs` 与本条记录，不影响其他模块。
+
 ### 2026-12-03 15:36（北京时间）· 运镜误杀修正与生成期自动纠偏修改前
 
 - Git 基线仍为 `16b5fa4`；摆件方向数 44。`legacy-project/ornament-creative.mjs`、`legacy-project/test-ornament-creative.mjs` 与本记录含有上一轮（15:32）未提交的绕背/局部溶解修复改动，`legacy-project/server.mjs` 修改前干净；四个文件修改前原样快照已存入 `docs/ornament-checkpoints/20261203-1536-before-motion-check-and-retry/`。

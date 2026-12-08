@@ -7,7 +7,7 @@ import { Readable } from 'node:stream';
 import { EventEmitter } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ORNAMENT_FRAMEWORKS, ORNAMENT_MARKER, ORNAMENT_RED_CLOTH_DIRECTION, buildOrnamentVideoRequest, buildOrnamentIdeasRequest, normalizeOrnamentProfile, ornamentScaleRules, inspectOrnamentPromptIssues, inspectOrnamentMotionIssues, ensureOrnamentPrompt, ornamentProfileFromPrompt, ornamentReferenceGuide, ornamentVideoReferenceGuide, ornamentWanVideoMotionLock } from './ornament-creative.mjs';
+import { ORNAMENT_FRAMEWORKS, ORNAMENT_MARKER, ORNAMENT_RED_CLOTH_DIRECTION, ORNAMENT_PLACEMENT_DIRECTIONS, ORNAMENT_PLACEMENT_PUSH_DIRECTIONS, ORNAMENT_HANDOFF_DIRECTIONS, ORNAMENT_CARRY_REVEAL_DIRECTIONS, ORNAMENT_HANDOFF_REVEAL_DIRECTIONS, ORNAMENT_RED_CLOTH_DIRECTIONS, ORNAMENT_ADJUST_DIRECTIONS, ORNAMENT_TOUCH_DETAIL_DIRECTIONS, buildOrnamentVideoRequest, buildOrnamentIdeasRequest, normalizeOrnamentProfile, ornamentScaleRules, inspectOrnamentPromptIssues, inspectOrnamentMotionIssues, ensureOrnamentPrompt, ornamentProfileFromPrompt, ornamentReferenceGuide, ornamentVideoReferenceGuide, ornamentWanVideoMotionLock } from './ornament-creative.mjs';
 import { productUsageHash } from './sticker-creative.mjs';
 process.env.RUNTIME_STATE_DIR = mkdtempSync(join(tmpdir(), 'kelong-ornament-test-'));
 process.env.KELONG_SKIP_LISTEN = '1';
@@ -43,8 +43,8 @@ for (const framework of ORNAMENT_FRAMEWORKS) {
  const finalPrompt = ensureOrnamentPrompt('展示摆台。', profile, framework.directionNumber);
  assert.match(finalPrompt, /外框宽20厘米、高20厘米/);
  assert.equal((finalPrompt.match(/【摆台与(?:人物|场景)真实比例】/g) || []).length, 1);
- if (framework.directionNumber === 2) assert.ok(finalPrompt.includes(defaultScale), '落台方向保留手部真实比例');
- if (framework.directionNumber === 41) {
+ if (ORNAMENT_PLACEMENT_DIRECTIONS.has(framework.directionNumber) || ORNAMENT_PLACEMENT_PUSH_DIRECTIONS.has(framework.directionNumber) || ORNAMENT_CARRY_REVEAL_DIRECTIONS.has(framework.directionNumber)) assert.ok(finalPrompt.includes(defaultScale), `落台方向${framework.directionNumber}保留手部真实比例`);
+ if (ORNAMENT_HANDOFF_DIRECTIONS.has(framework.directionNumber) || ORNAMENT_HANDOFF_REVEAL_DIRECTIONS.has(framework.directionNumber)) {
    assert.match(finalPrompt, /交接及撤手全过程保持同一件产品的实体大小/);
    assert.doesNotMatch(finalPrompt, /放到桌柜上后不能突然变大或缩小/);
  }
@@ -128,9 +128,17 @@ assert.match(inspectOrnamentMotionIssues(ensureOrnamentPrompt('镜头继续移�
 assert.deepEqual(inspectOrnamentMotionIssues(ensureOrnamentPrompt('摄影机沿摆台正面一侧约20度小弧线移动。', profile, 27), 27), []);
 assert.deepEqual(inspectOrnamentMotionIssues(ensureOrnamentPrompt('摄影机在摆台前侧斜向缓慢移动。', profile, 28), 28), []);
 assert.match(inspectOrnamentMotionIssues(ensureOrnamentPrompt('摄影机拍到人物把摆台拿起移动。', profile, 28), 28).join(''), /移动或重新放置摆台/);
+assert.deepEqual(inspectOrnamentMotionIssues(ensureOrnamentPrompt('前景摆台稳立于茶桌前侧，后景人物把茶杯放到桌上后撤手。', profile, 4), 4), []);
+assert.deepEqual(inspectOrnamentMotionIssues(ensureOrnamentPrompt('后景人物拿起茶壶缓缓斟茶，前景摆台清晰稳定。', profile, 4), 4), []);
+assert.deepEqual(inspectOrnamentMotionIssues(ensureOrnamentPrompt('自然光线缓缓移动掠过摆台正面纹路。', profile, 13), 13), []);
+assert.deepEqual(inspectOrnamentMotionIssues(ensureOrnamentPrompt('视角由左侧台面平稳转向摆台完整正面。', profile, 22), 22), []);
+assert.deepEqual(inspectOrnamentMotionIssues(ensureOrnamentPrompt('后景人物缓缓转向窗边整理茶席，前景摆台清晰稳定。', profile, 4), 4), []);
+assert.match(inspectOrnamentMotionIssues(ensureOrnamentPrompt('后景人物把摆台放到茶桌中央。', profile, 4), 4).join(''), /移动或重新放置摆台/);
+assert.match(inspectOrnamentMotionIssues(ensureOrnamentPrompt('人物顺手转动摆台展示侧面。', profile, 4), 4).join(''), /移动或重新放置摆台/);
 assert.doesNotMatch(placementPrompt, /搬放或转向|搬运、转向/);
-const fixedCameraSet = new Set([1, 2, 3, 4, 5, 41, 42, 43, 44]);
+const fixedCameraSet = new Set([1, 2, 3, 4, 5, 11, 16, 18, 20, 25, 32, 41, 42, 43, 44]);
 const sideOrBackSet = new Set([36, 39]);
+const movingProductSet = new Set([...ORNAMENT_PLACEMENT_DIRECTIONS, ...ORNAMENT_PLACEMENT_PUSH_DIRECTIONS, ...ORNAMENT_HANDOFF_DIRECTIONS, ...ORNAMENT_CARRY_REVEAL_DIRECTIONS, ...ORNAMENT_HANDOFF_REVEAL_DIRECTIONS]);
 for (const f of ORNAMENT_FRAMEWORKS) {
  const wrapped = ensureOrnamentPrompt('0-6秒：按本方向平稳展示。\n总时长：6秒', profile, f.directionNumber);
  const wanLocked = ornamentWanVideoMotionLock(wrapped, f.directionNumber);
@@ -150,10 +158,10 @@ for (const f of ORNAMENT_FRAMEWORKS) {
   assert.doesNotMatch(wanLocked, /允许侧拍及框架指定的侧后视角|允许按本方向拍摄侧沿或侧后视角/, `正面运镜方向${f.directionNumber}不得提示侧后视角`);
   assert.match(wanLocked, /全程保持在摆台正前方视域内，绝不绕行至摆台侧后方或背面/, `正面运镜方向${f.directionNumber}必须锁定正前方视域`);
  }
- if (![2, 36, 39, 41].includes(f.directionNumber)) {
+ if (!movingProductSet.has(f.directionNumber) && !sideOrBackSet.has(f.directionNumber)) {
   assert.doesNotMatch(wrapped, /露出图2中实际可见的背板、固定座和支撑形状/, `纯正面方向${f.directionNumber}不得主动诱发露出图2背面细节`);
  }
- if (![2, 41].includes(f.directionNumber)) {
+ if (!movingProductSet.has(f.directionNumber) && !ORNAMENT_ADJUST_DIRECTIONS.has(f.directionNumber)) {
   assert.match(wrapped, /绝不自行移动或转动|保持原位不动|位置与朝向全程不变|接触位置、倾角和朝向从首帧到结束保持不变/, `静态方向${f.directionNumber}必须锁定无外力不动`);
  }
 }
@@ -184,8 +192,13 @@ for (const f of ORNAMENT_FRAMEWORKS) {
  else if (sideOrBackSet.has(f.directionNumber)) assert.match(prefix, /运镜时仅由摄影机沿框架指定路径移动/);
  else assert.match(prefix, /运镜时仅由摄影机在摆台正前方视域内沿框架指定路径平稳移动/);
  assert.match(videoRequest, /【场景物理连续性】/);
- if (f.directionNumber === 2) assert.match(prefix, /仅第02号由指定单人托扶摆台并一次落台/);
- else if (f.directionNumber === 41) assert.match(prefix, /仅第41号由指定两人完成一次手持交接/);
+ if (ORNAMENT_PLACEMENT_DIRECTIONS.has(f.directionNumber)) assert.match(prefix, new RegExp(`仅第${String(f.directionNumber).padStart(2, '0')}号由指定单人托扶摆台并一次落台`));
+ else if (ORNAMENT_PLACEMENT_PUSH_DIRECTIONS.has(f.directionNumber)) assert.match(prefix, new RegExp(`仅第${String(f.directionNumber).padStart(2, '0')}号由指定单人托扶摆台一次落台并撤手，随后摄影机正面缓推`));
+ else if (ORNAMENT_HANDOFF_DIRECTIONS.has(f.directionNumber)) assert.match(prefix, new RegExp(`仅第${String(f.directionNumber).padStart(2, '0')}号由指定两人完成一次走近腰侧手持交接`));
+ else if (ORNAMENT_CARRY_REVEAL_DIRECTIONS.has(f.directionNumber)) assert.match(prefix, /仅第25号由指定单人托持盖红布摆台一次落台立稳，再手揭红布/);
+ else if (ORNAMENT_HANDOFF_REVEAL_DIRECTIONS.has(f.directionNumber)) assert.match(prefix, /仅第32号由来客托持盖红布摆台走近停步，再由主人手揭红布/);
+ else if (ORNAMENT_ADJUST_DIRECTIONS.has(f.directionNumber)) assert.match(prefix, /仅第11号由指定单人轻扶外框贴台小幅摆正后撤手/);
+ else if (ORNAMENT_TOUCH_DETAIL_DIRECTIONS.has(f.directionNumber)) assert.match(prefix, /仅第34号允许一只手指尖轻划表面展示质感，摆台原位不动/);
  else assert.match(prefix, /摆台与承托台面的接触位置、倾角和朝向从首帧到结束保持不变/);
  if (f.directionNumber === 29) assert.match(prefix, /仅第29号由揭幕者移动红布/);
  if (f.castType === 'none' || f.directionNumber === 44) {
@@ -193,13 +206,13 @@ for (const f of ORNAMENT_FRAMEWORKS) {
   assert.match(prefix, /全程无人操作物件/);
   assert.doesNotMatch(prefix, /人物搬运时|人物可穿|服装建议主色|第41号礼赠|落台后确认整件站稳再撤手|有人搬放时|双手只是轻扶|一位女主人/);
   assert.match(prefix, /场景的家具、墙面、织物、配色和光线/);
- } else if (f.directionNumber !== 2 && f.directionNumber !== 41) {
+ } else if (!movingProductSet.has(f.directionNumber) && !ORNAMENT_ADJUST_DIRECTIONS.has(f.directionNumber)) {
   assert.doesNotMatch(prefix, /人物搬运时|第41号礼赠|双手只是轻扶/);
  }
 }
 assert.match(ensureOrnamentPrompt('正文', profile, 2), /仅一位人物从腰侧托扶同一件完整摆台/);
 assert.match(ensureOrnamentPrompt('正文', profile, 29), /一位揭幕者只抓住并移走覆盖正面的红布/);
-assert.match(ensureOrnamentPrompt('正文', profile, 41), /仅成年女儿先走近年长父亲/);
+assert.match(ensureOrnamentPrompt('正文', profile, 41), /仅赠送者先迈步走近接收者两三步/);
 assert.match(ensureOrnamentPrompt('正文', profile, 43), /讲解者仅在产品左右两侧空处摊掌示意/);
 assert.deepEqual(inspectOrnamentMotionIssues(ensureOrnamentPrompt('0-8秒摆台稳稳摆放在柜上，摄影机侧移。', profile, 13), 13), []);
 assert.match(inspectOrnamentMotionIssues(ensureOrnamentPrompt('0-2秒：一位女人把摆台拿起放到桌上。', profile, 3), 3).join(''), /摆台应从首帧原位站稳/);
@@ -218,13 +231,38 @@ for (const direction of [15, 44]) assert.deepEqual(inspectOrnamentMotionIssues(O
 assert.equal(ORNAMENT_FRAMEWORKS.filter(f => f.group === '场景纵深扫拍').length, 10);
 assert.equal(ORNAMENT_FRAMEWORKS.filter(f => f.group === '场景小弧环视').length, 8);
 assert.match(ORNAMENT_FRAMEWORKS[1].action, /贴稳|立稳/);
-for (const f of ORNAMENT_FRAMEWORKS.slice(0, 28).filter(f => f.directionNumber !== 2)) assert.doesNotMatch(f.action, /托扶整件|搬放摆台|人物.*转正/);
+for (const f of ORNAMENT_FRAMEWORKS.slice(0, 28).filter(f => !movingProductSet.has(f.directionNumber))) assert.doesNotMatch(f.action, /托扶整件|搬放摆台|人物.*转正/);
 for (const f of ORNAMENT_FRAMEWORKS) {
  assert.doesNotMatch(f.action, /底座/, `方向${f.directionNumber}不得出现诱导前置支架的“底座”`);
  assert.doesNotMatch(f.shotRule, /底座/, `方向${f.directionNumber}景别规则不得出现“底座”`);
  if (f.directionNumber !== 36 && f.directionNumber !== 29) assert.doesNotMatch(f.action, /支撑可见|固定支撑和桌面|支撑与落台/, `正面方向${f.directionNumber}不得要求支撑可见`);
+ assert.deepEqual(inspectOrnamentMotionIssues(f.action, f.directionNumber), [], `方向${f.directionNumber}自带动作描述不得自相矛盾`);
+ assert.deepEqual(inspectOrnamentPromptIssues(f.action, f.directionNumber), [], `方向${f.directionNumber}自带动作描述不得触发结构报错`);
 }
-assert.deepEqual(ORNAMENT_FRAMEWORKS.filter(f => /传递|呈递|递给|交接/.test(f.action) && !/焦点交接/.test(f.title)).map(f => f.directionNumber), [41]);
+assert.deepEqual(ORNAMENT_FRAMEWORKS.filter(f => /传递|呈递|递给|交接/.test(f.action) && !/焦点交接/.test(f.title)).map(f => f.directionNumber), [5, 16, 41]);
+// 15个人物互动/移动方向（10移动 + 5强互动）专项回归校验
+assert.equal(movingProductSet.size + ORNAMENT_ADJUST_DIRECTIONS.size + ORNAMENT_TOUCH_DETAIL_DIRECTIONS.size + 1, 15, '10移动+5强互动共计15个方向');
+for (const n of [...ORNAMENT_PLACEMENT_DIRECTIONS, ...ORNAMENT_PLACEMENT_PUSH_DIRECTIONS, ...ORNAMENT_CARRY_REVEAL_DIRECTIONS]) {
+ assert.match(inspectOrnamentMotionIssues(ensureOrnamentPrompt('人物把摆台放到柜上，落稳撤手后摆台缓缓转向。', profile, n), n).join(''), /撤手后不能再移动或转向/, `落台方向${n}须拦截撤手后自转`);
+}
+for (const n of [...ORNAMENT_HANDOFF_DIRECTIONS, ...ORNAMENT_HANDOFF_REVEAL_DIRECTIONS]) {
+ assert.match(inspectOrnamentMotionIssues(ensureOrnamentPrompt('接收者接稳后，把摆台放到桌上。', profile, n), n).join(''), /不安排落台/, `交接方向${n}须拦截落台`);
+}
+for (const n of ORNAMENT_RED_CLOTH_DIRECTIONS) {
+ assert.ok(inspectOrnamentPromptIssues('开场完整展示摆台，镜头推近。', n).length, `红布方向${n}须要求红布遮盖与手揭`);
+ assert.ok(inspectOrnamentPromptIssues('开场红布遮盖摆台，红布消失后展示摆台。', n).length, `红布方向${n}须拦截红布凭空消失`);
+}
+assert.match(inspectOrnamentMotionIssues(ensureOrnamentPrompt('人物把摆台拿起翻转展示。', profile, 11), 11).join(''), /不得离台拿起或翻转/);
+assert.match(inspectOrnamentMotionIssues(ensureOrnamentPrompt('人物微调摆正，撤手后摆台缓缓转向。', profile, 11), 11).join(''), /撤手后不能再移动或转向/);
+assert.deepEqual(inspectOrnamentMotionIssues(ensureOrnamentPrompt('极近景中指尖从摆台正面左侧缓慢移动到右侧展示做工，摆台原位不动。', profile, 34), 34), []);
+assert.deepEqual(inspectOrnamentMotionIssues(ensureOrnamentPrompt('一只纤细的手移到摆台正面主图上方轻划展示细节，随后收向侧外。', profile, 34), 34), []);
+assert.match(inspectOrnamentMotionIssues(ensureOrnamentPrompt('人物把摆台拿起放到桌上。', profile, 34), 34).join(''), /移动或重新放置摆台/);
+assert.match(inspectOrnamentMotionIssues(ensureOrnamentPrompt('人物把摆台移到桌子右侧。', profile, 34), 34).join(''), /移动或重新放置摆台/);
+assert.match(inspectOrnamentMotionIssues(ensureOrnamentPrompt('手转动摆台展示细节。', profile, 34), 34).join(''), /移动或重新放置摆台/);
+for (let b = 0; b < 5; b++) {
+ const batchIdeasReq = buildOrnamentIdeasRequest(profile, plan, b, 0, {});
+ assert.doesNotMatch(batchIdeasReq, /只有本条指定的第2号允许碰摆台/, `第${b + 1}批创意方案请求不得残留旧的第2号独占景别规则`);
+}
 assert.match(ORNAMENT_FRAMEWORKS[40].action, /走近/);
 assert.match(ORNAMENT_FRAMEWORKS[40].action, /禁止两人原本贴身原地互递/);
 assert.match(buildOrnamentVideoRequest(profile, ORNAMENT_FRAMEWORKS[40], plan, {}), /严禁将图2背面支撑件画到正面或下边框前方/);
@@ -365,7 +403,7 @@ for (const variationRound of [0, 1, 2]) {
   reply = JSON.stringify(ORNAMENT_FRAMEWORKS.slice(batch * 10, batch * 10 + 10).map(f => ({ title: f.title, summary: f.action + ' 环境为雾蓝墙面、布艺椅和几何灯，人物穿现代针织上衣。' })));
   const result = await server.generatePaintingIdeasCore({ productType: 'ornament', profile, plan: { ...plan, scene: '书桌另一侧铺素白宣纸', character: '穿绢布衣服的人物' }, batch, variationRound }, 'test', 'two-stage-preparation');
   assert.ok(result.ideas.every(idea => idea.summary.includes('雾蓝墙面') && idea.stylePreset === plan.stylePreset));
-  assert.match(JSON.stringify(payloads.at(-1).payload), /红布揭幕仅用于第29号/);
+  assert.match(JSON.stringify(payloads.at(-1).payload), /红布揭幕仅用于第25、29、32号/);
   assert.doesNotMatch(JSON.stringify(payloads.at(-1).payload), /本条红布揭幕仍使用/);
   assert.equal(result.ideas.length, batch === 4 ? 4 : 10);
   all.push(...result.ideas);
@@ -410,12 +448,12 @@ await assert.rejects(server.generatePaintingIdeaPromptCore('bad-type', 'test', p
 for (const [handler, body] of [[server.handlePaintingAnalyze, { productType: 'ornament', image: 'x' }], [server.handlePaintingIdeas, { productType: 'ornament', profile }], [server.handlePaintingIdeaPrompt, { productType: 'ornament', profile, idea: { directionNumber: 1 } }]]) {
  const response = res(); await handler(req(body), response, 'hanging'); assert.equal(response.status, 400);
 }
-const prompt = ensureOrnamentPrompt('创意内容：摆台从首帧站稳，后方一人换鞋，镜头固定展示。\n总时长：6秒', customProfile, 1);
+const prompt = ensureOrnamentPrompt('创意内容：人物从入户门走近，腰侧双手托扶摆台轻放到玄关柜，立稳后撤手，镜头固定展示。\n总时长：6秒', customProfile, 1);
 for (const model of ['doubao-seedance-2-0-mini-260615', 'wan3.0-video', 'MiniMax-H3']) {
  const response = res(); await server.handleSeedanceCreateTask(await ornamentReq({ model, prompt, productType: 'ornament', directionNumber: 1, duration: 6, imageHash: 'manual-ornament-test', resolution: model === 'MiniMax-H3' ? '768p' : '480p', ratio: '9:16', generateAudio: true }), response);
  assert.equal(response.status, 200, response.body);
  assert.match(JSON.stringify(payloads.at(-1).payload), /外框宽25厘米、高30厘米/);
- assert.match(JSON.stringify(payloads.at(-1).payload), /摆台首帧已稳立在指定台面/);
+ assert.match(JSON.stringify(payloads.at(-1).payload), /仅一位人物从腰侧托扶同一件完整摆台/);
  if (model === 'wan3.0-video') assert.equal(payloads.at(-1).payload.parameters.audio, true);
  if (model.startsWith('doubao')) assert.equal(payloads.at(-1).payload.generate_audio, true); assert.doesNotMatch(JSON.stringify(payloads.at(-1)), forbidden);
  assert.deepEqual(sentVideoImages(), [frontUrl, backUrl]);
@@ -447,8 +485,8 @@ for (const f of ORNAMENT_FRAMEWORKS) {
  await server.handleSeedanceCreateTask(await ornamentReq({ model: 'wan3.0-video', prompt: ensureOrnamentPrompt('摆台与台面保持连续。', profile, f.directionNumber), productType: 'ornament', directionNumber: f.directionNumber, duration: 6, resolution: '480p', ratio: '9:16' }, { front, back, side: sideView }), response);
  assert.equal(response.status, 200, `手动方向${f.directionNumber}: ${response.body}`);
  assert.deepEqual(sentVideoImages(), [frontUrl, backUrl, sideUrl], `手动方向${f.directionNumber}提供正背及选传侧面图`);
- if (f.directionNumber === 2) assert.match(JSON.stringify(payloads.at(-1).payload), /手持阶段下边框由人物在腰侧托扶，落稳后/);
- if (f.directionNumber === 41) assert.match(JSON.stringify(payloads.at(-1).payload), /全程在腰侧由人物托扶交接，下边框不接触台面/);
+ if (ORNAMENT_PLACEMENT_DIRECTIONS.has(f.directionNumber) || ORNAMENT_PLACEMENT_PUSH_DIRECTIONS.has(f.directionNumber) || ORNAMENT_CARRY_REVEAL_DIRECTIONS.has(f.directionNumber)) assert.match(JSON.stringify(payloads.at(-1).payload), /手持阶段下边框由人物在腰侧托扶，落稳后/);
+ if (ORNAMENT_HANDOFF_DIRECTIONS.has(f.directionNumber) || ORNAMENT_HANDOFF_REVEAL_DIRECTIONS.has(f.directionNumber)) assert.match(JSON.stringify(payloads.at(-1).payload), /全程在腰侧由人物托扶交接，下边框不接触台面/);
 }
 for (const f of ORNAMENT_FRAMEWORKS) {
  const body = `${f.action}\n总时长：6秒`;
@@ -456,8 +494,8 @@ for (const f of ORNAMENT_FRAMEWORKS) {
  assert.deepEqual(sentVideoImages(), [frontUrl, backUrl], `批量方向${f.directionNumber}提供正背实拍`);
  const submitted = JSON.stringify(payloads.at(-1).payload);
  assert.match(submitted, /图2是同一款的背面/);
- if (f.directionNumber === 2) assert.match(submitted, /手持阶段下边框由人物在腰侧托扶，落稳后/);
- if (f.directionNumber === 41) assert.match(submitted, /全程在腰侧由人物托扶交接，下边框不接触台面/);
+ if (ORNAMENT_PLACEMENT_DIRECTIONS.has(f.directionNumber) || ORNAMENT_PLACEMENT_PUSH_DIRECTIONS.has(f.directionNumber) || ORNAMENT_CARRY_REVEAL_DIRECTIONS.has(f.directionNumber)) assert.match(submitted, /手持阶段下边框由人物在腰侧托扶，落稳后/);
+ if (ORNAMENT_HANDOFF_DIRECTIONS.has(f.directionNumber) || ORNAMENT_HANDOFF_REVEAL_DIRECTIONS.has(f.directionNumber)) assert.match(submitted, /全程在腰侧由人物托扶交接，下边框不接触台面/);
  assert.doesNotMatch(submitted, /镜头始终位于摆台正面半空间|本次视频只发送正面照片/);
  assert.doesNotMatch(submitted, /第二块|第二件|黑色背板|背靠背/, `方向${f.directionNumber}提交内容不应描述错误画面`);
 }

@@ -268,9 +268,10 @@ export function createVoiceTransferService({
     }
 
     const fileInfo = await stat(filePath);
+    const contentType = String(filePath || '').toLowerCase().endsWith('.mp3') ? 'audio/mpeg' : 'audio/wav';
     const uploadHeaders = {
       ...normalizeUploadHeaders(uploadResult?.upload_headers || uploadResult?.uploadHeaders),
-      'Content-Type': 'audio/wav',
+      'Content-Type': contentType,
       'Content-Length': String(fileInfo.size),
     };
     const uploadResponse = await fetchImpl(uploadUrl, {
@@ -278,7 +279,7 @@ export function createVoiceTransferService({
       headers: uploadHeaders,
       body: createReadStream(filePath),
       duplex: 'half',
-      signal: AbortSignal.timeout(2 * 60 * 1000),
+      signal: AbortSignal.timeout(3 * 60 * 1000),
     }).catch((error) => { throw transientMediaError(`上传人声分离音频时网络中断：${error?.message || '连接失败'}`); });
     if (!uploadResponse.ok) {
       const errText = await uploadResponse.text().catch(() => '');
@@ -579,7 +580,7 @@ export function createVoiceTransferService({
       }
 
       const vocalId = randomBytes(12).toString('hex');
-      const sliceWavPath = path.join(uploadTempDir, `${vocalId}_vt_slice.wav`);
+      const sliceAudioPath = path.join(uploadTempDir, `${vocalId}_vt_slice.mp3`);
       const rawVocalPath = path.join(uploadTempDir, `${vocalId}_vt_raw_vocal.wav`);
       const cleanVocalPath = getVocalPath(vocalId);
       const musicPath = path.join(uploadTempDir, `${vocalId}_vt_music.wav`);
@@ -598,12 +599,12 @@ export function createVoiceTransferService({
           '-y', '-i', sourcePath,
           '-map', '0:a:0', '-vn',
           '-af', `atrim=start=${range.start}:end=${range.end},asetpts=N/SR/TB`,
-          '-ac', '2', '-ar', '44100', '-c:a', 'pcm_s16le',
-          sliceWavPath,
+          '-ac', '2', '-ar', '44100', '-c:a', 'libmp3lame', '-b:a', '192k',
+          sliceAudioPath,
         ], { timeout: 2 * 60 * 1000, killSignal: 'SIGKILL', maxBuffer: 4 * 1024 * 1024 });
 
         reportProgress('分离人声与 BGM', 25);
-        const { voiceUrl, musicUrl, retried } = await separateVoiceWithMediaKit(sliceWavPath, scene, mediaKey, mediaBase, () => reportProgress('分离服务请求波动，自动重试一次', 30));
+        const { voiceUrl, musicUrl, retried } = await separateVoiceWithMediaKit(sliceAudioPath, scene, mediaKey, mediaBase, () => reportProgress('分离服务请求波动，自动重试一次', 30));
         try { onSeparationUsage?.({ durationSeconds: range.duration, scene, forCopyTransfer }); } catch {}
         if (forCopyTransfer) {
           if (!musicUrl) {
@@ -746,7 +747,7 @@ export function createVoiceTransferService({
         throw fail(`${currentStage}：${error?.message || '处理失败，具体原因未确认'}`, error?.statusCode || 502);
       } finally {
         await Promise.all([
-          unlink(sliceWavPath).catch(() => {}),
+          unlink(sliceAudioPath).catch(() => {}),
           unlink(rawVocalPath).catch(() => {}),
         ]);
       }
