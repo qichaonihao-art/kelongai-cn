@@ -26,6 +26,7 @@ import VideoLibraryPage from './pages/VideoLibraryPage';
 import { getAuthStatus, loginWithPassword, logout } from './lib/auth';
 import { invalidateVideoLibraryCache } from './lib/videoLibraryViewCache';
 import type { ModuleId } from './components/ModuleQuickNav';
+import GlobalTaskCapsule from './components/GlobalTaskCapsule';
 
 type CreativeSubPage = 'creative-video' | 'creative-clip' | 'creative-copy' | 'creative-voice-transfer' | 'creative-copy-transfer';
 type Page = 'login' | 'home' | 'universal' | CreativeSubPage | ModuleId;
@@ -386,6 +387,12 @@ export default function App() {
         <UniversalExtractorPage
           onBack={handleBackToDouyin}
           onNavigate={handleNavigate}
+        />
+      )}
+      {authChecked && currentPage !== 'login' && (
+        <GlobalTaskCapsule
+          currentPage={currentPage}
+          onNavigate={(page) => navigateTo(page)}
         />
       )}
     </div>

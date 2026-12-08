@@ -20007,6 +20007,8 @@ async function handleCopyGenerate(req, res) {
     pruneCopyGenerateTasks();
     const task = {
       id: `copytask-${randomBytes(8).toString('hex')}`,
+      deviceId: readPaintingDeviceId(req, body),
+      kind: 'generate',
       status: 'running',
       progress: { completed: 0, total: count },
       copies: null,
@@ -20186,6 +20188,8 @@ async function handleCopyRewrite(req, res) {
     pruneCopyGenerateTasks();
     const task = {
       id: `copytask-${randomBytes(8).toString('hex')}`,
+      deviceId: readPaintingDeviceId(req, body),
+      kind: 'rewrite',
       status: 'running',
       progress: { completed: 0, total: 1 },
       copies: null,
@@ -23022,7 +23026,7 @@ function enqueueVoiceSeparation(body, req) {
   const activeId = activeVoiceSeparations.get(key);
   if (activeId && voiceSeparationJobs.has(activeId)) return { jobId: activeId, status: 'running' };
   const id = randomBytes(12).toString('hex');
-  const job = { status: 'running', stage: '准备音频', percent: 5 };
+  const job = { id, deviceId: readPaintingDeviceId(req, body), status: 'running', stage: '准备音频', percent: 5, createdAt: Date.now(), finishedAt: 0 };
   usageInsights.jobQueued(id, req, 'voice_transfer', '人声分离');
   usageInsights.jobRunning(id);
   voiceSeparationJobs.set(id, job);
@@ -23052,7 +23056,7 @@ function enqueueVoiceSeparation(body, req) {
       message: job.error,
       diagnostic: job.diagnostic,
     });
-  }).finally(() => { usageInsights.jobFinished(id, job.status === 'completed' ? 'succeeded' : 'failed', job.result, job.diagnostic); activeVoiceSeparations.delete(key); modelLearning.foreground(-1); });
+  }).finally(() => { job.finishedAt = Date.now(); usageInsights.jobFinished(id, job.status === 'completed' ? 'succeeded' : 'failed', job.result, job.diagnostic); activeVoiceSeparations.delete(key); modelLearning.foreground(-1); });
   setTimeout(() => voiceSeparationJobs.delete(id), 2 * 60 * 60 * 1000).unref?.();
   return { jobId: id, status: job.status };
 }
@@ -23075,7 +23079,16 @@ function drainCopyTransferAnalyses() {
 
 function enqueueCopyTransferJob(task, { analysis = false, request } = {}) {
   const id = randomBytes(12).toString('hex');
-  const job = { id, status: 'queued', stage: '排队等待', percent: 0, createdAt: Date.now() };
+  const job = {
+    id,
+    deviceId: readPaintingDeviceId(request),
+    kind: analysis ? 'analysis' : 'render',
+    status: 'queued',
+    stage: '排队等待',
+    percent: 0,
+    createdAt: Date.now(),
+    finishedAt: 0,
+  };
   copyTransferJobs.set(id, job);
   usageInsights.jobQueued(id, request, 'copy_transfer', analysis ? '文案分析' : '成品输出', !analysis);
   const run = async () => {
@@ -23107,6 +23120,7 @@ function enqueueCopyTransferJob(task, { analysis = false, request } = {}) {
       });
       job.diagnostic = error?.diagnostic;
     } finally {
+      job.finishedAt = Date.now();
       usageInsights.jobFinished(id, job.status === 'completed' ? 'succeeded' : 'failed', job.result, job.diagnostic);
       modelLearning.foreground(-1);
       setTimeout(() => copyTransferJobs.delete(id), 2 * 60 * 60 * 1000).unref?.();
@@ -23356,6 +23370,58 @@ const server = createServer(async (req, res) => {
           learningReferences = await modelLearning.request('reference-uses', { from: errors.range.from, to: errors.range.to });
           learningReferences.records = learningReferences.records.map(r => ({ ...r, references: r.references.map(({ excerpt, ...ref }) => ref) }));
         } catch (error) { learningReferences = { incomplete: true, unavailable: error.message }; }
+        let modelLearningHealth;
+        try { modelLearningHealth = await modelLearning.request('health'); }
+        catch (error) { modelLearningHealth = { incomplete: true, unavailable: error.message }; }
+        let costSummary;
+        try {
+          const stats = usageStatsService.getUsageStats({ range: url.searchParams.get('range') || 'today', from: errors.range.from, to: errors.range.to });
+          costSummary = { range: stats.range, summary: stats.summary, categories: stats.categories, models: stats.models };
+        } catch (error) { costSummary = { incomplete: true, unavailable: error.message }; }
+        let creativeBreakdown;
+        try {
+          const fromMs = Date.parse(`${errors.range.from}T00:00:00+08:00`) || 0;
+          const toMs = (Date.parse(`${errors.range.to}T00:00:00+08:00`) || Date.now()) + 86400000;
+          const db = getCollectionDb();
+          const taskRows = db.prepare(`
+            SELECT t.direction_number, t.idea_title, t.status, t.error_message, r.model, r.resolution
+            FROM painting_batch_tasks t
+            JOIN painting_batch_runs r ON r.batch_run_id = t.batch_run_id
+            WHERE t.created_at >= ? AND t.created_at < ?
+          `).all(fromMs, toMs);
+          const byModelMap = new Map();
+          const byDirMap = new Map();
+          for (const row of taskRows) {
+            const mKey = `${row.model || 'unknown'}@${row.resolution || ''}`;
+            if (!byModelMap.has(mKey)) byModelMap.set(mKey, { model: row.model || 'unknown', resolution: row.resolution || '', total: 0, completed: 0, failed: 0 });
+            const m = byModelMap.get(mKey);
+            m.total += 1;
+            if (row.status === 'completed') m.completed += 1;
+            else if (row.status === 'failed') m.failed += 1;
+
+            const dKey = Number(row.direction_number || 0);
+            if (!byDirMap.has(dKey)) byDirMap.set(dKey, { directionNumber: dKey, ideaTitle: String(row.idea_title || '').slice(0, 40), total: 0, completed: 0, failed: 0, failures: {} });
+            const d = byDirMap.get(dKey);
+            d.total += 1;
+            if (row.status === 'completed') d.completed += 1;
+            else if (row.status === 'failed') {
+              d.failed += 1;
+              const reason = String(row.error_message || '未知失败').slice(0, 140);
+              d.failures[reason] = (d.failures[reason] || 0) + 1;
+            }
+          }
+          creativeBreakdown = {
+            totalTasks: taskRows.length,
+            byModel: [...byModelMap.values()].map((m) => ({ ...m, successRate: (m.completed + m.failed) > 0 ? Math.round((m.completed / (m.completed + m.failed)) * 1000) / 10 : null })),
+            byDirection: [...byDirMap.values()]
+              .sort((a, b) => b.failed - a.failed || b.total - a.total)
+              .slice(0, 40)
+              .map(({ failures, ...d }) => ({
+                ...d,
+                topFailure: Object.entries(failures).sort((a, b) => b[1] - a[1])[0]?.[0] || '',
+              })),
+          };
+        } catch (error) { creativeBreakdown = { incomplete: true, unavailable: error.message }; }
         let disk = null;
         try { const fs = await statfs(RUNTIME_STATE_DIR); disk = { freeBytes: fs.bavail * fs.bsize, totalBytes: fs.blocks * fs.bsize }; } catch {}
         sendJson(res, 200, {
@@ -23363,7 +23429,7 @@ const server = createServer(async (req, res) => {
           schemaVersion: 1, generatedAt: new Date().toISOString(), timezone: 'Asia/Shanghai', range: errors.range,
           environment: { build: usageInsights.version, node: process.version, platform: process.platform, hostPressure: sampleHostPressure(), processMemory: process.memoryUsage(), disk },
           faults: errors, faultCompleteness: { total: errors.summary.totalErrors, included: errors.recentErrors.length, truncated: errors.summary.totalErrors > errors.recentErrors.length },
-          insights, learningReferences,
+          insights, learningReferences, modelLearningHealth, costSummary, creativeBreakdown,
           interpretation: ['故障计数不等于独立失败任务数；需结合流程编号及最终结果', '未确认结果保留为未知，不应据此判定已恢复或人为放弃', '历史未采集的信息无法补回；导出若达到上限会标明数量，缩小日期可获取更完整明细', '资源快照为导出时观测；不能当作历史故障发生时的资源状态', '本包用于人工或模型分析，不授权自动改代码或上线'],
         });
       } else if (req.method === 'GET' && url.pathname === '/api/usage-insights') {
@@ -23372,6 +23438,192 @@ const server = createServer(async (req, res) => {
         sendJson(res, 200, await usageInsights.request(url.pathname.endsWith('analyze') ? 'analyze' : 'decide', await readRequestBody(req)));
       } else sendJson(res, 404, { error: '洞察接口不存在' });
     } catch (error) { sendJson(res, 503, { error: error.message || '使用洞察暂不可用' }); }
+    return;
+  }
+function buildBackgroundTasksSummary(deviceId) {
+  const now = Date.now();
+  const recentWindowMs = 3 * 60 * 1000;
+  const recentCutoff = now - recentWindowMs;
+  const items = [];
+
+  if (!deviceId) {
+    return { now, deviceId: '', runningCount: 0, failedCount: 0, items };
+  }
+
+  // 1. 视频批量创作（仅统计当前设备发起的运行中或 3 分钟内刚结束的批次）
+  try {
+    const db = getCollectionDb();
+    const runRows = db.prepare(`
+      SELECT batch_run_id, painting_name, status, control_status, total_directions, updated_at
+      FROM painting_batch_runs
+      WHERE device_id = ? AND (status IN ('running', 'paused', 'stopping') OR updated_at >= ?)
+      ORDER BY updated_at DESC
+      LIMIT 4
+    `).all(deviceId, recentCutoff);
+    const taskStatsStmt = db.prepare(`
+      SELECT status, COUNT(*) AS cnt
+      FROM painting_batch_tasks
+      WHERE batch_run_id = ?
+      GROUP BY status
+    `);
+    for (const row of runRows) {
+      const counts = taskStatsStmt.all(row.batch_run_id);
+      let completed = 0;
+      let failed = 0;
+      let total = 0;
+      for (const c of counts) {
+        const n = Number(c.cnt || 0);
+        total += n;
+        if (c.status === 'completed') completed += n;
+        else if (c.status === 'failed') failed += n;
+      }
+      total = total || Number(row.total_directions || 0);
+      const isRunning = row.status === 'running' || row.status === 'stopping';
+      const isPaused = row.status === 'paused';
+      const doneCount = completed + failed;
+      const percent = total > 0 ? Math.min(100, Math.round((doneCount / total) * 100)) : 0;
+      const itemStatus = isRunning ? 'running' : isPaused ? 'paused' : (failed > 0 && completed === 0 ? 'failed' : 'completed');
+      items.push({
+        id: `creative:${row.batch_run_id}`,
+        module: 'creative',
+        label: '视频批量',
+        title: String(row.painting_name || '批量视频').slice(0, 24),
+        status: itemStatus,
+        completed,
+        failed,
+        total,
+        percent,
+        detail: isRunning
+          ? `${row.painting_name || '批量视频'} · 已出 ${completed}/${total} 条`
+          : isPaused
+            ? `${row.painting_name || '批量视频'} · 已暂停（${completed}/${total}）`
+            : `${row.painting_name || '批量视频'} · 已完成 ${completed}/${total} 条`,
+        targetPage: itemStatus === 'completed' ? 'video-library' : 'creative-video',
+        actionLabel: itemStatus === 'completed' ? '去挑片' : '查看',
+        updatedAt: Number(row.updated_at || now),
+      });
+    }
+  } catch { /* Non-fatal: keep other modules reporting cleanly */ }
+
+  // 2. 文案转移（当前设备发起的分析 / 合成 / 打包任务）
+  const ctJobs = [];
+  for (const job of copyTransferJobs.values()) {
+    if (job.deviceId !== deviceId) continue;
+    const isActive = job.status === 'queued' || job.status === 'running';
+    if (isActive || (job.finishedAt && job.finishedAt >= recentCutoff)) ctJobs.push(job);
+  }
+  if (ctJobs.length > 0) {
+    const active = ctJobs.filter((j) => j.status === 'queued' || j.status === 'running');
+    const completed = ctJobs.filter((j) => j.status === 'completed').length;
+    const failed = ctJobs.filter((j) => j.status === 'failed').length;
+    const total = ctJobs.length;
+    const percent = active.length > 0
+      ? Math.round(ctJobs.reduce((sum, j) => sum + (j.status === 'completed' || j.status === 'failed' ? 100 : (Number(j.percent) || 0)), 0) / total)
+      : 100;
+    const activeStages = [...new Set(active.map((j) => j.stage).filter(Boolean))].slice(0, 2).join(' · ');
+    const itemStatus = active.length > 0 ? 'running' : (failed > 0 && completed === 0 ? 'failed' : 'completed');
+    const updatedAt = Math.max(...ctJobs.map((j) => j.finishedAt || j.createdAt || now));
+    items.push({
+      id: `copy_transfer:${updatedAt}`,
+      module: 'copy_transfer',
+      label: '文案转移',
+      title: active.length > 0 ? `${active.length} 条进行中` : `已完成 ${completed} 条`,
+      status: itemStatus,
+      activeCount: active.length,
+      completed,
+      failed,
+      total,
+      percent,
+      detail: active.length > 0
+        ? (activeStages || '处理中')
+        : (failed > 0 ? `完成 ${completed} 条，失败 ${failed} 条` : `${completed} 条已处理完成`),
+      targetPage: 'creative-copy-transfer',
+      actionLabel: '查看',
+      updatedAt,
+    });
+  }
+
+  // 3. 音色转移（当前设备发起的人声分离任务）
+  const vtJobs = [];
+  for (const job of voiceSeparationJobs.values()) {
+    if (job.deviceId !== deviceId) continue;
+    const isActive = job.status === 'running';
+    if (isActive || (job.finishedAt && job.finishedAt >= recentCutoff)) vtJobs.push(job);
+  }
+  if (vtJobs.length > 0) {
+    const active = vtJobs.filter((j) => j.status === 'running');
+    const completed = vtJobs.filter((j) => j.status === 'completed').length;
+    const failed = vtJobs.filter((j) => j.status === 'failed').length;
+    const total = vtJobs.length;
+    const percent = active.length > 0
+      ? Math.round(vtJobs.reduce((sum, j) => sum + (j.status === 'completed' || j.status === 'failed' ? 100 : (Number(j.percent) || 0)), 0) / total)
+      : 100;
+    const itemStatus = active.length > 0 ? 'running' : (failed > 0 && completed === 0 ? 'failed' : 'completed');
+    const updatedAt = Math.max(...vtJobs.map((j) => j.finishedAt || j.createdAt || now));
+    items.push({
+      id: `voice_transfer:${updatedAt}`,
+      module: 'voice_transfer',
+      label: '音色转移',
+      title: active.length > 0 ? `${active.length} 条分离中` : '分离完成',
+      status: itemStatus,
+      activeCount: active.length,
+      completed,
+      failed,
+      total,
+      percent,
+      detail: active.length > 0 ? (active[0].stage || '人声分离中') : (failed > 0 ? '人声分离失败' : '人声分离已完成'),
+      targetPage: 'creative-voice-transfer',
+      actionLabel: '查看',
+      updatedAt,
+    });
+  }
+
+  // 4. 文案创作（当前设备发起的生成/仿写任务）
+  const cwTasks = [];
+  for (const task of COPY_GENERATE_TASKS.values()) {
+    if (task.deviceId !== deviceId) continue;
+    const isActive = task.status === 'running';
+    if (isActive || (task.doneAt && task.doneAt >= recentCutoff)) cwTasks.push(task);
+  }
+  if (cwTasks.length > 0) {
+    const active = cwTasks.filter((t) => t.status === 'running');
+    const completed = cwTasks.filter((t) => t.status === 'done').length;
+    const failed = cwTasks.filter((t) => t.status === 'failed').length;
+    const total = cwTasks.length;
+    const percent = active.length > 0
+      ? Math.round(active.reduce((sum, t) => {
+          const p = t.progress || {};
+          return sum + (Number(p.total) > 0 ? Math.min(95, Math.round((Number(p.completed || 0) / Number(p.total)) * 100)) : 20);
+        }, 0) / active.length)
+      : 100;
+    const itemStatus = active.length > 0 ? 'running' : (failed > 0 && completed === 0 ? 'failed' : 'completed');
+    const updatedAt = Math.max(...cwTasks.map((t) => t.doneAt || t.createdAt || now));
+    items.push({
+      id: `copywriting:${updatedAt}`,
+      module: 'copywriting',
+      label: '文案创作',
+      title: active.length > 0 ? `${active.length} 条生成中` : '文案已生成',
+      status: itemStatus,
+      activeCount: active.length,
+      completed,
+      failed,
+      total,
+      percent,
+      detail: active.length > 0 ? (active[0].kind === 'rewrite' ? '正在仿写文案…' : '正在生成原创文案…') : (failed > 0 ? '生成失败' : '已生成完毕'),
+      targetPage: 'creative-copy',
+      actionLabel: '查看',
+      updatedAt,
+    });
+  }
+
+  const runningCount = items.filter((item) => item.status === 'running' || item.status === 'paused').length;
+  const failedCount = items.reduce((sum, item) => sum + (Number(item.failed) || 0), 0);
+  return { now, deviceId, runningCount, failedCount, items };
+}
+
+  if (req.method === 'GET' && url.pathname === '/api/background-tasks/summary') {
+    const deviceId = readPaintingDeviceId(req);
+    sendJson(res, 200, buildBackgroundTasksSummary(deviceId));
     return;
   }
   try { usageInsights.observe(req, res, url.pathname); } catch {}

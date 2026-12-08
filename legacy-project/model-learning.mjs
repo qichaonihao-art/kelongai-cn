@@ -771,6 +771,34 @@ if (!isMainThread && workerData?.modelLearning) {
 
   async function request(action, data = {}) {
     if (action === 'reference-uses') return referenceUses(data);
+    if (action === 'health') {
+      const countRows = db.prepare('SELECT status, count(*) count FROM samples GROUP BY status').all();
+      const counts = { ready: 0, pending: 0, review: 0, error: 0, disabled: 0, archived: 0, processing: 0 };
+      for (const r of countRows) counts[r.status] = Number(r.count || 0);
+      const playbookRows = db.prepare('SELECT dimension, enabled, count(*) count FROM team_playbook GROUP BY dimension, enabled').all();
+      let playbookTotal = 0;
+      let playbookEnabled = 0;
+      const playbookByDimension = {};
+      for (const r of playbookRows) {
+        const n = Number(r.count || 0);
+        playbookTotal += n;
+        if (r.enabled) {
+          playbookEnabled += n;
+          playbookByDimension[r.dimension] = (playbookByDimension[r.dimension] || 0) + n;
+        }
+      }
+      const errorGroups = db.prepare("SELECT error, count(*) count, max(updatedAt) latestAt FROM samples WHERE status='error' AND error<>'' GROUP BY error ORDER BY count DESC LIMIT 10").all();
+      return {
+        configured: Boolean(workerData.apiKey),
+        running: busy,
+        model: String(workerData.model || DEFAULT_MODEL_LEARNING_MODEL).trim(),
+        counts,
+        starredCount: db.prepare('SELECT count(*) n FROM samples WHERE starred=1').get().n,
+        playbook: { total: playbookTotal, enabled: playbookEnabled, byDimension: playbookByDimension },
+        lastError,
+        errorGroups: errorGroups.map((g) => ({ error: trim(g.error, 200), count: Number(g.count || 0), latestAt: g.latestAt })),
+      };
+    }
     if (action === 'list') {
       const useStats = sampleUsage();
       const offset = Math.max(0, Math.floor(Number(data.offset) || 0));

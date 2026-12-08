@@ -1,3 +1,5 @@
+import { loadOrCreateDeviceId } from './voiceStorage';
+
 const pageModules: Record<string, string> = {
   voice: 'voice',
   creative: 'creative',
@@ -31,6 +33,7 @@ export function installUsageTelemetry() {
   if (installed || typeof window === 'undefined') return;
   installed = true;
   const session = usageSession();
+  const deviceId = loadOrCreateDeviceId();
   const originalFetch = window.fetch.bind(window);
   let queue: Event[] = [], sending = false;
   let module = '', lastInteraction = Date.now(), lastTick = Date.now(), activeMs = 0;
@@ -55,7 +58,14 @@ export function installUsageTelemetry() {
       if (url.origin === location.origin && url.pathname.startsWith('/api/') && !/^\/api\/(?:usage-|auth|config)/.test(url.pathname) && ['POST', 'PUT'].includes(method)) {
         const headers = new Headers(init?.headers || (input instanceof Request ? input.headers : undefined));
         headers.set('X-Usage-Session', session);
-        return originalFetch(input, { ...init, headers });
+        if (deviceId && !headers.has('X-Device-Id')) headers.set('X-Device-Id', deviceId);
+        const promise = originalFetch(input, { ...init, headers });
+        if (method === 'POST' && /^\/api\/(?:painting\/batch-runs|copy-transfer\/(?:analyze|render|bundle)|voice-transfer\/separate|copy\/(?:generate|rewrite))$/.test(url.pathname)) {
+          promise.then((res) => {
+            if (res.ok) window.dispatchEvent(new Event('background-task-submitted'));
+          }).catch(() => {});
+        }
+        return promise;
       }
     } catch { /* Monitoring must never prevent a business request. */ }
     return originalFetch(input, init);

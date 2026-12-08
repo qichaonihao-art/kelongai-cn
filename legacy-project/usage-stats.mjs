@@ -743,6 +743,7 @@ export function createUsageStatsService({ getDb, minDate = USAGE_STATS_MIN_DATE 
           totalImages: 0,
           totalChars: 0,
           totalInputTokens: 0,
+          totalCachedTokens: 0,
           totalOutputTokens: 0,
           resolutions: {},
         });
@@ -756,6 +757,11 @@ export function createUsageStatsService({ getDb, minDate = USAGE_STATS_MIN_DATE 
         if (row.category === 'image') mEntry.totalImages += Math.max(1, Math.round(Number(row.quantity) || 1));
         if (row.unit === 'char') mEntry.totalChars += Number(row.quantity) || 0;
         mEntry.totalInputTokens += Number(row.input_tokens) || 0;
+        let rowMeta = {};
+        if (typeof row.meta_json === 'string' && row.meta_json) {
+          try { rowMeta = JSON.parse(row.meta_json); } catch {}
+        }
+        mEntry.totalCachedTokens += Math.min(Number(row.input_tokens) || 0, Math.max(0, Number(rowMeta?.cachedTokens || 0) || 0));
         mEntry.totalOutputTokens += Number(row.output_tokens) || 0;
         if (row.resolution) {
           mEntry.resolutions[row.resolution] = (mEntry.resolutions[row.resolution] || 0) + 1;
@@ -794,6 +800,7 @@ export function createUsageStatsService({ getDb, minDate = USAGE_STATS_MIN_DATE 
         moduleLabels: [...m.moduleLabels],
         totalCostCny: round4(m.totalCostCny),
         totalDurationSeconds: round2(m.totalDurationSeconds),
+        cacheHitRatePct: m.totalInputTokens > 0 ? round2((m.totalCachedTokens / m.totalInputTokens) * 100) : 0,
       }))
       .sort((a, b) => b.totalCostCny - a.totalCostCny || b.successCount - a.successCount);
 
