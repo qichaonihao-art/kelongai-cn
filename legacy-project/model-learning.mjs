@@ -469,7 +469,7 @@ export function createModelLearning({
       }
       return new Promise((resolve, reject) => {
         const id = ++nextId;
-        const timeoutMs = action === 'playbook-synthesize' ? 50000 : 10000;
+        const timeoutMs = action === 'playbook-synthesize' ? 160000 : 10000;
         const timer = setTimeout(() => { pending.delete(id); reject(new Error('模型学习响应超时')); }, timeoutMs);
         pending.set(id, { resolve, reject, timer, action });
         if (!post({ type: 'request', id, action, data })) {
@@ -523,7 +523,7 @@ if (!isMainThread && workerData?.modelLearning) {
   db.exec('CREATE INDEX IF NOT EXISTS samples_starred ON samples(starred DESC, updatedAt DESC)');
   db.prepare("UPDATE samples SET status='pending' WHERE status='processing'").run();
 
-  const timing = { idleMs: 15000, cooldownMs: 30000, timeoutMs: 45000, intervalMs: 2000, retryMs: 300000, ...workerData.timing };
+  const timing = { idleMs: 15000, cooldownMs: 30000, timeoutMs: 150000, intervalMs: 2000, retryMs: 300000, ...workerData.timing };
   let foreground = 0;
   let controller = null;
   let busy = false;
@@ -691,7 +691,7 @@ if (!isMainThread && workerData?.modelLearning) {
       body: JSON.stringify({
         model: llmModel,
         stream: false,
-        max_output_tokens: 4096,
+        max_output_tokens: 16384,
         reasoning: { effort: 'high' },
         input: [
           {
@@ -964,7 +964,7 @@ if (!isMainThread && workerData?.modelLearning) {
         body: JSON.stringify({
           model: llmModel,
           stream: false,
-          max_output_tokens: Number(row.attempts) > 0 ? 6144 : 4096,
+          max_output_tokens: Number(row.attempts) > 0 ? 12288 : 8192,
           reasoning: { effort: 'medium' },
           input: [
             {

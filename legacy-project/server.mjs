@@ -22883,8 +22883,11 @@ const modelLearning = createModelLearning({
     status: 'succeeded',
     inputTokens: Number(usage.input_tokens ?? usage.prompt_tokens) || 0,
     outputTokens: Number(usage.output_tokens ?? usage.completion_tokens) || 0,
-    cacheReadTokens: Number(usage.input_tokens_details?.cached_tokens ?? usage.prompt_tokens_details?.cached_tokens) || 0,
     unit: 'token',
+    meta: {
+      exactUsage: Boolean(usage.input_tokens || usage.output_tokens || usage.prompt_tokens),
+      cachedTokens: Number(usage.input_tokens_details?.cached_tokens ?? usage.prompt_tokens_details?.cached_tokens) || 0,
+    },
   }),
 });
 
@@ -22991,8 +22994,11 @@ const copyTransferService = createCopyTransferService({
         status: 'succeeded',
         inputTokens: Number(usage.input_tokens ?? usage.prompt_tokens) || estimateTokensFromText(JSON.stringify(sentences)),
         outputTokens: Number(usage.output_tokens ?? usage.completion_tokens) || estimateTokensFromText(rawContent),
-        cacheReadTokens: Number(usage.input_tokens_details?.cached_tokens ?? usage.prompt_tokens_details?.cached_tokens) || 0,
         unit: 'token',
+        meta: {
+          exactUsage: Boolean(usage.input_tokens || usage.output_tokens || usage.prompt_tokens),
+          cachedTokens: Number(usage.input_tokens_details?.cached_tokens ?? usage.prompt_tokens_details?.cached_tokens) || 0,
+        },
       });
       const inspected = inspectCopyEditResponse(json, sentences, attempt);
       if (inspected.edits) return inspected.edits;

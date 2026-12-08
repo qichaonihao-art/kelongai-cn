@@ -605,7 +605,7 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
         {data && !data.configured && (
           <div className="flex items-center gap-2.5 rounded-2xl border border-amber-200/80 bg-amber-50/80 px-4 py-3 text-xs font-medium text-amber-900">
             <AlertCircle className="size-4 shrink-0 text-amber-600" />
-            <span>文案已留存。服务端配置 DeepSeek 后，会在空闲时自动提炼。</span>
+            <span>文案已留存。服务端配置火山引擎豆包（ARK_API_KEY）后，会在空闲时自动提炼。</span>
           </div>
         )}
         {error && (

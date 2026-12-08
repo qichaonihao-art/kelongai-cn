@@ -2367,14 +2367,6 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
                       isRowActive && 'ring-1 ring-indigo-200/70'
                     )}
                   >
-                    <BorderBeam
-                      trigger="always"
-                      active={isRowActive}
-                      colorFrom="#4f46e5"
-                      colorTo="#06b6d4"
-                      borderWidth={1.5}
-                      duration={3.4}
-                    />
                     {/* 单条顶栏：清晰任务序号 + 文件名 + 状态 + 主操作 */}
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div className="flex min-w-0 items-center gap-3">
