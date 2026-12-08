@@ -289,7 +289,7 @@ export function createCopyTransferService({ uploadTempDir, voiceService, exec, e
     }
     onProgress('核对转写时间轴', 74);
     const sentences = normalizeCopySentences(separated.sentences, separated.endSeconds);
-    onProgress('Flash 对照产品信息修改文案', 78);
+    onProgress('豆包对照产品信息修改文案', 78);
     const planId = randomBytes(12).toString('hex');
     let learningUsage;
     const edits = await editText({ sentences, profile, painting, onProgress, learningTaskId: planId, onLearningUsage: receipt => { learningUsage = receipt; } });

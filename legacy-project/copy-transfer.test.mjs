@@ -139,7 +139,7 @@ test('render retains original vocal outside changed window and music at its sour
       source: { name: '挂画', usage: '挂在墙上', material: '无纺布', structure: '无框', scenes: '卧室墙面' },
       target: { name: '摆台', usage: '摆在桌上', material: '木板', structure: '铝合金框', scenes: '书桌' },
     } }, (stage, percent) => stages.push({ stage, percent }));
-    assert.ok(stages.some(({ stage }) => stage.includes('Flash')));
+    assert.ok(stages.some(({ stage }) => stage.includes('豆包')));
     assert.equal(stages.at(-1).percent, 100);
     const imagePlan = await service.analyze({ sourceId, profile: plan.profile, painting: {
       target: `data:image/jpeg;base64,${Buffer.from([0xff, 0xd8, 0xff, 0xd9]).toString('base64')}`,
