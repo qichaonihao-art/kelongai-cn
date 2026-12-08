@@ -38,7 +38,14 @@ export function canReuseAliyunShotVoice(voice, fingerprint, model = ALIYUN_VOICE
   return voice.fingerprint === fingerprint && voice.status !== 'disabled' && voice.engineModel === model;
 }
 
-export function createAliyunVoiceService({ apiBase, fetchImpl = (...args) => fetch(...args), publishSample, onUsage }) {
+const CREATE_VOICE_TRANSIENT_STATUSES = new Set([500, 502, 503]);
+const DEFAULT_CREATE_VOICE_RETRY_DELAYS_MS = [2000, 4000];
+
+function waitMs(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+export function createAliyunVoiceService({ apiBase, fetchImpl = (...args) => fetch(...args), publishSample, onUsage, createRetryDelaysMs = DEFAULT_CREATE_VOICE_RETRY_DELAYS_MS }) {
   const base = () => normalizeAliyunVoiceBase(apiBase);
 
   // Local installations have no public /uploads URL. Use the same private,
@@ -100,10 +107,24 @@ export function createAliyunVoiceService({ apiBase, fetchImpl = (...args) => fet
       const published = await publishSample?.(sample, req);
       const sampleUrl = published?.ok && published.url ? published.url : await uploadTemporarySample(sample, apiKey);
       const prefix = String(preferredName || '').replace(/[^a-zA-Z0-9]/g, '').slice(0, 10) || `v${randomBytes(4).toString('hex')}`;
-      const json = await requestJson('/services/audio/tts/customization', apiKey, {
+      const payload = {
         model: 'voice-enrollment',
         input: { action: 'create_voice', target_model: resolvedModel, prefix, url: sampleUrl },
-      }, sampleUrl.startsWith('oss://') ? { 'X-DashScope-OssResourceResolve': 'enable' } : {});
+      };
+      const extraHeaders = sampleUrl.startsWith('oss://') ? { 'X-DashScope-OssResourceResolve': 'enable' } : {};
+      const retryDelays = Array.isArray(createRetryDelaysMs) ? createRetryDelaysMs : DEFAULT_CREATE_VOICE_RETRY_DELAYS_MS;
+      let json;
+      for (let attempt = 0; ; attempt++) {
+        try {
+          json = await requestJson('/services/audio/tts/customization', apiKey, payload, extraHeaders);
+          break;
+        } catch (error) {
+          const isTransient5xx = CREATE_VOICE_TRANSIENT_STATUSES.has(Number(error?.statusCode));
+          if (!isTransient5xx || attempt >= retryDelays.length) throw error;
+          const delay = Math.max(0, Number(retryDelays[attempt]) || 0);
+          if (delay > 0) await waitMs(delay);
+        }
+      }
       const voiceId = json.output?.voice_id;
       if (!voiceId) throw fail('阿里云没有返回音色 ID，请先在百炼后台核对本次创建结果。');
       // Keep output.voice for older clients; the model always comes from the server.

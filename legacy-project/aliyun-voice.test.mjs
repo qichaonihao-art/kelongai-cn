@@ -78,6 +78,38 @@ test('failed or uncertain enrollment is never retried or given a fabricated voic
   }
 });
 
+test('create_voice retries transient 500/502/503 errors without re-uploading sample', async () => {
+  let publishCalls = 0;
+  let fetchCalls = 0;
+  const service = createAliyunVoiceService({
+    publishSample: async () => { publishCalls++; return { ok: true, url: 'https://platform.example/uploads/sample.wav' }; },
+    createRetryDelaysMs: [0, 0],
+    fetchImpl: async () => {
+      fetchCalls++;
+      if (fetchCalls <= 2) return asJson({ message: 'request asr failed, http code: 500' }, 500);
+      return asJson({ output: { voice_id: 'recovered-voice' } });
+    },
+  });
+  const result = await service.create(createArgs);
+  assert.equal(publishCalls, 1);
+  assert.equal(fetchCalls, 3);
+  assert.equal(result.output.voice_id, 'recovered-voice');
+});
+
+test('create_voice throws after exhausting retries on persistent 500', async () => {
+  let fetchCalls = 0;
+  const service = createAliyunVoiceService({
+    publishSample: publicSample,
+    createRetryDelaysMs: [0, 0],
+    fetchImpl: async () => {
+      fetchCalls++;
+      return asJson({ message: 'request asr failed, http code: 500' }, 500);
+    },
+  });
+  await assert.rejects(() => service.create(createArgs), { statusCode: 500, message: /request asr failed/ });
+  assert.equal(fetchCalls, 3);
+});
+
 test('synthesis queries readiness, uses the new HTTP protocol and returns WAV bytes', async () => {
   const calls = [];
   const service = createAliyunVoiceService({ fetchImpl: async (url, options) => {
