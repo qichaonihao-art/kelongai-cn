@@ -569,9 +569,12 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
   const [onlyChangedByRow, setOnlyChangedByRow] = useState<Record<string, boolean>>({});
   const [isDragging, setIsDragging] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [isRenderBatchRunning, setIsRenderBatchRunning] = useState(false);
+  const [isBundling, setIsBundling] = useState(false);
   const [isBatchRunning, setIsBatchRunning] = useState(false);
   const [stoppingBatch, setStoppingBatch] = useState(false);
   const stopRequestedRef = useRef(false);
+  const renderingRowKeysRef = useRef<Set<string>>(new Set());
   const [batchStartedAt, setBatchStartedAt] = useState<number | null>(null);
   const [now, setNow] = useState(Date.now());
   const [message, setMessage] = useState('');
@@ -1006,7 +1009,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
     setIsBatchRunning(targetRows.length >= 2);
     setMessage(
       requireConfirm
-        ? '同时处理最多 2 条；一条等待人声分离时，另一条继续。分析完成后请核对文案。请保持页面打开。'
+        ? '同时处理最多 2 条；分析完一条即可立即展开试听、修改并确认生成 MP3，无需等全部完成。请保持页面打开。'
         : '同时处理最多 2 条；一条等待人声分离时，另一条继续。完成后自动生成 MP3，请保持页面打开。'
     );
     try {
@@ -1041,6 +1044,8 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
 
   async function renderOne(row: Row, options: { progressStart?: number } = {}) {
     if (!row.planId || !row.revisions) return;
+    if (renderingRowKeysRef.current.has(row.key)) return;
+    renderingRowKeysRef.current.add(row.key);
     const renderStartedAt = Date.now();
     const progressStart = Math.max(0, Math.min(95, Math.round(options.progressStart ?? 0)));
     let highestProgress = progressStart;
@@ -1059,6 +1064,8 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
       patch(row.key, { result, approved: true, stage: '已完成', detail: 'MP3 已就绪', progress: 100, renderElapsedMs, totalElapsedMs });
     } catch (error) {
       patch(row.key, { stage: '失败', detail: '音频生成遇到问题', error: error instanceof Error ? error.message : '生成失败' });
+    } finally {
+      renderingRowKeysRef.current.delete(row.key);
     }
   }
 
@@ -1078,37 +1085,35 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
   }
 
   async function confirmAndRenderOne(row: Row) {
-    if (busy || onlineLoading || !row.planId || !row.revisions) return;
-    setBusy(true);
-    setMessage(`已确认「${row.fileName}」的文案，正在生成 MP3…`);
-    try {
-      await renderOne({ ...row, approved: true, humanConfirmed: true });
-    } finally {
-      setBusy(false);
-    }
+    if (['上传中', '分析中', '生成中'].includes(row.stage) || !row.planId || !row.revisions) return;
+    if (renderingRowKeysRef.current.has(row.key)) return;
+    setMessage(`已确认「${row.fileName}」的文案，正在后台生成 MP3，其他任务不受影响…`);
+    await renderOne({ ...row, approved: true, humanConfirmed: true });
   }
 
   function markRowApproved(row: Row) {
-    if (busy || onlineLoading) return;
+    if (['上传中', '分析中', '生成中'].includes(row.stage) || !row.planId || !row.revisions) return;
     patch(row.key, {
       approved: true,
       humanConfirmed: true,
       stage: '待生成',
-      detail: '已确认文案，点击“生成已确认的 MP3”或下方按钮即可生成',
+      detail: '已确认文案，点击“生成已确认”或“立即生成 MP3”即可生成',
       error: '',
     });
-    setMessage(`已确认「${row.fileName}」的文案，可点击上方“生成已确认的 MP3”批量生成，或直接点击该条的“立即生成 MP3”。`);
+    setMessage(`已确认「${row.fileName}」的文案，可随时点击“立即生成 MP3”或上方“生成已确认”。`);
   }
 
   async function renderAll() {
-    if (busy || onlineLoading) return;
-    const targetRows = rows.filter((item) => item.planId && item.approved && item.stage !== '已完成');
+    if (isRenderBatchRunning || onlineLoading) return;
+    const targetRows = rows.filter(
+      (item) => item.planId && item.approved && item.stage !== '已完成' && item.stage !== '生成中' && !renderingRowKeysRef.current.has(item.key)
+    );
     if (targetRows.length === 0) return;
     stopRequestedRef.current = false;
     setStoppingBatch(false);
-    setBusy(true);
-    setIsBatchRunning(targetRows.length >= 2);
-    setMessage('正在按顺序生成音频。请保持页面打开。');
+    setIsRenderBatchRunning(true);
+    setIsBatchRunning((prev) => prev || targetRows.length >= 2);
+    setMessage('正在按顺序生成已确认的音频。请保持页面打开。');
     try {
       for (const row of targetRows) {
         if (stopRequestedRef.current) break;
@@ -1118,16 +1123,18 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
         setMessage('已停止后续音频生成，未生成的素材保留在队列中，随时可继续。');
       }
     } finally {
-      stopRequestedRef.current = false;
-      setStoppingBatch(false);
-      setIsBatchRunning(false);
-      setBusy(false);
+      setIsRenderBatchRunning(false);
+      if (!busy) {
+        stopRequestedRef.current = false;
+        setStoppingBatch(false);
+        setIsBatchRunning(false);
+      }
     }
   }
 
   async function downloadAll() {
-    if (busy || onlineLoading) return;
-    setBusy(true);
+    if (isBundling || onlineLoading) return;
+    setIsBundling(true);
     setMessage('正在打包已完成的 MP3…');
     try {
       const task = await parseResponse(await fetch('/api/copy-transfer/bundle', {
@@ -1138,7 +1145,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
       setArchive(result);
       setMessage('打包完成，可以下载 MP3 合集。');
     } catch (error) { setMessage(error instanceof Error ? error.message : '打包失败'); }
-    finally { setBusy(false); }
+    finally { setIsBundling(false); }
   }
 
   const fieldInputClass =
@@ -2257,7 +2264,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
               {readyToRenderCount > 0 && (
                 <button
                   type="button"
-                  disabled={busy || onlineLoading}
+                  disabled={isRenderBatchRunning || onlineLoading}
                   onClick={renderAll}
                   className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50/70 px-3.5 text-xs font-semibold text-indigo-700 transition-colors hover:bg-indigo-100/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/30 disabled:cursor-not-allowed disabled:opacity-40"
                 >
@@ -2268,7 +2275,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
               {doneCount > 0 && (
                 <button
                   type="button"
-                  disabled={busy || onlineLoading}
+                  disabled={isBundling || onlineLoading}
                   onClick={downloadAll}
                   className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50/80 px-3.5 text-xs font-semibold text-emerald-700 transition-colors hover:bg-emerald-100/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/30 disabled:cursor-not-allowed disabled:opacity-40"
                 >
@@ -2444,7 +2451,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
                             {!row.approved && row.stage === '待确认' && (
                               <button
                                 type="button"
-                                disabled={busy || onlineLoading}
+                                disabled={isRowActive}
                                 className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-600 transition-colors hover:border-emerald-300 hover:text-emerald-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/30 disabled:cursor-not-allowed disabled:opacity-40"
                                 onClick={() => markRowApproved(row)}
                               >
@@ -2454,7 +2461,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
                             )}
                             <button
                               type="button"
-                              disabled={busy || onlineLoading}
+                              disabled={isRowActive}
                               className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 text-xs font-semibold text-white shadow-2xs transition-colors hover:bg-indigo-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 disabled:cursor-not-allowed disabled:opacity-40"
                               onClick={() => void confirmAndRenderOne(row)}
                             >
@@ -2696,7 +2703,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
                                         className="mt-2 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 outline-none transition-colors hover:border-slate-300 focus-visible:border-indigo-500 focus-visible:ring-2 focus-visible:ring-indigo-500/20 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:opacity-60"
                                         aria-label={`第 ${index + 1} 句新文案`}
                                         value={row.revisions?.[index] || ''}
-                                        disabled={busy || row.stage === '已完成'}
+                                        disabled={isRowActive || row.stage === '已完成'}
                                         onChange={(e) => {
                                           const revisions = [...(row.revisions || [])];
                                           revisions[index] = e.target.value;

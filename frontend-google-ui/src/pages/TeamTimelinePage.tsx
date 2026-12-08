@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, motion, useScroll, useSpring, useTransform } from 'motion/react';
+import { AnimatePresence, motion, useScroll } from 'motion/react';
 import {
   AlertCircle,
   ArrowDown,
@@ -44,7 +44,7 @@ interface TimelineDraft {
 }
 
 const EMPTY_DRAFT: TimelineDraft = { date: '', title: '', content: '', challenge: '' };
-const AUTO_SCROLL_SPEED_PX_PER_SEC = 44;
+const AUTO_SCROLL_SPEED_PX_PER_SEC = 22;
 
 function formatDate(value: string) {
   const [year, month] = value.split('-');
@@ -100,50 +100,34 @@ function ContinuousTimelineTrack({
 }) {
   const trackRef = useRef<HTMLDivElement>(null);
 
-  // 单一全局进度：从整个时间轴最顶部一路连贯滑向最底部，与自动下滑完全同频
+  // 1:1 刚性贴合页面滚动，去掉弹簧滞后和晃动光球，阅读更稳不发晕
   const { scrollYProgress } = useScroll({
     target: trackRef,
-    offset: ['start 22%', 'end 82%'],
+    offset: ['start 25%', 'end 85%'],
   });
-
-  const smoothProgress = useSpring(scrollYProgress, {
-    stiffness: 140,
-    damping: 26,
-    mass: 0.3,
-  });
-
-  const headTop = useTransform(smoothProgress, (v) => `${Math.max(0, Math.min(100, v * 100))}%`);
 
   return (
-    <div ref={trackRef} className="relative pl-8 sm:pl-24">
+    <div ref={trackRef} className="relative pl-7 sm:pl-16">
       {/* 贯穿所有年份的唯一连续主干轨道 */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute bottom-16 left-[11px] top-4 w-[2px] rounded-full bg-emerald-200/80 sm:left-[76px]"
+        className="pointer-events-none absolute bottom-16 left-[10px] top-4 w-[2px] rounded-full bg-emerald-200/75 sm:left-[48px]"
       >
-        {/* 已走过的连续翡翠绿进度线 */}
+        {/* 已走过的安静翡翠绿进度线（无弹跳、1:1 平滑点亮） */}
         <motion.div
           className="h-full w-full origin-top rounded-full bg-gradient-to-b from-emerald-300 via-emerald-500 to-emerald-600"
-          style={{ scaleY: smoothProgress }}
+          style={{ scaleY: scrollYProgress }}
         />
-
-        {/* 唯一的向下流动指引箭头（同步页面滚动方向，绝不反复横跳） */}
-        <motion.div
-          className="absolute left-1/2 -translate-x-1/2 -translate-y-1/2 z-20 flex size-6 items-center justify-center rounded-full border-2 border-white bg-emerald-600 text-white shadow-[0_4px_12px_rgba(5,150,105,0.42)]"
-          style={{ top: headTop }}
-        >
-          <ArrowDown className="size-3" strokeWidth={2.75} />
-        </motion.div>
       </div>
 
-      <div className="space-y-10">
+      <div className="space-y-9">
         {groupedByYear.map((group) => (
           <section key={group.year} aria-label={`${group.year}年轨迹`}>
             {/* 年份里程碑章节头：直接锚定在连续主干线上 */}
             <div className="relative mb-5 flex items-center gap-3">
               <span
                 aria-hidden="true"
-                className="absolute -left-[27px] top-1/2 z-10 flex size-3.5 -translate-y-1/2 items-center justify-center rounded-full border-2 border-emerald-600 bg-[#F3F8F5] sm:-left-[26px]"
+                className="absolute -left-[24px] top-1/2 z-10 flex size-3.5 -translate-y-1/2 items-center justify-center rounded-full border-2 border-emerald-600 bg-[#F3F8F5] sm:-left-[22px]"
               >
                 <span className="size-1.5 rounded-full bg-emerald-600" />
               </span>
@@ -160,21 +144,21 @@ function ContinuousTimelineTrack({
             <div className="space-y-5">
               {group.items.map((record) => (
                 <article key={record.id} className="group relative">
-                  {/* 左侧月份刻度（桌面端） */}
-                  <div className="pointer-events-none absolute -left-24 top-6 hidden w-14 text-right font-mono text-xs font-bold text-emerald-900/45 tabular-nums transition-colors duration-200 group-hover:text-emerald-700 sm:block">
+                  {/* 左侧月份刻度（桌面端，紧凑对齐不浪费宽度） */}
+                  <div className="pointer-events-none absolute -left-16 top-6 hidden w-10 text-right font-mono text-xs font-bold text-emerald-900/45 tabular-nums transition-colors duration-200 group-hover:text-emerald-700 sm:block">
                     {formatMonthOnly(record.date)}
                   </div>
 
                   {/* 主干线上的轻量节点刻点 */}
                   <span
                     aria-hidden="true"
-                    className="absolute -left-[25px] top-[27px] z-10 size-2.5 rounded-full border-2 border-emerald-500 bg-white transition-all duration-200 group-hover:scale-125 group-hover:border-emerald-700 group-hover:bg-emerald-600 sm:-left-[24px]"
+                    className="absolute -left-[22px] top-[27px] z-10 size-2.5 rounded-full border-2 border-emerald-500 bg-white transition-all duration-200 group-hover:scale-125 group-hover:border-emerald-700 group-hover:bg-emerald-600 sm:-left-[20px]"
                   />
 
-                  {/* 沉稳有物理立体层次的里程碑卡片（无花哨旋转流光） */}
+                  {/* 沉稳有物理立体层次的里程碑卡片（宽敞舒展、无花哨动效） */}
                   <div
                     onDoubleClick={() => onEdit(record)}
-                    className="relative overflow-hidden rounded-[20px] border border-emerald-950/[0.08] bg-white p-5 shadow-[0_1px_0_rgba(255,255,255,0.9)_inset,0_2px_4px_rgba(6,78,59,0.04),0_12px_28px_-14px_rgba(6,78,59,0.14)] transition-all duration-200 hover:-translate-y-0.5 hover:border-emerald-300/90 hover:shadow-[0_1px_0_rgba(255,255,255,0.95)_inset,0_6px_14px_-4px_rgba(6,78,59,0.08),0_20px_38px_-16px_rgba(5,150,105,0.20)] sm:p-6"
+                    className="relative overflow-hidden rounded-[20px] border border-emerald-950/[0.08] bg-white p-5 shadow-[0_1px_0_rgba(255,255,255,0.9)_inset,0_2px_4px_rgba(6,78,59,0.04),0_12px_28px_-14px_rgba(6,78,59,0.14)] transition-all duration-200 hover:-translate-y-0.5 hover:border-emerald-300/90 hover:shadow-[0_1px_0_rgba(255,255,255,0.95)_inset,0_6px_14px_-4px_rgba(6,78,59,0.08),0_20px_38px_-16px_rgba(5,150,105,0.20)] sm:px-7 sm:py-6"
                   >
                     {/* 左侧极克制的立体绿边强调条（悬停显现） */}
                     <span
@@ -206,12 +190,12 @@ function ContinuousTimelineTrack({
                       </button>
                     </div>
 
-                    <p className="mt-3 whitespace-pre-wrap break-words text-sm leading-7 text-slate-600">
+                    <p className="mt-3 whitespace-pre-wrap break-words text-[15px] leading-8 text-slate-600">
                       {record.content ? highlightTeamPhrase(record.content) : '暂无详细记录'}
                     </p>
 
                     {record.challenge && (
-                      <div className="mt-4 rounded-xl border border-emerald-200/60 border-l-[3px] border-l-emerald-600 bg-[#F2FBF7] px-4 py-3 text-xs leading-6 text-emerald-950 shadow-[0_1px_2px_rgba(6,78,59,0.03)]">
+                      <div className="mt-4 rounded-xl border border-emerald-200/60 border-l-[3px] border-l-emerald-600 bg-[#F2FBF7] px-4 py-3 text-[13px] leading-7 text-emerald-950 shadow-[0_1px_2px_rgba(6,78,59,0.03)]">
                         <div className="mb-1 flex items-center gap-1.5 font-bold text-emerald-800">
                           <Lightbulb className="size-3.5 shrink-0 text-emerald-600" />
                           <span>困难 / 思考</span>
@@ -539,7 +523,7 @@ export default function TeamTimelinePage({ onBack, onNavigate }: TeamTimelinePag
         </div>
       </header>
 
-      <main className="mx-auto w-full max-w-[68rem] flex-1 px-4 pb-28 pt-8 md:px-6">
+      <main className="mx-auto w-full max-w-[84rem] flex-1 px-4 pb-28 pt-8 md:px-8">
         {/* Emerald Swiss Editorial Hero Header */}
         <section className="border-b border-emerald-900/[0.08] pb-6">
           <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
@@ -628,8 +612,8 @@ export default function TeamTimelinePage({ onBack, onNavigate }: TeamTimelinePag
           </div>
         )}
 
-        {/* Main Content Grid: Sticky Year Index (Left) + Continuous Vertical Timeline (Right) */}
-        <div className="mt-8 grid items-start gap-8 lg:grid-cols-[176px_minmax(0,1fr)]">
+        {/* Main Content Grid: Compact Sticky Year Index (Left) + Wide Vertical Timeline (Right) */}
+        <div className="mt-8 grid items-start gap-6 lg:grid-cols-[140px_minmax(0,1fr)]">
           {/* Desktop Sticky Year Navigation */}
           <aside className="sticky top-20 hidden lg:block">
             <div className="rounded-2xl border border-emerald-950/[0.08] bg-white p-3 shadow-[0_1px_0_rgba(255,255,255,0.9)_inset,0_6px_18px_-10px_rgba(6,78,59,0.12)]">

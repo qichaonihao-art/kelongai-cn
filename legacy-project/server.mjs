@@ -137,12 +137,18 @@ const CLIP_REMOTE_DOWNLOAD_TIMEOUT_MS = 5 * 60 * 1000;
 const CLIP_OUTPUT_MAX_DURATION_SECONDS = 60;
 const CLIP_MEDIA_TTL_MS = 15 * 60 * 1000;
 const clipSourceMimeTypes = new Map();
+const COPY_TRANSFER_TTL_MS = 24 * 60 * 60 * 1000;
 const copyTransferMediaNames = new Set();
+function isCopyTransferMediaFile(fileName) {
+  const name = path.basename(String(fileName || ''));
+  if (!name) return false;
+  return copyTransferMediaNames.has(name) || name.endsWith('_copy_transfer.mp3') || name.endsWith('_copy_package.tar.gz');
+}
 function markCopyTransferMedia(fileName) {
   const name = path.basename(String(fileName || ''));
   if (!name) return;
   copyTransferMediaNames.add(name);
-  setTimeout(() => copyTransferMediaNames.delete(name), 2 * 60 * 60 * 1000).unref?.();
+  setTimeout(() => copyTransferMediaNames.delete(name), COPY_TRANSFER_TTL_MS).unref?.();
 }
 const clipTimedTranscriptCache = new Map();
 const RUNTIME_STATE_DIR = path.resolve(process.env.RUNTIME_STATE_DIR || path.join(__dirname, '.runtime-state'));
@@ -609,7 +615,9 @@ async function cleanupExpiredUploadTempFilesOnStartup() {
       const ageMs = now - info.mtimeMs;
       const maxAgeMs = name.endsWith('_clip_source') || name.endsWith('_clip.mp4')
         ? CLIP_MEDIA_TTL_MS
-        : STARTUP_UPLOAD_TEMP_FILE_MAX_AGE_MS;
+        : isCopyTransferMediaFile(name)
+          ? COPY_TRANSFER_TTL_MS
+          : STARTUP_UPLOAD_TEMP_FILE_MAX_AGE_MS;
       if (ageMs <= maxAgeMs) {
         continue;
       }
@@ -1872,7 +1880,7 @@ async function handlePublicMediaRequest(req, res, requestedFileName) {
 
   try {
     const info = await stat(filePath);
-    const maxAgeMs = (copyTransferMediaNames.has(safeFileName) ? 2 * 60 * 60 * 1000 : MEDIA_TTL_MS) - (Date.now() - info.mtimeMs);
+    const maxAgeMs = (isCopyTransferMediaFile(safeFileName) ? COPY_TRANSFER_TTL_MS : MEDIA_TTL_MS) - (Date.now() - info.mtimeMs);
     if (maxAgeMs <= 0) {
       try {
         await unlink(filePath);
@@ -22827,7 +22835,7 @@ const voiceTransferService = createVoiceTransferService({
 });
 
 function scheduleCopyTransferCleanup(filePath) {
-  scheduleProtectedCleanup(filePath, 2 * 60 * 60 * 1000);
+  scheduleProtectedCleanup(filePath, COPY_TRANSFER_TTL_MS);
 }
 
 const copyVoiceService = createVoiceTransferService({

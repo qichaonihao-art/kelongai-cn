@@ -5,7 +5,7 @@ import { link, mkdir, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 
 const MAX_SENTENCES = 120;
-const TTL_MS = 2 * 60 * 60 * 1000;
+const TTL_MS = 24 * 60 * 60 * 1000;
 const idPattern = /^[a-f0-9]{24}$/;
 
 export function normalizePaintingImages(painting) {
