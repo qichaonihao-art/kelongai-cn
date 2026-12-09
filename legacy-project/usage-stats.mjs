@@ -283,6 +283,7 @@ export function getModelDisplayName(model) {
     'mediakit-separate-voice': 'AI MediaKit 人声分离',
     'mediakit-enhance-video': 'AI MediaKit 画质增强',
     'kling-v4-image': 'Kling v4 生图',
+    'gemini-nano-banana-3': 'Nano Banana 3',
     'doubao-seedream-5-5-261028': '豆包 Seedream 5.5',
     'gpt-image-2.6-sunburst': 'GPT Image 2.6',
     'gpt-image-2': 'GPT Image 2',

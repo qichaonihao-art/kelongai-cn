@@ -6276,7 +6276,13 @@ async function handleCreateNanoImage(body, res) {
   }
   let inputUrl = sourceUrl;
   try {
-    if (uploadedSource || plan.action === 'mask') {
+    if (plan.action === 'generate' && Array.isArray(plan.payload.image_urls) && plan.payload.image_urls.length > 0) {
+      const publicUrls = await uploadApimartReferenceImages(plan.payload.image_urls, token);
+      if (publicUrls.length !== plan.payload.image_urls.length || publicUrls.some((u) => !/^https?:\/\//.test(u))) {
+        throw new Error('APIMart 未返回可用的参考图上传地址');
+      }
+      plan.payload.image_urls = publicUrls;
+    } else if (uploadedSource || plan.action === 'mask') {
       const dataUrl = uploadedSource || plan.payload.mask_url;
       const [publicUrl] = await uploadApimartReferenceImages([dataUrl], token);
       if (!/^https?:\/\//.test(publicUrl)) throw new Error('APIMart 未返回可用的上传地址');
