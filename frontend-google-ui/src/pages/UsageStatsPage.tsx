@@ -735,7 +735,7 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
               <table className="w-full min-w-max border-collapse text-left text-xs">
                 <thead>
                   <tr className="border-b border-(--stats-line-subtle) bg-(--stats-inset) text-(--stats-secondary)">
-                    <th className="px-4 py-2.5 font-semibold">模型名称</th>
+                    <th className="sticky left-0 z-20 bg-[#f0f7ff] px-4 py-2.5 font-semibold shadow-[2px_0_6px_-2px_rgba(37,99,235,0.12)]">模型名称</th>
                     <th className="px-3 py-2.5 font-semibold">所属模块</th>
                     <th className="px-3 py-2.5 font-semibold">所属平台</th>
                     <th className="px-3 py-2.5 font-semibold">分类</th>
@@ -767,8 +767,8 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
                               : formatDuration(row.totalDurationSeconds);
 
                     return (
-                      <tr key={`${row.category}-${row.provider}-${row.model}`} className="transition-colors hover:bg-(--stats-tint)">
-                        <td className="px-4 py-2.5">
+                      <tr key={`${row.category}-${row.provider}-${row.model}`} className="group transition-colors hover:bg-(--stats-tint)">
+                        <td className="sticky left-0 z-10 bg-white px-4 py-2.5 shadow-[2px_0_6px_-2px_rgba(37,99,235,0.10)] transition-colors group-hover:bg-[#eff6ff]">
                           <div className="font-semibold text-(--stats-ink)">{row.modelLabel}</div>
                           <div className="font-mono text-[11px] text-(--stats-muted)">{row.model}</div>
                         </td>
