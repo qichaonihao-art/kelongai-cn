@@ -1,3 +1,4 @@
+import { NANO_IMAGE_MODEL, NANO_UPSCALE_MIN_PIXELS, nanoActualCost, nanoEstimate, nanoPngDimensions, planNanoImage, isNanoImageDataUrl } from './nano-banana-image.mjs';
 import { createApimartWanRuntime } from './apimart-wan-runtime.mjs';
 import { APIMART_WAN_MODEL, isWanVideoModel, encodeApimartWanTaskId, isApimartWanTaskId, decodeApimartWanTaskId, buildApimartWanPayload, normalizeApimartWanTask } from './apimart-video.mjs';
 import { createMediaProcessExecutor } from './media-process-queue.mjs';
@@ -75,8 +76,7 @@ const APIMART_IMAGE_TEXT_MODEL = String(process.env.APIMART_IMAGE_TEXT_MODEL || 
 const APIMART_IMAGE_EDIT_MODEL = String(process.env.APIMART_IMAGE_EDIT_MODEL || 'gpt-image-2.6-sunburst').trim();
 const APIMART_IMAGE_FALLBACK_MODEL = String(process.env.APIMART_IMAGE_FALLBACK_MODEL || process.env.APIMART_IMAGE_MODEL || 'gpt-image-2').trim();
 const APIMART_KLING_IMAGE_MODEL = String(process.env.APIMART_KLING_IMAGE_MODEL || 'kling-v4-image').trim();
-const KLING_IMAGE_SIZES = new Set(['auto', '16:9', '9:16', '1:1', '4:3', '3:4', '3:2', '2:3', '21:9']);
-const KLING_IMAGE_RESOLUTIONS = new Set(['2K', '4K', '8K']);
+const SEEDREAM_IMAGE_SIZES = new Set(['auto', '16:9', '9:16', '1:1', '4:3', '3:4', '3:2', '2:3', '21:9']);
 const ARK_IMAGE_API_URL = String(process.env.ARK_IMAGE_API_URL || 'https://ark.cn-beijing.volces.com/api/v3/images/generations').trim();
 const ARK_SEEDREAM_IMAGE_MODEL = String(process.env.ARK_SEEDREAM_IMAGE_MODEL || 'doubao-seedream-5-5-261028').trim();
 const SEEDREAM_IMAGE_RESOLUTIONS = new Set(['1K', '1.5K', '2K']);
@@ -1963,7 +1963,7 @@ function setCorsHeaders(req, res) {
   res.setHeader('Access-Control-Allow-Origin', allowedOrigin);
   res.setHeader('Vary', 'Origin');
   res.setHeader('Access-Control-Allow-Methods', 'GET,HEAD,POST,PUT,OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-File-Name, X-Device-Id');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-File-Name, X-Device-Id, X-Painting-Device-Id');
   res.setHeader('Access-Control-Allow-Credentials', 'true');
 }
 
@@ -2408,6 +2408,7 @@ function getCollectionDb() {
       `ALTER TABLE image_generation_tasks ADD COLUMN quality TEXT NOT NULL DEFAULT ''`,
       `ALTER TABLE image_generation_tasks ADD COLUMN model TEXT NOT NULL DEFAULT 'gpt-image-2'`,
       `ALTER TABLE image_generation_tasks ADD COLUMN generation_mode TEXT NOT NULL DEFAULT ''`,
+      `ALTER TABLE image_generation_tasks ADD COLUMN nano TEXT`,
     ]) {
       try { collectionDb.exec(statement); } catch {}
     }
@@ -2701,12 +2702,12 @@ function dbArticleExists(keywordId, platform, url) {
 
 // --- Image Generation Database ---
 
-function dbInsertImageTask({ prompt, size, resolution, quality, model, generationMode, externalTaskId, referenceImages }) {
+function dbInsertImageTask({ prompt, size, resolution, quality, model, generationMode, externalTaskId, referenceImages, nano, status = 'submitted' }) {
   const db = getCollectionDb();
   const stmt = db.prepare(
-    'INSERT INTO image_generation_tasks (prompt, size, resolution, quality, model, generation_mode, status, external_task_id, reference_images, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, unixepoch())'
+    'INSERT INTO image_generation_tasks (prompt, size, resolution, quality, model, generation_mode, status, external_task_id, reference_images, nano, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, unixepoch())'
   );
-  const result = stmt.run(prompt, size, resolution, quality || '', model || '', generationMode || '', 'submitted', externalTaskId || '', JSON.stringify(referenceImages || []));
+  const result = stmt.run(prompt, size, resolution, quality || '', model || '', generationMode || '', status, externalTaskId || '', JSON.stringify(referenceImages || []), nano ? JSON.stringify(nano) : null);
   return {
     id: Number(result.lastInsertRowid),
     prompt,
@@ -2715,13 +2716,14 @@ function dbInsertImageTask({ prompt, size, resolution, quality, model, generatio
     quality: quality || '',
     model: model || '',
     generation_mode: generationMode || '',
-    status: 'submitted',
+    status,
+    nano,
     external_task_id: externalTaskId || '',
     reference_images: referenceImages || [],
   };
 }
 
-function dbUpdateImageTaskStatus(id, { status, externalTaskId, resultUrls, errorMessage, completedAt }) {
+function dbUpdateImageTaskStatus(id, { status, externalTaskId, resultUrls, errorMessage, completedAt, nano }) {
   const db = getCollectionDb();
   const fields = [];
   const values = [];
@@ -2730,6 +2732,7 @@ function dbUpdateImageTaskStatus(id, { status, externalTaskId, resultUrls, error
   if (resultUrls !== undefined) { fields.push('result_urls = ?'); values.push(JSON.stringify(resultUrls)); }
   if (errorMessage !== undefined) { fields.push('error_message = ?'); values.push(errorMessage); }
   if (completedAt !== undefined) { fields.push('completed_at = ?'); values.push(completedAt); }
+  if (nano !== undefined) { fields.push('nano = ?'); values.push(JSON.stringify(nano)); }
   if (fields.length === 0) return;
   values.push(id);
   const stmt = db.prepare(`UPDATE image_generation_tasks SET ${fields.join(', ')} WHERE id = ?`);
@@ -2743,7 +2746,7 @@ function dbUpdateImageTaskStatus(id, { status, externalTaskId, resultUrls, error
       const model = String(row.model || APIMART_IMAGE_TEXT_MODEL);
       const isKling = model.includes('kling');
       const isSeedream = isSeedreamImageModel(model);
-      usageStatsService.recordUsage({
+      if (model !== NANO_IMAGE_MODEL) usageStatsService.recordUsage({
         eventKey: `${isOk ? 'image' : 'image_fail'}:${id}`,
         category: 'image',
         subType: isSeedream ? 'seedream' : isKling ? 'kling' : 'gpt_image',
@@ -2779,14 +2782,14 @@ function dbGetImageTaskById(id) {
   const stmt = db.prepare('SELECT * FROM image_generation_tasks WHERE id = ?');
   const row = stmt.get(id);
   if (!row) return null;
-  return { ...row, result_urls: parseJsonString(row.result_urls, []), reference_images: parseJsonString(row.reference_images, []) };
+  return { ...row, nano: parseJsonString(row.nano), result_urls: parseJsonString(row.result_urls, []), reference_images: parseJsonString(row.reference_images, []) };
 }
 
 function dbGetImageTasks({ limit = 50, offset = 0 }) {
   const db = getCollectionDb();
   const stmt = db.prepare('SELECT * FROM image_generation_tasks ORDER BY created_at DESC LIMIT ? OFFSET ?');
   const rows = stmt.all(limit, offset);
-  return rows.map((r) => ({ ...r, result_urls: parseJsonString(r.result_urls, []), reference_images: parseJsonString(r.reference_images, []) }));
+  return rows.map((r) => ({ ...r, nano: parseJsonString(r.nano), result_urls: parseJsonString(r.result_urls, []), reference_images: parseJsonString(r.reference_images, []) }));
 }
 
 function dbCountImageTasks() {
@@ -6172,10 +6175,8 @@ async function fetchApimartJson(pathname, options = {}) {
   throw networkError;
 }
 
-async function uploadApimartReferenceImages(imageUrls, token, { allowGif = false } = {}) {
-  const mimePattern = allowGif
-    ? /^data:(image\/(?:png|jpeg|webp|gif));base64,([\s\S]+)$/i
-    : /^data:(image\/(?:png|jpeg|webp));base64,([\s\S]+)$/i;
+async function uploadApimartReferenceImages(imageUrls, token) {
+  const mimePattern = /^data:(image\/(?:png|jpeg|webp));base64,([\s\S]+)$/i;
   return Promise.all(imageUrls.map(async (imageUrl, index) => {
     if (/^https?:\/\//i.test(imageUrl)) return imageUrl;
     const match = imageUrl.match(mimePattern);
@@ -6204,6 +6205,221 @@ async function uploadApimartReferenceImages(imageUrls, token, { allowGif = false
   }));
 }
 
+const nanoSubmissions = new Set();
+let nanoWorkerBusy = false;
+
+function hasActiveNanoHeavyTask() {
+  return Boolean(getCollectionDb().prepare(`
+    SELECT 1 FROM image_generation_tasks
+    WHERE model = ? AND resolution = '8k' AND status IN ('submitted', 'processing')
+    LIMIT 1
+  `).get(NANO_IMAGE_MODEL));
+}
+
+async function requestNanoImage(pathname, token, payload) {
+  const response = await fetch(APIMART_API_BASE_URL + pathname, {
+    ...(payload ? { method: 'POST', body: JSON.stringify(payload) } : {}),
+    headers: { Authorization: `Bearer ${token}`, ...(payload ? { 'Content-Type': 'application/json' } : {}) },
+    signal: AbortSignal.timeout(payload ? 25000 : 8000),
+  });
+  const json = await response.json().catch(() => null);
+  if (!response.ok || !json) {
+    const error = new Error(json?.error?.message || json?.message || `APIMart HTTP ${response.status}，未返回有效任务数据`);
+    error.status = response.status;
+    throw error;
+  }
+  return Array.isArray(json.data) ? json.data[0] : json.data;
+}
+
+function failNanoImage(id, message) {
+  dbUpdateImageTaskStatus(id, { status: 'failed', errorMessage: message, completedAt: Math.floor(Date.now() / 1000) });
+}
+
+async function submitNanoImage(id, token, nano, payload) {
+  nanoSubmissions.add(id);
+  try {
+    dbUpdateImageTaskStatus(id, { status: 'submitted', externalTaskId: '', nano });
+    const job = await requestNanoImage('/images/generations', token, payload);
+    if (!job?.task_id) throw new Error('APIMart 未返回任务编号');
+    dbUpdateImageTaskStatus(id, { status: 'processing', externalTaskId: job.task_id });
+  } catch (error) {
+    const rejected = error.status >= 400 && error.status < 500 && error.status !== 408;
+    failNanoImage(id, rejected ? error.message : `提交结果待核实，请在 APIMart 后台确认后再重试。 ${error.message}`);
+  } finally {
+    nanoSubmissions.delete(id);
+  }
+}
+
+async function handleCreateNanoImage(body, res) {
+  const token = readValue(SERVER_CONFIG.gptImageApiKey);
+  if (!token) {
+    sendJson(res, 500, { error: '请先配置图片生成模块现有的 GPT_IMAGE_API_KEY' });
+    return;
+  }
+  const sourceId = Number(body.source_task_id);
+  const sourceIndex = Number(body.source_index);
+  const source = Number.isSafeInteger(sourceId) && sourceId > 0 ? dbGetImageTaskById(sourceId) : null;
+  const uploadedSource = body.nano_action === 'upscale' && isNanoImageDataUrl(body.uploaded_source) ? body.uploaded_source : '';
+  const historySource = source?.status === 'completed' && Number.isInteger(sourceIndex) && sourceIndex >= 0 ? source.result_urls[sourceIndex] : '';
+  const sourceUrl = historySource || uploadedSource;
+  let plan;
+  try {
+    plan = planNanoImage({ body, sourceUrl, sourceSize: source?.size || (uploadedSource ? `${Number(body.source_width)}:${Number(body.source_height)}` : undefined) });
+  } catch (error) {
+    sendJson(res, 400, { error: error.message });
+    return;
+  }
+  const queued = plan.action === 'upscale';
+  if (plan.heavy && !queued && (hasActiveNanoHeavyTask() || getCollectionDb().prepare("SELECT 1 FROM image_generation_tasks WHERE model = ? AND status = 'queued' LIMIT 1").get(NANO_IMAGE_MODEL))) {
+    sendJson(res, 409, { error: '有一张 8K 图片正在处理，请稍后生成，或先出一张 1K 草稿' });
+    return;
+  }
+  let inputUrl = sourceUrl;
+  try {
+    if (uploadedSource || plan.action === 'mask') {
+      const dataUrl = uploadedSource || plan.payload.mask_url;
+      const [publicUrl] = await uploadApimartReferenceImages([dataUrl], token);
+      if (!/^https?:\/\//.test(publicUrl)) throw new Error('APIMart 未返回可用的上传地址');
+      if (uploadedSource) inputUrl = publicUrl;
+      else plan.payload.mask_url = publicUrl;
+    }
+  } catch (error) {
+    sendJson(res, 502, { error: '上传图片到 APIMart 失败', detail: error.message });
+    return;
+  }
+  const nano = {
+    action: plan.action, tier: plan.tier, intermediate: plan.intermediate, estimated_cny: plan.estimatedCny,
+    ...(historySource && plan.action !== 'generate' ? { source_task_id: sourceId, source_index: sourceIndex } : {}),
+    ...(queued ? { source_url: inputUrl } : {}),
+  };
+  const task = dbInsertImageTask({
+    prompt: plan.action === 'upscale' ? '保留原图构图 · 8K 超分' : plan.payload.prompt,
+    size: plan.size, resolution: plan.resolution.toLowerCase(),
+    quality: plan.payload.background || '', model: NANO_IMAGE_MODEL, generationMode: plan.action,
+    nano, status: queued ? 'queued' : 'submitted',
+  });
+  if (!queued) void submitNanoImage(task.id, token, nano, plan.payload);
+  sendJson(res, 200, { ok: true, task });
+}
+
+async function readNanoResultDimensions(url) {
+  const response = await fetch(url, { headers: { Range: 'bytes=0-23' }, signal: AbortSignal.timeout(12000) });
+  if (!response.ok || !response.body) throw new Error('读取图片尺寸失败');
+  const reader = response.body.getReader();
+  const header = Buffer.alloc(24);
+  let offset = 0;
+  try {
+    while (offset < header.length) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      const bytes = value.subarray(0, header.length - offset);
+      header.set(bytes, offset);
+      offset += bytes.length;
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+  return nanoPngDimensions(header);
+}
+
+async function advanceNanoImage(task, token) {
+  if (nanoSubmissions.has(task.id)) return;
+  const nano = task.nano;
+  if (!task.external_task_id) {
+    failNanoImage(task.id, '服务重启前未取得任务编号，请在 APIMart 后台确认后再重试');
+    return;
+  }
+  const upstream = await requestNanoImage(`/tasks/${encodeURIComponent(task.external_task_id)}`, token);
+  if (['failed', 'cancelled', 'canceled'].includes(upstream?.status)) {
+    failNanoImage(task.id, upstream.error?.message || 'APIMart 图片任务失败');
+    return;
+  }
+  if (upstream?.status !== 'completed') {
+    if (Date.now() / 1000 - task.created_at > 3600) {
+      failNanoImage(task.id, `APIMart 任务仍未完成，请到上游后台检查任务编号 ${task.external_task_id}`);
+    }
+    return;
+  }
+  const urls = (upstream.result?.images || []).flatMap((image) => image.url || []).filter((url) => typeof url === 'string' && /^https?:\/\//.test(url));
+  const cost = nanoActualCost(upstream);
+  usageStatsService.recordUsage({
+    eventKey: `nano-image:${task.id}:${nano.tier}`, category: 'image', subType: 'nano_banana', provider: 'apimart',
+    model: NANO_IMAGE_MODEL, status: 'succeeded', quantity: 1, unit: 'image', resolution: nano.tier,
+    meta: { nanoCostCny: cost ?? nanoEstimate(nano.tier) },
+  });
+  const costs = [...(nano.costs || []), cost];
+  const settled = {
+    ...nano, costs,
+    actual_cny: costs.every((value) => value !== null) ? Number(costs.reduce((sum, value) => sum + value, 0).toFixed(4)) : null,
+  };
+  if (!urls.length) {
+    dbUpdateImageTaskStatus(task.id, { nano: settled });
+    failNanoImage(task.id, 'APIMart 未返回可读取的图片');
+    return;
+  }
+  if (nano.intermediate) {
+    let pixels;
+    try {
+      const dimensions = await readNanoResultDimensions(urls[0]);
+      pixels = dimensions ? dimensions.width * dimensions.height : 0;
+    } catch (error) {
+      dbUpdateImageTaskStatus(task.id, { nano: { ...nano, actual_cny: settled.actual_cny }, resultUrls: urls });
+      throw error;
+    }
+    if (pixels <= NANO_UPSCALE_MIN_PIXELS) {
+      dbUpdateImageTaskStatus(task.id, { nano: settled, resultUrls: urls });
+      failNanoImage(task.id, '2K 中间图仍未达到 8K 超分的输入门槛，可在记录中查看中间图');
+      return;
+    }
+    dbUpdateImageTaskStatus(task.id, { resultUrls: urls });
+    await submitNanoImage(task.id, token, { ...settled, tier: '8K', intermediate: false }, {
+      model: NANO_IMAGE_MODEL, task: 'upscale', n: 1, image_urls: [urls[0]], resolution: '8K', output_format: 'png',
+    });
+    return;
+  }
+  dbUpdateImageTaskStatus(task.id, { status: 'completed', resultUrls: urls, completedAt: Math.floor(Date.now() / 1000), nano: settled });
+  if (task.resolution === '8k') void ensureImageTaskResultPreview(task.id, 0, new URL(urls[0])).catch(() => {});
+}
+
+async function tickNanoImages() {
+  if (nanoWorkerBusy) return;
+  const token = readValue(SERVER_CONFIG.gptImageApiKey);
+  if (!token) return;
+  nanoWorkerBusy = true;
+  try {
+    const db = getCollectionDb();
+    const active = db.prepare(`
+      SELECT id FROM image_generation_tasks WHERE model = ? AND status IN ('submitted', 'processing') ORDER BY id
+    `).all(NANO_IMAGE_MODEL);
+    // Poll in small batches so a slow status request can't hold every other task.
+    for (let index = 0; index < active.length; index += 4) {
+      await Promise.all(active.slice(index, index + 4).map(async ({ id }) => {
+        const task = dbGetImageTaskById(id);
+        try {
+          await advanceNanoImage(task, token);
+        } catch (error) {
+          if (Date.now() / 1000 - task.created_at > 3600) {
+            failNanoImage(id, `长时间无法读取上游任务，请在 APIMart 后台查询编号 ${task.external_task_id}。 ${error.message}`);
+          }
+        }
+      }));
+    }
+    if (!hasActiveNanoHeavyTask()) {
+      const next = db.prepare("SELECT id FROM image_generation_tasks WHERE model = ? AND status = 'queued' ORDER BY id LIMIT 1").get(NANO_IMAGE_MODEL);
+      if (next) {
+        const { nano } = dbGetImageTaskById(next.id);
+        void submitNanoImage(next.id, token, nano, {
+          model: NANO_IMAGE_MODEL, task: 'upscale', n: 1, image_urls: [nano.source_url], resolution: nano.tier, output_format: 'png',
+        });
+      }
+    }
+  } catch (error) {
+    console.error('[nano image] worker failed', error.message);
+  } finally {
+    nanoWorkerBusy = false;
+  }
+}
+
 async function handleCreateImageTask(req, res) {
   try {
     const body = await readRequestBody(req);
@@ -6211,6 +6427,16 @@ async function handleCreateImageTask(req, res) {
     const requestedModel = String(body.model || '').trim().toLowerCase();
     const isSeedreamModel = isSeedreamImageModel(requestedModel);
     const isKlingModel = requestedModel === 'kling-v4-image' || requestedModel === 'kling' || requestedModel === APIMART_KLING_IMAGE_MODEL.toLowerCase();
+
+    if (requestedModel === NANO_IMAGE_MODEL) {
+      await handleCreateNanoImage(body, res);
+      return;
+    }
+
+    if (isKlingModel) {
+      sendJson(res, 410, { error: '可灵图片生成已下架，请选择 GPT、Nano Banana 3 或豆包 Seedream。已有任务仍可在历史记录查看。' });
+      return;
+    }
 
     if (!prompt) {
       sendJson(res, 400, { error: '提示词不能为空' });
@@ -6225,7 +6451,7 @@ async function handleCreateImageTask(req, res) {
       }
 
       const rawSize = String(body.size || 'auto').trim();
-      const seedreamSize = KLING_IMAGE_SIZES.has(rawSize) ? rawSize : 'auto';
+      const seedreamSize = SEEDREAM_IMAGE_SIZES.has(rawSize) ? rawSize : 'auto';
       const rawResolution = String(body.resolution || '1K').trim().toUpperCase();
       const seedreamResolution = SEEDREAM_IMAGE_RESOLUTIONS.has(rawResolution) ? rawResolution : '1K';
       const isTransparent = String(body.background || '').trim().toLowerCase() === 'transparent';
@@ -6341,71 +6567,6 @@ async function handleCreateImageTask(req, res) {
     const token = readValue(SERVER_CONFIG.gptImageApiKey);
     if (!token) {
       sendJson(res, 500, { error: '未配置 GPT_IMAGE_API_KEY，请在 .env 中设置' });
-      return;
-    }
-
-    if (isKlingModel) {
-      const rawSize = String(body.size || 'auto').trim();
-      const klingSize = KLING_IMAGE_SIZES.has(rawSize) ? rawSize : 'auto';
-      const rawResolution = String(body.resolution || '2K').trim().toUpperCase();
-      const klingResolution = KLING_IMAGE_RESOLUTIONS.has(rawResolution) ? rawResolution : '2K';
-      const requestedCount = Number(body.n);
-      const n = Number.isInteger(requestedCount) && requestedCount >= 1 && requestedCount <= 9 ? requestedCount : 1;
-
-      const rawImageUrls = Array.isArray(body.image_urls)
-        ? body.image_urls.map((value) => String(value || '').trim()).filter(Boolean)
-        : [];
-      if (rawImageUrls.length > 10) {
-        sendJson(res, 400, { error: 'Kling V4 Image 最多支持 10 张参考图' });
-        return;
-      }
-
-      const uploadedImageUrls = rawImageUrls.length > 0
-        ? await uploadApimartReferenceImages(rawImageUrls, token, { allowGif: true })
-        : [];
-
-      const apiBody = {
-        model: APIMART_KLING_IMAGE_MODEL,
-        prompt,
-        size: klingSize,
-        resolution: klingResolution,
-        n,
-        ...(uploadedImageUrls.length > 0 ? { image_urls: uploadedImageUrls } : {}),
-      };
-
-      const { response, json, text } = await fetchApimartJson('/images/generations', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`,
-        },
-        body: JSON.stringify(apiBody),
-      });
-
-      if (!response.ok) {
-        const msg = json?.error?.message || json?.message || text || `图片生成 API 错误: HTTP ${response.status}`;
-        sendJson(res, response.status === 400 ? 400 : 500, { error: msg });
-        return;
-      }
-
-      const taskData = json?.data?.[0];
-      if (!taskData || !taskData.task_id) {
-        sendJson(res, 500, { error: '图片生成 API 返回异常，未获取到任务 ID' });
-        return;
-      }
-
-      const task = dbInsertImageTask({
-        prompt,
-        size: klingSize,
-        resolution: klingResolution.toLowerCase(),
-        quality: '',
-        model: APIMART_KLING_IMAGE_MODEL,
-        generationMode: klingResolution.toLowerCase(),
-        externalTaskId: taskData.task_id,
-        referenceImages: rawImageUrls,
-      });
-
-      sendJson(res, 200, { ok: true, task });
       return;
     }
 
@@ -6525,7 +6686,7 @@ async function handleGetImageTaskStatus(req, res, id) {
     }
 
     // If already completed or failed locally, return cached result
-    if (task.status === 'completed' || task.status === 'failed') {
+    if (task.model === NANO_IMAGE_MODEL || task.status === 'completed' || task.status === 'failed') {
       sendJson(res, 200, { ok: true, task });
       return;
     }
@@ -6634,6 +6795,11 @@ async function handleGetImageTasks(req, res) {
 
 async function handleDeleteImageTask(req, res, id) {
   try {
+    const task = dbGetImageTaskById(Number(id));
+    if (task?.model === NANO_IMAGE_MODEL && ['queued', 'submitted', 'processing'].includes(task.status)) {
+      sendJson(res, 409, { error: '请等待后台任务结束后删除' });
+      return;
+    }
     dbDeleteImageTask(Number(id));
     sendJson(res, 200, { ok: true });
   } catch (error) {
@@ -6645,6 +6811,7 @@ const IMAGE_PREVIEW_CACHE_DIR = path.join(RUNTIME_STATE_DIR, 'image-previews');
 const IMAGE_PREVIEW_MAX_EDGE = 1280;
 const IMAGE_RESULT_FETCH_TIMEOUT_MS = 5 * 60 * 1000;
 const imagePreviewInFlight = new Map();
+let imagePreviewQueue = Promise.resolve();
 
 async function ensureImageTaskResultPreview(taskId, index, parsedUrl) {
   const previewPath = path.join(IMAGE_PREVIEW_CACHE_DIR, `task-${taskId}-${index}.jpg`);
@@ -6660,7 +6827,7 @@ async function ensureImageTaskResultPreview(taskId, index, parsedUrl) {
     return imagePreviewInFlight.get(cacheKey);
   }
 
-  const job = (async () => {
+  const job = imagePreviewQueue.then(async () => {
     await mkdir(IMAGE_PREVIEW_CACHE_DIR, { recursive: true });
     const stamp = `${Date.now()}-${randomBytes(4).toString('hex')}`;
     const tmpSrc = path.join(IMAGE_PREVIEW_CACHE_DIR, `tmp-src-${taskId}-${index}-${stamp}.img`);
@@ -6686,13 +6853,15 @@ async function ensureImageTaskResultPreview(taskId, index, parsedUrl) {
           '-hide_banner',
           '-loglevel', 'error',
           '-y',
+          '-threads', '1',
           '-i', tmpSrc,
+          '-filter_threads', '1',
           '-vf', `scale='min(${IMAGE_PREVIEW_MAX_EDGE},iw)':'min(${IMAGE_PREVIEW_MAX_EDGE},ih)':force_original_aspect_ratio=decrease`,
           '-q:v', '4',
           '-frames:v', '1',
           tmpOut,
         ],
-        { maxBuffer: 4 * 1024 * 1024 }
+        { maxBuffer: 4 * 1024 * 1024, timeout: 60000 }
       );
 
       await rename(tmpOut, previewPath);
@@ -6701,7 +6870,8 @@ async function ensureImageTaskResultPreview(taskId, index, parsedUrl) {
       await unlink(tmpSrc).catch(() => {});
       await unlink(tmpOut).catch(() => {});
     }
-  })();
+  });
+  imagePreviewQueue = job.catch(() => {});
 
   imagePreviewInFlight.set(cacheKey, job);
   try {
@@ -6736,6 +6906,13 @@ async function handleGetImageTaskResult(req, res, id, resultIndex) {
     const reqUrl = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
     const isPreview = reqUrl.searchParams.get('preview') === '1';
     const isDownload = reqUrl.searchParams.get('download') === '1';
+    const isAttachment = reqUrl.searchParams.get('attachment') === '1';
+
+    if (reqUrl.searchParams.get('dimensions') === '1') {
+      const dimensions = await readNanoResultDimensions(parsedUrl);
+      sendJson(res, dimensions ? 200 : 422, dimensions || { error: '无法读取 PNG 尺寸' });
+      return;
+    }
 
     if (isPreview) {
       const previewPath = await ensureImageTaskResultPreview(task.id, index, parsedUrl);
@@ -6764,12 +6941,13 @@ async function handleGetImageTaskResult(req, res, id, resultIndex) {
       return;
     }
 
-    if (isDownload && upstreamRes.body) {
+    if ((isDownload || isAttachment) && upstreamRes.body) {
       const contentLength = upstreamRes.headers.get('content-length');
       const headers = {
         'Content-Type': contentType,
         'Cache-Control': 'private, max-age=300',
         ...(contentLength ? { 'Content-Length': contentLength } : {}),
+        ...(isAttachment ? { 'Content-Disposition': `attachment; filename=artwork-${task.id}-${index + 1}.${contentType === 'image/jpeg' ? 'jpg' : contentType === 'image/webp' ? 'webp' : 'png'}` } : {}),
       };
       res.writeHead(200, headers);
       await pipeline(Readable.fromWeb(upstreamRes.body), res);
@@ -22972,17 +23150,27 @@ const copyTransferService = createCopyTransferService({
         onLearningUsage?.(modelLearning.recordReferenceUse(learningSelection, { module: 'copy_transfer', taskId: learningTaskId, stage: '局部文案修改', status: 'unconfirmed' }));
         throw error;
       }
-      const receipt = modelLearning.recordReferenceUse(learningSelection, { module: 'copy_transfer', taskId: learningTaskId, stage: '局部文案修改', status: response.ok ? 'sent' : 'unconfirmed' });
-      onLearningUsage?.(receipt);
+      const recordLearning = (status) => {
+        const receipt = modelLearning.recordReferenceUse(learningSelection, {
+          module: 'copy_transfer', taskId: learningTaskId, stage: '局部文案修改', status,
+        });
+        onLearningUsage?.(receipt);
+      };
       if (!response.ok) {
+        recordLearning('unconfirmed');
         if (attempt < 2 && [429, 500, 502, 503, 504].includes(response.status)) {
           await new Promise((resolve) => setTimeout(resolve, 1200));
           continue;
         }
         throw Object.assign(new Error(`豆包文案编辑失败（HTTP ${response.status}）`), { statusCode: response.status >= 500 ? 502 : response.status, diagnostic: { code: 'upstream_http', upstreamStatus: response.status, attempt, requestId: response.headers.get('x-request-id') || '' } });
       }
-      const json = await response.json();
+      const json = await response.json().catch(() => null);
+      if (!json || typeof json !== 'object' || Array.isArray(json)) {
+        recordLearning('unconfirmed');
+        throw Object.assign(new Error('豆包文案编辑返回异常格式，引用结果待确认'), { statusCode: 502, diagnostic: { code: 'invalid_upstream_response', upstreamStatus: response.status, attempt, requestId: response.headers.get('x-request-id') || '' } });
+      }
       const rawContent = extractResponsesText(json);
+      recordLearning(rawContent.trim() ? 'sent' : 'unconfirmed');
       const usage = json?.usage || {};
       usageStatsService.recordUsage({
         category: 'text',
@@ -23434,7 +23622,7 @@ const server = createServer(async (req, res) => {
     } catch (error) { sendJson(res, 503, { error: error.message || '使用洞察暂不可用' }); }
     return;
   }
-function buildBackgroundTasksSummary(deviceId) {
+function buildBackgroundTasksSummary(deviceId, batchDeviceId = deviceId) {
   const now = Date.now();
   const recentWindowMs = 3 * 60 * 1000;
   const recentCutoff = now - recentWindowMs;
@@ -23450,10 +23638,10 @@ function buildBackgroundTasksSummary(deviceId) {
     const runRows = db.prepare(`
       SELECT batch_run_id, painting_name, status, control_status, total_directions, updated_at
       FROM painting_batch_runs
-      WHERE device_id = ? AND (status IN ('running', 'paused', 'stopping') OR updated_at >= ?)
-      ORDER BY updated_at DESC
+      WHERE device_id IN (?, ?) AND (status IN ('running', 'paused', 'stopping') OR updated_at >= ?)
+      ORDER BY (status IN ('running', 'paused', 'stopping')) DESC, updated_at DESC
       LIMIT 4
-    `).all(deviceId, recentCutoff);
+    `).all(deviceId, batchDeviceId, recentCutoff);
     const taskStatsStmt = db.prepare(`
       SELECT status, COUNT(*) AS cnt
       FROM painting_batch_tasks
@@ -23476,7 +23664,10 @@ function buildBackgroundTasksSummary(deviceId) {
       const isPaused = row.status === 'paused';
       const doneCount = completed + failed;
       const percent = total > 0 ? Math.min(100, Math.round((doneCount / total) * 100)) : 0;
-      const itemStatus = isRunning ? 'running' : isPaused ? 'paused' : (failed > 0 && completed === 0 ? 'failed' : 'completed');
+      const itemStatus = isRunning ? 'running' : isPaused ? 'paused'
+        : row.status === 'needs_review' ? 'unconfirmed'
+        : row.status === 'stopped' ? 'stopped'
+        : row.status === 'failed' || failed > 0 ? 'failed' : 'completed';
       items.push({
         id: `creative:${row.batch_run_id}`,
         module: 'creative',
@@ -23617,7 +23808,10 @@ function buildBackgroundTasksSummary(deviceId) {
 
   if (req.method === 'GET' && url.pathname === '/api/background-tasks/summary') {
     const deviceId = readPaintingDeviceId(req);
-    sendJson(res, 200, buildBackgroundTasksSummary(deviceId));
+    // 批量创作已有独立设备编号，继续用它查原有批次，不改变任务归属。
+    const legacyBatchDeviceId = readValue(req.headers['x-painting-device-id']).trim();
+    const batchDeviceId = /^[A-Za-z0-9_-]{1,64}$/.test(legacyBatchDeviceId) ? legacyBatchDeviceId : deviceId;
+    sendJson(res, 200, buildBackgroundTasksSummary(deviceId, batchDeviceId));
     return;
   }
   try { usageInsights.observe(req, res, url.pathname); } catch {}
@@ -23649,6 +23843,10 @@ function buildBackgroundTasksSummary(deviceId) {
         sendJson(res, 200, await modelLearning.request('list', Object.fromEntries(url.searchParams)));
       } else if (req.method === 'GET' && url.pathname === '/api/model-learning/reference-uses') {
         sendJson(res, 200, await modelLearning.request('reference-uses', Object.fromEntries(url.searchParams)));
+      } else if (req.method === 'GET' && url.pathname === '/api/model-learning/playbook/synthesis') {
+        sendJson(res, 200, await modelLearning.request('playbook-synthesis-status'));
+      } else if (req.method === 'POST' && url.pathname === '/api/model-learning/playbook/synthesis') {
+        sendJson(res, 202, await modelLearning.request('playbook-synthesis-start'));
       } else if (req.method === 'POST' && url.pathname === '/api/model-learning/preview-context') {
         const body = await readRequestBody(req);
         sendJson(res, 200, { ok: true, preview: modelLearning.creativePreview(body?.profile || {}) });
@@ -24490,6 +24688,7 @@ if (process.env.KELONG_SKIP_LISTEN !== '1') {
     });
     scheduleVideoEnhancementWorker(500);
     personReplacement.start();
+    setInterval(() => void tickNanoImages(), 4000).unref();
   });
 }
 

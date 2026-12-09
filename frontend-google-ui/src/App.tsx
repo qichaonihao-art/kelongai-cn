@@ -26,6 +26,7 @@ import VideoLibraryPage from './pages/VideoLibraryPage';
 import { getAuthStatus, loginWithPassword, logout } from './lib/auth';
 import { invalidateVideoLibraryCache } from './lib/videoLibraryViewCache';
 import type { ModuleId } from './components/ModuleQuickNav';
+import type { CreativeTaskDestination } from './lib/taskCapsuleNavigation';
 import GlobalTaskCapsule from './components/GlobalTaskCapsule';
 
 type CreativeSubPage = 'creative-video' | 'creative-clip' | 'creative-copy' | 'creative-voice-transfer' | 'creative-copy-transfer';
@@ -117,6 +118,7 @@ class AppErrorBoundary extends Component<{ children: ReactNode }, { hasError: bo
 
 export default function App() {
   const [currentPage, setCurrentPage] = useState<Page>('login');
+  const [creativeTaskDestination, setCreativeTaskDestination] = useState<CreativeTaskDestination | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
   useEffect(() => {
     if (authChecked && currentPage !== 'login') {
@@ -231,6 +233,7 @@ export default function App() {
     await logout();
     setMountedCreativePages([]);
     setIncomingCreativeClip(null);
+    setCreativeTaskDestination(null);
     setCurrentPage('login');
     writePageToHash('home', true);
   };
@@ -279,6 +282,7 @@ export default function App() {
             onSwitchToCopy={() => navigateTo('creative-copy')}
             onSwitchToVoiceTransfer={() => navigateTo('creative-voice-transfer')}
             onSwitchToCopyTransfer={() => navigateTo('creative-copy-transfer')}
+            taskDestination={creativeTaskDestination}
             incomingClip={incomingCreativeClip}
             onIncomingClipConsumed={() => setIncomingCreativeClip(null)}
           />
@@ -392,7 +396,10 @@ export default function App() {
       {authChecked && currentPage !== 'login' && (
         <GlobalTaskCapsule
           currentPage={currentPage}
-          onNavigate={(page) => navigateTo(page)}
+          onNavigate={(page, destination) => {
+            if (destination) setCreativeTaskDestination({ ...destination });
+            navigateTo(page);
+          }}
         />
       )}
     </div>

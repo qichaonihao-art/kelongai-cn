@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   Clock,
   Copy,
+  Coins,
   Download,
   FileText,
   Image as ImageIcon,
@@ -22,6 +23,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
+import './usage-stats.css';
 import UsageInsightsPanel from '../components/UsageInsightsPanel';
 import HomeBackButton from '../components/HomeBackButton';
 import ModuleQuickNav, { type ModuleId } from '../components/ModuleQuickNav';
@@ -62,38 +64,38 @@ const CATEGORY_META: Record<
 > = {
   video: {
     icon: Video,
-    accentBg: 'bg-blue-50',
-    accentText: 'text-[#1E40AF]',
-    barColor: 'bg-[#1E40AF]',
-    ringColor: 'ring-[#1E40AF]',
+    accentBg: 'bg-(--stats-tint)',
+    accentText: 'text-(--stats-cyan)',
+    barColor: 'bg-(--stats-cyan)',
+    ringColor: 'ring-(--stats-cyan)',
   },
   image: {
     icon: ImageIcon,
-    accentBg: 'bg-sky-50',
-    accentText: 'text-sky-700',
-    barColor: 'bg-[#3B82F6]',
-    ringColor: 'ring-[#3B82F6]',
+    accentBg: 'bg-(--stats-sky-tint)',
+    accentText: 'text-(--stats-sky)',
+    barColor: 'bg-(--stats-sky)',
+    ringColor: 'ring-(--stats-sky)',
   },
   audio: {
     icon: Mic,
-    accentBg: 'bg-amber-50',
-    accentText: 'text-[#B45309]',
-    barColor: 'bg-[#D97706]',
-    ringColor: 'ring-[#D97706]',
+    accentBg: 'bg-(--stats-amber-tint)',
+    accentText: 'text-(--stats-amber)',
+    barColor: 'bg-(--stats-amber)',
+    ringColor: 'ring-(--stats-amber)',
   },
   text: {
     icon: FileText,
-    accentBg: 'bg-indigo-50',
-    accentText: 'text-indigo-700',
-    barColor: 'bg-indigo-600',
-    ringColor: 'ring-indigo-600',
+    accentBg: 'bg-(--stats-indigo-tint)',
+    accentText: 'text-(--stats-indigo)',
+    barColor: 'bg-(--stats-indigo)',
+    ringColor: 'ring-(--stats-indigo)',
   },
   media: {
     icon: Wrench,
-    accentBg: 'bg-slate-100',
-    accentText: 'text-slate-700',
-    barColor: 'bg-slate-600',
-    ringColor: 'ring-slate-600',
+    accentBg: 'bg-(--stats-raised)',
+    accentText: 'text-(--stats-secondary)',
+    barColor: 'bg-(--stats-muted)',
+    ringColor: 'ring-(--stats-muted)',
   },
 };
 
@@ -327,21 +329,21 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
   const summary = stats?.summary;
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC] text-slate-900">
+    <div className="stats-console min-h-screen">
       {/* Top Header */}
-      <header className="sticky top-0 z-30 flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-white/90 px-4 py-2 backdrop-blur-md md:px-6">
+      <header className="stats-toolbar sticky top-0 z-30 flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-(--stats-line) bg-(--stats-panel) px-4 py-2 backdrop-blur-md md:px-6">
         <div className="flex min-w-0 flex-wrap items-center gap-2.5">
           <HomeBackButton onClick={onBack} />
           {onNavigate && <ModuleQuickNav current="collection" onNavigate={onNavigate} />}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex overflow-hidden rounded-lg border border-[#1E40AF]/20 shadow-2xs">
+          <div className="inline-flex overflow-hidden rounded-lg border border-(--stats-cyan) shadow-2xs">
               <button
                 type="button"
                 disabled={exporting}
                 onClick={() => void exportDiagnostics()}
-                className="inline-flex cursor-pointer items-center gap-1.5 bg-[#1E40AF] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-50"
+                className="inline-flex cursor-pointer items-center gap-1.5 bg-(--stats-cyan) px-3 py-1.5 text-xs font-semibold text-(--stats-on-accent) transition-colors hover:bg-(--stats-cyan-hover) disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Copy className="size-3.5" />
                 {exporting ? '整理中…' : '一键复制诊断包'}
@@ -352,7 +354,7 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
                 onClick={() => void exportDiagnostics(true)}
                 title="直接下载 JSON 诊断包"
                 aria-label="下载诊断包"
-                className="inline-flex cursor-pointer items-center gap-1 border-l border-white/20 bg-blue-50/90 px-2.5 py-1.5 text-xs font-semibold text-[#1E40AF] transition-colors hover:bg-blue-100 disabled:cursor-not-allowed disabled:opacity-50"
+                className="inline-flex cursor-pointer items-center gap-1 border-l border-(--stats-line) bg-(--stats-tint) px-2.5 py-1.5 text-xs font-semibold text-(--stats-cyan) transition-colors hover:bg-(--stats-raised) disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Download className="size-3.5" />
                 <span className="hidden md:inline">下载</span>
@@ -361,7 +363,7 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
             <button
               type="button"
               onClick={openPricingModal}
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#DBEAFE] bg-blue-50/70 px-3 py-1.5 text-xs font-semibold text-[#1E40AF] transition-colors duration-150 hover:bg-blue-100 focus:outline-none focus:ring-2 focus:ring-[#1E40AF]/30"
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-(--stats-line) bg-(--stats-tint) px-3 py-1.5 text-xs font-semibold text-(--stats-cyan) transition-colors duration-150 hover:bg-(--stats-raised) focus:outline-none focus:ring-2 focus:ring-(--stats-cyan)/30"
             >
               <SlidersHorizontal className="h-3.5 w-3.5" />
               单价配置
@@ -373,7 +375,7 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
                 setInsightsRefreshNonce((n) => n + 1);
               }}
               disabled={loading}
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors duration-150 hover:border-[#3B82F6] hover:text-[#1E40AF] disabled:opacity-50"
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-(--stats-line) bg-(--stats-panel) px-3 py-1.5 text-xs font-semibold text-(--stats-secondary) transition-colors duration-150 hover:border-(--stats-sky) hover:text-(--stats-cyan) disabled:opacity-50"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
               刷新
@@ -382,25 +384,30 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
       </header>
       {exportNotice && (
         <div role="status" className="mx-auto max-w-7xl px-4 pt-3 sm:px-6">
-          <div className="flex items-center justify-between gap-2 rounded-xl border border-blue-200 bg-blue-50/80 px-3.5 py-2 text-xs font-medium text-[#1E40AF]">
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-(--stats-line) bg-(--stats-tint) px-3.5 py-2 text-xs font-medium text-(--stats-cyan)">
             <span>{exportNotice}</span>
-            <button type="button" onClick={() => setExportNotice('')} className="cursor-pointer text-blue-600 hover:text-blue-900" aria-label="关闭导出提示">
+            <button type="button" onClick={() => setExportNotice('')} className="cursor-pointer text-(--stats-cyan) hover:text-(--stats-cyan-hover)" aria-label="关闭导出提示">
               <X className="size-3.5" />
             </button>
           </div>
         </div>
       )}
 
-      <main className="mx-auto max-w-7xl space-y-5 px-4 py-5 sm:px-6">
+      <main className="mx-auto max-w-[1480px] space-y-5 px-4 pb-8 pt-6 sm:px-6">
+        <div className="stats-heading flex items-center gap-3.5">
+          <span className="stats-heading-icon" aria-hidden="true"><Activity className="size-5" /></span>
+          <h1 className="text-[clamp(1.65rem,3vw,2.45rem)] font-bold tracking-[-0.03em]">动态统计</h1>
+        </div>
         {/* Primary View Tabs + Range Filter Bar */}
-        <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#DBEAFE] bg-white px-4 py-3 shadow-xs">
+        <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-(--stats-line) bg-(--stats-panel) px-4 py-3 shadow-xs">
           <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex rounded-lg bg-slate-100 p-0.5">
+            <div className="stats-tabs inline-flex flex-wrap gap-1" role="group" aria-label="统计视图">
               <button
                 type="button"
+                aria-pressed={activeTab === 'usage'}
                 onClick={() => setActiveTab('usage')}
                 className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
-                  activeTab === 'usage' ? 'bg-white text-[#1E40AF] shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                  activeTab === 'usage' ? 'stats-tab-active text-(--stats-cyan)' : 'text-(--stats-secondary) hover:text-(--stats-ink)'
                 }`}
               >
                 <BarChart3 className="h-3.5 w-3.5" />
@@ -408,31 +415,33 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
               </button>
               <button
                 type="button"
+                aria-pressed={activeTab === 'errors'}
                 onClick={() => setActiveTab('errors')}
                 className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
-                  activeTab === 'errors' ? 'bg-white text-[#DC2626] shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                  activeTab === 'errors' ? 'stats-tab-active text-(--stats-red)' : 'text-(--stats-secondary) hover:text-(--stats-ink)'
                 }`}
               >
                 <ShieldAlert className="h-3.5 w-3.5" />
                 异常与报错监控
                 {(errorStats?.summary.totalErrors || 0) > 0 && (
-                  <span className="rounded-full bg-red-100 px-1.5 py-0.2 font-mono text-[10px] font-bold text-[#DC2626]">
+                  <span className="rounded-full bg-(--stats-red-tint) px-1.5 py-0.2 font-mono text-[10px] font-bold text-(--stats-red)">
                     {errorStats?.summary.totalErrors}
                   </span>
                 )}
               </button>
               <button
                 type="button"
+                aria-pressed={activeTab === 'insights'}
                 onClick={() => setActiveTab('insights')}
                 className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
-                  activeTab === 'insights' ? 'bg-white text-[#1E40AF] shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                  activeTab === 'insights' ? 'stats-tab-active text-(--stats-cyan)' : 'text-(--stats-secondary) hover:text-(--stats-ink)'
                 }`}
               >
                 <Sparkles className="h-3.5 w-3.5" />
                 使用洞察
               </button>
             </div>
-            <span className="hidden h-4 w-px bg-slate-200 sm:inline-block" />
+            <span className="hidden h-4 w-px bg-(--stats-raised) sm:inline-block" />
             <div className="flex flex-wrap items-center gap-1.5">
               {RANGE_OPTIONS.map((opt) => {
                 const active = range === opt.id;
@@ -440,11 +449,12 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
                   <button
                     key={opt.id}
                     type="button"
+                    aria-pressed={active}
                     onClick={() => setRange(opt.id)}
-                    className={`cursor-pointer rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors duration-150 focus:outline-none focus:ring-2 focus:ring-[#1E40AF]/30 ${
+                    className={`cursor-pointer rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors duration-150 focus:outline-none focus:ring-2 focus:ring-(--stats-cyan)/30 ${
                       active
-                        ? 'bg-[#1E40AF] text-white shadow-xs'
-                        : 'bg-slate-100 text-slate-700 hover:bg-blue-50 hover:text-[#1E40AF]'
+                        ? 'bg-(--stats-cyan) text-(--stats-on-accent) shadow-xs'
+                        : 'bg-(--stats-raised) text-(--stats-secondary) hover:bg-(--stats-tint) hover:text-(--stats-cyan)'
                     }`}
                   >
                     {opt.label}
@@ -457,27 +467,27 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
                     type="date"
                     value={customFrom}
                     onChange={(e) => setCustomFrom(e.target.value)}
-                    className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-mono text-slate-800 focus:border-[#1E40AF] focus:outline-none"
+                    className="rounded-lg border border-(--stats-line) bg-(--stats-panel) px-2.5 py-1 text-xs font-mono text-(--stats-ink) focus:border-(--stats-cyan) focus:outline-none"
                   />
-                  <span className="text-xs text-slate-400">至</span>
+                  <span className="text-xs text-(--stats-muted)">至</span>
                   <input
                     type="date"
                     value={customTo}
                     onChange={(e) => setCustomTo(e.target.value)}
-                    className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-mono text-slate-800 focus:border-[#1E40AF] focus:outline-none"
+                    className="rounded-lg border border-(--stats-line) bg-(--stats-panel) px-2.5 py-1 text-xs font-mono text-(--stats-ink) focus:border-(--stats-cyan) focus:outline-none"
                   />
                 </div>
               )}
             </div>
           </div>
 
-          <div className="flex items-center gap-3 text-xs text-slate-500">
+          <div className="flex items-center gap-3 text-xs text-(--stats-muted)">
             <span className="inline-flex items-center gap-1.5">
-              <span className="h-2 w-2 rounded-full bg-emerald-500" />
+              <span className="h-2 w-2 rounded-full bg-(--stats-green)" />
               每 30 秒自动刷新 · 更新于 <span className="font-mono">{formatTimeHm(lastUpdated)}</span>
             </span>
             {stats?.range && (
-              <span className="hidden rounded bg-slate-100 px-2 py-0.5 font-mono text-[11px] text-slate-600 sm:inline">
+              <span className="hidden rounded bg-(--stats-raised) px-2 py-0.5 font-mono text-[11px] text-(--stats-secondary) sm:inline">
                 {stats.range.from === stats.range.to ? stats.range.from : `${stats.range.from} ~ ${stats.range.to}`}
               </span>
             )}
@@ -485,7 +495,7 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
         </section>
 
         {error && (
-          <div className="flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+          <div className="flex items-center gap-2 rounded-xl border border-(--stats-red-line) bg-(--stats-red-tint) px-4 py-3 text-sm text-(--stats-red)">
             <AlertTriangle className="h-4 w-4 shrink-0" />
             <span>{error}</span>
           </div>
@@ -494,77 +504,77 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
         {activeTab === 'insights' ? <UsageInsightsPanel from={resolvedRange.from} to={resolvedRange.to} refreshNonce={insightsRefreshNonce} /> : activeTab === 'usage' ? (
         <>
         {/* Top Hero KPI Cards */}
-        <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="rounded-xl border border-[#DBEAFE] bg-white p-4 shadow-xs">
+        <section className="stats-kpis grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="stats-primary-kpi rounded-xl border border-(--stats-line) bg-(--stats-panel) p-4">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-slate-500">区间总预估花费</span>
-              <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-[#B45309]">
+              <span className="inline-flex items-center gap-2 text-xs font-semibold text-(--stats-muted)"><Coins className="size-4 text-(--stats-cyan)" />区间总预估花费</span>
+              <span className="rounded-full bg-(--stats-amber-tint) px-2 py-0.5 text-[11px] font-semibold text-(--stats-amber)">
                 仅计成功任务
               </span>
             </div>
-            <div className="mt-2 font-mono text-3xl font-bold tracking-tight text-[#1E3A8A] tabular-nums">
+            <div className="mt-2 font-mono text-3xl font-bold tracking-tight text-(--stats-ink) tabular-nums">
               {formatCny(summary?.totalCostCny || 0)}
             </div>
-            <p className="mt-1.5 text-[11px] text-slate-500">
+            <p className="mt-1.5 text-[11px] text-(--stats-muted)">
               按当前单价表实时估算，实际扣费以各云平台账单为准
             </p>
           </div>
 
-          <div className="rounded-xl border border-[#DBEAFE] bg-white p-4 shadow-xs">
+          <div className="rounded-xl border border-(--stats-line) bg-(--stats-panel) p-4 shadow-xs">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-slate-500">视频制作产出</span>
-              <Video className="h-4 w-4 text-[#1E40AF]" />
+              <span className="text-xs font-semibold text-(--stats-muted)">视频制作产出</span>
+              <Video className="h-4 w-4 text-(--stats-cyan)" />
             </div>
             <div className="mt-2 flex items-baseline gap-2">
-              <span className="font-mono text-3xl font-bold text-slate-900 tabular-nums">
+              <span className="font-mono text-3xl font-bold text-(--stats-ink) tabular-nums">
                 {summary?.totalVideos || 0}
               </span>
-              <span className="text-xs font-medium text-slate-500">条视频</span>
+              <span className="text-xs font-medium text-(--stats-muted)">条视频</span>
             </div>
-            <p className="mt-1.5 font-mono text-xs text-slate-500 tabular-nums">
+            <p className="mt-1.5 font-mono text-xs text-(--stats-muted) tabular-nums">
               累计时长 {formatDuration(summary?.totalVideoSeconds || 0)}
             </p>
           </div>
 
-          <div className="rounded-xl border border-[#DBEAFE] bg-white p-4 shadow-xs">
+          <div className="rounded-xl border border-(--stats-line) bg-(--stats-panel) p-4 shadow-xs">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-slate-500">图片 / 语音 / 文本产出</span>
-              <Activity className="h-4 w-4 text-[#3B82F6]" />
+              <span className="text-xs font-semibold text-(--stats-muted)">图片 / 语音 / 文本产出</span>
+              <Activity className="h-4 w-4 text-(--stats-sky)" />
             </div>
             <div className="mt-2 grid grid-cols-3 gap-2 pt-0.5">
               <div>
-                <div className="font-mono text-xl font-bold text-slate-900 tabular-nums">{summary?.totalImages || 0}</div>
-                <div className="text-[11px] text-slate-500">生图(张)</div>
+                <div className="font-mono text-xl font-bold text-(--stats-ink) tabular-nums">{summary?.totalImages || 0}</div>
+                <div className="text-[11px] text-(--stats-muted)">生图(张)</div>
               </div>
               <div>
-                <div className="font-mono text-xl font-bold text-slate-900 tabular-nums">{summary?.totalAudioCalls || 0}</div>
-                <div className="text-[11px] text-slate-500">语音(次)</div>
+                <div className="font-mono text-xl font-bold text-(--stats-ink) tabular-nums">{summary?.totalAudioCalls || 0}</div>
+                <div className="text-[11px] text-(--stats-muted)">语音(次)</div>
               </div>
               <div>
-                <div className="font-mono text-xl font-bold text-slate-900 tabular-nums">{summary?.totalTextCalls || 0}</div>
-                <div className="text-[11px] text-slate-500">文字(次)</div>
+                <div className="font-mono text-xl font-bold text-(--stats-ink) tabular-nums">{summary?.totalTextCalls || 0}</div>
+                <div className="text-[11px] text-(--stats-muted)">文字(次)</div>
               </div>
             </div>
           </div>
 
-          <div className="rounded-xl border border-[#DBEAFE] bg-white p-4 shadow-xs">
+          <div className="rounded-xl border border-(--stats-line) bg-(--stats-panel) p-4 shadow-xs">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-slate-500">调用成功率监控</span>
-              <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+              <span className="text-xs font-semibold text-(--stats-muted)">调用成功率监控</span>
+              <CheckCircle2 className="h-4 w-4 text-(--stats-green)" />
             </div>
             <div className="mt-2 flex items-baseline gap-3">
-              <span className="font-mono text-3xl font-bold text-slate-900 tabular-nums">
+              <span className="font-mono text-3xl font-bold text-(--stats-ink) tabular-nums">
                 {summary?.totalSuccessCount || 0}
               </span>
-              <span className="text-xs text-slate-500">成功</span>
+              <span className="text-xs text-(--stats-muted)">成功</span>
               {(summary?.totalFailedCount || 0) > 0 && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-red-50 px-2 py-0.5 font-mono text-xs font-semibold text-[#DC2626]">
+                <span className="inline-flex items-center gap-1 rounded-full bg-(--stats-red-tint) px-2 py-0.5 font-mono text-xs font-semibold text-(--stats-red)">
                   <XCircle className="h-3 w-3" />
                   {summary?.totalFailedCount} 失败
                 </span>
               )}
             </div>
-            <p className="mt-1.5 text-[11px] text-slate-500">
+            <p className="mt-1.5 text-[11px] text-(--stats-muted)">
               含媒体处理工具 {summary?.totalMediaCalls || 0} 次 · 失败任务不计入费用
             </p>
           </div>
@@ -573,12 +583,12 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
         {/* 5 Category Cards (Interactive Filter) */}
         <section>
           <div className="mb-2.5 flex items-center justify-between">
-            <h2 className="text-sm font-bold text-[#1E3A8A]">五大业务分类消费拆解</h2>
+            <h2 className="text-sm font-bold text-(--stats-ink)">五大业务分类消费拆解</h2>
             {selectedCategory !== 'all' && (
               <button
                 type="button"
                 onClick={() => setSelectedCategory('all')}
-                className="cursor-pointer text-xs font-semibold text-[#1E40AF] hover:underline"
+                className="cursor-pointer text-xs font-semibold text-(--stats-cyan) hover:underline"
               >
                 显示全部分类
               </button>
@@ -605,10 +615,10 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
                   key={cat.id}
                   type="button"
                   onClick={() => setSelectedCategory(isSelected ? 'all' : cat.id)}
-                  className={`cursor-pointer rounded-xl border bg-white p-3.5 text-left transition-all duration-150 focus:outline-none focus:ring-2 focus:ring-[#1E40AF]/30 ${
+                  className={`cursor-pointer rounded-xl border bg-(--stats-panel) p-3.5 text-left transition-all duration-150 focus:outline-none focus:ring-2 focus:ring-(--stats-cyan)/30 ${
                     isSelected
-                      ? `border-[#1E40AF] ring-2 ${meta.ringColor}/25 shadow-sm`
-                      : 'border-[#DBEAFE] hover:border-[#3B82F6] hover:shadow-xs'
+                      ? `border-(--stats-cyan) ring-2 ${meta.ringColor}/25 shadow-sm`
+                      : 'border-(--stats-line) hover:border-(--stats-sky) hover:shadow-xs'
                   }`}
                 >
                   <div className="flex items-center justify-between">
@@ -616,23 +626,23 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
                       <Icon className="h-3.5 w-3.5" />
                       {cat.label}
                     </span>
-                    <span className="font-mono text-[11px] font-semibold text-slate-500 tabular-nums">
+                    <span className="font-mono text-[11px] font-semibold text-(--stats-muted) tabular-nums">
                       {cat.sharePct.toFixed(1)}%
                     </span>
                   </div>
-                  <div className="mt-2.5 font-mono text-xl font-bold text-slate-900 tabular-nums">
+                  <div className="mt-2.5 font-mono text-xl font-bold text-(--stats-ink) tabular-nums">
                     {formatCny(cat.totalCostCny)}
                   </div>
-                  <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                  <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-(--stats-raised)">
                     <div
                       className={`h-full rounded-full ${meta.barColor} transition-all duration-300`}
                       style={{ width: `${Math.min(100, Math.max(cat.totalCostCny > 0 ? 4 : 0, cat.sharePct))}%` }}
                     />
                   </div>
-                  <div className="mt-2 flex items-center justify-between text-[11px] text-slate-600">
+                  <div className="mt-2 flex items-center justify-between text-[11px] text-(--stats-secondary)">
                     <span className="truncate font-mono tabular-nums">{volumeText}</span>
                     {cat.failedCount > 0 && (
-                      <span className="shrink-0 font-mono font-semibold text-[#DC2626]">
+                      <span className="shrink-0 font-mono font-semibold text-(--stats-red)">
                         {cat.failedCount}失败
                       </span>
                     )}
@@ -645,21 +655,21 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
 
         {/* Daily Spend Trend (shown for multi-day ranges from 2026-12-04 onwards) */}
         {range !== 'today' && (stats?.dailyTrend?.length || 0) >= 1 && (
-          <section className="rounded-xl border border-[#DBEAFE] bg-white p-4 shadow-xs">
+          <section className="rounded-xl border border-(--stats-line) bg-(--stats-panel) p-4 shadow-xs">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-sm font-bold text-[#1E3A8A]">每日消费趋势</h2>
-              <span className="text-xs text-slate-500">统计自 2026-12-04 起 · 悬停柱条可查看视频与生图数量</span>
+              <h2 className="text-sm font-bold text-(--stats-ink)">每日消费趋势</h2>
+              <span className="text-xs text-(--stats-muted)">统计自 2026-12-04 起 · 悬停柱条可查看视频与生图数量</span>
             </div>
-            <div className="flex h-44 items-end gap-3 overflow-x-auto pb-1 pt-2">
+            <div className="stats-chart flex h-44 items-end gap-3 overflow-x-auto pb-1 pt-2">
               {stats!.dailyTrend.map((day) => {
                 const heightPct = Math.max(day.totalCostCny > 0 ? 10 : 3, (day.totalCostCny / maxDailyCost) * 100);
                 const amountLabel = day.totalCostCny > 0 ? formatCny(day.totalCostCny) : '¥0';
                 return (
                   <div key={day.date} className="group flex w-[68px] shrink-0 flex-col items-center gap-1.5">
-                    <div className="flex h-32 w-full flex-col items-center justify-end gap-1 border-b border-slate-100">
+                    <div className="flex h-32 w-full flex-col items-center justify-end gap-1 border-b border-(--stats-line-subtle)">
                       <span
                         className={`shrink-0 whitespace-nowrap font-mono text-[11px] leading-none tabular-nums ${
-                          day.totalCostCny > 0 ? 'font-bold text-[#1E3A8A]' : 'font-medium text-slate-400'
+                          day.totalCostCny > 0 ? 'font-bold text-(--stats-ink)' : 'font-medium text-(--stats-muted)'
                         }`}
                       >
                         {amountLabel}
@@ -667,12 +677,12 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
                       <div className="flex w-full flex-1 items-end justify-center">
                         <div
                           title={`${day.date}：${formatCny(day.totalCostCny)}（视频 ${day.videoCount} 条，生图 ${day.imageCount} 张）`}
-                          className="w-9 rounded-t-md bg-[#3B82F6]/85 transition-colors duration-150 group-hover:bg-[#1E40AF]"
+                          className="stats-chart-bar w-9 rounded-t-md transition-colors duration-150"
                           style={{ height: `${heightPct}%` }}
                         />
                       </div>
                     </div>
-                    <span className="font-mono text-[11px] text-slate-500 tabular-nums">
+                    <span className="font-mono text-[11px] text-(--stats-muted) tabular-nums">
                       {day.date.slice(5)}
                     </span>
                   </div>
@@ -683,31 +693,31 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
         )}
 
         {/* Model Breakdown Table */}
-        <section className="rounded-xl border border-[#DBEAFE] bg-white shadow-xs">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3">
+        <section className="rounded-xl border border-(--stats-line) bg-(--stats-panel) shadow-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-(--stats-line-subtle) px-4 py-3">
             <div>
-              <h2 className="text-sm font-bold text-[#1E3A8A]">
+              <h2 className="text-sm font-bold text-(--stats-ink)">
                 各模型产出与费用明细
                 {selectedCategory !== 'all' && (
-                  <span className="ml-2 rounded bg-blue-50 px-2 py-0.5 text-xs font-semibold text-[#1E40AF]">
+                  <span className="ml-2 rounded bg-(--stats-tint) px-2 py-0.5 text-xs font-semibold text-(--stats-cyan)">
                     {stats?.categories.find((c) => c.id === selectedCategory)?.label}
                   </span>
                 )}
               </h2>
-              <p className="text-xs text-slate-500">按预估消费金额降序排列，可点击上方分类卡片筛选</p>
+              <p className="text-xs text-(--stats-muted)">按预估消费金额降序排列，可点击上方分类卡片筛选</p>
             </div>
-            <span className="font-mono text-xs text-slate-500">共 {filteredModels.length} 个模型</span>
+            <span className="font-mono text-xs text-(--stats-muted)">共 {filteredModels.length} 个模型</span>
           </div>
 
           {filteredModels.length === 0 ? (
-            <div className="px-4 py-10 text-center text-sm text-slate-500">
+            <div className="px-4 py-10 text-center text-sm text-(--stats-muted)">
               当前时间范围内暂无调用记录，使用任意创作/生图/配音模块后将实时出现在这里。
             </div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full border-collapse text-left text-xs">
+              <table className="w-full min-w-max border-collapse text-left text-xs">
                 <thead>
-                  <tr className="border-b border-slate-100 bg-slate-50/80 text-slate-600">
+                  <tr className="border-b border-(--stats-line-subtle) bg-(--stats-inset) text-(--stats-secondary)">
                     <th className="px-4 py-2.5 font-semibold">模型名称</th>
                     <th className="px-3 py-2.5 font-semibold">所属模块</th>
                     <th className="px-3 py-2.5 font-semibold">所属平台</th>
@@ -718,7 +728,7 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
                     <th className="px-4 py-2.5 text-right font-semibold">预估花费</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100">
+                <tbody className="divide-y divide-(--stats-line-subtle)">
                   {filteredModels.map((row) => {
                     const usageDetail =
                       row.category === 'video'
@@ -740,41 +750,41 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
                               : formatDuration(row.totalDurationSeconds);
 
                     return (
-                      <tr key={`${row.category}-${row.provider}-${row.model}`} className="transition-colors hover:bg-blue-50/40">
+                      <tr key={`${row.category}-${row.provider}-${row.model}`} className="transition-colors hover:bg-(--stats-tint)">
                         <td className="px-4 py-2.5">
-                          <div className="font-semibold text-slate-900">{row.modelLabel}</div>
-                          <div className="font-mono text-[11px] text-slate-400">{row.model}</div>
+                          <div className="font-semibold text-(--stats-ink)">{row.modelLabel}</div>
+                          <div className="font-mono text-[11px] text-(--stats-muted)">{row.model}</div>
                         </td>
                         <td className="px-3 py-2.5">
                           <div className="flex flex-wrap gap-1">
                             {(row.moduleLabels && row.moduleLabels.length > 0 ? row.moduleLabels : ['其他模块']).map((modLabel) => (
                               <span
                                 key={modLabel}
-                                className="rounded bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-[#1E40AF]"
+                                className="rounded bg-(--stats-tint) px-2 py-0.5 text-[11px] font-semibold text-(--stats-cyan)"
                               >
                                 {modLabel}
                               </span>
                             ))}
                           </div>
                         </td>
-                        <td className="px-3 py-2.5 text-slate-700">{row.providerLabel}</td>
+                        <td className="px-3 py-2.5 text-(--stats-secondary)">{row.providerLabel}</td>
                         <td className="px-3 py-2.5">
-                          <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700">
+                          <span className="rounded bg-(--stats-raised) px-2 py-0.5 text-[11px] font-medium text-(--stats-secondary)">
                             {row.categoryLabel}
                           </span>
                         </td>
-                        <td className="px-3 py-2.5 text-right font-mono font-semibold text-slate-900 tabular-nums">
+                        <td className="px-3 py-2.5 text-right font-mono font-semibold text-(--stats-ink) tabular-nums">
                           {row.category === 'image' ? `${row.totalImages} 张` : `${row.successCount} ${row.category === 'video' ? '条' : '次'}`}
                         </td>
-                        <td className="px-3 py-2.5 text-right font-mono text-slate-600 tabular-nums">{usageDetail}</td>
+                        <td className="px-3 py-2.5 text-right font-mono text-(--stats-secondary) tabular-nums">{usageDetail}</td>
                         <td className="px-3 py-2.5 text-right font-mono tabular-nums">
                           {row.failedCount > 0 ? (
-                            <span className="rounded bg-red-50 px-1.5 py-0.5 font-semibold text-[#DC2626]">{row.failedCount}</span>
+                            <span className="rounded bg-(--stats-red-tint) px-1.5 py-0.5 font-semibold text-(--stats-red)">{row.failedCount}</span>
                           ) : (
-                            <span className="text-slate-400">0</span>
+                            <span className="text-(--stats-muted)">0</span>
                           )}
                         </td>
-                        <td className="px-4 py-2.5 text-right font-mono font-bold text-[#1E3A8A] tabular-nums">
+                        <td className="px-4 py-2.5 text-right font-mono font-bold text-(--stats-ink) tabular-nums">
                           {formatCny(row.totalCostCny)}
                         </td>
                       </tr>
@@ -787,11 +797,11 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
         </section>
 
         {/* Recent Real-Time Activity Feed */}
-        <section className="rounded-xl border border-[#DBEAFE] bg-white shadow-xs">
-          <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
+        <section className="rounded-xl border border-(--stats-line) bg-(--stats-panel) shadow-xs">
+          <div className="flex items-center justify-between border-b border-(--stats-line-subtle) px-4 py-3">
             <div className="flex items-center gap-2">
-              <Clock className="h-4 w-4 text-[#1E40AF]" />
-              <h2 className="text-sm font-bold text-[#1E3A8A]">
+              <Clock className="h-4 w-4 text-(--stats-cyan)" />
+              <h2 className="text-sm font-bold text-(--stats-ink)">
                 {stats?.range.from && stats.range.from === stats.range.to
                   ? `当天全部实时动态（共 ${filteredEvents.length} 条）`
                   : `区间全部实时动态（共 ${filteredEvents.length} 条）`}
@@ -799,37 +809,37 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
             </div>
           </div>
           {filteredEvents.length === 0 ? (
-            <div className="px-4 py-8 text-center text-xs text-slate-500">暂无近期流水</div>
+            <div className="px-4 py-8 text-center text-xs text-(--stats-muted)">暂无近期流水</div>
           ) : (
-            <div className="max-h-[420px] overflow-y-auto divide-y divide-slate-100">
+            <div className="max-h-[420px] overflow-y-auto divide-y divide-(--stats-line-subtle)">
               {filteredEvents.map((ev) => (
-                <div key={ev.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 text-xs hover:bg-slate-50">
+                <div key={ev.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 text-xs hover:bg-(--stats-inset)">
                   <div className="flex items-center gap-2.5">
-                    <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+                    <span className="font-mono text-[11px] text-(--stats-muted) tabular-nums">
                       {ev.createdDate.slice(5)} {formatTimeHm(ev.createdAt)}
                     </span>
                     <span
                       className={`inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-semibold ${
-                        ev.status === 'succeeded' ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-[#DC2626]'
+                        ev.status === 'succeeded' ? 'bg-(--stats-green-tint) text-(--stats-green)' : 'bg-(--stats-red-tint) text-(--stats-red)'
                       }`}
                     >
                       {ev.status === 'succeeded' ? '成功' : '失败'}
                     </span>
                     {ev.moduleLabel && (
-                      <span className="inline-flex items-center rounded bg-blue-50 px-1.5 py-0.5 text-[10px] font-semibold text-[#1E40AF]">
+                      <span className="inline-flex items-center rounded bg-(--stats-tint) px-1.5 py-0.5 text-[10px] font-semibold text-(--stats-cyan)">
                         {ev.moduleLabel}
                       </span>
                     )}
-                    <span className="font-semibold text-slate-800">{ev.modelLabel}</span>
-                    <span className="text-slate-400">· {ev.providerLabel}</span>
+                    <span className="font-semibold text-(--stats-ink)">{ev.modelLabel}</span>
+                    <span className="text-(--stats-muted)">· {ev.providerLabel}</span>
                     {ev.resolution && (
-                      <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-600">
+                      <span className="rounded bg-(--stats-raised) px-1.5 py-0.5 font-mono text-[10px] text-(--stats-secondary)">
                         {ev.resolution.toUpperCase()}
                       </span>
                     )}
                   </div>
                   <div className="flex items-center gap-3 font-mono tabular-nums">
-                    <span className="text-slate-500">
+                    <span className="text-(--stats-muted)">
                       {ev.category === 'video' || ev.category === 'media'
                         ? formatDuration(ev.durationSeconds)
                         : ev.category === 'image'
@@ -840,7 +850,7 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
                               ? `${ev.quantity}字`
                               : formatDuration(ev.durationSeconds)}
                     </span>
-                    <span className="w-16 text-right font-semibold text-[#1E3A8A]">
+                    <span className="w-16 text-right font-semibold text-(--stats-ink)">
                       {ev.status === 'succeeded' ? formatCny(ev.costCny) : '¥0.00'}
                     </span>
                   </div>
@@ -854,54 +864,54 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
         <>
         {/* Error Monitoring View */}
         <section className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-          <div className="rounded-xl border border-red-200 bg-white p-4 shadow-xs">
+          <div className="rounded-xl border border-(--stats-red-line) bg-(--stats-panel) p-4 shadow-xs">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-slate-500">区间总报错次数</span>
-              <ShieldAlert className="h-4 w-4 text-[#DC2626]" />
+              <span className="text-xs font-semibold text-(--stats-muted)">区间总报错次数</span>
+              <ShieldAlert className="h-4 w-4 text-(--stats-red)" />
             </div>
-            <div className="mt-2 font-mono text-3xl font-bold text-[#DC2626] tabular-nums">
+            <div className="mt-2 font-mono text-3xl font-bold text-(--stats-red) tabular-nums">
               {errorStats?.summary.totalErrors || 0}
             </div>
-            <p className="mt-1 text-[11px] text-slate-500">
+            <p className="mt-1 text-[11px] text-(--stats-muted)">
               涉及 {errorStats?.summary.affectedModules || 0} 个工作模块
             </p>
           </div>
-          <div className="rounded-xl border border-[#DBEAFE] bg-white p-4 shadow-xs">
-            <div className="text-xs font-semibold text-slate-500">最高频报错模块</div>
-            <div className="mt-2 truncate text-lg font-bold text-slate-900">
+          <div className="rounded-xl border border-(--stats-line) bg-(--stats-panel) p-4 shadow-xs">
+            <div className="text-xs font-semibold text-(--stats-muted)">最高频报错模块</div>
+            <div className="mt-2 truncate text-lg font-bold text-(--stats-ink)">
               {errorStats?.summary.topModuleLabel || '无'}
             </div>
-            <p className="mt-1 font-mono text-xs text-slate-500 tabular-nums">
+            <p className="mt-1 font-mono text-xs text-(--stats-muted) tabular-nums">
               共 {errorStats?.summary.topModuleCount || 0} 次异常
             </p>
           </div>
-          <div className="rounded-xl border border-[#DBEAFE] bg-white p-4 shadow-xs">
-            <div className="text-xs font-semibold text-slate-500">头号共性问题</div>
-            <div className="mt-2 truncate text-sm font-bold text-slate-900" title={errorStats?.summary.topSignature || '无'}>
+          <div className="rounded-xl border border-(--stats-line) bg-(--stats-panel) p-4 shadow-xs">
+            <div className="text-xs font-semibold text-(--stats-muted)">头号共性问题</div>
+            <div className="mt-2 truncate text-sm font-bold text-(--stats-ink)" title={errorStats?.summary.topSignature || '无'}>
               {errorStats?.summary.topSignature || '无'}
             </div>
-            <p className="mt-1 font-mono text-xs text-slate-500 tabular-nums">
+            <p className="mt-1 font-mono text-xs text-(--stats-muted) tabular-nums">
               出现 {errorStats?.summary.topSignatureCount || 0} 次
             </p>
           </div>
         </section>
 
         {/* By Module Error Counts */}
-        <section className="rounded-xl border border-[#DBEAFE] bg-white p-4 shadow-xs">
+        <section className="rounded-xl border border-(--stats-line) bg-(--stats-panel) p-4 shadow-xs">
           <div className="mb-3 flex items-center justify-between">
-            <h2 className="text-sm font-bold text-[#1E3A8A]">各工作模块报错分布（点击筛选明细）</h2>
+            <h2 className="text-sm font-bold text-(--stats-ink)">各工作模块报错分布（点击筛选明细）</h2>
             {selectedErrorModule !== 'all' && (
               <button
                 type="button"
                 onClick={() => setSelectedErrorModule('all')}
-                className="cursor-pointer text-xs font-semibold text-[#1E40AF] hover:underline"
+                className="cursor-pointer text-xs font-semibold text-(--stats-cyan) hover:underline"
               >
                 显示全部模块
               </button>
             )}
           </div>
           {(errorStats?.byModule?.length || 0) === 0 ? (
-            <div className="py-6 text-center text-xs text-slate-500">当前时间范围内暂无模块报错记录，系统运行平稳。</div>
+            <div className="py-6 text-center text-xs text-(--stats-muted)">当前时间范围内暂无模块报错记录，系统运行平稳。</div>
           ) : (
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
               {errorStats!.byModule.map((mod) => {
@@ -912,17 +922,17 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
                     type="button"
                     onClick={() => setSelectedErrorModule(active ? 'all' : mod.module)}
                     className={`cursor-pointer rounded-lg border p-3 text-left transition-colors ${
-                      active ? 'border-[#DC2626] bg-red-50/40 ring-1 ring-[#DC2626]/30' : 'border-slate-200 hover:border-red-300'
+                      active ? 'border-(--stats-red) bg-(--stats-red-tint) ring-1 ring-(--stats-red)/30' : 'border-(--stats-line) hover:border-(--stats-red)'
                     }`}
                   >
                     <div className="flex items-center justify-between text-xs">
-                      <span className="font-semibold text-slate-800">{mod.moduleLabel}</span>
-                      <span className="font-mono font-bold text-[#DC2626] tabular-nums">{mod.count} 次</span>
+                      <span className="font-semibold text-(--stats-ink)">{mod.moduleLabel}</span>
+                      <span className="font-mono font-bold text-(--stats-red) tabular-nums">{mod.count} 次</span>
                     </div>
-                    <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
-                      <div className="h-full rounded-full bg-[#DC2626]" style={{ width: `${Math.max(6, mod.sharePct)}%` }} />
+                    <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-(--stats-raised)">
+                      <div className="h-full rounded-full bg-(--stats-red)" style={{ width: `${Math.max(6, mod.sharePct)}%` }} />
                     </div>
-                    <div className="mt-1.5 flex items-center justify-between font-mono text-[10px] text-slate-500">
+                    <div className="mt-1.5 flex items-center justify-between font-mono text-[10px] text-(--stats-muted)">
                       <span>占比 {mod.sharePct}%</span>
                       <span>最近 {formatTimeHm(mod.latestAt)}</span>
                     </div>
@@ -934,45 +944,45 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
         </section>
 
         {/* Top Recurring Signatures */}
-        <section className="rounded-xl border border-[#DBEAFE] bg-white shadow-xs">
-          <div className="border-b border-slate-100 px-4 py-3">
-            <h2 className="text-sm font-bold text-[#1E3A8A]">高频共性问题排行（Top 15）</h2>
-            <p className="text-xs text-slate-500">自动归类相同根因，方便优先优化最高频的故障点</p>
+        <section className="rounded-xl border border-(--stats-line) bg-(--stats-panel) shadow-xs">
+          <div className="border-b border-(--stats-line-subtle) px-4 py-3">
+            <h2 className="text-sm font-bold text-(--stats-ink)">高频共性问题排行（Top 15）</h2>
+            <p className="text-xs text-(--stats-muted)">自动归类相同根因，方便优先优化最高频的故障点</p>
           </div>
           {(errorStats?.topSignatures?.length || 0) === 0 ? (
-            <div className="px-4 py-8 text-center text-xs text-slate-500">暂无高频共性报错</div>
+            <div className="px-4 py-8 text-center text-xs text-(--stats-muted)">暂无高频共性报错</div>
           ) : (
-            <div className="divide-y divide-slate-100">
+            <div className="divide-y divide-(--stats-line-subtle)">
               {errorStats!.topSignatures.map((sig, idx) => {
                 const copyKey = `sig-${idx}`;
                 const diagText = `【高频报错】${sig.signature}\n出现次数：${sig.count}\n涉及模块：${sig.modules.join('、')}\n涉及模型：${sig.models.join('、') || '无'}\n最新报错：${sig.latestMessage}\n诊断：${JSON.stringify(sig.diagnostic || {})}\n本组明细（最近${sig.occurrences?.length || 0}次，最多10次）：\n${JSON.stringify(sig.occurrences || [], null, 2)}`;
                 return (
-                  <div key={sig.signature} className="flex flex-wrap items-start justify-between gap-3 px-4 py-3 text-xs hover:bg-slate-50">
+                  <div key={sig.signature} className="flex flex-wrap items-start justify-between gap-3 px-4 py-3 text-xs hover:bg-(--stats-inset)">
                     <div className="min-w-0 flex-1 space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="inline-flex h-5 w-5 items-center justify-center rounded bg-red-50 font-mono text-[11px] font-bold text-[#DC2626]">
+                        <span className="inline-flex h-5 w-5 items-center justify-center rounded bg-(--stats-red-tint) font-mono text-[11px] font-bold text-(--stats-red)">
                           {idx + 1}
                         </span>
-                        <span className="font-bold text-slate-900">{sig.signature}</span>
-                        <span className="rounded-full bg-red-100 px-2 py-0.5 font-mono text-[11px] font-bold text-[#DC2626]">
+                        <span className="font-bold text-(--stats-ink)">{sig.signature}</span>
+                        <span className="rounded-full bg-(--stats-red-tint) px-2 py-0.5 font-mono text-[11px] font-bold text-(--stats-red)">
                           {sig.count} 次
                         </span>
                         {sig.modules.map((m) => (
-                          <span key={m} className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
+                          <span key={m} className="rounded bg-(--stats-raised) px-1.5 py-0.5 text-[10px] font-medium text-(--stats-secondary)">
                             {m}
                           </span>
                         ))}
                       </div>
-                      <p className="truncate font-mono text-[11px] text-slate-500" title={sig.latestMessage}>
+                      <p className="truncate font-mono text-[11px] text-(--stats-muted)" title={sig.latestMessage}>
                         示例：{sig.latestMessage}
                       </p>
                     </div>
                     <button
                       type="button"
                       onClick={() => void handleCopyText(copyKey, diagText)}
-                      className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-600 hover:border-[#1E40AF] hover:text-[#1E40AF]"
+                      className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-(--stats-line) bg-(--stats-panel) px-2.5 py-1 text-[11px] font-semibold text-(--stats-secondary) hover:border-(--stats-cyan) hover:text-(--stats-cyan)"
                     >
-                      {copiedId === copyKey ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+                      {copiedId === copyKey ? <Check className="h-3 w-3 text-(--stats-green)" /> : <Copy className="h-3 w-3" />}
                       {copiedId === copyKey ? '已复制' : '复制排查'}
                     </button>
                   </div>
@@ -983,46 +993,46 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
         </section>
 
         {/* Recent Error Logs */}
-        <section className="rounded-xl border border-[#DBEAFE] bg-white shadow-xs">
-          <div className="border-b border-slate-100 px-4 py-3">
-            <h2 className="text-sm font-bold text-[#1E3A8A]">最近错误记录明细（最新 50 条）</h2>
+        <section className="rounded-xl border border-(--stats-line) bg-(--stats-panel) shadow-xs">
+          <div className="border-b border-(--stats-line-subtle) px-4 py-3">
+            <h2 className="text-sm font-bold text-(--stats-ink)">最近错误记录明细（最新 50 条）</h2>
           </div>
           {((errorStats?.recentErrors || []).filter((e) => selectedErrorModule === 'all' || e.module === selectedErrorModule)).length === 0 ? (
-            <div className="px-4 py-8 text-center text-xs text-slate-500">暂无错误明细</div>
+            <div className="px-4 py-8 text-center text-xs text-(--stats-muted)">暂无错误明细</div>
           ) : (
-            <div className="max-h-80 overflow-y-auto divide-y divide-slate-100">
+            <div className="max-h-80 overflow-y-auto divide-y divide-(--stats-line-subtle)">
               {(errorStats?.recentErrors || [])
                 .filter((e) => selectedErrorModule === 'all' || e.module === selectedErrorModule)
                 .map((item) => {
                   const copyKey = `err-${item.id}`;
                   const diagText = `时间：${item.createdDate} ${formatTimeHm(item.createdAt)}\n模块：${item.moduleLabel}\n模型：${item.modelLabel || item.model || '无'}\n阶段：${item.stage || '无'}\nHTTP：${item.httpStatus || '无'}\n错误：${item.message}\n诊断：${JSON.stringify(item.diagnostic || {})}`;
                   return (
-                    <div key={item.id} className="flex flex-wrap items-start justify-between gap-2 px-4 py-2.5 text-xs hover:bg-slate-50">
+                    <div key={item.id} className="flex flex-wrap items-start justify-between gap-2 px-4 py-2.5 text-xs hover:bg-(--stats-inset)">
                       <div className="min-w-0 flex-1 space-y-0.5">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-mono text-[11px] text-slate-400">
+                          <span className="font-mono text-[11px] text-(--stats-muted)">
                             {item.createdDate.slice(5)} {formatTimeHm(item.createdAt)}
                           </span>
-                          <span className="rounded bg-red-50 px-1.5 py-0.5 text-[10px] font-semibold text-[#DC2626]">
+                          <span className="rounded bg-(--stats-red-tint) px-1.5 py-0.5 text-[10px] font-semibold text-(--stats-red)">
                             {item.moduleLabel}
                           </span>
-                          {item.modelLabel && <span className="font-semibold text-slate-700">{item.modelLabel}</span>}
+                          {item.modelLabel && <span className="font-semibold text-(--stats-secondary)">{item.modelLabel}</span>}
                           {item.httpStatus > 0 && (
-                            <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-600">
+                            <span className="rounded bg-(--stats-raised) px-1.5 py-0.5 font-mono text-[10px] text-(--stats-secondary)">
                               HTTP {item.httpStatus}
                             </span>
                           )}
-                          {item.stage && <span className="font-mono text-[10px] text-slate-400">stage: {item.stage}</span>}
+                          {item.stage && <span className="font-mono text-[10px] text-(--stats-muted)">stage: {item.stage}</span>}
                         </div>
-                        <div className="break-all font-mono text-[11px] text-slate-600">{item.message}</div>
-                        {item.diagnostic?.hint && <div className="text-[11px] leading-5 text-slate-500">{item.diagnostic.hint}</div>}
+                        <div className="break-all font-mono text-[11px] text-(--stats-secondary)">{item.message}</div>
+                        {item.diagnostic?.hint && <div className="text-[11px] leading-5 text-(--stats-muted)">{item.diagnostic.hint}</div>}
                       </div>
                       <button
                         type="button"
                         onClick={() => void handleCopyText(copyKey, diagText)}
-                        className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded border border-slate-200 px-2 py-0.5 text-[10px] font-semibold text-slate-500 hover:border-[#1E40AF] hover:text-[#1E40AF]"
+                        className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded border border-(--stats-line) px-2 py-0.5 text-[10px] font-semibold text-(--stats-muted) hover:border-(--stats-cyan) hover:text-(--stats-cyan)"
                       >
-                        {copiedId === copyKey ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+                        {copiedId === copyKey ? <Check className="h-3 w-3 text-(--stats-green)" /> : <Copy className="h-3 w-3" />}
                         {copiedId === copyKey ? '已复制' : '复制'}
                       </button>
                     </div>
@@ -1038,16 +1048,16 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
       {/* Pricing Configuration Modal */}
       {pricingOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-xs">
-          <div className="flex max-h-[85vh] w-full max-w-3xl flex-col rounded-2xl border border-[#DBEAFE] bg-white shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3.5">
+          <div className="flex max-h-[85vh] w-full max-w-3xl flex-col rounded-2xl border border-(--stats-line) bg-(--stats-panel) shadow-2xl">
+            <div className="flex items-center justify-between border-b border-(--stats-line-subtle) px-5 py-3.5">
               <div>
-                <h3 className="text-base font-bold text-[#1E3A8A]">模型单价配置（可随时校准）</h3>
-                <p className="text-xs text-slate-500">修改后立即按新单价重新核算今日及历史统计金额</p>
+                <h3 className="text-base font-bold text-(--stats-ink)">模型单价配置（可随时校准）</h3>
+                <p className="text-xs text-(--stats-muted)">修改后立即按新单价重新核算今日及历史统计金额</p>
               </div>
               <button
                 type="button"
                 onClick={() => setPricingOpen(false)}
-                className="cursor-pointer rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                className="cursor-pointer rounded-lg p-1.5 text-(--stats-muted) hover:bg-(--stats-raised) hover:text-(--stats-secondary)"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -1055,49 +1065,49 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
 
             <div className="flex-1 overflow-y-auto px-5 py-3">
               {pricingMsg && (
-                <div className="mb-3 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-medium text-[#1E40AF]">
+                <div className="mb-3 rounded-lg border border-(--stats-line) bg-(--stats-tint) px-3 py-2 text-xs font-medium text-(--stats-cyan)">
                   {pricingMsg}
                 </div>
               )}
-              <div className="divide-y divide-slate-100">
+              <div className="divide-y divide-(--stats-line-subtle)">
                 {pricingItems.map((item) => (
                   <div key={item.key} className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-xs">
                     <div>
-                      <div className="font-semibold text-slate-900">
+                      <div className="font-semibold text-(--stats-ink)">
                         {item.label}
                         {item.isOverridden && (
-                          <span className="ml-1.5 rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-[#B45309]">
+                          <span className="ml-1.5 rounded bg-(--stats-amber-tint) px-1.5 py-0.5 text-[10px] font-semibold text-(--stats-amber)">
                             已自定义
                           </span>
                         )}
                       </div>
-                      <div className="text-[11px] text-slate-400">
+                      <div className="text-[11px] text-(--stats-muted)">
                         {item.provider} · 官方默认 {item.defaultPrice} {item.unitLabel}
                       </div>
                     </div>
                     <div className="flex items-center gap-1.5">
-                      <span className="text-slate-400">¥</span>
+                      <span className="text-(--stats-muted)">¥</span>
                       <input
                         type="number"
                         step="0.001"
                         min="0"
                         value={pricingDraft[item.key] ?? ''}
                         onChange={(e) => setPricingDraft((prev) => ({ ...prev, [item.key]: e.target.value }))}
-                        className="w-24 rounded-lg border border-slate-200 px-2.5 py-1 text-right font-mono text-xs text-slate-900 focus:border-[#1E40AF] focus:outline-none"
+                        className="w-24 rounded-lg border border-(--stats-line) px-2.5 py-1 text-right font-mono text-xs text-(--stats-ink) focus:border-(--stats-cyan) focus:outline-none"
                       />
-                      <span className="w-16 text-[11px] text-slate-500">{item.unitLabel}</span>
+                      <span className="w-16 text-[11px] text-(--stats-muted)">{item.unitLabel}</span>
                     </div>
                   </div>
                 ))}
               </div>
             </div>
 
-            <div className="flex items-center justify-between border-t border-slate-100 px-5 py-3">
+            <div className="flex items-center justify-between border-t border-(--stats-line-subtle) px-5 py-3">
               <button
                 type="button"
                 onClick={() => void handleResetAllPricing()}
                 disabled={pricingSaving}
-                className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-50"
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-(--stats-line) px-3 py-1.5 text-xs font-semibold text-(--stats-secondary) hover:bg-(--stats-inset) disabled:opacity-50"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
                 恢复全部默认
@@ -1106,7 +1116,7 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
                 <button
                   type="button"
                   onClick={() => setPricingOpen(false)}
-                  className="cursor-pointer rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                  className="cursor-pointer rounded-lg border border-(--stats-line) px-3 py-1.5 text-xs font-semibold text-(--stats-secondary) hover:bg-(--stats-inset)"
                 >
                   关闭
                 </button>
@@ -1114,7 +1124,7 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
                   type="button"
                   onClick={() => void handleSavePricing()}
                   disabled={pricingSaving}
-                  className="cursor-pointer rounded-lg bg-[#1E40AF] px-4 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-blue-800 disabled:opacity-50"
+                  className="cursor-pointer rounded-lg bg-(--stats-cyan) px-4 py-1.5 text-xs font-semibold text-(--stats-on-accent) transition-colors hover:bg-(--stats-cyan-hover) disabled:opacity-50"
                 >
                   {pricingSaving ? '保存中...' : '保存并重算'}
                 </button>

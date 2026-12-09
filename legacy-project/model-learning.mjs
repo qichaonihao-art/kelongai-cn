@@ -33,6 +33,12 @@ export function normalizeLearning(value = {}, text = '', human = false) {
   };
 }
 
+function hasLearningContent(analysis) {
+  return [analysis?.expressions, analysis?.rules, analysis?.diffPreferences].some(
+    list => Array.isArray(list) && list.some(value => trim(value)),
+  ) || ['hook', 'story', 'closing'].some(key => trim(analysis?.blueprint?.[key]));
+}
+
 function normalizeBlueprint(bp = {}) {
   const b = bp && typeof bp === 'object' ? bp : {};
   return {
@@ -253,6 +259,18 @@ export function buildLearningContext(records, profile, options = {}) {
 
 export const DEFAULT_MODEL_LEARNING_MODEL = 'doubao-seed-2-1-lite-260915';
 export const DEFAULT_MODEL_LEARNING_BASE_URL = 'https://ark.cn-beijing.volces.com/api/v3';
+
+async function readLearningModelResponse(response, operation) {
+  if (!response.ok) throw new Error(`${operation}服务返回 HTTP ${response.status}`);
+  try {
+    const result = await response.json();
+    if (!result || typeof result !== 'object' || Array.isArray(result)) throw new Error();
+    return result;
+  } catch (error) {
+    if (error?.name === 'AbortError') throw error;
+    throw new Error(`${operation}服务返回的内容不是有效 JSON，请稍后再试`);
+  }
+}
 
 function extractLlmResponseText(result) {
   if (!result || typeof result !== 'object') return { text: '', truncated: false };
@@ -522,6 +540,12 @@ if (!isMainThread && workerData?.modelLearning) {
   }
   db.exec('CREATE INDEX IF NOT EXISTS samples_starred ON samples(starred DESC, updatedAt DESC)');
   db.prepare("UPDATE samples SET status='pending' WHERE status='processing'").run();
+  db.exec(`CREATE TABLE IF NOT EXISTS playbook_synthesis (
+    slot INTEGER PRIMARY KEY CHECK(slot=1), id TEXT NOT NULL, status TEXT NOT NULL,
+    startedAt TEXT NOT NULL, finishedAt TEXT, added INTEGER, error TEXT NOT NULL DEFAULT ''
+  );`);
+  db.prepare("UPDATE playbook_synthesis SET status='interrupted', finishedAt=?, error=? WHERE status='running'")
+    .run(new Date().toISOString(), '后台重启，本次归纳已中断。可以重新归纳。');
 
   const timing = { idleMs: 15000, cooldownMs: 30000, timeoutMs: 150000, intervalMs: 2000, retryMs: 300000, ...workerData.timing };
   let foreground = 0;
@@ -539,15 +563,36 @@ if (!isMainThread && workerData?.modelLearning) {
   function referenceUses(data = {}) {
     const from = /^\d{4}-\d{2}-\d{2}$/.test(data.from || '') ? data.from + 'T00:00:00+08:00' : '';
     const to = /^\d{4}-\d{2}-\d{2}$/.test(data.to || '') ? new Date(Date.parse(data.to + 'T00:00:00+08:00') + 86400000).toISOString() : '';
-    const args = [from ? new Date(from).toISOString() : '', to];
-    const where = "WHERE (?='' OR createdAt>=?) AND (?='' OR createdAt<?) AND (?='' OR EXISTS (SELECT 1 FROM json_each(refs) WHERE json_extract(value,'$.id')=?))";
-    const params = [args[0], args[0], args[1], args[1], trim(data.recordId, 120), trim(data.recordId, 120)];
+    const cutoff = new Date(Date.now() - 90 * 86400000).toISOString();
+    const lowerBound = from ? [new Date(from).toISOString(), cutoff].sort().at(-1) : cutoff;
+    const kind = ['sample', 'playbook'].includes(data.kind) ? data.kind : '';
+    const recordId = trim(data.recordId, 120);
+    const where = "WHERE createdAt>=? AND (?='' OR createdAt<?) AND (?='' OR EXISTS (SELECT 1 FROM json_each(refs) WHERE json_extract(value,'$.id')=? AND (?='' OR json_extract(value,'$.kind')=?)))";
+    const params = [lowerBound, to, to, recordId, recordId, kind, kind];
     const all = db.prepare(`SELECT * FROM reference_uses ${where} ORDER BY createdAt DESC LIMIT 1000`).all(...params).map(r => ({ ...r, references: JSON.parse(r.refs), refs: undefined }));
     const total = db.prepare(`SELECT count(*) n FROM reference_uses ${where}`).get(...params).n;
     return { records: all, total, included: all.length, truncated: total > all.length, note: '仅从接入后记录；sent表示携带所列参考的请求返回成功，不代表模型采纳或效果提升。unconfirmed不计入已发送次数。' };
   }
-  function sampleUsage() {
-    return new Map(db.prepare(`SELECT json_extract(j.value,'$.id') id, count(DISTINCT u.id) count, count(DISTINCT u.taskId) taskCount, max(u.createdAt) lastUsedAt FROM reference_uses u, json_each(u.refs) j WHERE u.status='sent' AND json_extract(j.value,'$.kind')='sample' GROUP BY json_extract(j.value,'$.id')`).all().map(r => [r.id, r]));
+  function referenceUsageOverview() {
+    const cutoff = new Date(Date.now() - 90 * 86400000).toISOString();
+    const where = "WHERE createdAt>=? AND status='sent' AND json_array_length(refs)>0";
+    const totals = db.prepare(`SELECT count(*) AS count, count(DISTINCT NULLIF(taskId,'')) AS taskCount FROM reference_uses ${where}`).get(cutoff);
+    const modules = db.prepare(`SELECT module, count(*) AS count FROM reference_uses ${where} GROUP BY module ORDER BY count DESC, module`).all(cutoff);
+    const recent = db.prepare(`SELECT id, module, taskId, stage, createdAt FROM reference_uses ${where}
+      ORDER BY createdAt DESC, id DESC LIMIT 8`).all(cutoff);
+    return { ...totals, modules, recent };
+  }
+  function referenceUsageByItem() {
+    const cutoff = new Date(Date.now() - 90 * 86400000).toISOString();
+    const rows = db.prepare(`
+      SELECT json_extract(j.value,'$.kind') kind, json_extract(j.value,'$.id') id,
+        count(DISTINCT u.id) count, count(DISTINCT NULLIF(u.taskId,'')) taskCount, max(u.createdAt) lastUsedAt
+      FROM reference_uses u, json_each(u.refs) j
+      WHERE u.status='sent' AND u.createdAt>=? GROUP BY 1, 2
+    `).all(cutoff);
+    return new Map(rows.map(row => [`${row.kind}:${row.id}`, {
+      count: row.count, taskCount: row.taskCount, lastUsedAt: row.lastUsedAt,
+    }]));
   }
   function mutationTimestamp() {
     lastMutationMs = Math.max(Date.now(), lastMutationMs + 1);
@@ -664,13 +709,23 @@ if (!isMainThread && workerData?.modelLearning) {
     return id;
   }
 
-  async function generatePlaybook(signal) {
-    if (!workerData.apiKey) throw new Error('服务端未配置 ARK_API_KEY');
-    const readyRows = db.prepare("SELECT analysis, starred FROM samples WHERE status='ready' ORDER BY starred DESC, humanEdited DESC, updatedAt DESC LIMIT 40").all();
-    if (readyRows.length < 3) throw new Error('至少需要 3 条“已启用”学习记录，才能归纳团队通用写法');
+  function synthesisSamples() {
+    const readyRows = db.prepare("SELECT analysis, starred FROM samples WHERE status='ready' ORDER BY starred DESC, humanEdited DESC, updatedAt DESC").iterate();
+    const usable = [];
+    for (const row of readyRows) {
+      const analysis = safeJson(row.analysis, {});
+      if (!hasLearningContent(analysis)) continue;
+      usable.push({ analysis, starred: row.starred });
+      if (usable.length === 40) break;
+    }
+    if (usable.length < 3) throw new Error('至少需要 3 条已启用且有可复用内容的学习记录，才能归纳团队通用写法');
+    return usable;
+  }
 
-    const digests = readyRows.map(r => {
-      const a = safeJson(r.analysis, {});
+  async function generatePlaybook(signal, jobId, samples = synthesisSamples()) {
+    if (!workerData.apiKey) throw new Error('服务端未配置 ARK_API_KEY');
+    const digests = samples.map(r => {
+      const a = r.analysis;
       return {
         category: a.product?.category || '',
         starred: Boolean(r.starred),
@@ -709,8 +764,7 @@ if (!isMainThread && workerData?.modelLearning) {
         ],
       }),
     });
-    if (!response.ok) throw new Error(`归纳服务 HTTP ${response.status}`);
-    const result = await response.json();
+    const result = await readLearningModelResponse(response, '归纳');
     parentPort.postMessage({ type: 'usage', usage: result.usage || {} });
     const { text: rawText, truncated } = extractLlmResponseText(result);
     if (truncated) throw new Error('归纳回答达到长度上限被截断，已有写法已保留');
@@ -722,6 +776,7 @@ if (!isMainThread && workerData?.modelLearning) {
       }
       return { content: trim(item.content, 180), dimension: item.dimension };
     });
+    signal.throwIfAborted();
     const now = mutationTimestamp();
     // Append atomically; empty/invalid responses never erase prior learning.
     // Re-read after the model returns so concurrent human edits and disabled entries win.
@@ -736,6 +791,7 @@ if (!isMainThread && workerData?.modelLearning) {
         existingTexts.add(item.content);
         added += 1;
       }
+      if (jobId) finishSynthesis(jobId, 'completed', '', added);
       db.exec('COMMIT');
     } catch (error) {
       db.exec('ROLLBACK');
@@ -745,23 +801,60 @@ if (!isMainThread && workerData?.modelLearning) {
     return { ok: true, added, playbook: listPlaybook() };
   }
 
-  async function synthesizePlaybook() {
+  function assertSynthesisAvailable() {
     if (busy) throw new Error('后台正在学习，请稍后再归纳');
     if (foreground > 0 || Date.now() - lastForeground < timing.idleMs) {
       throw new Error('正常任务优先，空闲后请再归纳');
     }
     if (Date.now() - lastExtraction < timing.cooldownMs) throw new Error('学习调用间隔未到，请稍后再归纳');
+  }
+
+  function synthesisStatus() {
+    return db.prepare('SELECT id,status,startedAt,finishedAt,added,error FROM playbook_synthesis WHERE slot=1').get() || null;
+  }
+
+  function finishSynthesis(id, status, error = '', added = null) {
+    db.prepare("UPDATE playbook_synthesis SET status=?, finishedAt=?, added=?, error=? WHERE id=? AND status='running'")
+      .run(status, new Date().toISOString(), added, trim(error, 200), id);
+  }
+
+  function startSynthesis() {
+    const current = synthesisStatus();
+    if (current?.status === 'running') return { job: current };
+    if (!workerData.apiKey) throw new Error('服务端未配置归纳模型');
+    assertSynthesisAvailable();
+    const samples = synthesisSamples();
+    const id = randomUUID();
+    db.prepare(`INSERT OR REPLACE INTO playbook_synthesis(slot,id,status,startedAt)
+      VALUES(1,?,'running',?)`).run(id, new Date().toISOString());
+    const job = synthesisStatus();
+    void synthesizePlaybook(id, samples).catch(error => {
+      lastError = trim(error?.message || '归纳失败', 200);
+      try {
+        finishSynthesis(id, error?.code === 'SYNTHESIS_INTERRUPTED' ? 'interrupted' : 'failed', lastError);
+      } catch (writeError) {
+        lastError = trim(writeError?.message || '归纳状态写入失败', 200);
+      }
+    });
+    return { job };
+  }
+
+  async function synthesizePlaybook(jobId, samples) {
+    if (!jobId) assertSynthesisAvailable();
     busy = true;
     lastExtraction = Date.now();
     const activeController = new AbortController();
     controller = activeController;
     const timeout = setTimeout(() => activeController.abort(new Error('归纳超时')), timing.timeoutMs);
     try {
-      const result = await generatePlaybook(activeController.signal);
+      const result = await generatePlaybook(activeController.signal, jobId, samples);
       lastError = '';
       return result;
     } catch (error) {
-      if (activeController.signal.reason === 'foreground') throw new Error('已暂停归纳，让正常任务优先；空闲后可重新归纳');
+      if (activeController.signal.reason === 'foreground') {
+        throw Object.assign(new Error('归纳已中断，正常任务优先；空闲后可重新归纳'), { code: 'SYNTHESIS_INTERRUPTED' });
+      }
+      if (activeController.signal.aborted) throw new Error('归纳超时，已有写法已保留');
       throw error;
     } finally {
       clearTimeout(timeout);
@@ -795,13 +888,14 @@ if (!isMainThread && workerData?.modelLearning) {
         model: String(workerData.model || DEFAULT_MODEL_LEARNING_MODEL).trim(),
         counts,
         starredCount: db.prepare('SELECT count(*) n FROM samples WHERE starred=1').get().n,
+        synthesis: synthesisStatus(),
         playbook: { total: playbookTotal, enabled: playbookEnabled, byDimension: playbookByDimension },
         lastError,
         errorGroups: errorGroups.map((g) => ({ error: trim(g.error, 200), count: Number(g.count || 0), latestAt: g.latestAt })),
       };
     }
     if (action === 'list') {
-      const useStats = sampleUsage();
+      const useStats = referenceUsageByItem();
       const offset = Math.max(0, Math.floor(Number(data.offset) || 0));
       const limit = Math.min(100, Math.max(10, Math.floor(Number(data.limit) || 30)));
       const search = trim(data.search, 120);
@@ -812,13 +906,15 @@ if (!isMainThread && workerData?.modelLearning) {
       const where = `WHERE (?='' OR status=?) AND (?='' OR source=?) AND (?='' OR json_extract(analysis,'$.product.name')=?) AND (?=0 OR starred=1) AND (?='' OR instr(text,?)>0 OR instr(analysis,?)>0)`;
       const args = [status, status, source, source, product, product, starredOnly, search, search, search];
       return {
-        records: db.prepare(`SELECT * FROM samples ${where} ORDER BY starred DESC, updatedAt DESC LIMIT ? OFFSET ?`).all(...args, limit, offset).map(row => ({ ...decode(row), referenceUsage: useStats.get(row.id) || { count: 0, taskCount: 0, lastUsedAt: '' } })),
+        records: db.prepare(`SELECT * FROM samples ${where} ORDER BY starred DESC, updatedAt DESC LIMIT ? OFFSET ?`).all(...args, limit, offset).map(row => ({ ...decode(row), referenceUsage: useStats.get(`sample:${row.id}`) || { count: 0, taskCount: 0, lastUsedAt: '' } })),
         total: db.prepare(`SELECT count(*) n FROM samples ${where}`).get(...args).n,
         counts: db.prepare('SELECT status,count(*) count FROM samples GROUP BY status').all(),
         sourceCounts: db.prepare('SELECT source,count(*) count FROM samples GROUP BY source').all(),
         starredCount: db.prepare('SELECT count(*) n FROM samples WHERE starred=1').get().n,
+        synthesis: synthesisStatus(),
+        referenceUsageOverview: referenceUsageOverview(),
         products: getProductSummary(),
-        playbook: listPlaybook(),
+        playbook: listPlaybook().map(item => ({ ...item, referenceUsage: useStats.get(`playbook:${item.id}`) })),
         running: busy,
         configured: Boolean(workerData.apiKey),
         lastError,
@@ -860,10 +956,14 @@ if (!isMainThread && workerData?.modelLearning) {
       const enabled = data.enabled === false ? 0 : 1;
       const id = trim(data.id, 32);
       if (id) {
-        const exists = db.prepare('SELECT id FROM team_playbook WHERE id=?').get(id);
-        if (!exists) throw new Error('写法条目不存在');
-        db.prepare("UPDATE team_playbook SET dimension=?, content=?, source='human', enabled=?, updatedAt=? WHERE id=?")
-          .run(dimension, content, enabled, now, id);
+        const existing = db.prepare('SELECT dimension, content, source, updatedAt FROM team_playbook WHERE id=?').get(id);
+        if (!existing) throw new Error('写法条目不存在');
+        if (data.expectedUpdatedAt && existing.updatedAt !== data.expectedUpdatedAt) {
+          throw new Error('这条写法已被其他同事修改，请刷新后重试');
+        }
+        const source = existing.content !== content || existing.dimension !== dimension ? 'human' : existing.source;
+        db.prepare("UPDATE team_playbook SET dimension=?, content=?, source=?, enabled=?, updatedAt=? WHERE id=?")
+          .run(dimension, content, source, enabled, now, id);
       } else {
         db.prepare("INSERT INTO team_playbook(id,dimension,content,source,enabled,createdAt,updatedAt) VALUES(?,?,?,'human',?,?,?)")
           .run(randomUUID().slice(0, 16), dimension, content, enabled, now, now);
@@ -879,6 +979,9 @@ if (!isMainThread && workerData?.modelLearning) {
       publish();
       return { ok: true, playbook: listPlaybook() };
     }
+
+    if (action === 'playbook-synthesis-status') return { job: synthesisStatus() };
+    if (action === 'playbook-synthesis-start') return startSynthesis();
 
     if (action === 'playbook-synthesize') {
       return await synthesizePlaybook();
@@ -931,17 +1034,18 @@ if (!isMainThread && workerData?.modelLearning) {
         const stmt = db.prepare("UPDATE samples SET status='disabled', humanEdited=1, updatedAt=? WHERE id=?");
         for (const id of ids) affected += Number(stmt.run(now, id).changes || 0);
       } else if (op === 'approve') {
-        const getStmt = db.prepare('SELECT id, analysis FROM samples WHERE id=?');
+        const getStmt = db.prepare(`SELECT analysis FROM samples WHERE id=? AND status IN ('review','disabled')`);
         const updStmt = db.prepare("UPDATE samples SET analysis=?, status='ready', humanEdited=1, error='', updatedAt=? WHERE id=?");
         for (const id of ids) {
           const r = getStmt.get(id);
           if (!r) continue;
           const a = safeJson(r.analysis, {});
+          if (!hasLearningContent(a)) continue;
           a.uncertain = false;
           affected += Number(updStmt.run(JSON.stringify(a), now, id).changes || 0);
         }
       } else if (op === 'retry') {
-        const stmt = db.prepare("UPDATE samples SET status='pending', attempts=0, nextAttempt=0, error='', updatedAt=? WHERE id=? AND humanEdited=0");
+        const stmt = db.prepare("UPDATE samples SET status='pending', attempts=0, nextAttempt=0, error='', updatedAt=? WHERE id=? AND humanEdited=0 AND status IN ('error','review')");
         for (const id of ids) affected += Number(stmt.run(now, id).changes || 0);
       } else {
         throw new Error('不支持的批量操作');
@@ -958,11 +1062,14 @@ if (!isMainThread && workerData?.modelLearning) {
         throw new Error('该记录已被其他同事修改，请刷新后重试');
       }
       const analysis = normalizeLearning(data.analysis, row.text, true);
-      const status = data.disabled ? 'disabled' : analysis.uncertain ? 'review' : 'ready';
+      const status = data.disabled ? 'disabled' : analysis.uncertain || !hasLearningContent(analysis) ? 'review' : 'ready';
       db.prepare("UPDATE samples SET analysis=?, status=?, humanEdited=1, error='', updatedAt=? WHERE id=?")
         .run(JSON.stringify(analysis), status, now, row.id);
+      publish();
+      return { ok: true, status };
     } else if (action === 'retry') {
       if (row.humanEdited) throw new Error('人工修订记录不会被自动覆盖，请直接编辑');
+      if (!['error', 'review'].includes(row.status)) throw new Error('只有提炼失败或待确认的记录可以重新学习');
       db.prepare("UPDATE samples SET status='pending', attempts=0,nextAttempt=0,error='',updatedAt=? WHERE id=?").run(now, row.id);
     } else {
       throw new Error('不支持的操作');
@@ -1019,15 +1126,15 @@ if (!isMainThread && workerData?.modelLearning) {
           ],
         }),
       });
-      if (!response.ok) throw new Error(`提炼服务 HTTP ${response.status}`);
-      const result = await response.json();
+      const result = await readLearningModelResponse(response, '提炼');
+      controller.signal.throwIfAborted();
       parentPort.postMessage({ type: 'usage', usage: result.usage || {} });
       const { text: rawText, truncated } = extractLlmResponseText(result);
       if (truncated) throw new Error('提炼回答达到长度上限被截断，将自动重试');
       const raw = parseJsonObjectText(rawText);
       if (!raw.product || !Array.isArray(raw.expressions) || !Array.isArray(raw.rules)) throw new Error('提炼结果格式无效');
       const analysis = normalizeLearning(raw, row.text);
-      if (!analysis.product.name || /未知/.test(analysis.product.category)) analysis.uncertain = true;
+      if (!analysis.product.name || /未知/.test(analysis.product.category) || !hasLearningContent(analysis)) analysis.uncertain = true;
       db.prepare("UPDATE samples SET analysis=?,status=?,error='',updatedAt=? WHERE id=? AND humanEdited=0 AND status='processing'")
         .run(JSON.stringify(analysis), analysis.uncertain ? 'review' : 'ready', mutationTimestamp(), row.id);
       lastError = '';

@@ -16,9 +16,13 @@ import {
   Send,
   Sparkles,
   History,
+  Brush,
+  ZoomIn,
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import ModuleQuickNav, { type ModuleId } from "@/src/components/ModuleQuickNav";
+import NanoArtworkEditor from "@/src/components/NanoArtworkEditor";
+import { artworkResultUrl, downloadArtwork, NANO_MODEL_ID, NANO_PRICES, NANO_8K_MIN_PIXELS, nanoYuan, type NanoTier } from "@/src/lib/nanoArtwork";
 import HomeBackButton from "@/src/components/HomeBackButton";
 import { cn } from "@/src/lib/utils";
 import "./copy-transfer.css";
@@ -50,7 +54,7 @@ import {
   formatResolutionFolderName,
   loadSavedImageDirectory,
   pickImageSaveDirectory,
-  saveImageBlobToResolutionFolder,
+  saveImageToResolutionFolder,
   supportsLocalDirectorySave,
 } from "@/src/lib/imageLocalSave";
 
@@ -59,8 +63,7 @@ interface ImageGenerationPageProps {
   onNavigate: (page: ModuleId) => void;
 }
 
-type ImageModelFamily = 'gpt' | 'kling' | 'seedream';
-type KlingResolution = '2K' | '4K' | '8K';
+type ImageModelFamily = 'gpt' | 'seedream' | 'nano';
 type SeedreamResolution = '1K' | '1.5K' | '2K';
 
 const SEEDREAM_MODEL_ID = 'doubao-seedream-5-5-261028';
@@ -72,7 +75,7 @@ const IMAGE_MODELS: Array<{
   description: string;
 }> = [
   { value: 'gpt', label: 'ChatGPT 2.6', badge: '1K-4K', description: 'GPT Image 2.6 Sunburst，支持 5:4 等全比例与最高画质' },
-  { value: 'kling', label: '可灵 Kling V4', badge: '2K-8K', description: 'Kling V4 Image，支持 2K / 4K / 原生 8K PNG' },
+  { value: 'nano', label: 'Nano Banana 3', badge: '1K–8K', description: '低成本草稿、圈选精修、文字排版与 8K 定稿' },
   { value: 'seedream', label: '豆包 Seedream 5.5', badge: '1K-2K', description: 'Doubao-Seedream-5.5（火山方舟），支持 1K / 1.5K / 2K PNG 与原生透明背景' },
 ];
 
@@ -94,7 +97,14 @@ const GPT_SIZE_OPTIONS = [
   { value: '1:3', label: '1:3' },
 ];
 
-const KLING_SIZE_OPTIONS = [
+const NANO_SIZE_OPTIONS = [
+  ...GPT_SIZE_OPTIONS.filter(({ value }) => !['2:1', '1:2', '9:21', '3:1', '1:3'].includes(value)),
+  ...['1:4', '4:1', '1:8', '8:1'].map((value) => ({ value, label: value })),
+];
+const NANO_MAX_REFERENCES = 14;
+const NANO_MAX_REFERENCE_BYTES = 20 * 1024 * 1024;
+
+const SEEDREAM_SIZE_OPTIONS = [
   { value: 'auto', label: '智能' },
   { value: '1:1', label: '1:1' },
   { value: '16:9', label: '16:9' },
@@ -104,16 +114,6 @@ const KLING_SIZE_OPTIONS = [
   { value: '3:2', label: '3:2' },
   { value: '2:3', label: '2:3' },
   { value: '21:9', label: '21:9' },
-];
-
-const KLING_RESOLUTIONS: Array<{
-  value: KlingResolution;
-  label: string;
-  description: string;
-}> = [
-  { value: '2K', label: '2K', description: '2K 高清（默认，输出 PNG）' },
-  { value: '4K', label: '4K', description: '4K 超清（适合印刷展示，输出 PNG）' },
-  { value: '8K', label: '8K', description: '原生 8K 超清（约 80-130MB PNG，耗时约 2-3 分钟）' },
 ];
 
 const SEEDREAM_RESOLUTIONS: Array<{
@@ -150,19 +150,13 @@ const MODE_LABELS: Record<string, string> = {
 };
 
 const MAX_REFERENCE_IMAGES_GPT = 16;
-const MAX_REFERENCE_IMAGES_KLING = 10;
 const MAX_REFERENCE_IMAGES_SEEDREAM = 10;
 const MAX_REFERENCE_IMAGE_BYTES_GPT = 50 * 1024 * 1024;
-const MAX_REFERENCE_IMAGE_BYTES_KLING = 30 * 1024 * 1024;
 const MAX_REFERENCE_IMAGE_BYTES_SEEDREAM = 10 * 1024 * 1024;
 const LARGE_REFERENCE_IMAGE_BYTES = 4 * 1024 * 1024;
 const TARGET_REFERENCE_IMAGE_BYTES = 2.5 * 1024 * 1024;
 const MAX_REFERENCE_IMAGE_EDGE = 2048;
-const KLING_MIN_REFERENCE_EDGE = 300;
-const KLING_MIN_ASPECT_RATIO = 2 / 5;
-const KLING_MAX_ASPECT_RATIO = 5 / 2;
 const SUPPORTED_REFERENCE_IMAGE_TYPES_GPT = new Set(['image/jpeg', 'image/png', 'image/webp']);
-const SUPPORTED_REFERENCE_IMAGE_TYPES_KLING = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp']);
 
 const EXAMPLE_PROMPTS = [
   '一只橘猫坐在窗台上，水彩画风格，温暖的午后阳光',
@@ -172,6 +166,7 @@ const EXAMPLE_PROMPTS = [
 ];
 
 const STATUS_META: Record<string, { label: string; color: string; icon: typeof Loader2 }> = {
+  queued: { label: '排队中', color: 'text-slate-400', icon: Clock },
   submitted: { label: '已提交', color: 'text-slate-400', icon: Clock },
   pending: { label: '排队中', color: 'text-slate-400', icon: Clock },
   processing: { label: '生成中', color: 'text-indigo-600', icon: Loader2 },
@@ -185,6 +180,7 @@ function getTaskStatusMeta(status: string) {
 }
 
 function getModelDisplayName(model?: string) {
+  if (model === NANO_MODEL_ID) return 'Nano Banana 3';
   if (model?.includes('seedream')) return '豆包 Seedream 5.5';
   if (model?.includes('kling')) return 'Kling V4 Image';
   if (model?.includes('2.6-sunburst')) return 'GPT Image 2.6 Sunburst';
@@ -214,12 +210,6 @@ const GPT_OUTPUT_TOKENS_BY_MODE: Record<GenerationMode, number> = {
   fine: 8700,
   print: 19100,
 };
-const KLING_CREDITS_BY_RES: Record<KlingResolution, number> = {
-  '2K': 0.5714,
-  '4K': 0.8571,
-  '8K': 1.4286,
-};
-
 function getGptAspectTokenFactor(size: string): number {
   const [rw, rh] = size.split(':').map(Number);
   if (!rw || !rh) return 1;
@@ -239,11 +229,10 @@ function estimateImageGenerationPrice(params: {
   modelFamily: ImageModelFamily;
   size: string;
   generationMode: GenerationMode;
-  klingResolution: KlingResolution;
   seedreamResolution: SeedreamResolution;
   refImageCount: number;
 }) {
-  const { modelFamily, size, generationMode, klingResolution, seedreamResolution, refImageCount } = params;
+  const { modelFamily, size, generationMode, seedreamResolution, refImageCount } = params;
   if (modelFamily === 'seedream') {
     const cny = SEEDREAM_CNY_BY_RES[seedreamResolution] ?? SEEDREAM_CNY_BY_RES['2K'];
     const usd = cny / USD_TO_CNY;
@@ -254,20 +243,6 @@ function estimateImageGenerationPrice(params: {
       tooltip: `参考火山方舟 Doubao-Seedream-5.5（${seedreamResolution}）价格估算，实际以火山引擎账单为准`,
     };
   }
-  if (modelFamily === 'kling') {
-    const baseCredits = KLING_CREDITS_BY_RES[klingResolution] ?? KLING_CREDITS_BY_RES['2K'];
-    const refCredits = refImageCount * 0.0286;
-    const credits = baseCredits + refCredits;
-    const usd = credits * 0.1;
-    const cny = usd * USD_TO_CNY;
-    return {
-      cny,
-      usd,
-      credits,
-      tooltip: `参考 APIMart 价格估算（约 $${usd.toFixed(3)} / ${credits.toFixed(2)} Credits${refImageCount > 0 ? `，含 ${refImageCount} 张参考图` : ''}），实际以平台账单为准`,
-    };
-  }
-
   const baseTokens = GPT_OUTPUT_TOKENS_BY_MODE[generationMode] ?? GPT_OUTPUT_TOKENS_BY_MODE.quick;
   const outputTokens = Math.round(baseTokens * getGptAspectTokenFactor(size));
   const outputCredits = (outputTokens * 240) / 1_000_000;
@@ -295,9 +270,13 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
   const [modelFamily, setModelFamily] = useState<ImageModelFamily>('gpt');
   const [size, setSize] = useState('1:1');
   const [generationMode, setGenerationMode] = useState<GenerationMode>(GENERATION_MODES[0].value);
-  const [klingResolution, setKlingResolution] = useState<KlingResolution>('2K');
   const [seedreamResolution, setSeedreamResolution] = useState<SeedreamResolution>('1K');
   const [seedreamTransparent, setSeedreamTransparent] = useState(false);
+  const [nanoResolution, setNanoResolution] = useState<NanoTier>('1K');
+  const [nanoTransparent, setNanoTransparent] = useState(false);
+  const [isUploadingArtwork, setIsUploadingArtwork] = useState(false);
+  const artworkUploadRef = useRef<HTMLInputElement>(null);
+  const [editingArtwork, setEditingArtwork] = useState<{ task: ImageTask; index: number } | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [tasks, setTasks] = useState<ImageTask[]>([]);
   const [isLoadingTasks, setIsLoadingTasks] = useState(false);
@@ -525,39 +504,18 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
     if (nextFamily === modelFamily) return;
     setModelFamily(nextFamily);
     setRatioMenuOpen(false);
-    const nextSizeOptions = nextFamily === 'gpt' ? GPT_SIZE_OPTIONS : KLING_SIZE_OPTIONS;
+    const nextSizeOptions = nextFamily === 'seedream' ? SEEDREAM_SIZE_OPTIONS : nextFamily === 'nano' ? NANO_SIZE_OPTIONS : GPT_SIZE_OPTIONS;
     if (!nextSizeOptions.some((opt) => opt.value === size)) {
-      setSize(nextFamily === 'gpt' ? '1:1' : 'auto');
+      setSize(nextFamily === 'seedream' ? 'auto' : '1:1');
     }
   }
 
-  async function compressReferenceImage(file: File, options?: { convertWebp?: boolean; validateKlingDims?: boolean }) {
-    const needsDecode = file.size > LARGE_REFERENCE_IMAGE_BYTES
-      || (options?.convertWebp && file.type === 'image/webp')
-      || Boolean(options?.validateKlingDims);
-
-    if (!needsDecode) {
-      return readFileAsDataUrl(file);
-    }
+  async function compressReferenceImage(file: File) {
+    if (file.size <= LARGE_REFERENCE_IMAGE_BYTES) return readFileAsDataUrl(file);
 
     const objectUrl = URL.createObjectURL(file);
     try {
       const image = await loadImageFromObjectUrl(objectUrl);
-      if (options?.validateKlingDims) {
-        if (image.naturalWidth < KLING_MIN_REFERENCE_EDGE || image.naturalHeight < KLING_MIN_REFERENCE_EDGE) {
-          throw new Error(`${file.name} 尺寸过小（宽和高需均 ≥ 300px）`);
-        }
-        const ratio = image.naturalWidth / image.naturalHeight;
-        if (ratio < KLING_MIN_ASPECT_RATIO || ratio > KLING_MAX_ASPECT_RATIO) {
-          throw new Error(`${file.name} 宽高比超出 2:5–5:2 范围`);
-        }
-      }
-
-      const mustReencode = file.size > LARGE_REFERENCE_IMAGE_BYTES || (options?.convertWebp && file.type === 'image/webp');
-      if (!mustReencode) {
-        return readFileAsDataUrl(file);
-      }
-
       const scale = Math.min(1, MAX_REFERENCE_IMAGE_EDGE / Math.max(image.naturalWidth, image.naturalHeight));
       const width = Math.max(1, Math.round(image.naturalWidth * scale));
       const height = Math.max(1, Math.round(image.naturalHeight * scale));
@@ -591,12 +549,12 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
     setError('');
     const shouldSaveToHistory = options?.saveToHistory !== false;
 
-    const isKling = modelFamily === 'kling';
     const isSeedream = modelFamily === 'seedream';
-    const maxCount = isKling ? MAX_REFERENCE_IMAGES_KLING : isSeedream ? MAX_REFERENCE_IMAGES_SEEDREAM : MAX_REFERENCE_IMAGES_GPT;
-    const maxBytes = isKling ? MAX_REFERENCE_IMAGE_BYTES_KLING : isSeedream ? MAX_REFERENCE_IMAGE_BYTES_SEEDREAM : MAX_REFERENCE_IMAGE_BYTES_GPT;
-    const maxMbLabel = isKling ? '30MB' : isSeedream ? '10MB' : '50MB';
-    const supportedTypes = isKling ? SUPPORTED_REFERENCE_IMAGE_TYPES_KLING : SUPPORTED_REFERENCE_IMAGE_TYPES_GPT;
+    const isNano = modelFamily === 'nano';
+    const maxCount = isSeedream ? MAX_REFERENCE_IMAGES_SEEDREAM : isNano ? NANO_MAX_REFERENCES : MAX_REFERENCE_IMAGES_GPT;
+    const maxBytes = isSeedream ? MAX_REFERENCE_IMAGE_BYTES_SEEDREAM : isNano ? NANO_MAX_REFERENCE_BYTES : MAX_REFERENCE_IMAGE_BYTES_GPT;
+    const maxMbLabel = isSeedream ? '10MB' : isNano ? '20MB' : '50MB';
+    const supportedTypes = SUPPORTED_REFERENCE_IMAGE_TYPES_GPT;
 
     const remainingSlots = maxCount - referenceImages.length;
     if (remainingSlots <= 0) {
@@ -629,12 +587,7 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
       const acceptedFiles: File[] = [];
       for (const file of toProcess) {
         try {
-          processedImages.push(
-            await compressReferenceImage(file, {
-              convertWebp: isKling,
-              validateKlingDims: isKling,
-            })
-          );
+          processedImages.push(await compressReferenceImage(file));
           acceptedFiles.push(file);
         } catch (fileErr) {
           rejectedMessages.push(fileErr instanceof Error ? fileErr.message : `${file.name} 处理失败`);
@@ -728,11 +681,11 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
     const trimmed = prompt.trim();
     if (!trimmed || isSubmitting || isProcessingImages) return;
 
-    const isKling = modelFamily === 'kling';
     const isSeedream = modelFamily === 'seedream';
+    const isNano = modelFamily === 'nano';
     const currentRefImages = [...referenceImages];
-    if (isKling && currentRefImages.length > MAX_REFERENCE_IMAGES_KLING) {
-      setError(`Kling V4 Image 最多支持 ${MAX_REFERENCE_IMAGES_KLING} 张参考图，请先移除多余图片`);
+    if (isNano && (currentRefImages.length > NANO_MAX_REFERENCES || currentRefImages.reduce((sum, url) => sum + url.length, 0) > 32 * 1024 * 1024)) {
+      setError('Nano Banana 3 最多支持 14 张参考图，本平台单次参考图合计请控制在 24MB 以内');
       return;
     }
     if (isSeedream && currentRefImages.length > MAX_REFERENCE_IMAGES_SEEDREAM) {
@@ -744,18 +697,12 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
     const currentPrompt = trimmed;
     const currentSize = size;
     const currentMode = GENERATION_MODES.find((mode) => mode.value === generationMode) || GENERATION_MODES[0];
-    const currentResolution = isKling
-      ? klingResolution.toLowerCase()
-      : isSeedream
-        ? seedreamResolution.toLowerCase()
-        : currentMode.resolution;
-    const currentQuality = isKling ? '' : isSeedream ? (seedreamTransparent ? 'transparent' : '') : currentMode.quality;
-    const currentModel = isKling ? 'kling-v4-image' : isSeedream ? SEEDREAM_MODEL_ID : 'gpt-image-2.6-sunburst';
-    const currentGenerationMode = isKling
-      ? klingResolution.toLowerCase()
-      : isSeedream
-        ? (seedreamTransparent ? 'transparent' : seedreamResolution.toLowerCase())
-        : currentMode.value;
+    const currentResolution = isNano ? nanoResolution.toLowerCase() : isSeedream ? seedreamResolution.toLowerCase() : currentMode.resolution;
+    const currentQuality = isNano ? (nanoTransparent ? 'transparent' : '') : isSeedream ? (seedreamTransparent ? 'transparent' : '') : currentMode.quality;
+    const currentModel = isNano ? NANO_MODEL_ID : isSeedream ? SEEDREAM_MODEL_ID : 'gpt-image-2.6-sunburst';
+    const currentGenerationMode = isNano ? 'generate' : isSeedream
+      ? (seedreamTransparent ? 'transparent' : seedreamResolution.toLowerCase())
+      : currentMode.value;
 
     // Optimistic task: immediately show in chat
     const optimisticId = -Date.now();
@@ -775,7 +722,7 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
       created_at: Math.floor(Date.now() / 1000),
       completed_at: null,
     };
-    saveImageTaskSnapshot(optimisticTask);
+    if (!isNano) saveImageTaskSnapshot(optimisticTask);
 
     // Clear input immediately
     setPrompt('');
@@ -791,21 +738,22 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
         currentGenerationMode,
         currentRefImages.length > 0 ? currentRefImages : undefined,
         optimisticId,
-        isKling
-          ? { model: 'kling-v4-image', resolution: klingResolution, n: 1 }
+        isNano
+          ? { model: NANO_MODEL_ID, resolution: nanoResolution, ...(nanoTransparent ? { background: 'transparent' as const } : {}) }
           : isSeedream
-            ? {
-                model: SEEDREAM_MODEL_ID,
-                resolution: seedreamResolution,
-                ...(seedreamTransparent ? { background: 'transparent' as const } : {}),
-              }
-            : undefined
+          ? {
+              model: SEEDREAM_MODEL_ID,
+              resolution: seedreamResolution,
+              ...(seedreamTransparent ? { background: 'transparent' as const } : {}),
+            }
+          : undefined
       );
 
       // Replace optimistic task with real task, preserve reference_images if backend returns empty
       setTasks((prev) =>
         prev.map((t) => {
           if (t.id !== optimisticId) return t;
+          if (isNano) return task;
           const mergedRefImages = t.reference_images?.length > 0 && (!task.reference_images || task.reference_images.length === 0)
             ? t.reference_images
             : task.reference_images;
@@ -816,7 +764,7 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
     } catch (e) {
       const message = e instanceof Error ? e.message : '创建任务失败';
       const failedTask: ImageTask = { ...optimisticTask, status: 'failed', error_message: message };
-      replaceImageTaskSnapshot(optimisticId, failedTask);
+      replaceImageTaskSnapshot(optimisticId, isNano ? { ...failedTask, reference_images: [] } : failedTask);
       // Mark optimistic task as failed
       setTasks((prev) =>
         prev.map((t) =>
@@ -831,16 +779,50 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
     }
   }
 
+  async function handleUploadForUpscale(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = '';
+    if (!file || isUploadingArtwork) return;
+    setError('');
+    setIsUploadingArtwork(true);
+    const objectUrl = URL.createObjectURL(file);
+    try {
+      if (!SUPPORTED_REFERENCE_IMAGE_TYPES_GPT.has(file.type) || file.size > NANO_MAX_REFERENCE_BYTES) {
+        throw new Error('请上传 20MB 以内的 PNG、JPEG 或 WebP 原图');
+      }
+      const image = await loadImageFromObjectUrl(objectUrl);
+      const width = image.naturalWidth;
+      const height = image.naturalHeight;
+      const pixels = width * height;
+      if (pixels * 4 <= NANO_8K_MIN_PIXELS) throw new Error('图片尺寸过小，请选择更高清的底图');
+      if (pixels >= 8192 * 8192) throw new Error('该图片已经达到 8K 档面积');
+      const intermediate = pixels <= NANO_8K_MIN_PIXELS || Math.max(width, height) < 2048;
+      const estimate = intermediate ? nanoYuan('2K', '8K') : nanoYuan('8K');
+      if (!window.confirm(`按原比例超分 ${width} × ${height} 的图片，预计约 ¥${estimate.toFixed(2)}${intermediate ? '（含 2K 中间图）' : ''}。继续提交？`)) return;
+      const uploadedSource = await readFileAsDataUrl(file);
+      const task = await createImageTask('', 'auto', 'upscale', undefined, undefined, {
+        model: NANO_MODEL_ID, nanoAction: 'upscale', source: { width, height }, uploadedSource,
+      });
+      setTasks((previous) => [task, ...previous]);
+      setToastMessage('8K 定稿已加入后台队列');
+    } catch (error) {
+      setError(error instanceof Error ? error.message : '上传失败');
+    } finally {
+      URL.revokeObjectURL(objectUrl);
+      setIsUploadingArtwork(false);
+    }
+  }
+
   async function handleDelete(id: number, e?: MouseEvent<HTMLButtonElement>) {
     e?.stopPropagation();
     if (!confirm('确定要删除这个任务吗？')) return;
-    const tid = pollingRefs.current.get(id);
-    if (tid) {
-      clearInterval(tid);
-      pollingRefs.current.delete(id);
-    }
     try {
       await deleteImageTask(id);
+      const tid = pollingRefs.current.get(id);
+      if (tid) {
+        clearInterval(tid);
+        pollingRefs.current.delete(id);
+      }
       await loadTasks();
     } catch (e) {
       setError(e instanceof Error ? e.message : '删除失败');
@@ -872,6 +854,7 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
   }
 
   async function handleDownload(url: string, task?: ImageTask, resultIndex?: number) {
+    const streamNanoOriginal = task && typeof resultIndex === 'number' && task.model === NANO_MODEL_ID && task.resolution.toLowerCase() === '8k';
     const downloadKey = task && typeof resultIndex === 'number' ? `${task.id}-${resultIndex}` : url;
     if (downloadingImageKey === downloadKey) return;
     setError('');
@@ -916,6 +899,31 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
         percent: null,
       });
 
+      if (streamNanoOriginal && task && resultIndex !== undefined) {
+        const original = artworkResultUrl(task.id, resultIndex);
+        if (!activeDirHandle) {
+          downloadArtwork(original + '?attachment=1');
+          return;
+        }
+        const response = await fetch(original + '?download=1');
+        if (!response.ok || !response.body) throw new Error('读取 8K 原图失败，请检查图片是否已过期');
+        const total = Number(response.headers.get('content-length')) || 0;
+        let loaded = 0;
+        const contents = response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+          transform(chunk, controller) {
+            loaded += chunk.byteLength;
+            handleProgress({ loaded, total, percent: total ? Math.min(100, Math.round(loaded * 100 / total)) : null });
+            controller.enqueue(chunk);
+          },
+        }));
+        const type = response.headers.get('content-type')?.split(';')[0];
+        const ext = type === 'image/jpeg' ? 'jpg' : type === 'image/webp' ? 'webp' : 'png';
+        const name = `artwork-${task.id}-${resultIndex + 1}-${Date.now()}.${ext}`;
+        const saved = await saveImageToResolutionFolder(activeDirHandle, '8K', name, contents);
+        setToastMessage(`已保存到 ${saved.folderPath}/${saved.fileName}`);
+        return;
+      }
+
       let blob: Blob;
       if (task && typeof resultIndex === 'number' && task.id > 0) {
         try {
@@ -935,13 +943,13 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
       const mimeType = blob.type.startsWith('image/') ? blob.type : 'image/png';
       const ext = mimeType === 'image/jpeg' ? 'jpg' : mimeType === 'image/webp' ? 'webp' : 'png';
       const resLabel = formatResolutionFolderName(task?.resolution);
-      const filePrefix = task?.model?.includes('kling') ? 'Kling-V4' : 'GPT-Image';
+      const filePrefix = task?.model === NANO_MODEL_ID ? 'Nano-Banana-3' : task?.model?.includes('kling') ? 'Kling-V4' : 'GPT-Image';
       const fileName = task
         ? `${filePrefix}-${task.id}-${(resultIndex ?? 0) + 1}-${resLabel}-${Date.now()}.${ext}`
         : `generated-${resLabel}-${Date.now()}.${ext}`;
 
       if (activeDirHandle && canUseDirPicker) {
-        const saved = await saveImageBlobToResolutionFolder(activeDirHandle, task?.resolution, fileName, blob);
+        const saved = await saveImageToResolutionFolder(activeDirHandle, task?.resolution, fileName, blob);
         setToastMessage(`已保存到 ${saved.folderPath}/${saved.fileName}`);
         return;
       }
@@ -959,7 +967,7 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
         setToastMessage('当前浏览器或非 HTTPS 环境不支持自动建文件夹，已直接下载');
       }
     } catch (err) {
-      if (err instanceof Error && /权限/.test(err.message)) {
+      if (err instanceof Error && (streamNanoOriginal || /权限/.test(err.message))) {
         setError(err.message);
         return;
       }
@@ -985,7 +993,7 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
         : mimeType === 'image/webp'
           ? 'webp'
           : 'png';
-      const filePrefix = task.model?.includes('kling') ? 'Kling-V4' : 'GPT-Image';
+      const filePrefix = task.model === NANO_MODEL_ID ? 'Nano-Banana-3' : task.model?.includes('kling') ? 'Kling-V4' : 'GPT-Image';
       const file = new File(
         [blob],
         `${filePrefix}-${task.id}-${resultIndex + 1}.${extension}`,
@@ -1141,7 +1149,7 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
     const StatusIcon = meta.icon;
     const isFailed = task.status === 'failed';
     const isCompleted = task.status === 'completed' && task.result_urls.length > 0;
-    const isSpinning = !isCompleted && !isFailed && task.status !== 'submitted';
+    const isSpinning = !isCompleted && !isFailed && ['pending', 'processing'].includes(task.status);
 
     return (
       <div key={task.id} id={`task-${task.id}`} className="flex flex-col gap-5 py-5">
@@ -1184,18 +1192,18 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
               <button
                 type="button"
                 onClick={() => {
-                  const isKlingTask = Boolean(task.model?.includes('kling'));
-                  setModelFamily(isKlingTask ? 'kling' : 'gpt');
+                  const reuseNano = task.model === NANO_MODEL_ID;
+                  setModelFamily(reuseNano ? 'nano' : 'gpt');
                   setPrompt(task.prompt);
-                  if (task.size) {
-                    const allowed = isKlingTask ? KLING_SIZE_OPTIONS : GPT_SIZE_OPTIONS;
-                    setSize(allowed.some((opt) => opt.value === task.size) ? task.size : (isKlingTask ? 'auto' : '1:1'));
+                  setSize((reuseNano ? NANO_SIZE_OPTIONS : GPT_SIZE_OPTIONS).some((opt) => opt.value === task.size) ? task.size : '1:1');
+                  if (reuseNano) {
+                    const tier = task.resolution.toUpperCase();
+                    setNanoResolution(task.nano?.action === 'generate' && Object.hasOwn(NANO_PRICES, tier) ? tier as NanoTier : '1K');
+                    setNanoTransparent(task.quality === 'transparent');
                   }
-                  if (isKlingTask) {
-                    const resUpper = String(task.resolution || '2K').toUpperCase();
-                    if (resUpper === '2K' || resUpper === '4K' || resUpper === '8K') {
-                      setKlingResolution(resUpper);
-                    }
+                  if (task.model?.includes('kling')) {
+                    setGenerationMode('quick');
+                    setToastMessage('可灵已下架，已将提示词带入 GPT');
                   } else if (
                     task.generation_mode === 'quick' ||
                     task.generation_mode === 'standard' ||
@@ -1268,7 +1276,13 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
                           onClick={() => setPreviewItem({ url: displayUrl, originalUrl: url, task, index: idx })}
                         />
                         <div className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-slate-950/60 via-slate-950/20 to-transparent opacity-0 transition-opacity duration-200 group-hover:opacity-100" />
-                        <div className="absolute bottom-2.5 right-2.5 z-10 flex items-center gap-1.5">
+                        <div className="absolute bottom-2.5 right-2.5 z-10 flex flex-wrap justify-end items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setEditingArtwork({ task, index: idx })}
+                            className="inline-flex h-8 items-center gap-1 rounded-lg bg-white/95 px-2.5 text-[11px] font-semibold text-indigo-700 shadow-md hover:bg-white"
+                            title="圈选局部、改字、8K 定稿"
+                          ><Brush className="size-3.5" />精修 / 定稿</button>
                           <button
                             type="button"
                             disabled={isDownloading}
@@ -1341,13 +1355,19 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
                   {task.resolution.toLowerCase() === '8k' && (
                     <span className="text-indigo-500">· 8K PNG 原图较大，建议点击下载保存</span>
                   )}
+                  {task.nano && <span>{task.nano.actual_cny == null ? `· 预计约 ¥${task.nano.estimated_cny.toFixed(2)}` : `· 实扣 ¥${task.nano.actual_cny.toFixed(2)}`}</span>}
+                  {task.nano?.source_task_id && <button type="button" className="text-indigo-600 hover:underline" onClick={() => document.getElementById(`task-${task.nano?.source_task_id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>查看来源 #{task.nano.source_task_id}</button>}
                   {task.completed_at && <span>· 完成于 {formatTime(task.completed_at)}</span>}
                 </div>
               </div>
             ) : isFailed ? (
               <div className="inline-flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50/85 px-4 py-3 text-xs font-medium text-rose-700">
                 <AlertCircle className="mt-0.5 size-4 shrink-0 text-rose-600" />
-                <span>{task.error_message || '生成失败'}</span>
+                <div>
+                  <p>{task.error_message || '生成失败'}</p>
+                  {task.nano?.actual_cny != null && <p className="mt-1">已完成步骤实扣 ¥{task.nano.actual_cny.toFixed(2)}</p>}
+                  {task.result_urls.length > 0 && <a className="mt-1 inline-block underline" href={artworkResultUrl(task.id, 0) + '?attachment=1'}>下载 2K 中间图</a>}
+                </div>
               </div>
             ) : (
               <div
@@ -1365,10 +1385,10 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
                   </span>
                   <div className="min-w-0">
                     <p className="text-xs font-semibold text-slate-900">
-                      {task.status === 'submitted' ? '已提交，准备生成…' : '正在绘制图像…'}
+                      {task.status === 'queued' ? '8K 定稿排队中…' : task.status === 'submitted' ? '已提交，正在连接模型…' : task.nano?.action === 'upscale' ? `正在进行 ${task.nano.tier} 超分…` : task.nano?.action === 'mask' ? '正在修改圈选区域…' : '正在绘制图像…'}
                     </p>
                     <p className="mt-0.5 text-[11px] text-slate-500 tabular-nums">
-                      {formatSizeLabel(task.size)} · {task.resolution.toUpperCase()} · {task.resolution.toLowerCase() === '8k' ? '约需 2–3 分钟' : '约需 30–60 秒'}
+                      {formatSizeLabel(task.size)} · {task.resolution.toUpperCase()} · {task.nano ? `预计约 ¥${task.nano.estimated_cny.toFixed(2)}` : task.resolution.toLowerCase() === '8k' ? '约需 2–3 分钟' : '约需 30–60 秒'}
                     </p>
                   </div>
                 </div>
@@ -1388,20 +1408,17 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
     );
   }
 
-  const isKlingModel = modelFamily === 'kling';
   const isSeedreamModel = modelFamily === 'seedream';
-  const activeSizeOptions = modelFamily === 'gpt' ? GPT_SIZE_OPTIONS : KLING_SIZE_OPTIONS;
-  const activeMaxRefImages = isKlingModel
-    ? MAX_REFERENCE_IMAGES_KLING
-    : isSeedreamModel
-      ? MAX_REFERENCE_IMAGES_SEEDREAM
-      : MAX_REFERENCE_IMAGES_GPT;
+  const isNanoModel = modelFamily === 'nano';
+  const activeSizeOptions = isSeedreamModel ? SEEDREAM_SIZE_OPTIONS : isNanoModel ? NANO_SIZE_OPTIONS : GPT_SIZE_OPTIONS;
+  const activeMaxRefImages = isSeedreamModel ? MAX_REFERENCE_IMAGES_SEEDREAM : isNanoModel ? NANO_MAX_REFERENCES : MAX_REFERENCE_IMAGES_GPT;
   const activeRatioDims = getRatioPreviewDims(size);
-  const priceEstimate = estimateImageGenerationPrice({
+  const priceEstimate = isNanoModel
+    ? { cny: nanoYuan(nanoResolution), tooltip: '按 APIMart 黄金价和 1 美元兑 6.67 元估算，参考图等按实际账单结算' }
+    : estimateImageGenerationPrice({
     modelFamily,
     size,
     generationMode,
-    klingResolution,
     seedreamResolution,
     refImageCount: referenceImages.length,
   });
@@ -1522,28 +1539,18 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
           </div>
 
           {/* 出图模式 / 分辨率分段切换 */}
-          {isKlingModel ? (
-            <div className="inline-flex rounded-xl bg-slate-100/90 p-0.5 ring-1 ring-slate-200/60">
-              {KLING_RESOLUTIONS.map((opt) => {
-                const isSelected = klingResolution === opt.value;
-                return (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    onClick={() => setKlingResolution(opt.value)}
-                    title={opt.description}
-                    className={cn(
-                      'inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg px-2.5 text-xs font-medium transition-all',
-                      isSelected
-                        ? 'bg-white text-indigo-700 shadow-2xs ring-1 ring-indigo-100'
-                        : 'text-slate-500 hover:text-slate-800'
-                    )}
-                  >
-                    <span>{opt.label}</span>
-                    {opt.value === '8K' && <span className="text-[10px] opacity-65">超清</span>}
+          {isNanoModel ? (
+            <div className="inline-flex flex-wrap items-center gap-2">
+              <div className="inline-flex rounded-xl bg-slate-100/90 p-0.5 ring-1 ring-slate-200/60">
+                {(Object.keys(NANO_PRICES) as NanoTier[]).map((tier) => (
+                  <button key={tier} type="button" aria-pressed={nanoResolution === tier} onClick={() => setNanoResolution(tier)}
+                    className={cn('h-7 rounded-lg px-2.5 text-xs font-medium', nanoResolution === tier ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-500 hover:text-slate-800')}>
+                    {tier}{tier === '1K' ? ' 草稿' : ''}
                   </button>
-                );
-              })}
+                ))}
+              </div>
+              <button type="button" role="switch" aria-checked={nanoTransparent} onClick={() => setNanoTransparent((value) => !value)}
+                className={cn('h-8 rounded-xl border px-2.5 text-xs font-medium', nanoTransparent ? 'border-indigo-300 bg-indigo-50 text-indigo-700' : 'border-slate-200 text-slate-600')}>透明底</button>
             </div>
           ) : isSeedreamModel ? (
             <div className="inline-flex items-center gap-2">
@@ -1616,6 +1623,16 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
             </div>
           )}
 
+          {isNanoModel && (
+            <>
+              <input type="file" accept="image/png,image/jpeg,image/webp" hidden ref={artworkUploadRef} onChange={(event) => void handleUploadForUpscale(event)} />
+              <button type="button" disabled={isUploadingArtwork} onClick={() => artworkUploadRef.current?.click()}
+                className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-indigo-200 px-2.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-50 disabled:opacity-50">
+                {isUploadingArtwork ? <Loader2 className="size-3.5 animate-spin" /> : <ZoomIn className="size-3.5" />}上传图片超分
+              </button>
+            </>
+          )}
+
           {/* 预计单张价格 */}
           <span
             title={priceEstimate.tooltip}
@@ -1675,11 +1692,7 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
                 void handleSubmit();
               }
             }}
-            placeholder={
-              isKlingModel
-                ? '描述你想生成的画面…（可灵 V4 支持最多 10 张参考图，可用 @Image1 引用）'
-                : '描述你想生成的画面…（支持拖拽参考图）'
-            }
+            placeholder="描述你想生成的画面…（支持拖拽参考图）"
             rows={4}
             className="min-h-[104px] max-h-56 flex-1 resize-y overflow-y-auto bg-transparent px-3.5 py-2.5 text-[15px] leading-relaxed text-slate-800 outline-none placeholder:text-slate-400"
           />
@@ -1814,7 +1827,7 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
       <input
         ref={fileInputRef}
         type="file"
-        accept={isKlingModel ? 'image/png,image/jpeg,image/gif,image/webp' : 'image/png,image/jpeg,image/webp'}
+        accept="image/png,image/jpeg,image/webp"
         multiple
         onChange={handleFileSelect}
         className="hidden"
@@ -1972,6 +1985,20 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
           {inputArea}
         </main>
       </div>
+
+      {editingArtwork && (
+        <NanoArtworkEditor
+          key={`${editingArtwork.task.id}-${editingArtwork.index}`}
+          task={editingArtwork.task}
+          index={editingArtwork.index}
+          onClose={() => setEditingArtwork(null)}
+          onTask={(task) => {
+            setEditingArtwork(null);
+            setTasks((previous) => [task, ...previous]);
+            setToastMessage(task.nano?.action === 'upscale' ? '8K 定稿已加入后台队列' : '精修已提交，原图保留在历史记录');
+          }}
+        />
+      )}
 
       {/* Image Preview Lightbox */}
       <AnimatePresence>

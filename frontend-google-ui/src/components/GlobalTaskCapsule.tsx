@@ -1,6 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CheckCircle2, ChevronDown, ChevronUp, Minimize2, X } from 'lucide-react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Activity, ChevronDown, ChevronRight, ChevronUp, CircleCheck, Film, ListChecks, Minimize2, X } from 'lucide-react';
+import type { CreativeTaskDestination } from '../lib/taskCapsuleNavigation';
 import { loadOrCreateDeviceId } from '../lib/voiceStorage';
+import { getKelongDeviceId, querySeedanceTask } from '../lib/creative';
+import { CREATIVE_TASK_ACTIVITY_EVENT, readCreativeActivities, VIDEO_ACTIVITY_PREFIX } from '../lib/creativeTaskActivity';
 
 export type BackgroundTaskTargetPage =
   | 'creative-video'
@@ -11,10 +14,10 @@ export type BackgroundTaskTargetPage =
 
 export interface BackgroundTaskItem {
   id: string;
-  module: 'creative' | 'copy_transfer' | 'voice_transfer' | 'copywriting';
+  module: 'creative' | 'creative_manual' | 'copy_transfer' | 'voice_transfer' | 'copywriting';
   label: string;
   title: string;
-  status: 'running' | 'paused' | 'completed' | 'failed';
+  status: 'running' | 'paused' | 'completed' | 'failed' | 'unconfirmed' | 'stopped';
   activeCount?: number;
   completed: number;
   failed: number;
@@ -24,6 +27,7 @@ export interface BackgroundTaskItem {
   targetPage: BackgroundTaskTargetPage;
   actionLabel: string;
   updatedAt: number;
+  destination?: CreativeTaskDestination;
 }
 
 interface BackgroundTasksSummary {
@@ -36,51 +40,31 @@ interface BackgroundTasksSummary {
 
 interface GlobalTaskCapsuleProps {
   currentPage: string;
-  onNavigate: (page: BackgroundTaskTargetPage) => void;
+  onNavigate: (page: BackgroundTaskTargetPage, destination?: CreativeTaskDestination) => void;
 }
 
-const MINIMIZED_STORAGE_KEY = 'kelongai.taskCapsule.minimized';
+const STATUS = {
+  failed: { label: '失败', priority: 0, color: 'text-rose-300', border: 'border-rose-400/45', dot: 'bg-rose-400' },
+  unconfirmed: { label: '待确认', priority: 1, color: 'text-amber-300', border: 'border-amber-400/45', dot: 'bg-amber-400' },
+  running: { label: '进行中', priority: 2, color: 'text-cyan-200', border: 'border-cyan-400/40', dot: 'bg-cyan-300' },
+  paused: { label: '已暂停', priority: 3, color: 'text-amber-300', border: 'border-amber-400/45', dot: 'bg-amber-400' },
+  stopped: { label: '已停止', priority: 4, color: 'text-slate-300', border: 'border-slate-400/45', dot: 'bg-slate-400' },
+  completed: { label: '已完成', priority: 5, color: 'text-emerald-300', border: 'border-emerald-400/40', dot: 'bg-emerald-400' },
+} as const;
 
-function formatPillSummary(items: BackgroundTaskItem[]): string {
-  const running = items.filter((item) => item.status === 'running' || item.status === 'paused');
-  if (running.length > 0) {
-    const parts = running.slice(0, 2).map((item) => {
-      if (item.module === 'creative') {
-        return `视频 ${item.completed}/${item.total}`;
-      }
-      if (item.module === 'copy_transfer') {
-        return `文案 ${item.activeCount || item.total}`;
-      }
-      if (item.module === 'voice_transfer') {
-        return `音色 ${item.activeCount || item.total}`;
-      }
-      return `创作 ${item.activeCount || item.total}`;
-    });
-    if (running.length > 2) parts.push(`+${running.length - 2}`);
-    return parts.join(' · ');
-  }
+const actionStyle = 'inline-flex shrink-0 items-center gap-0.5 rounded-md px-2 py-1.5 text-[11px] font-semibold text-cyan-200 hover:bg-cyan-300/12 focus-visible:outline-2 focus-visible:outline-cyan-200';
 
-  const first = items[0];
-  if (!first) return '';
-  if (first.module === 'creative' && first.status === 'completed') {
-    return `视频 ${first.completed}/${first.total} 完成 · 去挑片`;
-  }
-  if (first.status === 'failed') {
-    return `${first.label} 失败`;
-  }
-  return `${first.label} 已完成`;
+function isActive(item: BackgroundTaskItem) {
+  return item.status === 'running' || item.status === 'paused';
 }
 
 export default function GlobalTaskCapsule({ currentPage, onNavigate }: GlobalTaskCapsuleProps) {
   const [summary, setSummary] = useState<BackgroundTasksSummary | null>(null);
+  const [creativeItems, setCreativeItems] = useState<BackgroundTaskItem[]>([]);
   const [expanded, setExpanded] = useState(false);
-  const [minimized, setMinimized] = useState(() => {
-    try {
-      return sessionStorage.getItem(MINIMIZED_STORAGE_KEY) === '1';
-    } catch {
-      return false;
-    }
-  });
+  const [minimized, setMinimized] = useState(false);
+  const panelId = useId();
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
   const [dismissedKeys, setDismissedKeys] = useState<Record<string, number>>({});
   const rootRef = useRef<HTMLDivElement | null>(null);
   const deviceIdRef = useRef<string>('');
@@ -91,10 +75,14 @@ export default function GlobalTaskCapsule({ currentPage, onNavigate }: GlobalTas
     const deviceId = deviceIdRef.current;
     if (!deviceId) return;
     try {
+      const batchDeviceId = getKelongDeviceId();
       const res = await fetch('/api/background-tasks/summary', {
         method: 'GET',
         credentials: 'include',
-        headers: { 'X-Device-Id': deviceId },
+        headers: {
+          'X-Device-Id': deviceId,
+          ...(batchDeviceId ? { 'X-Painting-Device-Id': batchDeviceId } : {}),
+        },
       });
       if (!res.ok) return;
       const data = (await res.json()) as BackgroundTasksSummary;
@@ -107,23 +95,25 @@ export default function GlobalTaskCapsule({ currentPage, onNavigate }: GlobalTas
   }, []);
 
   const visibleItems = useMemo(() => {
-    const items = summary?.items || [];
-    return items.filter((item) => {
-      if (item.status === 'running' || item.status === 'paused') return true;
-      const dismissedAt = dismissedKeys[item.id];
-      return !dismissedAt || item.updatedAt > dismissedAt;
-    });
-  }, [summary, dismissedKeys]);
+    const items = [...(summary?.items || []), ...creativeItems];
+    return items.filter((item) => isActive(item) || item.updatedAt > (dismissedKeys[item.id] ?? 0))
+      .sort((a, b) => STATUS[a.status].priority - STATUS[b.status].priority || b.updatedAt - a.updatedAt);
+  }, [summary, creativeItems, dismissedKeys]);
 
-  const runningItems = useMemo(
-    () => visibleItems.filter((item) => item.status === 'running' || item.status === 'paused'),
-    [visibleItems],
-  );
-  const hasRunning = runningItems.length > 0;
-  const totalFailed = useMemo(
-    () => visibleItems.reduce((sum, item) => sum + (item.failed || 0), 0),
-    [visibleItems],
-  );
+  const runningCount = visibleItems.filter((item) => item.status === 'running').length;
+  const pausedCount = visibleItems.filter((item) => item.status === 'paused').length;
+  const hasRunning = runningCount + pausedCount > 0;
+  const failedCount = visibleItems.filter((item) => item.status === 'failed').length;
+  const unconfirmedCount = visibleItems.filter((item) => item.status === 'unconfirmed').length;
+  const stoppedCount = visibleItems.filter((item) => item.status === 'stopped').length;
+  const completedCount = visibleItems.filter((item) => item.status === 'completed').length;
+
+  useEffect(() => {
+    if (visibleItems.length === 0) {
+      setExpanded(false);
+      setMinimized(false);
+    }
+  }, [visibleItems.length]);
 
   useEffect(() => {
     void fetchSummary();
@@ -148,6 +138,46 @@ export default function GlobalTaskCapsule({ currentPage, onNavigate }: GlobalTas
     };
   }, [fetchSummary, hasRunning]);
 
+  useEffect(() => {
+    let polling = false;
+    const refresh = () => {
+      if (document.hidden) return;
+      const { items, dueVideoIds } = readCreativeActivities();
+      setCreativeItems(items.map((item) => ({
+        ...item,
+        module: 'creative_manual',
+        title: item.label,
+        completed: Number(item.status === 'completed'),
+        failed: Number(item.status === 'failed'),
+        total: 1,
+        percent: item.status === 'running' ? 0 : 100,
+        targetPage: 'creative-video',
+        actionLabel: '查看',
+      })));
+      if (!polling && dueVideoIds.length > 0) {
+        polling = true;
+        // The video page already polls its selected task. Only query tasks whose last check is stale.
+        void Promise.allSettled(dueVideoIds.slice(0, 2).map((id) => querySeedanceTask(id))).finally(() => {
+          polling = false;
+        });
+      }
+    };
+    const onStorage = (event: StorageEvent) => {
+      if (event.key?.startsWith(VIDEO_ACTIVITY_PREFIX)) refresh();
+    };
+    refresh();
+    const timer = window.setInterval(refresh, 4000);
+    window.addEventListener(CREATIVE_TASK_ACTIVITY_EVENT, refresh);
+    window.addEventListener('storage', onStorage);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener(CREATIVE_TASK_ACTIVITY_EVENT, refresh);
+      window.removeEventListener('storage', onStorage);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, []);
+
   // Collapse card on outside click or Escape.
   useEffect(() => {
     if (!expanded) return;
@@ -157,7 +187,10 @@ export default function GlobalTaskCapsule({ currentPage, onNavigate }: GlobalTas
       }
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setExpanded(false);
+      if (event.key === 'Escape') {
+        setExpanded(false);
+        triggerRef.current?.focus();
+      }
     };
     document.addEventListener('pointerdown', onPointerDown);
     document.addEventListener('keydown', onKeyDown);
@@ -167,228 +200,146 @@ export default function GlobalTaskCapsule({ currentPage, onNavigate }: GlobalTas
     };
   }, [expanded]);
 
-  const updateMinimized = (next: boolean) => {
-    setMinimized(next);
-    if (next) setExpanded(false);
-    try {
-      if (next) sessionStorage.setItem(MINIMIZED_STORAGE_KEY, '1');
-      else sessionStorage.removeItem(MINIMIZED_STORAGE_KEY);
-    } catch { /* ignore */ }
-  };
-
-  const dismissCompleted = () => {
-    const next: Record<string, number> = { ...dismissedKeys };
-    for (const item of visibleItems) {
-      if (item.status !== 'running' && item.status !== 'paused') {
-        next[item.id] = item.updatedAt || Date.now();
-      }
-    }
-    setDismissedKeys(next);
+  const dismissFinished = () => {
+    setDismissedKeys((previous) => ({
+      ...previous,
+      ...Object.fromEntries(visibleItems.filter((item) => !isActive(item)).map((item) => [item.id, item.updatedAt])),
+    }));
     setExpanded(false);
+    triggerRef.current?.focus();
   };
 
-  if (visibleItems.length === 0) return null;
+  const first = visibleItems[0];
+  if (!first) return null;
 
-  const isAllDone = !hasRunning && visibleItems.every((item) => item.status === 'completed');
-  const isAllFailed = !hasRunning && visibleItems.every((item) => item.status === 'failed');
-  const pillText = formatPillSummary(visibleItems);
+  const attentionCount = failedCount + unconfirmedCount;
+  const canDismiss = completedCount + stoppedCount + attentionCount > 0;
+  const singleActive = visibleItems.length === 1 && first.status === 'running';
+  const primaryText = singleActive
+    ? (first.module === 'creative' ? `视频批量 ${first.completed}/${first.total}` : first.detail)
+    : [
+        runningCount > 0 && `${runningCount} 项进行中`,
+        pausedCount > 0 && `${pausedCount} 项已暂停`,
+        !hasRunning && !attentionCount && stoppedCount > 0 && `${stoppedCount} 项已停止`,
+        !hasRunning && !attentionCount && completedCount > 0 && `${completedCount} 项已完成`,
+      ].filter(Boolean).join(' · ');
+  const tone = STATUS[first.status];
 
   return (
-    <div
-      ref={rootRef}
-      className="fixed bottom-3.5 right-4 z-30 flex flex-col items-end gap-2 select-none"
-      aria-live="polite"
-    >
+    <div ref={rootRef} className="fixed bottom-3.5 right-4 z-30 flex w-max max-w-[calc(100vw-2rem)] flex-col items-end gap-2 text-slate-100">
       {expanded && !minimized && (
-        <div className="w-[276px] overflow-hidden rounded-2xl border border-slate-200/90 bg-white/95 shadow-[0_14px_38px_-10px_rgba(15,23,42,0.18)] backdrop-blur-md">
-          <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50/80 px-3 py-2">
-            <div className="flex items-center gap-1.5">
-              <span className="text-xs font-bold text-slate-800">本机后台任务</span>
-              <span className="text-[11px] text-slate-400">仅此电脑</span>
+        <section
+          id={panelId}
+          aria-label="本机任务"
+          className="flex max-h-[min(32rem,calc(100dvh-5rem))] w-[min(23rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl border border-cyan-400/40 bg-[#091a2b] shadow-[0_15px_42px_-12px_#020b18]"
+        >
+          <header className="flex flex-wrap items-center justify-between gap-1 border-b border-[#294255] bg-[#10263a] px-3 py-2">
+            <div className="flex items-center gap-2">
+              <ListChecks className="size-4 text-cyan-200" aria-hidden="true" />
+              <h2 className="text-sm font-bold">本机任务</h2>
+              <span className="text-[11px] text-slate-300">仅此设备</span>
             </div>
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() => updateMinimized(true)}
-                title="缩成小圆点"
-                className="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-slate-400 transition hover:bg-slate-200/70 hover:text-slate-700"
-              >
-                <Minimize2 className="size-3" />
-                最小化
+            <div className="flex items-center">
+              <button type="button" className={actionStyle} onClick={() => { setMinimized(true); setExpanded(false); }}>
+                <Minimize2 className="size-3" aria-hidden="true" /> 最小化
               </button>
-              <button
-                type="button"
-                onClick={() => setExpanded(false)}
-                className="rounded-md px-1.5 py-0.5 text-[11px] font-medium text-slate-400 transition hover:bg-slate-200/70 hover:text-slate-700"
-              >
-                收起
+              <button type="button" className={actionStyle} onClick={() => { setExpanded(false); triggerRef.current?.focus(); }}>
+                <ChevronUp className="size-3" aria-hidden="true" /> 收起
               </button>
             </div>
-          </div>
+          </header>
 
-          <div className="max-h-64 space-y-1.5 overflow-y-auto p-2">
+          <ul className="min-h-0 divide-y divide-[#243d50] overflow-y-auto px-3">
             {visibleItems.map((item) => {
-              const isItemRunning = item.status === 'running';
-              const isItemCompleted = item.status === 'completed';
-              const isItemFailed = item.status === 'failed';
-              const dotClass = isItemRunning
-                ? 'bg-indigo-500'
-                : isItemCompleted
-                  ? 'bg-emerald-500'
-                  : isItemFailed
-                    ? 'bg-rose-500'
-                    : 'bg-amber-500';
-              const barClass = isItemCompleted
-                ? 'bg-emerald-500'
-                : isItemFailed
-                  ? 'bg-rose-500'
-                  : 'bg-gradient-to-r from-indigo-500 to-violet-500';
-              const isAlreadyHere = currentPage === item.targetPage;
+              const status = STATUS[item.status];
+              const isBatch = item.module === 'creative';
+              const destination = item.destination ?? (isBatch && item.id.startsWith('creative:')
+                ? { kind: 'batch' as const, id: item.id.slice('creative:'.length) }
+                : undefined);
+              const target = destination ? 'creative-video' : item.targetPage;
+              const action = item.status === 'unconfirmed' ? '核对任务' : destination?.kind === 'batch' ? '查看批次'
+                : item.status === 'failed' && destination ? '查看原因' : destination?.kind === 'analysis' ? '查看分析' : destination?.kind === 'video' ? '查看生成' : item.actionLabel;
+              const progress = isBatch && item.total > 0 && isActive(item)
+                ? Math.min(100, Math.round(item.completed / item.total * 100))
+                : null;
+              const detail = isBatch && item.total > 0
+                ? `${item.title} · 已出片 ${item.completed}/${item.total}${item.failed ? ` · 失败 ${item.failed}` : ''}`
+                : item.detail;
 
               return (
-                <div
-                  key={item.id}
-                  className={`space-y-1.5 rounded-xl border p-2.5 ${
-                    isItemCompleted
-                      ? 'border-emerald-100 bg-emerald-50/55'
-                      : isItemFailed
-                        ? 'border-rose-100 bg-rose-50/50'
-                        : 'border-slate-100 bg-slate-50/75'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex min-w-0 items-center gap-1.5">
-                      <span className={`size-2 shrink-0 rounded-full ${dotClass}`} />
-                      <span className="truncate text-xs font-bold text-slate-800">{item.label}</span>
-                      {item.module === 'creative' && (
-                        <span className="shrink-0 text-xs font-semibold tabular-nums text-indigo-600">
-                          {item.completed}/{item.total}
-                        </span>
-                      )}
-                      {item.failed > 0 && (
-                        <span className="shrink-0 rounded-full bg-rose-50 px-1.5 text-[11px] font-semibold text-rose-600">
-                          {item.failed} 败
-                        </span>
-                      )}
+                <li key={item.id} className="flex gap-2.5 py-2.5">
+                  {isBatch || destination?.kind === 'video'
+                    ? <Film className={`mt-0.5 size-4 shrink-0 ${status.color}`} aria-hidden="true" />
+                    : <Activity className={`mt-0.5 size-4 shrink-0 ${status.color}`} aria-hidden="true" />}
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
+                      <span className="text-xs font-bold">{item.label}</span>
+                      <span className={`rounded border px-1.5 py-px text-[10px] font-semibold ${status.color} ${status.border}`}>
+                        {status.label}
+                      </span>
+                      {!isBatch && item.failed > 0 && isActive(item) && <span className="text-[10px] text-rose-300">失败 {item.failed}</span>}
                     </div>
-                    {!isAlreadyHere && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setExpanded(false);
-                          onNavigate(item.targetPage);
-                        }}
-                        className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold transition ${
-                          isItemCompleted
-                            ? 'border border-emerald-200 bg-white text-emerald-700 hover:bg-emerald-100'
-                            : 'text-indigo-600 hover:bg-indigo-50 hover:text-indigo-800'
-                        }`}
-                      >
-                        {item.actionLabel} →
-                      </button>
+                    <p className="mt-1 break-words text-xs leading-5 text-slate-300">{detail}</p>
+                    {progress !== null && (
+                      <div className="mt-1 flex items-center gap-2">
+                        <div role="progressbar" aria-label="视频出片进度" aria-valuenow={progress} className="h-1.5 flex-1 overflow-hidden rounded-full bg-[#284055]">
+                          <div className="h-full rounded-full bg-cyan-300 transition-[width] motion-reduce:transition-none" style={{ width: `${progress}%` }} />
+                        </div>
+                        <span className="text-[11px] tabular-nums text-slate-300">{progress}%</span>
+                      </div>
                     )}
                   </div>
-
-                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200/80">
-                    <div
-                      className={`h-full rounded-full transition-all duration-500 ${barClass}`}
-                      style={{ width: `${Math.max(4, Math.min(100, item.percent || 0))}%` }}
-                    />
-                  </div>
-
-                  <div className="truncate text-[11px] text-slate-500" title={item.detail}>
-                    {item.detail}
-                  </div>
-                </div>
+                  {(destination || currentPage !== target) && (
+                    <button type="button" className={`${actionStyle} self-start`} onClick={() => {
+                      setExpanded(false);
+                      onNavigate(target, destination);
+                    }}>
+                      {action}<ChevronRight className="size-3" aria-hidden="true" />
+                    </button>
+                  )}
+                </li>
               );
             })}
-          </div>
-        </div>
+          </ul>
+          {canDismiss && (
+            <footer className="flex justify-end border-t border-[#294255] px-3 py-1">
+              <button type="button" className={actionStyle} onClick={dismissFinished}>清除提示</button>
+            </footer>
+          )}
+        </section>
       )}
 
-      {minimized ? (
+      <div className={`flex max-w-full items-center rounded-full border bg-[#091a2b] shadow-[0_6px_20px_-7px_#020b18] ${tone.border}`}>
         <button
+          ref={triggerRef}
           type="button"
-          onClick={() => updateMinimized(false)}
-          title="展开本机后台任务状态"
-          className={`relative flex size-9 items-center justify-center rounded-full border bg-white/95 shadow-md backdrop-blur-md transition hover:scale-105 ${
-            isAllDone
-              ? 'border-emerald-300 text-emerald-600'
-              : isAllFailed
-                ? 'border-rose-300 text-rose-600'
-                : 'border-indigo-200 text-indigo-700'
-          }`}
+          title={minimized ? '展开本机任务' : undefined}
+          aria-label={minimized ? '展开本机任务' : undefined}
+          aria-expanded={expanded}
+          aria-controls={expanded ? panelId : undefined}
+          onClick={() => { setMinimized(false); setExpanded(!expanded); }}
+          className="flex min-h-9 min-w-0 items-center gap-2 rounded-full px-3 text-xs font-semibold focus-visible:outline-2 focus-visible:outline-cyan-200"
         >
-          {hasRunning && (
-            <span className="absolute inline-flex size-5 animate-ping rounded-full bg-indigo-400 opacity-30" />
+          {first.status === 'completed'
+            ? <CircleCheck className="size-4 shrink-0 text-emerald-300" aria-hidden="true" />
+            : <span className={`size-2 shrink-0 rounded-full ${tone.dot}`} aria-hidden="true" />}
+          {minimized ? <span>{hasRunning ? runningCount + pausedCount : visibleItems.length}</span> : (
+            <>
+              <span role="status" className="min-w-0 truncate tabular-nums">
+                {primaryText}
+                {failedCount > 0 && <span className="text-rose-300">{primaryText ? ' · ' : ''}{failedCount} 项失败</span>}
+                {unconfirmedCount > 0 && <span className="text-amber-300">{primaryText || failedCount ? ' · ' : ''}{unconfirmedCount} 项待确认</span>}
+              </span>
+              {expanded ? <ChevronDown className="size-3.5 shrink-0 text-cyan-200" aria-hidden="true" /> : <ChevronUp className="size-3.5 shrink-0 text-cyan-200" aria-hidden="true" />}
+            </>
           )}
-          <span className="relative text-xs font-extrabold tabular-nums">
-            {hasRunning ? runningItems.length : isAllDone ? '✓' : '!'}
-          </span>
         </button>
-      ) : (
-        <div
-          role="button"
-          tabIndex={0}
-          onClick={() => setExpanded((prev) => !prev)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
-              setExpanded((prev) => !prev);
-            }
-          }}
-          className={`flex h-8 cursor-pointer items-center gap-2 rounded-full border pl-2.5 pr-2 backdrop-blur-md transition-all ${
-            isAllDone
-              ? 'border-emerald-300/90 bg-emerald-50/95 shadow-[0_6px_20px_-6px_rgba(16,185,129,0.28)] hover:border-emerald-400'
-              : isAllFailed
-                ? 'border-rose-200/90 bg-rose-50/95 shadow-[0_6px_20px_-6px_rgba(244,63,94,0.24)] hover:border-rose-300'
-                : 'border-indigo-200/90 bg-white/92 shadow-[0_6px_20px_-6px_rgba(79,70,229,0.24)] hover:border-indigo-300 hover:bg-white'
-          }`}
-        >
-          {hasRunning ? (
-            <span className="relative flex size-2 shrink-0">
-              <span className="absolute inline-flex size-full animate-ping rounded-full bg-indigo-400 opacity-75" />
-              <span className="relative inline-flex size-2 rounded-full bg-indigo-600" />
-            </span>
-          ) : isAllDone ? (
-            <CheckCircle2 className="size-3.5 shrink-0 text-emerald-600" />
-          ) : (
-            <span className="size-2 shrink-0 rounded-full bg-rose-500" />
-          )}
-
-          <span className={`whitespace-nowrap text-xs font-semibold tabular-nums ${
-            isAllDone ? 'text-emerald-800' : isAllFailed ? 'text-rose-700' : 'text-slate-700'
-          }`}>
-            {pillText}
-          </span>
-
-          {totalFailed > 0 && hasRunning && (
-            <span className="whitespace-nowrap rounded-full border border-rose-200/80 bg-rose-50 px-1.5 text-[11px] font-bold text-rose-600">
-              {totalFailed} 败
-            </span>
-          )}
-
-          {expanded ? (
-            <ChevronDown className="size-3.5 text-slate-400" />
-          ) : (
-            <ChevronUp className="size-3.5 text-slate-400" />
-          )}
-
-          {!hasRunning && (
-            <button
-              type="button"
-              title="关闭提示"
-              onClick={(e) => {
-                e.stopPropagation();
-                dismissCompleted();
-              }}
-              className="rounded-full p-0.5 text-slate-400 transition hover:bg-black/5 hover:text-slate-700"
-            >
-              <X className="size-3" />
-            </button>
-          )}
-        </div>
-      )}
+        {!minimized && !hasRunning && canDismiss && (
+          <button type="button" aria-label="清除任务提示" className="mr-1.5 rounded-full p-1.5 text-slate-300 hover:bg-cyan-300/12 focus-visible:outline-2 focus-visible:outline-cyan-200" onClick={dismissFinished}>
+            <X className="size-3.5" aria-hidden="true" />
+          </button>
+        )}
+      </div>
     </div>
   );
 }

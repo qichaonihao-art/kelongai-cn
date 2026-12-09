@@ -13,6 +13,14 @@ export interface ImageTask {
   error_message: string;
   created_at: number;
   completed_at: number | null;
+  nano?: {
+    tier: string;
+    action: 'generate' | 'mask' | 'upscale';
+    estimated_cny: number;
+    actual_cny?: number | null;
+    source_task_id?: number;
+    source_index?: number;
+  } | null;
 }
 
 export interface ImageConfigStatus {
@@ -133,6 +141,10 @@ export async function createImageTask(
     resolution?: string;
     n?: number;
     background?: 'transparent' | 'opaque';
+    nanoAction?: 'mask' | 'upscale';
+    source?: { id?: number; index?: number; width: number; height: number };
+    uploadedSource?: string;
+    mask?: string;
   }
 ): Promise<ImageTask> {
   const response = await fetch('/api/image/tasks', {
@@ -144,6 +156,13 @@ export async function createImageTask(
       size,
       generation_mode: generationMode,
       image_urls: imageUrls,
+      nano_action: options?.nanoAction,
+      source_task_id: options?.source?.id,
+      source_index: options?.source?.index,
+      source_width: options?.source?.width,
+      source_height: options?.source?.height,
+      mask_url: options?.mask,
+      uploaded_source: options?.uploadedSource,
       ...(options?.model ? { model: options.model } : {}),
       ...(options?.resolution ? { resolution: options.resolution } : {}),
       ...(options?.n !== undefined ? { n: options.n } : {}),
@@ -154,13 +173,12 @@ export async function createImageTask(
   if (!response.ok) {
     throw new Error(buildErrorMessage(json, '创建图片生成任务失败'));
   }
-  const task = json?.task;
-  if (task) {
-    if (localTaskId !== undefined) {
-      replaceImageTaskSnapshot(localTaskId, task);
-    } else {
-      saveImageTaskSnapshot(task);
-    }
+  const task = json?.task as ImageTask | undefined;
+  if (!task || !Number.isSafeInteger(task.id)) throw new Error('图片生成服务未返回有效任务编号，请先查看任务记录');
+  if (localTaskId !== undefined) {
+    replaceImageTaskSnapshot(localTaskId, task);
+  } else {
+    saveImageTaskSnapshot(task);
   }
   return task;
 }
@@ -272,13 +290,9 @@ export async function getImageTasks(params?: {
 }
 
 export async function deleteImageTask(id: number): Promise<void> {
-  try {
-    await fetch(`/api/image/tasks/${id}`, {
-      method: 'DELETE',
-      credentials: 'include',
-    });
-  } catch {
-    // ignore backend delete errors
+  if (id > 0) {
+    const response = await fetch(`/api/image/tasks/${id}`, { method: 'DELETE', credentials: 'include' });
+    if (!response.ok) throw new Error(buildErrorMessage(await parseJsonSafely(response), '删除任务失败'));
   }
   const tasks = loadTasks();
   saveTasks(tasks.filter((t) => t.id !== id));

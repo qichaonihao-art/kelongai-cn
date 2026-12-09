@@ -1,3 +1,5 @@
+import type { CreativeTaskDestination } from '../lib/taskCapsuleNavigation';
+import { startReverseActivity } from '../lib/creativeTaskActivity';
 import { ORNAMENT_MARKER, ORNAMENT_STRUCTURE_VERSION, ornamentVideoReferenceGuide } from '../../../legacy-project/ornament-creative.mjs';
 import { resolvePaintingVideoLibraryFolder, type VideoLibraryFolderChoiceSource } from '@/src/lib/paintingVideoLibraryFolder';
 import PersonReplacementPanel from '@/src/components/PersonReplacementPanel';
@@ -151,6 +153,7 @@ interface CreativeCreationPageProps {
   onSwitchToVoiceTransfer?: () => void;
   onSwitchToCopyTransfer?: () => void;
   incomingClip?: IncomingCreativeClip | null;
+  taskDestination?: CreativeTaskDestination | null;
   onIncomingClipConsumed?: () => void;
 }
 
@@ -1719,7 +1722,7 @@ function renderAssistantMessageContent(content: string) {
   );
 }
 
-export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCopy, onSwitchToClip, onSwitchToVoiceTransfer, onSwitchToCopyTransfer, incomingClip, onIncomingClipConsumed }: CreativeCreationPageProps) {
+export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCopy, onSwitchToClip, onSwitchToVoiceTransfer, onSwitchToCopyTransfer, incomingClip, onIncomingClipConsumed, taskDestination }: CreativeCreationPageProps) {
   const initialSessionState = useMemo(() => {
     const sessions = loadSavedCreativeSessions();
     return {
@@ -1891,6 +1894,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
   const [paintingBatchDeletingRunId, setPaintingBatchDeletingRunId] = useState<string | null>(null);
   const [paintingBatchActionLoading, setPaintingBatchActionLoading] = useState<'pause' | 'resume' | 'stop' | null>(null);
   const [paintingBatchCreating, setPaintingBatchCreating] = useState(false);
+  const paintingBatchPollVersion = useRef(0);
   const paintingBatchPollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const paintingBatchModuleRef = useRef<HTMLDivElement | null>(null);
   const paintingBatchScrollRequestedRef = useRef(false);
@@ -4852,6 +4856,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
   }
 
   function clearPaintingBatchPoll() {
+    paintingBatchPollVersion.current += 1;
     if (paintingBatchPollTimerRef.current) {
       clearTimeout(paintingBatchPollTimerRef.current);
       paintingBatchPollTimerRef.current = null;
@@ -4860,8 +4865,10 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
 
   async function pollPaintingBatch(runId: string) {
     clearPaintingBatchPoll();
+    const version = paintingBatchPollVersion.current;
     try {
       const detail = await getPaintingBatchRun(runId);
+      if (version !== paintingBatchPollVersion.current) return;
       setPaintingBatchDetail(detail);
       setPaintingBatchActiveRunId(runId);
       setPaintingBatchListError('');
@@ -4869,6 +4876,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
         paintingBatchPollTimerRef.current = setTimeout(() => void pollPaintingBatch(runId), 3000);
       }
     } catch (error) {
+      if (version !== paintingBatchPollVersion.current) return;
       setPaintingBatchListError(error instanceof Error ? error.message : '读取批量任务进度失败');
       paintingBatchPollTimerRef.current = setTimeout(() => void pollPaintingBatch(runId), 5000);
     }
@@ -5316,6 +5324,41 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
   }, [reverseMode]);
 
   useEffect(() => () => clearPaintingBatchPoll(), []);
+
+  useEffect(() => {
+    if (!taskDestination) return;
+    if (taskDestination.kind === 'batch') {
+      setReverseMode('painting');
+      setPaintingBatchActiveRunId(taskDestination.id);
+      paintingBatchScrollRequestedRef.current = true;
+      void pollPaintingBatch(taskDestination.id);
+      return;
+    }
+
+    let elementId: string | undefined;
+    const fallback = taskDestination.kind === 'analysis' ? analysisScrollRef : seedanceTaskStatusRef;
+    if (taskDestination.kind === 'analysis') {
+      if (reverseMode === 'painting') setReverseMode(taskDestination.mode ?? 'direct');
+      if (taskDestination.id) elementId = `creative-analysis-${taskDestination.id}`;
+    } else if (taskDestination.id && taskDestination.id !== seedanceTask?.taskId) {
+      const historyItem = seedanceHistory.find((item) => item.taskId === taskDestination.id);
+      if (historyItem) {
+        setSelectedHistoryDate(toISODate(historyItem.savedAt));
+        elementId = `creative-video-task-${historyItem.taskId}`;
+        if (!historyItem.videoUrl && !isSeedanceTerminalStatus(historyItem.status)) {
+          void querySeedanceTask(historyItem.taskId).then(updateSeedanceHistoryTask).catch(() => {});
+        }
+      }
+    }
+    const frame = requestAnimationFrame(() => {
+      const target = (elementId && document.getElementById(elementId)) || fallback.current;
+      target?.scrollIntoView({ block: 'center', behavior: 'instant' });
+    });
+    return () => cancelAnimationFrame(frame);
+    // Only a new click from the capsule may change the selected record.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [taskDestination]);
+
 
   function computeSeedanceReferencesWithImages(images: SelectedCreativeMedia[]): SeedanceReferenceFile[] {
     const isSeedance25 = seedanceModel === 'doubao-seedance-2-5-260628';
@@ -5964,6 +6007,9 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
     setRequestError("");
     scrollAnalysisToBottom();
 
+    const finishActivity = selectedMedia?.kind === 'video' && (isVideoReversePrompt || isReplaceMode)
+      ? startReverseActivity(isReplaceMode ? 'replace' : 'direct', assistantMessageId)
+      : undefined;
     try {
       const answer = await sendCreativeMessage({
         question,
@@ -5986,10 +6032,12 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
         content: answer,
         pending: false,
       }));
+      finishActivity?.(true);
     } catch (error) {
       const errorMessage = error instanceof Error
         ? error.message
         : `${reverseModel === 'qwen' ? '千问' : '豆包'}回答失败`;
+      finishActivity?.(false, errorMessage.slice(0, 240));
       updateMessage(assistantMessageId, (message) => ({
         ...message,
         content: `生成失败：${errorMessage}`,
@@ -7757,6 +7805,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
                         {messages.filter((msg) => msg.id !== 'creative_welcome').map((msg) => (
                           <motion.div
                             key={msg.id}
+                            id={`creative-analysis-${msg.id}`}
                             initial={{ opacity: 0, y: 8 }}
                             animate={{ opacity: 1, y: 0 }}
                             className={cn("flex flex-col", msg.role === 'user' ? "items-end" : "items-start")}
@@ -8753,7 +8802,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
                                       ? Math.max(0, Math.floor(seedanceClock / 1000) - item.createdAt)
                                       : 0;
                                     return (
-                                      <div key={item.taskId} className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                                      <div key={item.taskId} id={`creative-video-task-${item.taskId}`} className="rounded-xl border border-slate-200 bg-slate-50 p-3">
                                         <div className="flex items-start justify-between gap-3">
                                           <div className="min-w-0 flex-1">
                                             <div className="line-clamp-2 text-xs font-black text-slate-700">

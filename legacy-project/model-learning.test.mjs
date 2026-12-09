@@ -177,6 +177,18 @@ test('filters test copies, preserves wording variants, supports playbook, produc
   assert.equal(list.total, 3);
   const vc = list.records.find(r => r.source === 'voice-clone' && r.text.includes('非常耐看'));
   assert.ok(vc.text.includes('非常耐看'));
+  assert.equal((await service.request('batch', { op: 'approve', ids: [vc.id] })).affected, 0);
+  assert.equal((await service.request('list')).records.find(r => r.id === vc.id).status, 'pending');
+
+  service.capture({ source: 'copy-transfer', learnable: false, text: '这是自动生成、未经同事确认的留存文案，只保留供日后核对版本。' });
+  const archived = (await service.request('list')).records.find(r => r.status === 'archived');
+  assert.equal((await service.request('batch', { op: 'retry', ids: [archived.id] })).affected, 0);
+  await assert.rejects(service.request('retry', { id: archived.id }), /只有提炼失败或待确认/);
+  assert.equal((await service.request('batch', { op: 'approve', ids: [archived.id] })).affected, 0);
+  assert.equal((await service.request('list')).records.find(r => r.id === archived.id).status, 'archived');
+  assert.equal((await service.request('save', { id: archived.id, analysis: { uncertain: false } })).status, 'review');
+  await service.request('delete', { id: archived.id });
+
 
   // Optimistic lock prevents silent overwrite on stale expectedUpdatedAt.
   await service.request('save', { id: vc.id, expectedUpdatedAt: vc.updatedAt, analysis: analysis('曾国藩老别名') });
@@ -199,6 +211,8 @@ test('filters test copies, preserves wording variants, supports playbook, produc
   await waitFor(() => service.creativeContext('曾国藩').includes('开头直接抛出房间空荡痛点'));
   const pbList = (await service.request('list')).playbook;
   assert.equal(pbList.length, 1);
+  await service.request('playbook-save', { ...pbList[0], content: '从家里真实使用场景开头', expectedUpdatedAt: pbList[0].updatedAt });
+  await assert.rejects(service.request('playbook-save', { ...pbList[0], enabled: false, expectedUpdatedAt: pbList[0].updatedAt }), /已被其他同事修改/);
   await service.request('playbook-delete', { id: pbList[0].id });
 
   // Batch disable & delete.
@@ -301,6 +315,39 @@ test('playbook synthesis shares foreground priority and single concurrency; inva
   assert.equal(final.length, 3);
   assert.ok(final.some(p => p.id === disabled.id && p.enabled === false));
   assert.ok(final.some(p => p.id === hook.id && p.content === '人工修订的开头要求' && p.source === 'human'));
+
+  const { job } = await service.request('playbook-synthesis-start');
+  assert.equal(job.status, 'running');
+  assert.equal((await service.request('playbook-synthesis-start')).job.id, job.id);
+  assert.equal((await service.request('playbook-synthesis-status')).job.id, job.id);
+  respond({ items: [{ dimension: 'avoid', content: '少用书面开场' }] });
+  const completed = await waitFor(async () => {
+    const status = (await service.request('playbook-synthesis-status')).job;
+    return status.status === 'completed' && status;
+  });
+  assert.equal(completed.added, 1);
+  assert.ok((await service.request('list')).playbook.some(p => p.content === '少用书面开场'));
+
+  const { job: badResponse } = await service.request('playbook-synthesis-start');
+  worker.postMessage({ type: 'test-response', status: 200, html: true });
+  const failed = await waitFor(async () => {
+    const status = (await service.request('playbook-synthesis-status')).job;
+    return status.status === 'failed' && status;
+  });
+  assert.equal(failed.id, badResponse.id);
+  assert.match(failed.error, /不是有效 JSON/);
+  assert.equal((await service.request('list')).playbook.length, 4);
+
+  const { job: interruptedJob } = await service.request('playbook-synthesis-start');
+  await worker.terminate();
+  const recovered = await waitFor(async () => {
+    try {
+      const status = (await service.request('playbook-synthesis-status')).job;
+      return status.status === 'interrupted' && status;
+    } catch { return false; }
+  });
+  assert.equal(recovered.id, interruptedJob.id);
+  assert.equal((await service.request('list')).playbook.length, 4);
 });
 
 
@@ -401,6 +448,23 @@ test('actual reference receipts persist, deduplicate source roles per request, c
   service = createModelLearning({ runtimeStateDir: root, apiKey: '', baseUrl: '' });
   assert.equal((await service.request('list')).records[0].referenceUsage.count, 2);
   assert.equal((await service.request('reference-uses')).total, 3);
+  service.recordReferenceUse({ selectionStatus: 'no_match', references: [] }, {
+    taskId: 'task-3', module: 'copywriting', stage: '创作', status: 'sent',
+  });
+  const { playbook } = await service.request('playbook-save', { dimension: 'hook', content: '先从真实房间说起' });
+  const ruleId = playbook[0].id;
+  service.recordReferenceUse({ selectionStatus: 'matched', references: [{ kind: 'playbook', id: ruleId }] }, {
+    taskId: 'task-4', module: 'copywriting', stage: '创作', status: 'sent',
+  });
+  const overview = (await service.request('list', { search: '不存在的记录' })).referenceUsageOverview;
+  assert.equal(overview.count, 3);
+  assert.equal(overview.taskCount, 2);
+  assert.deepEqual(overview.modules, [{ module: 'copy_transfer', count: 2 }, { module: 'copywriting', count: 1 }]);
+  assert.deepEqual(new Set(overview.recent.map(r => r.taskId)), new Set(['task-1', 'task-4']));
+  assert.equal((await service.request('list')).playbook[0].referenceUsage.count, 1);
+  assert.equal((await service.request('reference-uses', { recordId: ruleId, kind: 'sample' })).total, 0);
+  assert.equal((await service.request('reference-uses', { recordId: ruleId, kind: 'playbook' })).records[0].taskId, 'task-4');
+
 });
 
 test('reference receipt replay after a lost acknowledgement does not double count', async t => {

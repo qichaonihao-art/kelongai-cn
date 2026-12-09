@@ -10,7 +10,7 @@ export default function LearningReferenceReceipt({ receipt }: { receipt?: Learni
   const sent = receipt.status === 'sent';
   const refs = receipt.references || [];
   return (
-    <details className="mt-2 rounded-lg border border-violet-100 bg-violet-50/40 px-3 py-2 text-xs leading-6 text-slate-600">
+    <details className="learning-reference-receipt mt-2 rounded-lg border border-violet-100 bg-violet-50/40 px-3 py-2 text-xs leading-6 text-slate-600">
       <summary className="cursor-pointer font-medium text-violet-800">
         {sent && refs.length ? `本次已发送 ${refs.length} 项学习参考` : !sent ? '本次参考发送结果未确认' : receipt.selectionStatus === 'no_match' ? '本次未匹配到学习参考' : receipt.selectionStatus === 'tracking_unavailable' ? '本次学习参考记录不可用' : '本次无已启用的学习参考'}
       </summary>

@@ -1,0 +1,157 @@
+.stats-console {
+  --stats-ink: #eaf4ff;
+  --stats-secondary: #c1d4e5;
+  --stats-muted: #9cb3c9;
+  --stats-on-accent: #07212b;
+  --stats-panel: #0c1d30;
+  --stats-inset: #091827;
+  --stats-raised: #142d43;
+  --stats-line: #28516a;
+  --stats-line-subtle: #203d55;
+  --stats-cyan: #54e6f5;
+  --stats-cyan-hover: #97f6ff;
+  --stats-tint: #103448;
+  --stats-sky: #83c8fc;
+  --stats-sky-tint: #172f4c;
+  --stats-indigo: #b7baff;
+  --stats-indigo-tint: #252b4e;
+  --stats-red: #ff9aab;
+  --stats-red-tint: #3b2437;
+  --stats-red-line: #714055;
+  --stats-amber: #ffcb85;
+  --stats-amber-tint: #3a3028;
+  --stats-amber-line: #6c5133;
+  --stats-green: #7ceac2;
+  --stats-green-tint: #153835;
+  --stats-green-line: #286050;
+
+  color: var(--stats-ink);
+  color-scheme: dark;
+  background: radial-gradient(ellipse 860px 400px at 90% 0%, #123d54, transparent 90%), #071321;
+  scrollbar-color: var(--stats-line) var(--stats-inset);
+}
+
+.stats-console ::selection {
+  color: var(--stats-on-accent);
+  background: var(--stats-cyan);
+}
+
+.stats-toolbar {
+  background: #081727ef;
+}
+
+.stats-toolbar :is(nav, button.group) {
+  background: var(--stats-inset);
+  border-color: var(--stats-line);
+  color: var(--stats-secondary);
+}
+
+.stats-toolbar nav button[aria-current="page"],
+.stats-toolbar nav button:hover,
+.stats-toolbar button.group:hover {
+  background: var(--stats-raised);
+  color: var(--stats-ink);
+}
+
+.stats-toolbar nav button span:not(:first-child) {
+  color: inherit;
+}
+
+.stats-toolbar nav button:not([aria-current="page"]) span:first-child {
+  color: var(--stats-muted);
+}
+
+.stats-heading-icon {
+  display: grid;
+  width: 2.65rem;
+  height: 2.65rem;
+  place-items: center;
+  border: 1px solid #35768f;
+  border-radius: 12px;
+  background: #12374c;
+  color: var(--stats-cyan);
+}
+
+.stats-tabs button {
+  min-height: 2.25rem;
+  border: 1px solid transparent;
+}
+
+.stats-tabs .stats-tab-active {
+  border-color: #367a92;
+  background: linear-gradient(180deg, #153e53, #102b40);
+  box-shadow: inset 0 -2px currentColor;
+}
+
+.stats-kpis > div {
+  min-height: 7.5rem;
+  background: linear-gradient(150deg, #142e44, var(--stats-panel) 72%);
+}
+
+.stats-kpis .stats-primary-kpi {
+  border-color: #4094a9;
+  background:
+    radial-gradient(ellipse at 100% 0%, #174355, transparent 75%),
+    linear-gradient(130deg, #123448, #0e2337);
+}
+
+.stats-primary-kpi .tabular-nums {
+  color: var(--stats-cyan);
+}
+
+.stats-chart {
+  background: repeating-linear-gradient(to top, transparent 0 31px, #203d55 31px 32px);
+}
+
+.stats-chart-bar {
+  background: linear-gradient(180deg, #54e6f5, #1c5f85);
+}
+
+.group:hover .stats-chart-bar {
+  background: linear-gradient(180deg, #97f6ff, #2779a4);
+}
+
+.stats-console :is(button, input, select, textarea, summary, a):focus-visible {
+  outline: 2px solid var(--stats-cyan);
+  outline-offset: 2px;
+}
+
+.stats-console :is(input, select, textarea) {
+  accent-color: var(--stats-cyan);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stats-console *, .stats-console *::before, .stats-console *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+.stats-console .learning-usage-hero {
+  border-color: #4094a9;
+  background:
+    radial-gradient(ellipse at 100% 0%, #174355, transparent 76%),
+    linear-gradient(130deg, #123448, #0e2337);
+}
+
+.stats-console .learning-reference-receipt {
+  border-color: var(--stats-line);
+  background: var(--stats-inset);
+  color: var(--stats-secondary);
+}
+
+.stats-console .learning-reference-receipt summary {
+  color: var(--stats-cyan);
+}
+
+.stats-console .learning-reference-receipt div {
+  border-color: var(--stats-line-subtle);
+}
+
+.stats-console .learning-reference-receipt .text-slate-400 {
+  color: var(--stats-muted);
+}
+
+.stats-console .learning-reference-receipt .text-amber-700 {
+  color: var(--stats-amber);
+}

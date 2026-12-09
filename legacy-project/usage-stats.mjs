@@ -360,6 +360,7 @@ export function computeRecordCostCny(record, priceLookup) {
   }
 
   if (cat === 'image') {
+    if (model === 'gemini-nano-banana-3' && Number.isFinite(meta.nanoCostCny)) return meta.nanoCostCny;
     const count = Math.max(1, qty || 1);
     const refCount = Math.max(0, Number(meta.refImageCount || 0) || 0);
     if (model.includes('seedream')) {

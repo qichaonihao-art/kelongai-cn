@@ -1,3 +1,5 @@
+import { noteVideoStatusQuery, observeVideoActivity, recordVideoSubmissionIssue } from './creativeTaskActivity';
+
 export interface CreativeHistoryItem {
   role: 'user' | 'assistant';
   content: string;
@@ -903,6 +905,7 @@ export async function createSeedanceTask(options: {
       body,
     });
   } catch {
+    recordVideoSubmissionIssue('unconfirmed', '连接中断，模型是否受理待核实');
     throw new Error('视频提交连接中断，无法确认模型是否已受理。请先核对任务记录，避免重复提交。');
   }
 
@@ -920,16 +923,22 @@ export async function createSeedanceTask(options: {
     } else if (response.status === 504) {
       message = `${json?.error ? `${message} ` : '视频提交返回 504，服务端未返回可核实的原因。'}模型可能已受理；请先核对任务记录，避免重复提交。`;
     }
+    if (response.status === 504) {
+      recordVideoSubmissionIssue('unconfirmed', '提交超时，模型是否受理待核实');
+    } else {
+      recordVideoSubmissionIssue('failed', message.slice(0, 240));
+    }
     throw new Error(message);
   }
 
   const taskId = String(json?.taskId || json?.id || '');
   if (!taskId) {
+    recordVideoSubmissionIssue('unconfirmed', '未收到任务编号，请先核对是否已受理');
     const providerLabel = options.model === 'MiniMax-H3' ? 'MiniMax H3' : options.model === 'apimart-wan3.0-video' ? '万相3（第三方测试）' : options.model === 'wan3.0-video' ? 'Wan3.0 Video' : 'Seedance';
     throw new Error(`${providerLabel} 创建任务失败：服务端未返回任务编号。`);
   }
 
-  return {
+  const result: SeedanceTaskResult = {
     ok: true,
     taskId,
     status: typeof json?.status === 'string' ? json.status : undefined,
@@ -942,6 +951,9 @@ export async function createSeedanceTask(options: {
     variationRound: options.variationRound,
     response: json?.response || json,
   };
+  noteVideoStatusQuery(taskId);
+  observeVideoActivity(result, true);
+  return result;
 }
 
 export type PaintingProductType = 'hanging' | 'sticker' | 'ornament';
@@ -1277,7 +1289,18 @@ export async function generatePaintingIdeaPrompt(
   };
 }
 
-export async function querySeedanceTask(taskId: string): Promise<SeedanceTaskResult> {
+const pendingSeedanceQueries = new Map<string, Promise<SeedanceTaskResult>>();
+
+export function querySeedanceTask(taskId: string): Promise<SeedanceTaskResult> {
+  const pending = pendingSeedanceQueries.get(taskId);
+  if (pending) return pending;
+  const query = fetchSeedanceTaskStatus(taskId).finally(() => pendingSeedanceQueries.delete(taskId));
+  pendingSeedanceQueries.set(taskId, query);
+  return query;
+}
+
+async function fetchSeedanceTaskStatus(taskId: string): Promise<SeedanceTaskResult> {
+  noteVideoStatusQuery(taskId);
   const response = await fetch(`/api/seedance/tasks/${encodeURIComponent(taskId)}`, {
     method: 'GET',
     credentials: 'include',
@@ -1295,7 +1318,7 @@ export async function querySeedanceTask(taskId: string): Promise<SeedanceTaskRes
     throw new Error(message);
   }
 
-  return {
+  const result: SeedanceTaskResult = {
     ok: true,
     taskId: String(json?.taskId || taskId),
     status: typeof json?.status === 'string' ? json.status : undefined,
@@ -1306,6 +1329,8 @@ export async function querySeedanceTask(taskId: string): Promise<SeedanceTaskRes
     errorMessage: typeof json?.errorMessage === 'string' ? json.errorMessage : undefined,
     response: json?.response || json,
   };
+  observeVideoActivity(result);
+  return result;
 }
 
 export type PaintingBatchTaskStatus =

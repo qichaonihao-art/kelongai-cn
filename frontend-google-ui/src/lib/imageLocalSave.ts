@@ -93,11 +93,11 @@ export async function ensureDirectoryWritePermission(handle: FileSystemDirectory
   return true;
 }
 
-export async function saveImageBlobToResolutionFolder(
+export async function saveImageToResolutionFolder(
   rootHandle: FileSystemDirectoryHandle,
   resolution: string | undefined,
   fileName: string,
-  blob: Blob
+  contents: Blob | ReadableStream<Uint8Array>
 ): Promise<{ folderPath: string; fileName: string }> {
   const granted = await ensureDirectoryWritePermission(rootHandle);
   if (!granted) {
@@ -107,8 +107,12 @@ export async function saveImageBlobToResolutionFolder(
   const subDir = await rootHandle.getDirectoryHandle(subFolderName, { create: true });
   const fileHandle = await subDir.getFileHandle(fileName, { create: true });
   const writable = await fileHandle.createWritable();
-  await writable.write(blob);
-  await writable.close();
+  if (contents instanceof Blob) {
+    await writable.write(contents);
+    await writable.close();
+  } else {
+    await contents.pipeTo(writable);
+  }
   return {
     folderPath: `${rootHandle.name}/${subFolderName}`,
     fileName,
