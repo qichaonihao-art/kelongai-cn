@@ -22964,6 +22964,7 @@ const copyTransferService = createCopyTransferService({
           stream: false,
           reasoning: { effort: 'low' },
           max_output_tokens: 8192,
+          text: { format: { type: 'json_object' } },
           input,
         }),
         signal: AbortSignal.timeout(2 * 60 * 1000),

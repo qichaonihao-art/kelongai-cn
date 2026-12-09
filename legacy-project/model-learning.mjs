@@ -693,6 +693,7 @@ if (!isMainThread && workerData?.modelLearning) {
         stream: false,
         max_output_tokens: 16384,
         reasoning: { effort: 'high' },
+        text: { format: { type: 'json_object' } },
         input: [
           {
             role: 'system',
@@ -994,6 +995,7 @@ if (!isMainThread && workerData?.modelLearning) {
           stream: false,
           max_output_tokens: Number(row.attempts) > 0 ? 12288 : 8192,
           reasoning: { effort: 'medium' },
+          text: { format: { type: 'json_object' } },
           input: [
             {
               role: 'system',

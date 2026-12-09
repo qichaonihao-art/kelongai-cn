@@ -38,10 +38,18 @@ export function inspectCopyEditResponse(json, sentences, attempt = 1) {
   if (!raw) return { edits: null, diagnostic: { ...diagnostic, code: 'model_output_empty' } };
   const stripped = raw.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
   const candidates = [stripped];
+  // Extract fenced ```json ... ``` blocks even when wrapped with prose before/after.
+  for (const match of raw.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi)) {
+    const inner = String(match[1] || '').trim();
+    if (inner && !candidates.includes(inner)) candidates.push(inner);
+  }
   // Accept surrounding explanatory text, but never guess missing JSON or patches.
   for (const [open, close] of [['{', '}'], ['[', ']']]) {
     const start = stripped.indexOf(open), end = stripped.lastIndexOf(close);
-    if (start >= 0 && end > start && (start > 0 || end < stripped.length - 1)) candidates.push(stripped.slice(start, end + 1));
+    if (start >= 0 && end > start && (start > 0 || end < stripped.length - 1)) {
+      const slice = stripped.slice(start, end + 1);
+      if (!candidates.includes(slice)) candidates.push(slice);
+    }
   }
   for (const candidate of candidates) {
     let parsed;
@@ -55,5 +63,12 @@ export function inspectCopyEditResponse(json, sentences, attempt = 1) {
       return { edits: null, diagnostic: { ...diagnostic, code: 'model_edit_invalid', validationReason: String(error.message).slice(0, 180) } };
     }
   }
-  return { edits: null, diagnostic };
+  return {
+    edits: null,
+    diagnostic: {
+      ...diagnostic,
+      hasFence: /```/.test(raw),
+      preview: raw.replace(/\s+/g, ' ').slice(0, 100),
+    },
+  };
 }
