@@ -12,6 +12,20 @@
 
 ## 后续修改记录
 
+### 2026-12-09 10:43（北京时间）· 摆件动作正则校验改为仅记日志不阻断修改前
+
+- Git 基线 `875aacb`；摆件方向总数 44（保留昨晚「12月8号版本」快照 `docs/ornament-checkpoints/20261208-2308-dec8-baseline/` 不动）。
+- 涉及文件：`legacy-project/server.mjs`、`legacy-project/test-ornament-creative.mjs`、`docs/ornament-rollback-points.md`。修改前已原样备份至 `docs/ornament-checkpoints/20261209-1043-before-nonblocking-motion-check/`。
+- 问题：实测「五路财神摆台」15 条批量任务失败 7 条，均由 `inspectOrnamentMotionIssues` 误杀导致（无人方向把摆台正面印刷图案中的“财神人物/双手”误判为实景真人；21/22 号小弧移因逗号切句与字数阈值把“移动至摆台正面”误判为移动摆台）。
+- 计划：不改动 44 个框架动作、物理结构锁定、正背参考图提交及零误杀硬底线（必传背面图、分离式支架拦截、三产品隔离）；将 `server.mjs` 三处 `inspectOrnamentMotionIssues` 拦截（提示词生成、批量提交、手动提交）统一降级为 `console.warn` 仅记日志不阻断、不再做 2 次重写循环，与挂画/贴画流程保持一致。
+
+### 2026-12-09 10:45（北京时间）· 摆件动作正则校验改为仅记日志不阻断修改后
+
+- 44 个框架动作、物理结构锁定、正背参考图提交以及零误杀硬底线（必传背面图、分离式支架拦截、三产品类型隔离、旧档案重新分析校验）全部保持不变。
+- `legacy-project/server.mjs` 三处 `inspectOrnamentMotionIssues` 校验（`generateOrnamentIdeaPromptCore`、`submitSeedanceTaskForBatchTask`、`handleSeedanceCreateTask`）已降级为 `console.warn` 仅记录后台日志、不再触发 2 次文本重写或 400/失败阻断。
+- 验证：`node --check legacy-project/server.mjs`、`node legacy-project/test-ornament-creative.mjs`、`node legacy-project/test-sticker-creative.mjs`、`git diff --check` 全部通过（全模拟，无付费调用）。
+- 回滚本轮仅从 `docs/ornament-checkpoints/20261209-1043-before-nonblocking-motion-check/` 恢复 `server.mjs`、`test-ornament-creative.mjs` 与本记录；昨晚「12月8号版本」备份目录未动。
+
 ### 2026-12-08 23:08（北京时间）· 12月8号版本基线（扩充至15个人物互动/移动框架修改前）
 
 - **用户命名回滚点**：「12月8号版本」

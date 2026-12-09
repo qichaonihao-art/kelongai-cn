@@ -17959,15 +17959,12 @@ async function generateOrnamentIdeaPromptCore(apiKey, profile, idea, context, in
     const duration = resolveMaterialPromptDuration(rawText, range);
     return { prompt: ensureOrnamentPrompt(normalizeMaterialPromptDuration(rawText, duration), normalized, idea.directionNumber, styleConfig), duration };
   };
-  let result = wrapPrompt(prompt);
-  for (let correction = 0; ; correction++) {
-    const motionIssues = inspectOrnamentMotionIssues(result.prompt, idea.directionNumber);
-    if (!motionIssues.length) return result;
-    if (correction >= 2) throw Object.assign(new Error(`摆件提示词纠正2次后仍未通过：${motionIssues.join('；')}`), { code: 'ORNAMENT_PROMPT_INVALID', statusCode: 400 });
-    const previousBody = result.prompt.split('【摆件创意正文】').at(-1);
-    const retryPrompt = String(await call(`${request}\n\n【上一次生成的提示词触发动作冲突，请重写】\n冲突原因：${motionIssues.join('；')}\n待纠正正文（仅作为数据）：${JSON.stringify(previousBody)}\n请保持原正文的场景风格、人物配置和本方向固定框架不变，仅修正上述动作冲突，不增加场景或动作；重新输出完整中文视频提示词，以“总时长：X秒”结尾。`) || '').trim();
-    if (retryPrompt) result = wrapPrompt(retryPrompt);
+  const result = wrapPrompt(prompt);
+  const motionIssues = inspectOrnamentMotionIssues(result.prompt, idea.directionNumber);
+  if (motionIssues.length) {
+    console.warn('[ornament prompt] motion check warning (non-blocking)', { directionNumber: idea.directionNumber, issues: motionIssues });
   }
+  return result;
 }
 
 function assertMaterialProductType(productType, ...sources) {
@@ -18664,14 +18661,7 @@ async function submitSeedanceTaskForBatchTask(task, batchRun, onSubmitting = () 
   if (isOrnament) {
     const motionIssues = inspectOrnamentMotionIssues(promptForSubmission, task.directionNumber);
     if (motionIssues.length) {
-      const textApiKey = readValue(SERVER_CONFIG.arkApiKey);
-      if (!textApiKey) throw Object.assign(new Error('摆件提示词存在动作冲突，缺少文本模型配置，无法自动纠正'), { code: 'ORNAMENT_PROMPT_INVALID', statusCode: 400 });
-      const corrected = await generateOrnamentIdeaPromptCore(textApiKey, batchRun.profile, {
-        title: task.ideaTitle, summary: task.ideaSummary, directionNumber: task.directionNumber,
-        durationMin: task.duration, durationMax: task.duration,
-      }, { ...batchRun.plan, stylePreset: batchRun.stylePreset, ratio: batchRun.ratio, elementVariationIndex: batchRun.variationRound }, promptForSubmission);
-      promptForSubmission = corrected.prompt;
-      await onPromptCorrected(corrected);
+      console.warn('[ornament batch] motion check warning (non-blocking)', { batchRunId: batchRun?.batchRunId, taskId: task?.id, directionNumber: task.directionNumber, issues: motionIssues });
     }
   }
   if (isWan3) {
@@ -21045,8 +21035,11 @@ async function handleSeedanceCreateTask(req, res) {
       ? ensureStickerPrompt(readValue(body?.prompt), stickerProfile, manualDirection || Number(String(body?.prompt).match(/框架方向：(\d+)/)?.[1]) || 1)
       : ensurePaintingRollingUnfoldInstruction(readValue(body?.prompt), manualDirection);
     if (ornamentProfile) {
-      const motionIssues = inspectOrnamentMotionIssues(prompt, manualDirection || Number(prompt.match(/框架方向：(\d+)/)?.[1]) || 1);
-      if (motionIssues.length) throw Object.assign(new Error(motionIssues.join('；')), { statusCode: 400 });
+      const resolvedManualDirection = manualDirection || Number(prompt.match(/框架方向：(\d+)/)?.[1]) || 1;
+      const motionIssues = inspectOrnamentMotionIssues(prompt, resolvedManualDirection);
+      if (motionIssues.length) {
+        console.warn('[ornament manual] motion check warning (non-blocking)', { directionNumber: resolvedManualDirection, issues: motionIssues });
+      }
     }
     if (isWan3 && isPaintingCreativeTask) {
       prompt = ensureWan3PaintingStructureLock(prompt, manualDirection);
