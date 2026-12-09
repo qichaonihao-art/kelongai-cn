@@ -1,142 +1,191 @@
+/* ============================================================
+   02 / 冰川玻璃 (Glacier Glass) Visual System
+   Shared by 动态统计 (UsageStatsPage / UsageInsightsPanel)
+   and 模型学习 (ModelLearningPage)
+   ============================================================ */
 .stats-console {
-  --stats-ink: #eaf4ff;
-  --stats-secondary: #c1d4e5;
-  --stats-muted: #9cb3c9;
-  --stats-on-accent: #07212b;
-  --stats-panel: #0c1d30;
-  --stats-inset: #091827;
-  --stats-raised: #142d43;
-  --stats-line: #28516a;
-  --stats-line-subtle: #203d55;
-  --stats-cyan: #54e6f5;
-  --stats-cyan-hover: #97f6ff;
-  --stats-tint: #103448;
-  --stats-sky: #83c8fc;
-  --stats-sky-tint: #172f4c;
-  --stats-indigo: #b7baff;
-  --stats-indigo-tint: #252b4e;
-  --stats-red: #ff9aab;
-  --stats-red-tint: #3b2437;
-  --stats-red-line: #714055;
-  --stats-amber: #ffcb85;
-  --stats-amber-tint: #3a3028;
-  --stats-amber-line: #6c5133;
-  --stats-green: #7ceac2;
-  --stats-green-tint: #153835;
-  --stats-green-line: #286050;
+  --stats-ink: #0f172a;
+  --stats-secondary: #475569;
+  --stats-muted: #64748b;
+  --stats-on-accent: #ffffff;
+  --stats-panel: rgba(255, 255, 255, 0.82);
+  --stats-inset: rgba(239, 246, 255, 0.75);
+  --stats-raised: rgba(224, 240, 255, 0.72);
+  --stats-line: rgba(191, 219, 254, 0.92);
+  --stats-line-subtle: rgba(219, 234, 254, 0.9);
+  --stats-cyan: #2563eb;
+  --stats-cyan-hover: #1d4ed8;
+  --stats-tint: #eff6ff;
+  --stats-sky: #0284c7;
+  --stats-sky-tint: #e0f2fe;
+  --stats-indigo: #4f46e5;
+  --stats-indigo-tint: #eef2ff;
+  --stats-red: #e11d48;
+  --stats-red-tint: #fff1f2;
+  --stats-red-line: #fecdd3;
+  --stats-amber: #d97706;
+  --stats-amber-tint: #fffbeb;
+  --stats-amber-line: #fde68a;
+  --stats-green: #059669;
+  --stats-green-tint: #ecfdf5;
+  --stats-green-line: #a7f3d0;
 
   color: var(--stats-ink);
-  color-scheme: dark;
-  background: radial-gradient(ellipse 860px 400px at 90% 0%, #123d54, transparent 90%), #071321;
-  scrollbar-color: var(--stats-line) var(--stats-inset);
+  color-scheme: light;
+  background:
+    radial-gradient(ellipse 920px 460px at 90% -6%, rgba(147, 197, 253, 0.55), transparent 68%),
+    radial-gradient(ellipse 760px 420px at 8% 16%, rgba(186, 230, 253, 0.42), transparent 65%),
+    radial-gradient(ellipse 840px 480px at 86% 96%, rgba(191, 219, 254, 0.45), transparent 68%),
+    linear-gradient(160deg, #f3f8ff 0%, #e7f1fe 45%, #f0f6ff 78%, #e4eefd 100%);
+  scrollbar-color: #bfdbfe #eff6ff;
 }
 
 .stats-console ::selection {
-  color: var(--stats-on-accent);
-  background: var(--stats-cyan);
+  color: #ffffff;
+  background: #2563eb;
 }
 
+/* Unified frosted glass top bar */
 .stats-toolbar {
-  background: #081727ef;
+  background: rgba(255, 255, 255, 0.82);
+  border-bottom-color: rgba(191, 219, 254, 0.85);
+  box-shadow: 0 4px 20px -12px rgba(37, 99, 235, 0.12);
 }
 
-.stats-toolbar :is(nav, button.group) {
-  background: var(--stats-inset);
-  border-color: var(--stats-line);
-  color: var(--stats-secondary);
-}
-
-.stats-toolbar nav button[aria-current="page"],
-.stats-toolbar nav button:hover,
-.stats-toolbar button.group:hover {
-  background: var(--stats-raised);
-  color: var(--stats-ink);
-}
-
-.stats-toolbar nav button span:not(:first-child) {
-  color: inherit;
-}
-
-.stats-toolbar nav button:not([aria-current="page"]) span:first-child {
-  color: var(--stats-muted);
+/* Glacier glass elevation for bordered panel cards only (not transparent grid wrappers) */
+.stats-console main > section.border,
+.stats-console .stats-glass-card {
+  border-radius: 16px;
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  box-shadow:
+    0 10px 30px -14px rgba(37, 99, 235, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.96);
 }
 
 .stats-heading-icon {
   display: grid;
-  width: 2.65rem;
-  height: 2.65rem;
+  width: 2.5rem;
+  height: 2.5rem;
   place-items: center;
-  border: 1px solid #35768f;
-  border-radius: 12px;
-  background: #12374c;
-  color: var(--stats-cyan);
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  border-radius: 13px;
+  background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%);
+  color: #ffffff;
+  box-shadow: 0 8px 18px -8px rgba(37, 99, 235, 0.55);
 }
 
+/* Segmented Glacier Tabs */
 .stats-tabs button {
   min-height: 2.25rem;
-  border: 1px solid transparent;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  background: rgba(255, 255, 255, 0.65);
+  transition: all 180ms ease;
+}
+
+.stats-tabs button:hover:not(.stats-tab-active) {
+  background: rgba(255, 255, 255, 0.95);
+  border-color: rgba(147, 197, 253, 0.85);
 }
 
 .stats-tabs .stats-tab-active {
-  border-color: #367a92;
-  background: linear-gradient(180deg, #153e53, #102b40);
-  box-shadow: inset 0 -2px currentColor;
+  border-color: transparent;
+  background: linear-gradient(135deg, #2563eb 0%, #3b82f6 100%);
+  color: #ffffff !important;
+  box-shadow: 0 8px 18px -8px rgba(37, 99, 235, 0.55);
 }
 
+.stats-tabs .stats-tab-active span {
+  background: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+}
+
+/* Top KPI Cards: Frosted White Glacier Glass */
 .stats-kpis > div {
-  min-height: 7.5rem;
-  background: linear-gradient(150deg, #142e44, var(--stats-panel) 72%);
+  min-height: 7.75rem;
+  border-radius: 16px;
+  border-color: rgba(255, 255, 255, 0.92);
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.92) 0%, rgba(244, 249, 255, 0.84) 100%);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  box-shadow:
+    0 10px 28px -12px rgba(37, 99, 235, 0.12),
+    0 0 0 1px rgba(191, 219, 254, 0.55),
+    inset 0 1px 0 rgba(255, 255, 255, 0.98);
 }
 
-.stats-kpis .stats-primary-kpi {
-  border-color: #4094a9;
+/* Signature Hero Blue Gradient Card (matches 02 / 冰川玻璃 top-left hero card) */
+.stats-kpis .stats-primary-kpi,
+.stats-console .learning-usage-hero {
+  --stats-ink: #ffffff;
+  --stats-secondary: rgba(239, 246, 255, 0.92);
+  --stats-muted: rgba(219, 234, 254, 0.86);
+  --stats-cyan: #ffffff;
+  --stats-panel: rgba(255, 255, 255, 0.16);
+  --stats-amber: #ffffff;
+  --stats-amber-tint: rgba(255, 255, 255, 0.18);
+  --stats-raised: rgba(255, 255, 255, 0.16);
+  --stats-line: rgba(255, 255, 255, 0.28);
+  --stats-line-subtle: rgba(255, 255, 255, 0.22);
+
+  border-radius: 16px;
+  border-color: rgba(147, 197, 253, 0.72);
   background:
-    radial-gradient(ellipse at 100% 0%, #174355, transparent 75%),
-    linear-gradient(130deg, #123448, #0e2337);
+    radial-gradient(circle at 86% 14%, rgba(147, 197, 253, 0.45), transparent 50%),
+    radial-gradient(circle at 12% 95%, rgba(96, 165, 250, 0.35), transparent 52%),
+    linear-gradient(135deg, #3b82f6 0%, #2563eb 54%, #1d4ed8 100%);
+  color: #ffffff;
+  box-shadow:
+    0 16px 34px -14px rgba(37, 99, 235, 0.52),
+    inset 0 1px 0 rgba(255, 255, 255, 0.36);
 }
 
 .stats-primary-kpi .tabular-nums {
-  color: var(--stats-cyan);
+  color: #ffffff;
 }
 
+/* Daily Spend Chart: Soft Ice-Blue Grid + Luminous Glacier Bars */
 .stats-chart {
-  background: repeating-linear-gradient(to top, transparent 0 31px, #203d55 31px 32px);
+  background: repeating-linear-gradient(
+    to top,
+    transparent 0 31px,
+    rgba(191, 219, 254, 0.55) 31px 32px
+  );
 }
 
 .stats-chart-bar {
-  background: linear-gradient(180deg, #54e6f5, #1c5f85);
+  background: linear-gradient(180deg, #2563eb 0%, #60a5fa 68%, #93c5fd 100%);
+  box-shadow: 0 4px 12px -4px rgba(37, 99, 235, 0.32);
 }
 
 .group:hover .stats-chart-bar {
-  background: linear-gradient(180deg, #97f6ff, #2779a4);
+  background: linear-gradient(180deg, #1d4ed8 0%, #3b82f6 68%, #60a5fa 100%);
 }
 
+/* Focus & Form Controls */
 .stats-console :is(button, input, select, textarea, summary, a):focus-visible {
-  outline: 2px solid var(--stats-cyan);
+  outline: 2px solid #2563eb;
   outline-offset: 2px;
 }
 
 .stats-console :is(input, select, textarea) {
-  accent-color: var(--stats-cyan);
+  accent-color: #2563eb;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .stats-console *, .stats-console *::before, .stats-console *::after {
+  .stats-console *,
+  .stats-console *::before,
+  .stats-console *::after {
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
   }
 }
 
-.stats-console .learning-usage-hero {
-  border-color: #4094a9;
-  background:
-    radial-gradient(ellipse at 100% 0%, #174355, transparent 76%),
-    linear-gradient(130deg, #123448, #0e2337);
-}
-
+/* Learning Reference Receipt in Glacier Glass */
 .stats-console .learning-reference-receipt {
   border-color: var(--stats-line);
-  background: var(--stats-inset);
+  background: rgba(255, 255, 255, 0.78);
   color: var(--stats-secondary);
 }
 

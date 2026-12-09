@@ -504,28 +504,37 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
         {activeTab === 'insights' ? <UsageInsightsPanel from={resolvedRange.from} to={resolvedRange.to} refreshNonce={insightsRefreshNonce} /> : activeTab === 'usage' ? (
         <>
         {/* Top Hero KPI Cards */}
-        <section className="stats-kpis grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="stats-primary-kpi rounded-xl border border-(--stats-line) bg-(--stats-panel) p-4">
+        <section className="stats-kpis grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="stats-primary-kpi rounded-2xl border p-4.5">
             <div className="flex items-center justify-between">
-              <span className="inline-flex items-center gap-2 text-xs font-semibold text-(--stats-muted)"><Coins className="size-4 text-(--stats-cyan)" />区间总预估花费</span>
-              <span className="rounded-full bg-(--stats-amber-tint) px-2 py-0.5 text-[11px] font-semibold text-(--stats-amber)">
+              <span className="inline-flex items-center gap-2 text-xs font-semibold text-white/90">
+                <span className="flex size-7 items-center justify-center rounded-xl bg-white/20 text-white backdrop-blur-xs">
+                  <Coins className="size-4" />
+                </span>
+                区间总预估花费
+              </span>
+              <span className="rounded-full bg-white/18 px-2.5 py-0.5 text-[11px] font-semibold text-white backdrop-blur-xs">
                 仅计成功任务
               </span>
             </div>
-            <div className="mt-2 font-mono text-3xl font-bold tracking-tight text-(--stats-ink) tabular-nums">
+            <div className="mt-3 font-mono text-3xl font-bold tracking-tight text-white tabular-nums">
               {formatCny(summary?.totalCostCny || 0)}
             </div>
-            <p className="mt-1.5 text-[11px] text-(--stats-muted)">
+            <p className="mt-1.5 text-[11px] text-blue-100/90">
               按当前单价表实时估算，实际扣费以各云平台账单为准
             </p>
           </div>
 
-          <div className="rounded-xl border border-(--stats-line) bg-(--stats-panel) p-4 shadow-xs">
+          <div className="rounded-2xl border p-4.5">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-(--stats-muted)">视频制作产出</span>
-              <Video className="h-4 w-4 text-(--stats-cyan)" />
+              <span className="inline-flex items-center gap-2 text-xs font-semibold text-(--stats-secondary)">
+                <span className="flex size-7 items-center justify-center rounded-xl bg-blue-50 text-blue-600 ring-1 ring-blue-100">
+                  <Video className="size-4" />
+                </span>
+                视频制作产出
+              </span>
             </div>
-            <div className="mt-2 flex items-baseline gap-2">
+            <div className="mt-3 flex items-baseline gap-2">
               <span className="font-mono text-3xl font-bold text-(--stats-ink) tabular-nums">
                 {summary?.totalVideos || 0}
               </span>
@@ -536,12 +545,16 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
             </p>
           </div>
 
-          <div className="rounded-xl border border-(--stats-line) bg-(--stats-panel) p-4 shadow-xs">
+          <div className="rounded-2xl border p-4.5">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-(--stats-muted)">图片 / 语音 / 文本产出</span>
-              <Activity className="h-4 w-4 text-(--stats-sky)" />
+              <span className="inline-flex items-center gap-2 text-xs font-semibold text-(--stats-secondary)">
+                <span className="flex size-7 items-center justify-center rounded-xl bg-sky-50 text-sky-600 ring-1 ring-sky-100">
+                  <Activity className="size-4" />
+                </span>
+                图片 / 语音 / 文本产出
+              </span>
             </div>
-            <div className="mt-2 grid grid-cols-3 gap-2 pt-0.5">
+            <div className="mt-3 grid grid-cols-3 gap-2 pt-0.5">
               <div>
                 <div className="font-mono text-xl font-bold text-(--stats-ink) tabular-nums">{summary?.totalImages || 0}</div>
                 <div className="text-[11px] text-(--stats-muted)">生图(张)</div>
@@ -557,18 +570,22 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
             </div>
           </div>
 
-          <div className="rounded-xl border border-(--stats-line) bg-(--stats-panel) p-4 shadow-xs">
+          <div className="rounded-2xl border p-4.5">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-(--stats-muted)">调用成功率监控</span>
-              <CheckCircle2 className="h-4 w-4 text-(--stats-green)" />
+              <span className="inline-flex items-center gap-2 text-xs font-semibold text-(--stats-secondary)">
+                <span className="flex size-7 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600 ring-1 ring-emerald-100">
+                  <CheckCircle2 className="size-4" />
+                </span>
+                调用成功率监控
+              </span>
             </div>
-            <div className="mt-2 flex items-baseline gap-3">
+            <div className="mt-3 flex items-baseline gap-3">
               <span className="font-mono text-3xl font-bold text-(--stats-ink) tabular-nums">
                 {summary?.totalSuccessCount || 0}
               </span>
               <span className="text-xs text-(--stats-muted)">成功</span>
               {(summary?.totalFailedCount || 0) > 0 && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-(--stats-red-tint) px-2 py-0.5 font-mono text-xs font-semibold text-(--stats-red)">
+                <span className="inline-flex items-center gap-1 rounded-full bg-(--stats-red-tint) px-2 py-0.5 font-mono text-xs font-semibold text-(--stats-red) ring-1 ring-(--stats-red-line)">
                   <XCircle className="h-3 w-3" />
                   {summary?.totalFailedCount} 失败
                 </span>
