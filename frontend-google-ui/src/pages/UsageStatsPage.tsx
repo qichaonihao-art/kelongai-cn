@@ -383,7 +383,7 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
         </div>
       </header>
       {exportNotice && (
-        <div role="status" className="mx-auto max-w-7xl px-4 pt-3 sm:px-6">
+        <div role="status" className="mx-auto max-w-[74rem] px-4 pt-3 sm:px-6">
           <div className="flex items-center justify-between gap-2 rounded-xl border border-(--stats-line) bg-(--stats-tint) px-3.5 py-2 text-xs font-medium text-(--stats-cyan)">
             <span>{exportNotice}</span>
             <button type="button" onClick={() => setExportNotice('')} className="cursor-pointer text-(--stats-cyan) hover:text-(--stats-cyan-hover)" aria-label="关闭导出提示">
@@ -393,7 +393,7 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
         </div>
       )}
 
-      <main className="mx-auto max-w-[1480px] space-y-5 px-4 pb-8 pt-6 sm:px-6">
+      <main className="mx-auto max-w-[74rem] space-y-5 px-4 pb-8 pt-6 sm:px-6">
         <div className="stats-heading flex items-center gap-3.5">
           <span className="stats-heading-icon" aria-hidden="true"><Activity className="size-5" /></span>
           <h1 className="text-[clamp(1.65rem,3vw,2.45rem)] font-bold tracking-[-0.03em]">动态统计</h1>
