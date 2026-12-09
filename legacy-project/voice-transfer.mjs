@@ -827,7 +827,7 @@ export function createVoiceTransferService({
         } catch (error) {
           const status = Number(error?.statusCode) || 0;
           const msg = String(error?.message || '');
-          if (status === 409 && /准备中|DEPLOYING/i.test(msg)) {
+          if ((status === 409 || status === 400) && /准备中|尚未准备就绪|未准备就绪|DEPLOYING|not\s+ready/i.test(msg)) {
             deployPolls += 1;
             if (deployPolls >= voiceDeployMaxAttempts) {
               throw Object.assign(fail('音色仍在准备中，已保留音色；稍后重试即可，无需重新分离或重复克隆。', 409), {

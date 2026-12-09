@@ -652,6 +652,63 @@ async function cleanupExpiredUploadTempFilesOnStartup() {
   });
 }
 
+const LOW_DISK_GUARD_MIN_FREE_BYTES = 6 * 1024 * 1024 * 1024;
+const LOW_DISK_GUARD_TARGET_FREE_BYTES = 8 * 1024 * 1024 * 1024;
+const LOW_DISK_GUARD_MIN_AGE_MS = 6 * 60 * 60 * 1000;
+let lowDiskCleanupRunning = false;
+
+async function pruneUploadTempDirIfDiskLow(trigger = 'periodic') {
+  if (lowDiskCleanupRunning) return;
+  lowDiskCleanupRunning = true;
+  try {
+    await ensureUploadTempDir();
+    const fsInfo = await statfs(UPLOAD_TEMP_DIR);
+    let freeBytes = fsInfo.bavail * fsInfo.bsize;
+    if (freeBytes >= LOW_DISK_GUARD_MIN_FREE_BYTES) return;
+
+    const now = Date.now();
+    const names = await readdir(UPLOAD_TEMP_DIR);
+    const candidates = [];
+    for (const name of names) {
+      const filePath = path.join(UPLOAD_TEMP_DIR, name);
+      if (!isPathInsideUploadTempDir(filePath)) continue;
+      try {
+        const info = await stat(filePath);
+        if (!info.isFile()) continue;
+        if (now - info.mtimeMs > LOW_DISK_GUARD_MIN_AGE_MS) {
+          candidates.push({ filePath, mtimeMs: info.mtimeMs, size: info.size });
+        }
+      } catch { /* ignore vanished file */ }
+    }
+    candidates.sort((a, b) => a.mtimeMs - b.mtimeMs);
+    let deletedCount = 0;
+    let freedBytes = 0;
+    for (const item of candidates) {
+      if (freeBytes + freedBytes >= LOW_DISK_GUARD_TARGET_FREE_BYTES) break;
+      const deleted = await deleteUploadTempFile(item.filePath, {
+        requestId: 'low_disk_guard',
+        cleanupReason: `low_disk_${trigger}`,
+      });
+      if (deleted) {
+        deletedCount += 1;
+        freedBytes += item.size;
+      }
+    }
+    if (deletedCount > 0) {
+      console.log('[runtime uploads] low_disk_guard_pruned', {
+        trigger,
+        deletedCount,
+        freedMb: Math.round(freedBytes / (1024 * 1024)),
+        beforeFreeGb: Number((freeBytes / 1e9).toFixed(2)),
+      });
+    }
+  } catch (error) {
+    console.warn('[runtime uploads] low_disk_guard_failed', { trigger, message: error?.message || '' });
+  } finally {
+    lowDiskCleanupRunning = false;
+  }
+}
+
 let videoCompressionToolsPromise = null;
 let ffmpegFrameSyncOption = '';
 
@@ -23140,13 +23197,14 @@ const copyTransferService = createCopyTransferService({
         ...baseInput,
         { role: 'user', content: [{ type: 'input_text', text: `上次回复未通过校验（${lastDiagnostic.code || '服务波动'}）。请严格返回完整JSON修改列表，逐项核对句子编号和原文唯一子串。不需要改动时返回{"edits":[]}，不要返回全文或解释。` }] },
       ];
+      const reasoningEffort = (painting || attempt > 1) ? 'low' : 'minimal';
       try { response = await fetch('https://ark.cn-beijing.volces.com/api/v3/responses', {
         method: 'POST',
         headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({
           model: DEFAULT_DOUBAO_LITE_MODEL,
           stream: false,
-          reasoning: { effort: 'low' },
+          reasoning: { effort: reasoningEffort },
           max_output_tokens: 8192,
           text: { format: { type: 'json_object' } },
           input,
@@ -23252,7 +23310,7 @@ const copyTransferTemplateStore = createCopyTransferTemplateStore({ runtimeState
 let copyTransferQueue = Promise.resolve();
 const copyTransferAnalysisQueue = [];
 let activeCopyTransferAnalyses = 0;
-const MAX_COPY_TRANSFER_ANALYSES = 2;
+const MAX_COPY_TRANSFER_ANALYSES = 4;
 
 function drainCopyTransferAnalyses() {
   while (activeCopyTransferAnalyses < MAX_COPY_TRANSFER_ANALYSES && copyTransferAnalysisQueue.length) {
@@ -23334,7 +23392,10 @@ async function handleCopyTransferRoute(req, res, url) {
         sendJson(res, 507, { error: '服务器可用空间不足，请先清理旧素材后再上传' });
         return;
       }
-      sendJson(res, 200, await copyVoiceService.uploadSource(req, { maxBytes: 100 * 1024 * 1024 }));
+      if (freeBytes < LOW_DISK_GUARD_MIN_FREE_BYTES) {
+        void pruneUploadTempDirIfDiskLow('copy_transfer_upload');
+      }
+      sendJson(res, 200, await copyVoiceService.uploadSource(req, { maxBytes: 200 * 1024 * 1024 }));
     } else if (req.method === 'POST' && url.pathname === '/api/copy-transfer/analyze') {
       const body = await readRequestBody(req);
       sendJson(res, 202, enqueueCopyTransferJob(async (progress) => {
@@ -23568,15 +23629,15 @@ const server = createServer(async (req, res) => {
         } catch (error) { costSummary = { incomplete: true, unavailable: error.message }; }
         let creativeBreakdown;
         try {
-          const fromMs = Date.parse(`${errors.range.from}T00:00:00+08:00`) || 0;
-          const toMs = (Date.parse(`${errors.range.to}T00:00:00+08:00`) || Date.now()) + 86400000;
+          const fromSec = Math.floor((Date.parse(`${errors.range.from}T00:00:00+08:00`) || 0) / 1000);
+          const toSec = Math.floor(((Date.parse(`${errors.range.to}T00:00:00+08:00`) || Date.now()) + 86400000) / 1000);
           const db = getCollectionDb();
           const taskRows = db.prepare(`
             SELECT t.direction_number, t.idea_title, t.status, t.error_message, r.model, r.resolution
             FROM painting_batch_tasks t
             JOIN painting_batch_runs r ON r.batch_run_id = t.batch_run_id
             WHERE t.created_at >= ? AND t.created_at < ?
-          `).all(fromMs, toMs);
+          `).all(fromSec, toSec);
           const byModelMap = new Map();
           const byDirMap = new Map();
           for (const row of taskRows) {
@@ -24695,6 +24756,7 @@ if (process.env.KELONG_SKIP_LISTEN !== '1') {
     scheduleVideoEnhancementWorker(500);
     personReplacement.start();
     setInterval(() => void tickNanoImages(), 4000).unref();
+    setInterval(() => void pruneUploadTempDirIfDiskLow('periodic'), 30 * 60 * 1000).unref();
   });
 }
 
