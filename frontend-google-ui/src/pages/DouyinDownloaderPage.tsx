@@ -1,3 +1,4 @@
+import { BorderBeam } from '@/src/components/LightBeamEffects';
 import { useEffect, useRef, useState, type DragEvent } from "react";
 import {
   ArrowLeft,
@@ -1215,9 +1216,6 @@ export default function DouyinDownloaderPage({ onBack, onNavigate }: DouyinDownl
       id: 'download' as const,
       title: '在线视频下载',
       icon: Download,
-      surface: 'border-[#b8d3e2] bg-[#dfedf5] hover:bg-[#d5e7f1]',
-      iconColor: 'bg-[#b4d5e6] text-[#275872]',
-      titleColor: 'text-[#2c5267]',
       onClick: () => window.open('https://copy.aiqichao.xyz', '_blank', 'noopener,noreferrer'),
     },
     {
@@ -1289,12 +1287,13 @@ export default function DouyinDownloaderPage({ onBack, onNavigate }: DouyinDownl
                     transition: { type: 'spring', stiffness: 300, damping: 20 },
                   }}
                   whileTap={{ scale: 0.985 }}
-                  className={`flex min-h-[152px] cursor-pointer flex-col items-start justify-between rounded-[14px] border p-5 text-left shadow-[0_8px_18px_-14px_rgba(29,57,48,0.35)] transition-[background-color,box-shadow] duration-200 hover:shadow-[0_16px_28px_-18px_rgba(29,57,48,0.35)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3d8660] focus-visible:ring-offset-2 sm:min-h-[164px] sm:p-6 ${tool.id === 'download' ? tool.surface : 'workbench-ice-entry-card'}`}
+                  className="workbench-ice-entry-card group relative overflow-hidden flex min-h-[152px] cursor-pointer flex-col items-start justify-between rounded-[14px] border p-5 text-left shadow-[0_8px_18px_-14px_rgba(29,57,48,0.35)] transition-[background-color,box-shadow] duration-200 hover:shadow-[0_16px_28px_-18px_rgba(29,57,48,0.35)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 sm:min-h-[164px] sm:p-6"
                 >
-                  <span className={`flex size-11 items-center justify-center rounded-[11px] ${tool.id === 'download' ? tool.iconColor : 'workbench-ice-icon workbench-ice-parser-icon'}`}>
+                  <BorderBeam colorFrom="#9d60db" colorTo="#48bcb5" borderWidth={1.5} duration={3.1} />
+                  <span className="workbench-ice-icon workbench-ice-parser-icon">
                     <Icon className="size-[21px]" strokeWidth={1.75} />
                   </span>
-                  <span className={`text-[18px] font-semibold tracking-[-0.018em] ${tool.id === 'download' ? tool.titleColor : ''}`}>
+                  <span className="text-[18px] font-semibold tracking-[-0.018em]">
                     {tool.title}
                   </span>
                 </motion.button>

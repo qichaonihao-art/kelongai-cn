@@ -1,3 +1,4 @@
+import { BorderBeam } from '@/src/components/LightBeamEffects';
 import { AudioLines, FileAudio, FileText, Scissors, Video } from 'lucide-react';
 import { motion, useReducedMotion } from 'motion/react';
 import ModuleQuickNav, { type ModuleId } from '@/src/components/ModuleQuickNav';
@@ -84,8 +85,9 @@ export default function CreativeSelectPage({
                   transition: { type: 'spring', stiffness: 300, damping: 20 },
                 }}
                 whileTap={reduceMotion ? undefined : { scale: 0.99 }}
-                className={`workbench-ice-entry-card group relative overflow-hidden flex min-h-[152px] flex-col items-start justify-between rounded-[14px] border p-5 text-left shadow-[0_8px_18px_-14px_rgba(29,57,48,0.35)] transition-[background-color,box-shadow] duration-200 hover:shadow-[0_16px_28px_-18px_rgba(29,57,48,0.35)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3d8660] focus-visible:ring-offset-2 sm:min-h-[164px] sm:p-6 ${index < 3 ? 'sm:col-span-2' : 'sm:col-span-3'} `}
+                className={`workbench-ice-entry-card group relative overflow-hidden flex min-h-[152px] flex-col items-start justify-between rounded-[14px] border p-5 text-left shadow-[0_8px_18px_-14px_rgba(29,57,48,0.35)] transition-[background-color,box-shadow] duration-200 hover:shadow-[0_16px_28px_-18px_rgba(29,57,48,0.35)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 sm:min-h-[164px] sm:p-6 ${index < 3 ? 'sm:col-span-2' : 'sm:col-span-3'} `}
               >
+                <BorderBeam colorFrom="#9d60db" colorTo="#48bcb5" borderWidth={1.5} duration={3.1} />
                 <span className="workbench-ice-icon flex size-11 items-center justify-center rounded-[11px]"><Icon className="size-[21px]" strokeWidth={1.75} /></span>
                 <span className="text-lg font-semibold tracking-tight">{tool.title}</span>
               </motion.button>

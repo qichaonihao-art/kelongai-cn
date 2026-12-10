@@ -158,3 +158,8 @@
 @media (hover: none) {
   .workbench-ice--image .workbench-ice-image-actions button { opacity: 1; }
 }
+
+.workbench-ice-entry-card:disabled .light-border-beam-hover { display: none; }
+@media (hover: none), (prefers-reduced-motion: reduce) {
+  .workbench-ice-entry-card .light-border-beam-hover { display: none; }
+}

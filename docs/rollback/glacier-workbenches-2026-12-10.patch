@@ -91,7 +91,8 @@ diff --git a/frontend-google-ui/src/components/CreativeSubNav.tsx b/frontend-goo
 diff --git a/frontend-google-ui/src/pages/CreativeSelectPage.tsx b/frontend-google-ui/src/pages/CreativeSelectPage.tsx
 --- a/frontend-google-ui/src/pages/CreativeSelectPage.tsx
 +++ b/frontend-google-ui/src/pages/CreativeSelectPage.tsx
-@@ -1,7 +1,8 @@
+@@ -1,8 +1,8 @@
+-import { BorderBeam } from '@/src/components/LightBeamEffects';
  import { AudioLines, FileAudio, FileText, Scissors, Video } from 'lucide-react';
 -import { motion, useReducedMotion } from 'motion/react';
 +import { motion } from 'motion/react';
@@ -101,7 +102,7 @@ diff --git a/frontend-google-ui/src/pages/CreativeSelectPage.tsx b/frontend-goog
 
  interface CreativeSelectPageProps {
    onBack: () => void;
-@@ -14,17 +15,16 @@
+@@ -15,17 +15,16 @@
  }
 
  const tools = [
@@ -124,7 +125,7 @@ diff --git a/frontend-google-ui/src/pages/CreativeSelectPage.tsx b/frontend-goog
    const actions = {
      video: onSelectVideo,
      clip: onSelectClip,
-@@ -34,8 +34,8 @@
+@@ -35,8 +34,8 @@
    };
 
    return (
@@ -135,7 +136,7 @@ diff --git a/frontend-google-ui/src/pages/CreativeSelectPage.tsx b/frontend-goog
          <div className="flex min-w-0 flex-wrap items-center gap-2.5">
            <HomeBackButton onClick={onBack} />
            <ModuleQuickNav current="creative" onNavigate={onNavigate} />
-@@ -44,22 +44,22 @@
+@@ -45,22 +44,22 @@
 
        <main className="mx-auto w-full max-w-[58rem] px-4 pb-20 pt-14 sm:px-6 sm:pt-20 lg:pt-24">
          <motion.h1
@@ -162,7 +163,7 @@ diff --git a/frontend-google-ui/src/pages/CreativeSelectPage.tsx b/frontend-goog
              },
            }}
          >
-@@ -70,24 +70,33 @@
+@@ -71,25 +70,33 @@
                  key={tool.id}
                  type="button"
                  onClick={actions[tool.id]}
@@ -186,10 +187,11 @@ diff --git a/frontend-google-ui/src/pages/CreativeSelectPage.tsx b/frontend-goog
                    transition: { type: 'spring', stiffness: 300, damping: 20 },
                  }}
 -                whileTap={reduceMotion ? undefined : { scale: 0.99 }}
--                className={`workbench-ice-entry-card group relative overflow-hidden flex min-h-[152px] flex-col items-start justify-between rounded-[14px] border p-5 text-left shadow-[0_8px_18px_-14px_rgba(29,57,48,0.35)] transition-[background-color,box-shadow] duration-200 hover:shadow-[0_16px_28px_-18px_rgba(29,57,48,0.35)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3d8660] focus-visible:ring-offset-2 sm:min-h-[164px] sm:p-6 ${index < 3 ? 'sm:col-span-2' : 'sm:col-span-3'} `}
+-                className={`workbench-ice-entry-card group relative overflow-hidden flex min-h-[152px] flex-col items-start justify-between rounded-[14px] border p-5 text-left shadow-[0_8px_18px_-14px_rgba(29,57,48,0.35)] transition-[background-color,box-shadow] duration-200 hover:shadow-[0_16px_28px_-18px_rgba(29,57,48,0.35)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 sm:min-h-[164px] sm:p-6 ${index < 3 ? 'sm:col-span-2' : 'sm:col-span-3'} `}
 +                whileTap={{ scale: 0.985 }}
 +                className={`group relative overflow-hidden flex min-h-[152px] flex-col items-start justify-between rounded-[14px] border p-5 text-left shadow-[0_8px_18px_-14px_rgba(29,57,48,0.35)] transition-[background-color,box-shadow] duration-200 hover:shadow-[0_16px_28px_-18px_rgba(29,57,48,0.35)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3d8660] focus-visible:ring-offset-2 sm:min-h-[164px] sm:p-6 ${index < 3 ? 'sm:col-span-2' : 'sm:col-span-3'} ${tool.surface}`}
                >
+-                <BorderBeam colorFrom="#9d60db" colorTo="#48bcb5" borderWidth={1.5} duration={3.1} />
 -                <span className="workbench-ice-icon flex size-11 items-center justify-center rounded-[11px]"><Icon className="size-[21px]" strokeWidth={1.75} /></span>
 -                <span className="text-lg font-semibold tracking-tight">{tool.title}</span>
 +                <BorderBeam
@@ -1152,7 +1154,7 @@ diff --git a/frontend-google-ui/src/components/workbench-ice.css b/frontend-goog
 deleted file mode 100644
 --- a/frontend-google-ui/src/components/workbench-ice.css
 +++ /dev/null
-@@ -1,160 +0,0 @@
+@@ -1,165 +0,0 @@
 -.workbench-ice {
 -  --workbench-ink: #142e4d;
 -  --workbench-muted: #4a6380;
@@ -1313,10 +1315,20 @@ deleted file mode 100644
 -@media (hover: none) {
 -  .workbench-ice--image .workbench-ice-image-actions button { opacity: 1; }
 -}
+-
+-.workbench-ice-entry-card:disabled .light-border-beam-hover { display: none; }
+-@media (hover: none), (prefers-reduced-motion: reduce) {
+-  .workbench-ice-entry-card .light-border-beam-hover { display: none; }
+-}
 diff --git a/frontend-google-ui/src/pages/DouyinDownloaderPage.tsx b/frontend-google-ui/src/pages/DouyinDownloaderPage.tsx
 --- a/frontend-google-ui/src/pages/DouyinDownloaderPage.tsx
 +++ b/frontend-google-ui/src/pages/DouyinDownloaderPage.tsx
-@@ -959,14 +959,14 @@
+@@ -1,4 +1,3 @@
+-import { BorderBeam } from '@/src/components/LightBeamEffects';
+ import { useEffect, useRef, useState, type DragEvent } from "react";
+ import {
+   ArrowLeft,
+@@ -960,14 +959,14 @@
      const isOnline = activeMode === 'link';
      const charCount = (displayTranscript || transcriptResult?.transcript || '').replace(/\s/g, '').length;
      return (
@@ -1333,7 +1345,7 @@ diff --git a/frontend-google-ui/src/pages/DouyinDownloaderPage.tsx b/frontend-go
                    : 'bg-gradient-to-br from-emerald-600 to-teal-600 shadow-emerald-500/30'
                )}
              >
-@@ -979,7 +979,7 @@
+@@ -980,7 +979,7 @@
            {isOnline && onlineVideoDurationLabel && (
              <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-slate-200/80 bg-slate-50 px-3 py-1 text-xs font-medium text-slate-600 tabular-nums">
                <Clock className="size-3.5 text-slate-400" />
@@ -1342,7 +1354,7 @@ diff --git a/frontend-google-ui/src/pages/DouyinDownloaderPage.tsx b/frontend-go
              </span>
            )}
          </div>
-@@ -992,15 +992,15 @@
+@@ -993,15 +992,15 @@
                  initial={{ opacity: 0 }}
                  animate={{ opacity: 1 }}
                  exit={{ opacity: 0 }}
@@ -1364,7 +1376,7 @@ diff --git a/frontend-google-ui/src/pages/DouyinDownloaderPage.tsx b/frontend-go
                        <span className="ai-wave-bar h-3.5 w-[2.5px] rounded-full bg-cyan-500" />
                      </span>
                      <span className="text-xs font-semibold text-slate-900">
-@@ -1028,7 +1028,7 @@
+@@ -1029,7 +1028,7 @@
                              isCompleted
                                ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
                                : isActive
@@ -1373,7 +1385,7 @@ diff --git a/frontend-google-ui/src/pages/DouyinDownloaderPage.tsx b/frontend-go
                                  : 'border-slate-200/70 bg-white/60 text-slate-400'
                            )}
                          >
-@@ -1042,10 +1042,10 @@
+@@ -1043,10 +1042,10 @@
 
                  {displayTranscript && (
                    <div className="relative space-y-2">
@@ -1386,7 +1398,7 @@ diff --git a/frontend-google-ui/src/pages/DouyinDownloaderPage.tsx b/frontend-go
                        {displayTranscript}
                      </div>
                    </div>
-@@ -1090,7 +1090,7 @@
+@@ -1091,7 +1090,7 @@
                        </span>
                      )}
                      {displayTranscript !== originalTranscript && originalTranscript && (
@@ -1395,7 +1407,7 @@ diff --git a/frontend-google-ui/src/pages/DouyinDownloaderPage.tsx b/frontend-go
                          已 AI 校对
                        </span>
                      )}
-@@ -1121,7 +1121,7 @@
+@@ -1122,7 +1121,7 @@
                        type="button"
                        disabled={isPolishing}
                        onClick={handlePolishTranscript}
@@ -1404,7 +1416,16 @@ diff --git a/frontend-google-ui/src/pages/DouyinDownloaderPage.tsx b/frontend-go
                      >
                        {isPolishing ? (
                          <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" />
-@@ -1224,20 +1224,26 @@
+@@ -1216,26 +1215,35 @@
+       id: 'download' as const,
+       title: '在线视频下载',
+       icon: Download,
++      surface: 'border-[#b8d3e2] bg-[#dfedf5] hover:bg-[#d5e7f1]',
++      iconColor: 'bg-[#b4d5e6] text-[#275872]',
++      titleColor: 'text-[#2c5267]',
+       onClick: () => window.open('https://copy.aiqichao.xyz', '_blank', 'noopener,noreferrer'),
+     },
+     {
        id: 'link' as const,
        title: '在线文案提取',
        icon: Link2,
@@ -1433,7 +1454,7 @@ diff --git a/frontend-google-ui/src/pages/DouyinDownloaderPage.tsx b/frontend-go
            <div className="flex min-w-0 flex-wrap items-center gap-2.5">
              <HomeBackButton onClick={onBack} />
              <ModuleQuickNav current="douyin" onNavigate={onNavigate} />
-@@ -1249,7 +1255,7 @@
+@@ -1247,7 +1255,7 @@
              initial={{ opacity: 0, y: 20 }}
              animate={{ opacity: 1, y: 0 }}
              transition={{ duration: 0.35, ease: 'easeOut' }}
@@ -1442,23 +1463,24 @@ diff --git a/frontend-google-ui/src/pages/DouyinDownloaderPage.tsx b/frontend-go
            >
              视频解析
            </motion.h1>
-@@ -1289,12 +1295,12 @@
+@@ -1287,13 +1295,12 @@
                      transition: { type: 'spring', stiffness: 300, damping: 20 },
                    }}
                    whileTap={{ scale: 0.985 }}
--                  className={`flex min-h-[152px] cursor-pointer flex-col items-start justify-between rounded-[14px] border p-5 text-left shadow-[0_8px_18px_-14px_rgba(29,57,48,0.35)] transition-[background-color,box-shadow] duration-200 hover:shadow-[0_16px_28px_-18px_rgba(29,57,48,0.35)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3d8660] focus-visible:ring-offset-2 sm:min-h-[164px] sm:p-6 ${tool.id === 'download' ? tool.surface : 'workbench-ice-entry-card'}`}
+-                  className="workbench-ice-entry-card group relative overflow-hidden flex min-h-[152px] cursor-pointer flex-col items-start justify-between rounded-[14px] border p-5 text-left shadow-[0_8px_18px_-14px_rgba(29,57,48,0.35)] transition-[background-color,box-shadow] duration-200 hover:shadow-[0_16px_28px_-18px_rgba(29,57,48,0.35)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 sm:min-h-[164px] sm:p-6"
 +                  className={`flex min-h-[152px] cursor-pointer flex-col items-start justify-between rounded-[14px] border p-5 text-left shadow-[0_8px_18px_-14px_rgba(29,57,48,0.35)] transition-[background-color,box-shadow] duration-200 hover:shadow-[0_16px_28px_-18px_rgba(29,57,48,0.35)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3d8660] focus-visible:ring-offset-2 sm:min-h-[164px] sm:p-6 ${tool.surface}`}
                  >
--                  <span className={`flex size-11 items-center justify-center rounded-[11px] ${tool.id === 'download' ? tool.iconColor : 'workbench-ice-icon workbench-ice-parser-icon'}`}>
+-                  <BorderBeam colorFrom="#9d60db" colorTo="#48bcb5" borderWidth={1.5} duration={3.1} />
+-                  <span className="workbench-ice-icon workbench-ice-parser-icon">
 +                  <span className={`flex size-11 items-center justify-center rounded-[11px] ${tool.iconColor}`}>
                      <Icon className="size-[21px]" strokeWidth={1.75} />
                    </span>
--                  <span className={`text-[18px] font-semibold tracking-[-0.018em] ${tool.id === 'download' ? tool.titleColor : ''}`}>
+-                  <span className="text-[18px] font-semibold tracking-[-0.018em]">
 +                  <span className={`text-[18px] font-semibold tracking-[-0.018em] ${tool.titleColor}`}>
                      {tool.title}
                    </span>
                  </motion.button>
-@@ -1307,9 +1313,9 @@
+@@ -1306,9 +1313,9 @@
    }
 
    return (
@@ -1470,7 +1492,7 @@ diff --git a/frontend-google-ui/src/pages/DouyinDownloaderPage.tsx b/frontend-go
          <div className="flex min-w-0 flex-wrap items-center gap-3">
            <HomeBackButton onClick={() => setActiveMode('menu')} />
            <ModuleQuickNav current="douyin" onNavigate={onNavigate} />
-@@ -1325,7 +1331,6 @@
+@@ -1324,7 +1331,6 @@
              <button
                type="button"
                onClick={() => setActiveMode('link')}
@@ -1478,7 +1500,7 @@ diff --git a/frontend-google-ui/src/pages/DouyinDownloaderPage.tsx b/frontend-go
                className={cn(
                  'flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-3 text-xs font-bold transition-all',
                  activeMode === 'link' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'
-@@ -1337,7 +1342,6 @@
+@@ -1336,7 +1342,6 @@
              <button
                type="button"
                onClick={() => setActiveMode('local')}
@@ -1486,7 +1508,7 @@ diff --git a/frontend-google-ui/src/pages/DouyinDownloaderPage.tsx b/frontend-go
                className={cn(
                  'flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-3 text-xs font-bold transition-all',
                  activeMode === 'local' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'
-@@ -1390,7 +1394,7 @@
+@@ -1389,7 +1394,7 @@
                className="grid w-full items-start gap-5 lg:grid-cols-[370px_1fr]"
              >
                {/* 左侧：本地上传区 */}
@@ -1495,7 +1517,7 @@ diff --git a/frontend-google-ui/src/pages/DouyinDownloaderPage.tsx b/frontend-go
                  {/* 顶栏：返回 + 一键切换在线/本地 */}
                  <div className="flex items-center justify-between gap-2 border-b border-slate-100 px-4 py-3">
                    <button
-@@ -1411,7 +1415,7 @@
+@@ -1410,7 +1415,7 @@
                      </button>
                      <button
                        type="button"
@@ -1504,7 +1526,7 @@ diff --git a/frontend-google-ui/src/pages/DouyinDownloaderPage.tsx b/frontend-go
                      >
                        本地提取
                      </button>
-@@ -1429,7 +1433,7 @@
+@@ -1428,7 +1433,7 @@
                          className={cn(
                            'cursor-pointer rounded-md px-2.5 py-1 text-[11px] font-medium transition-all',
                            asrEngine === 'qwen'
@@ -1513,7 +1535,7 @@ diff --git a/frontend-google-ui/src/pages/DouyinDownloaderPage.tsx b/frontend-go
                              : 'text-slate-500 hover:text-slate-800'
                          )}
                        >
-@@ -1441,7 +1445,7 @@
+@@ -1440,7 +1445,7 @@
                          className={cn(
                            'cursor-pointer rounded-md px-2.5 py-1 text-[11px] font-medium transition-all',
                            asrEngine === 'siliconflow'
@@ -1522,7 +1544,7 @@ diff --git a/frontend-google-ui/src/pages/DouyinDownloaderPage.tsx b/frontend-go
                              : 'text-slate-500 hover:text-slate-800'
                          )}
                        >
-@@ -1540,7 +1544,7 @@
+@@ -1539,7 +1544,7 @@
                className="grid w-full items-start gap-5 lg:grid-cols-[370px_1fr]"
              >
                {/* 左侧：在线链接输入区 */}
@@ -1531,7 +1553,7 @@ diff --git a/frontend-google-ui/src/pages/DouyinDownloaderPage.tsx b/frontend-go
                  {/* 顶栏：返回 + 一键切换在线/本地 */}
                  <div className="flex items-center justify-between gap-2 border-b border-slate-100 px-4 py-3">
                    <button
-@@ -1554,7 +1558,7 @@
+@@ -1553,7 +1558,7 @@
                    <div className="inline-flex rounded-lg bg-slate-100/90 p-0.5">
                      <button
                        type="button"
@@ -1540,7 +1562,7 @@ diff --git a/frontend-google-ui/src/pages/DouyinDownloaderPage.tsx b/frontend-go
                      >
                        在线提取
                      </button>
-@@ -1570,7 +1574,7 @@
+@@ -1569,7 +1574,7 @@
 
                  {/* 内容区 */}
                  <div className="space-y-4 p-5">
@@ -1549,7 +1571,7 @@ diff --git a/frontend-google-ui/src/pages/DouyinDownloaderPage.tsx b/frontend-go
                      <textarea
                        value={input}
                        onChange={(event) => setInput(event.target.value)}
-@@ -1600,7 +1604,7 @@
+@@ -1599,7 +1604,7 @@
                        type="button"
                        disabled={isResolving || isTranscriptLoading}
                        onClick={handleOneClickExtract}
@@ -1558,7 +1580,7 @@ diff --git a/frontend-google-ui/src/pages/DouyinDownloaderPage.tsx b/frontend-go
                      >
                        {isResolving || isTranscriptLoading ? (
                          <>
-@@ -1628,10 +1632,10 @@
+@@ -1627,10 +1632,10 @@
                    <button
                      type="button"
                      onClick={() => setShowTranscriptHistory(true)}
@@ -1571,7 +1593,7 @@ diff --git a/frontend-google-ui/src/pages/DouyinDownloaderPage.tsx b/frontend-go
                          <FileText className="size-4" />
                        </span>
                        <span className="text-xs font-semibold text-slate-800">提取历史</span>
-@@ -1656,12 +1660,12 @@
+@@ -1655,12 +1660,12 @@
              onClick={() => setShowTranscriptHistory(false)}
            >
              <div
@@ -1586,7 +1608,7 @@ diff --git a/frontend-google-ui/src/pages/DouyinDownloaderPage.tsx b/frontend-go
                      <FileText className="size-4" />
                    </span>
                    <h3 className="text-sm font-semibold text-slate-900">近 20 条提取历史</h3>
-@@ -1693,7 +1697,7 @@
+@@ -1692,7 +1697,7 @@
                        return (
                          <div
                            key={item.id}
@@ -1595,7 +1617,7 @@ diff --git a/frontend-google-ui/src/pages/DouyinDownloaderPage.tsx b/frontend-go
                            onClick={() => openTranscriptHistoryItem(item)}
                          >
                            <div className="flex items-start justify-between gap-3">
-@@ -1705,14 +1709,14 @@
+@@ -1704,14 +1709,14 @@
                                  <span
                                    className={cn(
                                      'rounded-full px-2 py-0.5 text-[10px] font-medium',
@@ -1612,7 +1634,7 @@ diff --git a/frontend-google-ui/src/pages/DouyinDownloaderPage.tsx b/frontend-go
                                      <Clock className="size-3" />
                                      {durationLabel}
                                    </span>
-@@ -1734,7 +1738,7 @@
+@@ -1733,7 +1738,7 @@
                                    'flex size-8 cursor-pointer items-center justify-center rounded-lg transition-colors',
                                    copiedHistoryId === item.id
                                      ? 'bg-emerald-50 text-emerald-600'
