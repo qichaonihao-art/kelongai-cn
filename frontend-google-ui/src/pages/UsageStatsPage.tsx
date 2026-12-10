@@ -1,9 +1,10 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
   ArrowLeft,
   BarChart3,
+  CalendarDays,
   Check,
   CheckCircle2,
   Clock,
@@ -23,7 +24,8 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import './usage-stats.css';
+import '../components/glacier-glass.css';
+import GlacierDialog from '../components/GlacierDialog';
 import UsageInsightsPanel from '../components/UsageInsightsPanel';
 import HomeBackButton from '../components/HomeBackButton';
 import ModuleQuickNav, { type ModuleId } from '../components/ModuleQuickNav';
@@ -164,7 +166,8 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
   const [errorStats, setErrorStats] = useState<ErrorStatsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [lastUpdated, setLastUpdated] = useState<number>(Date.now());
+  const [lastUpdated, setLastUpdated] = useState<number | null>(null);
+  const latestRequest = useRef(0);
 
   // Pricing drawer state
   const [pricingOpen, setPricingOpen] = useState(false);
@@ -175,20 +178,25 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
 
   const loadStats = useCallback(
     async (silent = false) => {
-      if (!silent) setLoading(true);
-      setError('');
+      const requestId = ++latestRequest.current;
+      if (!silent) {
+        setLoading(true);
+        setError('');
+      }
       try {
         const [usageData, errData] = await Promise.all([
           fetchUsageStats({ range, from: customFrom, to: customTo }),
           fetchErrorStats({ range, from: customFrom, to: customTo }),
         ]);
+        if (requestId !== latestRequest.current) return;
+        setError('');
         setStats(usageData);
         setErrorStats(errData);
         setLastUpdated(Date.now());
       } catch (err) {
-        setError(err instanceof Error ? err.message : '加载动态统计失败');
+        if (requestId === latestRequest.current) setError(err instanceof Error ? err.message : '加载动态统计失败');
       } finally {
-        if (!silent) setLoading(false);
+        if (requestId === latestRequest.current) setLoading(false);
       }
     },
     [range, customFrom, customTo],
@@ -329,12 +337,12 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
   const summary = stats?.summary;
 
   return (
-    <div className="stats-console min-h-screen">
+    <div className="stats-console min-h-dvh">
       {/* Top Header */}
       <header className="stats-toolbar sticky top-0 z-30 flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-(--stats-line) bg-(--stats-panel) px-4 py-2 backdrop-blur-md md:px-6">
         <div className="flex min-w-0 flex-wrap items-center gap-2.5">
           <HomeBackButton onClick={onBack} />
-          {onNavigate && <ModuleQuickNav current="collection" onNavigate={onNavigate} />}
+          {onNavigate && <ModuleQuickNav current="collection" onNavigate={onNavigate} className="glacier-nav" />}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -393,7 +401,7 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
         </div>
       )}
 
-      <main className="mx-auto max-w-[74rem] space-y-5 px-4 pb-8 pt-6 sm:px-6">
+      <main className="mx-auto max-w-[74rem] space-y-5 px-4 pb-24 pt-6 sm:px-6">
         <div className="stats-heading flex items-center gap-3.5">
           <span className="stats-heading-icon" aria-hidden="true"><Activity className="size-5" /></span>
           <h1 className="text-[clamp(1.65rem,3vw,2.45rem)] font-bold tracking-[-0.03em]">动态统计</h1>
@@ -442,7 +450,8 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
               </button>
             </div>
             <span className="hidden h-4 w-px bg-(--stats-raised) sm:inline-block" />
-            <div className="flex flex-wrap items-center gap-1.5">
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5" role="group" aria-label="统计日期范围">
+              <CalendarDays className="mr-0.5 size-4 text-(--stats-sky)" aria-hidden="true" />
               {RANGE_OPTIONS.map((opt) => {
                 const active = range === opt.id;
                 return (
@@ -462,18 +471,28 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
                 );
               })}
               {range === 'custom' && (
-                <div className="ml-1 flex items-center gap-1.5">
+                <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                   <input
                     type="date"
+                    aria-label="起始日期"
                     value={customFrom}
-                    onChange={(e) => setCustomFrom(e.target.value)}
+                    onChange={(event) => {
+                      const date = event.target.value;
+                      setCustomFrom(date);
+                      if (date && (!customTo || customTo < date)) setCustomTo(date);
+                    }}
                     className="rounded-lg border border-(--stats-line) bg-(--stats-panel) px-2.5 py-1 text-xs font-mono text-(--stats-ink) focus:border-(--stats-cyan) focus:outline-none"
                   />
                   <span className="text-xs text-(--stats-muted)">至</span>
                   <input
                     type="date"
+                    aria-label="结束日期"
                     value={customTo}
-                    onChange={(e) => setCustomTo(e.target.value)}
+                    onChange={(event) => {
+                      const date = event.target.value;
+                      setCustomTo(date);
+                      if (date && (!customFrom || customFrom > date)) setCustomFrom(date);
+                    }}
                     className="rounded-lg border border-(--stats-line) bg-(--stats-panel) px-2.5 py-1 text-xs font-mono text-(--stats-ink) focus:border-(--stats-cyan) focus:outline-none"
                   />
                 </div>
@@ -481,10 +500,13 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
             </div>
           </div>
 
-          <div className="flex items-center gap-3 text-xs text-(--stats-muted)">
-            <span className="inline-flex items-center gap-1.5">
-              <span className="h-2 w-2 rounded-full bg-(--stats-green)" />
-              每 30 秒自动刷新 · 更新于 <span className="font-mono">{formatTimeHm(lastUpdated)}</span>
+          <div className="flex flex-wrap items-center gap-2 text-xs text-(--stats-muted)">
+            <span className="inline-flex min-h-7 items-center gap-1.5 rounded-full border border-(--stats-line-subtle) bg-white/70 px-2.5">
+              {loading
+                ? <><RefreshCw className="size-3 animate-spin" aria-hidden="true" />正在刷新</>
+                : error
+                  ? <><AlertTriangle className="size-3 text-(--stats-amber)" aria-hidden="true" />刷新失败{lastUpdated ? ` · 上次 ${formatTimeHm(lastUpdated)}` : ''}</>
+                  : <><span className="size-1.5 rounded-full bg-(--stats-green)" aria-hidden="true" />每 30 秒自动刷新{lastUpdated ? ` · 更新于 ${formatTimeHm(lastUpdated)}` : ''}</>}
             </span>
             {stats?.range && (
               <span className="hidden rounded bg-(--stats-raised) px-2 py-0.5 font-mono text-[11px] text-(--stats-secondary) sm:inline">
@@ -495,19 +517,19 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
         </section>
 
         {error && (
-          <div className="flex items-center gap-2 rounded-xl border border-(--stats-red-line) bg-(--stats-red-tint) px-4 py-3 text-sm text-(--stats-red)">
+          <div role="alert" className="flex items-center gap-2 rounded-xl border border-(--stats-red-line) bg-(--stats-red-tint) px-4 py-3 text-sm text-(--stats-red)">
             <AlertTriangle className="h-4 w-4 shrink-0" />
             <span>{error}</span>
           </div>
         )}
 
-        {activeTab === 'insights' ? <UsageInsightsPanel from={resolvedRange.from} to={resolvedRange.to} refreshNonce={insightsRefreshNonce} /> : activeTab === 'usage' ? (
+        {activeTab === 'insights' ? <div className="stats-insights"><UsageInsightsPanel from={resolvedRange.from} to={resolvedRange.to} refreshNonce={insightsRefreshNonce} /></div> : activeTab === 'usage' ? (
         <>
         {/* Top Hero KPI Cards */}
         <section className="stats-kpis grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
           <div className="stats-primary-kpi rounded-2xl border p-4.5">
-            <div className="flex items-center justify-between">
-              <span className="inline-flex items-center gap-2 text-xs font-semibold text-white/90">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-2 text-xs font-semibold text-white">
                 <span className="flex size-7 items-center justify-center rounded-xl bg-white/20 text-white backdrop-blur-xs">
                   <Coins className="size-4" />
                 </span>
@@ -517,10 +539,10 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
                 仅计成功任务
               </span>
             </div>
-            <div className="mt-3 font-mono text-3xl font-bold tracking-tight text-white tabular-nums">
+            <div className="mt-3 break-words font-mono text-[clamp(1.55rem,3vw,2.25rem)] font-bold tracking-tight text-white tabular-nums">
               {formatCny(summary?.totalCostCny || 0)}
             </div>
-            <p className="mt-1.5 text-[11px] text-blue-100/90">
+            <p className="mt-1.5 text-[11px] text-(--stats-secondary)">
               按当前单价表实时估算，实际扣费以各云平台账单为准
             </p>
           </div>
@@ -600,7 +622,7 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
         {/* 5 Category Cards (Interactive Filter) */}
         <section>
           <div className="mb-2.5 flex items-center justify-between">
-            <h2 className="text-sm font-bold text-(--stats-ink)">五大业务分类消费拆解</h2>
+            <h2 className="inline-flex items-center gap-2 text-sm font-bold text-(--stats-ink)"><Coins className="size-4 text-(--stats-cyan)" aria-hidden="true" />业务消费分布</h2>
             {selectedCategory !== 'all' && (
               <button
                 type="button"
@@ -631,8 +653,9 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
                 <button
                   key={cat.id}
                   type="button"
+                  aria-pressed={isSelected}
                   onClick={() => setSelectedCategory(isSelected ? 'all' : cat.id)}
-                  className={`cursor-pointer rounded-xl border bg-(--stats-panel) p-3.5 text-left transition-all duration-150 focus:outline-none focus:ring-2 focus:ring-(--stats-cyan)/30 ${
+                  className={`stats-glass-card cursor-pointer rounded-xl border bg-(--stats-panel) p-3.5 text-left transition-all duration-150 focus:outline-none focus:ring-2 focus:ring-(--stats-cyan)/30 ${
                     isSelected
                       ? `border-(--stats-cyan) ring-2 ${meta.ringColor}/25 shadow-sm`
                       : 'border-(--stats-line) hover:border-(--stats-sky) hover:shadow-xs'
@@ -674,7 +697,7 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
         {range !== 'today' && (stats?.dailyTrend?.length || 0) >= 1 && (
           <section className="rounded-xl border border-(--stats-line) bg-(--stats-panel) p-4 shadow-xs">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-sm font-bold text-(--stats-ink)">每日消费趋势</h2>
+              <h2 className="inline-flex items-center gap-2 text-sm font-bold text-(--stats-ink)"><BarChart3 className="size-4 text-(--stats-cyan)" aria-hidden="true" />每日消费趋势</h2>
               <span className="text-xs text-(--stats-muted)">统计自 2026-12-04 起 · 悬停柱条可查看视频与生图数量</span>
             </div>
             <div className="stats-chart flex h-44 items-end gap-3 overflow-x-auto pb-1 pt-2">
@@ -691,7 +714,8 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
                       >
                         {amountLabel}
                       </span>
-                      <div className="flex w-full flex-1 items-end justify-center">
+                      <div className="flex w-full flex-1 items-end justify-center rounded-sm" role="img" tabIndex={0}
+                        aria-label={`${day.date}：${formatCny(day.totalCostCny)}（视频 ${day.videoCount} 条，生图 ${day.imageCount} 张）`}>
                         <div
                           title={`${day.date}：${formatCny(day.totalCostCny)}（视频 ${day.videoCount} 条，生图 ${day.imageCount} 张）`}
                           className="stats-chart-bar w-9 rounded-t-md transition-colors duration-150"
@@ -731,7 +755,7 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
               当前时间范围内暂无调用记录，使用任意创作/生图/配音模块后将实时出现在这里。
             </div>
           ) : (
-            <div className="overflow-x-auto">
+            <div className="overflow-x-auto" role="region" aria-label="模型产出与费用明细" tabIndex={0}>
               <table className="w-full min-w-max border-collapse text-left text-xs">
                 <thead>
                   <tr className="border-b border-(--stats-line-subtle) bg-(--stats-inset) text-(--stats-secondary)">
@@ -880,7 +904,7 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
         ) : (
         <>
         {/* Error Monitoring View */}
-        <section className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <section className="stats-kpis grid grid-cols-1 gap-4 sm:grid-cols-3">
           <div className="rounded-xl border border-(--stats-red-line) bg-(--stats-panel) p-4 shadow-xs">
             <div className="flex items-center justify-between">
               <span className="text-xs font-semibold text-(--stats-muted)">区间总报错次数</span>
@@ -937,6 +961,7 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
                   <button
                     key={mod.module}
                     type="button"
+                    aria-pressed={active}
                     onClick={() => setSelectedErrorModule(active ? 'all' : mod.module)}
                     className={`cursor-pointer rounded-lg border p-3 text-left transition-colors ${
                       active ? 'border-(--stats-red) bg-(--stats-red-tint) ring-1 ring-(--stats-red)/30' : 'border-(--stats-line) hover:border-(--stats-red)'
@@ -1064,25 +1089,27 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
 
       {/* Pricing Configuration Modal */}
       {pricingOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-xs">
-          <div className="flex max-h-[85vh] w-full max-w-3xl flex-col rounded-2xl border border-(--stats-line) bg-(--stats-panel) shadow-2xl">
+        <GlacierDialog titleId="usage-pricing-title" busy={pricingSaving} onDismiss={() => setPricingOpen(false)}>
+          <div className="flex max-h-[min(89dvh,53rem)] min-h-0 flex-col">
             <div className="flex items-center justify-between border-b border-(--stats-line-subtle) px-5 py-3.5">
               <div>
-                <h3 className="text-base font-bold text-(--stats-ink)">模型单价配置（可随时校准）</h3>
+                <h2 id="usage-pricing-title" className="inline-flex items-center gap-2 text-base font-bold text-(--stats-ink)"><SlidersHorizontal className="size-4 text-(--stats-cyan)" aria-hidden="true" />模型单价配置</h2>
                 <p className="text-xs text-(--stats-muted)">修改后立即按新单价重新核算今日及历史统计金额</p>
               </div>
               <button
                 type="button"
                 onClick={() => setPricingOpen(false)}
+                aria-label="关闭单价配置"
+                disabled={pricingSaving}
                 className="cursor-pointer rounded-lg p-1.5 text-(--stats-muted) hover:bg-(--stats-raised) hover:text-(--stats-secondary)"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
-            <div className="flex-1 overflow-y-auto px-5 py-3">
+            <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3 sm:px-5">
               {pricingMsg && (
-                <div className="mb-3 rounded-lg border border-(--stats-line) bg-(--stats-tint) px-3 py-2 text-xs font-medium text-(--stats-cyan)">
+                <div role="status" className="mb-3 rounded-lg border border-(--stats-line) bg-(--stats-tint) px-3 py-2 text-xs font-medium text-(--stats-cyan)">
                   {pricingMsg}
                 </div>
               )}
@@ -1106,6 +1133,7 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
                       <span className="text-(--stats-muted)">¥</span>
                       <input
                         type="number"
+                        aria-label={`${item.label}单价（元）`}
                         step="0.001"
                         min="0"
                         value={pricingDraft[item.key] ?? ''}
@@ -1119,7 +1147,7 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
               </div>
             </div>
 
-            <div className="flex items-center justify-between border-t border-(--stats-line-subtle) px-5 py-3">
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-(--stats-line-subtle) bg-white/55 px-4 py-3 sm:px-5">
               <button
                 type="button"
                 onClick={() => void handleResetAllPricing()}
@@ -1133,6 +1161,7 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
                 <button
                   type="button"
                   onClick={() => setPricingOpen(false)}
+                  disabled={pricingSaving}
                   className="cursor-pointer rounded-lg border border-(--stats-line) px-3 py-1.5 text-xs font-semibold text-(--stats-secondary) hover:bg-(--stats-inset)"
                 >
                   关闭
@@ -1148,7 +1177,7 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
               </div>
             </div>
           </div>
-        </div>
+        </GlacierDialog>
       )}
     </div>
   );

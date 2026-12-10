@@ -164,8 +164,10 @@ async function request<T>(url: string, body?: unknown): Promise<T> {
     credentials: 'include',
     ...(body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}),
   });
-  const result = await response.json();
-  if (!response.ok) throw new Error(result.error || '使用洞察暂不可用');
+  const result = await response.json().catch(() => null);
+  if (!response.ok || !result || typeof result !== 'object') {
+    throw new Error(result?.error || `使用洞察暂不可用（HTTP ${response.status}）`);
+  }
   return result;
 }
 
@@ -345,7 +347,7 @@ export default function UsageInsightsPanel({
       {summary && (
         <>
           {/* 4 Workflow Outcome KPI Cards */}
-          <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <section aria-label="任务链路概览" className="stats-kpis grid grid-cols-2 gap-3 lg:grid-cols-4">
             <div className="rounded-xl border border-(--stats-line) bg-(--stats-panel) p-4 shadow-xs">
               <div className="flex items-center justify-between text-xs font-semibold text-(--stats-muted)">
                 <span>观察到的流程</span>
@@ -424,7 +426,7 @@ export default function UsageInsightsPanel({
                 当前时间范围内还没有关键操作记录，正常使用各模块后会自动积累。
               </div>
             ) : (
-              <div className="overflow-x-auto">
+              <div className="overflow-x-auto" role="region" aria-label="按模块统计任务" tabIndex={0}>
                 <table className="w-full min-w-[640px] border-collapse text-left text-xs">
                   <thead>
                     <tr className="border-b border-(--stats-line-subtle) bg-(--stats-inset) text-(--stats-secondary)">

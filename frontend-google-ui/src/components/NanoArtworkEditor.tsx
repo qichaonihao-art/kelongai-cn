@@ -32,6 +32,7 @@ export default function NanoArtworkEditor({ task, index, onClose, onTask }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [sizeError, setSizeError] = useState('');
+  const dialogRef = useRef<HTMLDialogElement>(null);
   const mask = useRef<HTMLCanvasElement>(null);
   const stroke = useRef<{ x: number; y: number } | null>(null);
   const original = artworkResultUrl(task.id, index);
@@ -43,6 +44,17 @@ export default function NanoArtworkEditor({ task, index, onClose, onTask }: {
   const at8K = task.resolution.toLowerCase() === '8k' || pixels >= 8192 * 8192;
   const needsIntermediate = Boolean(dimensions && (pixels <= NANO_8K_MIN_PIXELS || Math.max(dimensions.width, dimensions.height) < 2048));
   const upscaleEstimate = needsIntermediate ? nanoYuan('2K', '8K') : nanoYuan('8K');
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    const opener = document.activeElement;
+    dialog.showModal();
+    return () => {
+      dialog.close();
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true });
+    };
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -176,11 +188,17 @@ export default function NanoArtworkEditor({ task, index, onClose, onTask }: {
   }
 
   return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/70 p-3 backdrop-blur-sm" onClick={() => !busy && onClose()}>
-      <section role="dialog" aria-modal="true" aria-label="图片精修与定稿" className="flex max-h-[94vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl" onClick={(event) => event.stopPropagation()}>
+    <dialog
+      ref={dialogRef}
+      aria-labelledby="nano-artwork-title"
+      className="m-auto max-h-[94dvh] w-[calc(100%_-_1.5rem)] max-w-5xl overflow-hidden rounded-2xl bg-white p-0 shadow-2xl backdrop:bg-slate-950/70 backdrop:backdrop-blur-sm"
+      onCancel={(event) => { event.preventDefault(); if (!busy) onClose(); }}
+      onClick={(event) => { if (event.target === event.currentTarget && !busy) onClose(); }}
+    >
+      <section className="flex max-h-[94dvh] w-full flex-col overflow-hidden">
         <header className="flex items-center justify-between border-b border-slate-200 px-5 py-3">
           <div>
-            <h2 className="font-semibold text-slate-950">精修与定稿</h2>
+            <h2 id="nano-artwork-title" className="font-semibold text-slate-950">精修与定稿</h2>
             <p className="mt-1 text-xs text-slate-500">版本 #{task.id}{dimensions ? ` · ${dimensions.width} × ${dimensions.height}` : ''}</p>
           </div>
           <button type="button" className={button} aria-label="关闭精修窗口" disabled={busy} onClick={onClose}><X size={16} /></button>
@@ -269,6 +287,6 @@ export default function NanoArtworkEditor({ task, index, onClose, onTask }: {
           </aside>
         </div>
       </section>
-    </div>
+    </dialog>
   );
 }

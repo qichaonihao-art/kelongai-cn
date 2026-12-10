@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import './usage-stats.css';
+import '../components/glacier-glass.css';
+import GlacierDialog from '../components/GlacierDialog';
 import { ModelLearningRequestError, requestModelLearning as request } from '../lib/modelLearningRequest';
 import {
   AlertCircle,
@@ -15,6 +16,7 @@ import {
   Flame,
   GitMerge,
   Layers,
+  Link2,
   Pencil,
   Plus,
   RefreshCw,
@@ -170,7 +172,7 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
   const [starredOnly, setStarredOnly] = useState(false);
   const [offset, setOffset] = useState(0);
   const [refresh, setRefresh] = useState(0);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [listError, setListError] = useState('');
@@ -561,24 +563,22 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
   const inputClass =
     'w-full rounded-xl border border-(--stats-line) bg-(--stats-inset) px-3.5 py-2 text-sm text-(--stats-ink) outline-none transition-colors placeholder:text-(--stats-muted) focus:border-(--stats-cyan) focus:bg-(--stats-panel) focus:ring-4 focus:ring-(--stats-cyan)/10 disabled:opacity-60';
   const cardClass =
-    'rounded-xl border border-(--stats-line) bg-(--stats-panel)';
+    'stats-glass-card rounded-xl border border-(--stats-line) bg-(--stats-panel)';
 
   return (
-    <div className="stats-console flex min-h-screen flex-col">
+    <div className="stats-console flex min-h-dvh flex-col">
       {/* Sticky Minimal Glass Top Bar */}
       <header className="stats-toolbar sticky top-0 z-30 flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-(--stats-line-subtle) bg-(--stats-panel) px-4 py-2 backdrop-blur-md md:px-6">
         <div className="flex min-w-0 flex-wrap items-center gap-3">
           <HomeBackButton onClick={onBack} />
-          <ModuleQuickNav current="learning" onNavigate={onNavigate} />
+          <ModuleQuickNav current="learning" onNavigate={onNavigate} className="glacier-nav" />
         </div>
         <div className="flex items-center gap-2.5">
-          <div className="hidden items-center gap-2 rounded-full bg-(--stats-tint) px-3 py-1 text-xs font-medium text-(--stats-cyan) sm:flex">
-            <span
-              className={`size-1.5 rounded-full ${
-                data?.running ? 'animate-pulse bg-(--stats-cyan) motion-reduce:animate-none' : 'bg-(--stats-green)'
-              }`}
-            />
-            <span>{data?.running ? '后台提炼中' : '空闲时自动学习'}</span>
+          <div className="flex min-h-7 items-center gap-1.5 rounded-full border border-(--stats-line-subtle) bg-(--stats-tint) px-2.5 text-xs font-medium text-(--stats-secondary)" role="status">
+            {data?.running ? <RefreshCw className="size-3 animate-spin text-(--stats-cyan)" aria-hidden="true" />
+              : data?.configured ? <span className="size-1.5 rounded-full bg-(--stats-green)" aria-hidden="true" />
+              : <Clock className="size-3" aria-hidden="true" />}
+            <span>{data?.running ? '后台提炼中' : data?.configured ? '空闲时自动学习' : loading ? '读取学习状态…' : data ? '自动学习待配置' : '学习状态暂不可用'}</span>
           </div>
           <button
             type="button"
@@ -593,11 +593,11 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
         </div>
       </header>
 
-      <main className="mx-auto w-full max-w-[74rem] flex-1 space-y-5 px-4 pb-20 pt-6 md:px-6">
+      <main className="mx-auto w-full max-w-[74rem] flex-1 space-y-5 px-4 pb-24 pt-6 md:px-6">
         {/* Page Header */}
         <div className="flex flex-wrap items-center justify-between gap-4 px-1">
-          <div className="flex items-center gap-3.5">
-            <span className="stats-heading-icon shrink-0">
+          <div className="stats-heading flex gap-3.5">
+            <span className="stats-heading-icon" aria-hidden="true">
               <Brain className="size-5" strokeWidth={2} />
             </span>
             <div>
@@ -609,11 +609,10 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
           </div>
 
           {/* Segmented View Tabs */}
-          <div className="stats-tabs inline-flex flex-wrap items-center gap-1" role="tablist" aria-label="模型学习视图">
+          <div className="stats-tabs inline-flex flex-wrap items-center gap-1" role="group" aria-label="模型学习视图">
             <button
               type="button"
-              role="tab"
-              aria-selected={tab === 'records'}
+              aria-pressed={tab === 'records'}
               onClick={() => setTab('records')}
               className={`inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg px-3.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--stats-cyan)/30 ${
                 tab === 'records'
@@ -627,8 +626,7 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
             </button>
             <button
               type="button"
-              role="tab"
-              aria-selected={tab === 'products'}
+              aria-pressed={tab === 'products'}
               onClick={() => setTab('products')}
               className={`inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg px-3.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--stats-cyan)/30 ${
                 tab === 'products'
@@ -642,8 +640,7 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
             </button>
             <button
               type="button"
-              role="tab"
-              aria-selected={tab === 'playbook'}
+              aria-pressed={tab === 'playbook'}
               onClick={() => setTab('playbook')}
               className={`inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg px-3.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--stats-cyan)/30 ${
                 tab === 'playbook'
@@ -661,7 +658,7 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
         <section aria-labelledby="learning-usage-title" className="learning-usage-hero rounded-xl border px-5 py-5 sm:px-6">
           <div className="flex flex-wrap items-end justify-between gap-3">
             <div>
-              <h2 id="learning-usage-title" className="text-sm font-semibold text-(--stats-ink)">学习参考已使用</h2>
+              <h2 id="learning-usage-title" className="inline-flex items-center gap-2 text-sm font-semibold text-(--stats-ink)"><Link2 className="size-4" aria-hidden="true" />学习参考已使用</h2>
               <p className="mt-1 flex flex-wrap items-baseline gap-x-2 text-(--stats-cyan)">
                 <strong className="text-4xl font-bold tracking-[-0.035em] tabular-nums">{usageOverview?.count.toLocaleString('zh-CN') ?? '—'}</strong>
                 <span className="text-xs font-medium">次请求</span>
@@ -699,9 +696,10 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
         </section>
 
         {/* Overview KPI Strip */}
-        <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <section aria-label="学习样本概览" className="stats-kpis grid grid-cols-2 gap-3 lg:grid-cols-4">
           <button
             type="button"
+            aria-pressed={tab === 'records' && status === ''}
             onClick={() => {
               setTab('records');
               setStatus('');
@@ -719,6 +717,7 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
 
           <button
             type="button"
+            aria-pressed={tab === 'records' && status === 'ready'}
             onClick={() => {
               setTab('records');
               setStatus('ready');
@@ -736,6 +735,7 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
 
           <button
             type="button"
+            aria-pressed={tab === 'records' && status === 'review'}
             onClick={() => {
               setTab('records');
               setStatus('review');
@@ -755,6 +755,7 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
 
           <button
             type="button"
+            aria-pressed={tab === 'playbook'}
             onClick={() => setTab('playbook')}
             className={`${cardClass} cursor-pointer p-4 text-left transition-colors hover:border-(--stats-line) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--stats-sky)/30`}
           >
@@ -781,7 +782,7 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
           </div>
         )}
         {notice && !error && (
-          <div className="flex items-center justify-between gap-2.5 rounded-2xl border border-(--stats-green-line) bg-(--stats-green-tint) px-4 py-3 text-xs font-medium text-(--stats-green)">
+          <div role="status" className="flex items-center justify-between gap-2.5 rounded-2xl border border-(--stats-green-line) bg-(--stats-green-tint) px-4 py-3 text-xs font-medium text-(--stats-green)">
             <span className="flex items-center gap-2">
               <CheckCircle2 className="size-4 shrink-0 text-(--stats-green)" />
               {notice}
@@ -806,6 +807,7 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
               <div className="flex flex-wrap items-center gap-2 text-xs">
                 <button
                   type="button"
+                  aria-pressed={status === ''}
                   onClick={() => {
                     setStatus('');
                     setOffset(0);
@@ -820,6 +822,7 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
                 </button>
                 <button
                   type="button"
+                  aria-pressed={starredOnly}
                   onClick={() => {
                     setStarredOnly((v) => !v);
                     setOffset(0);
@@ -837,6 +840,7 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
                   <button
                     key={c.status}
                     type="button"
+                    aria-pressed={status === c.status}
                     onClick={() => {
                       setStatus(status === c.status ? '' : c.status);
                       setOffset(0);
@@ -883,7 +887,7 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
               )}
 
               <div className="mt-3.5 flex flex-wrap items-center gap-2.5">
-                <label className="relative min-w-56 flex-1">
+                <label className="relative min-w-[min(14rem,100%)] flex-1">
                   <Search className="pointer-events-none absolute left-3.5 top-2.5 size-4 text-(--stats-muted)" />
                   <input
                     aria-label="搜索文案与产品"
@@ -1479,23 +1483,12 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
 
       {/* RECORD EDIT DRAWER (Sticky Header + Scrollable Body + Sticky Footer) */}
       {editing && (
-        <div
-          className="fixed inset-0 z-50 flex justify-end bg-slate-900/35 backdrop-blur-xs"
-          onClick={() => {
-            if (!saving) setEditing(null);
-          }}
-        >
-          <section
-            role="dialog"
-            aria-modal="true"
-            aria-label="编辑学习记录"
-            className="flex h-full w-full max-w-2xl flex-col border-l border-(--stats-line) bg-(--stats-inset) shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
+        <GlacierDialog titleId="learning-edit-title" drawer busy={saving} onDismiss={() => setEditing(null)}>
+          <section className="flex h-full min-h-0 w-full flex-col bg-(--stats-inset)">
             {/* Drawer Header */}
             <div className="flex shrink-0 items-center justify-between gap-3 border-b border-(--stats-line-subtle) bg-(--stats-panel) px-6 py-4">
               <div className="flex items-center gap-2.5">
-                <h2 className="text-base font-semibold text-(--stats-ink)">编辑学习记录</h2>
+                <h2 id="learning-edit-title" className="inline-flex items-center gap-2 text-base font-semibold text-(--stats-ink)"><Pencil className="size-4 text-(--stats-cyan)" aria-hidden="true" />编辑学习记录</h2>
                 <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${getStatusBadge(editing.status).badge}`}>
                   <span className={`size-1.5 rounded-full ${getStatusBadge(editing.status).dot}`} />
                   {statusNames[editing.status] || editing.status}
@@ -1504,7 +1497,7 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
               <button
                 type="button"
                 disabled={saving}
-                aria-label="关闭"
+                aria-label="关闭学习记录"
                 onClick={() => setEditing(null)}
                 className="cursor-pointer rounded-lg p-1.5 text-(--stats-muted) transition-colors hover:bg-(--stats-inset) hover:text-(--stats-secondary)"
               >
@@ -1513,7 +1506,7 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
             </div>
 
             {/* Drawer Body */}
-            <div className="flex-1 space-y-4 overflow-y-auto px-6 py-5">
+            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-5 sm:px-6">
               <p className="text-xs leading-5 text-(--stats-muted)">
                 产品不确定时可保留“待确认”；确认启用后才会参与改写和创作参考。常用表达每行一条（最多 8 条），单篇写法最多 4 条。
               </p>
@@ -1697,7 +1690,7 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
               </div>
             </div>
           </section>
-        </div>
+        </GlacierDialog>
       )}
     </div>
   );
