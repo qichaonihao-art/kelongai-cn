@@ -23,6 +23,7 @@ import {
 import { motion, AnimatePresence } from "motion/react";
 import ModuleQuickNav, { type ModuleId } from "@/src/components/ModuleQuickNav";
 import HomeBackButton from "@/src/components/HomeBackButton";
+import { BorderBeam } from "@/src/components/LightBeamEffects";
 import SiteFooter from "@/src/components/SiteFooter";
 import { cn } from "@/src/lib/utils";
 import "./copy-transfer.css";
@@ -1218,6 +1219,8 @@ export default function DouyinDownloaderPage({ onBack, onNavigate }: DouyinDownl
       surface: 'border-[#b8d3e2] bg-[#dfedf5] hover:bg-[#d5e7f1]',
       iconColor: 'bg-[#b4d5e6] text-[#275872]',
       titleColor: 'text-[#2c5267]',
+      beamFrom: '#2c6d8e',
+      beamTo: '#7ab6d6',
       onClick: () => window.open('https://copy.aiqichao.xyz', '_blank', 'noopener,noreferrer'),
     },
     {
@@ -1227,6 +1230,8 @@ export default function DouyinDownloaderPage({ onBack, onNavigate }: DouyinDownl
       surface: 'border-[#cfc1df] bg-[#ece5f4] hover:bg-[#e5daef]',
       iconColor: 'bg-[#cdb9df] text-[#50396d]',
       titleColor: 'text-[#55436a]',
+      beamFrom: '#6d4c93',
+      beamTo: '#b596d6',
       onClick: () => setActiveMode('link'),
     },
     {
@@ -1236,6 +1241,8 @@ export default function DouyinDownloaderPage({ onBack, onNavigate }: DouyinDownl
       surface: 'border-[#b1d3ca] bg-[#dceee9] hover:bg-[#d1e7e0]',
       iconColor: 'bg-[#afd8cb] text-[#235d4e]',
       titleColor: 'text-[#25594d]',
+      beamFrom: '#247a63',
+      beamTo: '#6ec4ad',
       onClick: () => setActiveMode('local'),
     },
   ];
@@ -1250,7 +1257,7 @@ export default function DouyinDownloaderPage({ onBack, onNavigate }: DouyinDownl
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-[58rem] px-4 pb-20 pt-14 sm:px-6 sm:pt-20 lg:pt-24">
+        <main className="mx-auto w-full max-w-[62rem] px-4 pb-20 pt-14 sm:px-6 sm:pt-20 lg:pt-24">
           <motion.h1
             initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}
@@ -1295,10 +1302,17 @@ export default function DouyinDownloaderPage({ onBack, onNavigate }: DouyinDownl
                     transition: { type: 'spring', stiffness: 300, damping: 20 },
                   }}
                   whileTap={{ scale: 0.985 }}
-                  className={`flex min-h-[152px] cursor-pointer flex-col items-start justify-between rounded-[14px] border p-5 text-left shadow-[0_8px_18px_-14px_rgba(29,57,48,0.35)] transition-[background-color,box-shadow] duration-200 hover:shadow-[0_16px_28px_-18px_rgba(29,57,48,0.35)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3d8660] focus-visible:ring-offset-2 sm:min-h-[164px] sm:p-6 ${tool.surface}`}
+                  className={`group relative flex min-h-[164px] cursor-pointer flex-col items-start justify-between overflow-hidden rounded-[14px] border p-5 text-left shadow-[0_8px_18px_-14px_rgba(29,57,48,0.35)] transition-[background-color,box-shadow] duration-200 hover:shadow-[0_16px_28px_-18px_rgba(29,57,48,0.35)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3d8660] focus-visible:ring-offset-2 sm:min-h-[180px] sm:p-6 ${tool.surface}`}
                 >
-                  <span className={`flex size-11 items-center justify-center rounded-[11px] ${tool.iconColor}`}>
-                    <Icon className="size-[21px]" strokeWidth={1.75} />
+                  <BorderBeam
+                    colorFrom={tool.beamFrom}
+                    colorTo={tool.beamTo}
+                    borderWidth={1.75}
+                    duration={3}
+                    className="motion-reduce:hidden"
+                  />
+                  <span className={`flex size-12 items-center justify-center rounded-[11px] ${tool.iconColor}`}>
+                    <Icon className="size-[22px]" strokeWidth={1.75} aria-hidden="true" />
                   </span>
                   <span className={`text-[18px] font-semibold tracking-[-0.018em] ${tool.titleColor}`}>
                     {tool.title}

@@ -9,13 +9,10 @@ import {
   CheckCircle2,
   Clock,
   Copy,
-  Brackets,
   Cloud,
-  Flame,
   Layers,
   Network,
   Radio,
-  Waves,
   Workflow,
   Coins,
   Download,
@@ -55,10 +52,15 @@ interface UsageStatsPageProps {
   onNavigate?: (module: ModuleId) => void;
 }
 
+const PROVIDER_LOGOS = new Map([
+  // Original site icons from volcengine.com and qwenlm.github.io.
+  ['volcengine', 'volcengine.png'],
+  ['aliyun', 'qwen.png'],
+  // ICON.svg from DeepSeek's official awesome-deepseek-integration repository.
+  ['deepseek', 'deepseek.svg'],
+]);
+
 const PROVIDER_MARKS = new Map([
-  ['volcengine', { Icon: Flame, tone: 'ember' }],
-  ['aliyun', { Icon: Brackets, tone: 'amber' }],
-  ['deepseek', { Icon: Waves, tone: 'blue' }],
   ['apimart', { Icon: Workflow, tone: 'indigo' }],
   ['minimax', { Icon: Radio, tone: 'purple' }],
   ['zhipu', { Icon: Network, tone: 'teal' }],
@@ -66,10 +68,12 @@ const PROVIDER_MARKS = new Map([
 ]);
 
 function UsageProviderIcon({ provider, compact = false }: { provider: string; compact?: boolean }) {
-  const { Icon, tone } = PROVIDER_MARKS.get(provider.trim().toLowerCase()) ?? { Icon: Cloud, tone: 'neutral' };
+  const id = provider.trim().toLowerCase();
+  const logo = PROVIDER_LOGOS.get(id);
+  const { Icon, tone } = PROVIDER_MARKS.get(id) ?? { Icon: Cloud, tone: 'neutral' };
   return (
-    <span className={`stats-provider-icon${compact ? ' stats-provider-icon-compact' : ''}`} data-tone={tone} aria-hidden="true">
-      <Icon strokeWidth={1.8} />
+    <span className={`stats-provider-icon${compact ? ' stats-provider-icon-compact' : ''}`} data-tone={logo ? 'brand' : tone} aria-hidden="true">
+      {logo ? <img src={`${import.meta.env.BASE_URL}provider-logos/${logo}`} alt="" /> : <Icon strokeWidth={1.8} />}
     </span>
   );
 }
