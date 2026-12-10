@@ -460,20 +460,20 @@ export default function CreativeFeedingPage({ onBack, onNavigate }: CreativeFeed
   }
 
   return (
-    <div className="min-h-screen bg-background text-slate-900">
-      <header className="sticky top-0 z-30 flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-white/90 px-4 py-2 backdrop-blur-md md:px-6">
+    <div className="workbench-ice workbench-ice--feeding min-h-screen bg-background text-slate-900">
+      <header className="workbench-ice-bar sticky top-0 z-30 flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-white/90 px-4 py-2 backdrop-blur-md md:px-6">
         <div className="flex min-w-0 flex-wrap items-center gap-2.5">
           <HomeBackButton onClick={onBack} />
           <ModuleQuickNav current="feeding" onNavigate={onNavigate} />
         </div>
         <div className="text-right">
-          <h1 className="text-sm font-black text-slate-800">创意喂养</h1>
+          <h1 className="text-sm font-black text-slate-800">创意文库</h1>
           <p className="text-[11px] font-semibold text-slate-400">装饰画爆款开头库</p>
         </div>
       </header>
 
       <main className="mx-auto w-full max-w-[1280px] px-6 py-6 pb-24">
-        <section className="glass-card overflow-hidden rounded-3xl border-white/80 shadow-glass">
+        <section className="workbench-ice-panel glass-card overflow-hidden rounded-3xl border-white/80 shadow-glass">
           <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
             <div className="flex flex-wrap items-center gap-3">
               <div className="flex w-fit rounded-2xl border border-slate-200 bg-white/60 p-1 shadow-sm backdrop-blur">
@@ -487,6 +487,7 @@ export default function CreativeFeedingPage({ onBack, onNavigate }: CreativeFeed
                     <button
                       key={tab.id}
                       onClick={() => setActiveTab(tab.id as 'library' | 'generate')}
+                      aria-pressed={active}
                       className={cn(
                         "flex h-10 items-center gap-2 rounded-xl px-4 text-sm font-black transition",
                         active ? "bg-slate-900 text-white shadow-sm" : "text-slate-500 hover:bg-white/70 hover:text-slate-900"
@@ -531,7 +532,7 @@ export default function CreativeFeedingPage({ onBack, onNavigate }: CreativeFeed
                 <Settings2 className="size-3.5" />
                 调整设定
               </button>
-              <span className="rounded-full border border-indigo-100 bg-indigo-50 px-3 py-1 text-indigo-700">智能参考 8–12 条 · 7+3 创作</span>
+              <span className="rounded-full border border-blue-100 bg-blue-50 px-3 py-1 text-blue-700">智能参考 8–12 条 · 7+3 创作</span>
             </div>
           </div>
 
@@ -548,7 +549,7 @@ export default function CreativeFeedingPage({ onBack, onNavigate }: CreativeFeed
                 isOpeningFormCollapsed && !editingId ? "xl:grid-cols-1" : "xl:grid-cols-[420px_minmax(0,1fr)]"
               )}>
                 {(!isOpeningFormCollapsed || editingId) && (
-                <section className="rounded-2xl border border-slate-200/90 bg-white/75 p-5 shadow-sm shadow-slate-200/70 ring-1 ring-white/70">
+                <section className="workbench-ice-panel rounded-2xl border border-slate-200/90 bg-white/75 p-5 shadow-sm shadow-slate-200/70 ring-1 ring-white/70">
                   <div className="mb-4 flex items-center justify-between">
                     <h2 className="text-base font-black text-slate-900">{editingId ? '编辑爆款开头' : '新增爆款开头'}</h2>
                     <div className="flex items-center gap-2">
@@ -564,15 +565,15 @@ export default function CreativeFeedingPage({ onBack, onNavigate }: CreativeFeed
                       onChange={(event) => setOpeningDraft((draft) => ({ ...draft, openingText: event.target.value }))}
                       placeholder="输入真正跑出效果的开头文案"
                       rows={4}
-                      className="w-full resize-none rounded-2xl border border-slate-200 bg-white/60 px-4 py-3 text-sm font-semibold leading-6 outline-none transition placeholder:text-slate-300 focus:border-indigo-300 focus:bg-white focus:ring-2 focus:ring-indigo-500/20"
+                      className="w-full resize-none rounded-2xl border border-slate-200 bg-white/60 px-4 py-3 text-sm font-semibold leading-6 outline-none transition placeholder:text-slate-300 focus:border-blue-300 focus:bg-white focus:ring-2 focus:ring-blue-500/20"
                     />
                     <div className="grid grid-cols-2 gap-3">
-                      <input className="h-11 rounded-2xl border border-slate-200 bg-white/60 px-4 text-sm font-semibold outline-none transition focus:border-indigo-300 focus:bg-white focus:ring-2 focus:ring-indigo-500/20" placeholder="画名" value={openingDraft.paintingName} onChange={(event) => setOpeningDraft((draft) => ({ ...draft, paintingName: event.target.value }))} />
-                      <input className="h-11 rounded-2xl border border-slate-200 bg-white/60 px-4 text-sm font-semibold outline-none transition focus:border-indigo-300 focus:bg-white focus:ring-2 focus:ring-indigo-500/20" placeholder="平台" value={openingDraft.platform} onChange={(event) => setOpeningDraft((draft) => ({ ...draft, platform: event.target.value }))} />
+                      <input className="h-11 rounded-2xl border border-slate-200 bg-white/60 px-4 text-sm font-semibold outline-none transition focus:border-blue-300 focus:bg-white focus:ring-2 focus:ring-blue-500/20" placeholder="画名" value={openingDraft.paintingName} onChange={(event) => setOpeningDraft((draft) => ({ ...draft, paintingName: event.target.value }))} />
+                      <input className="h-11 rounded-2xl border border-slate-200 bg-white/60 px-4 text-sm font-semibold outline-none transition focus:border-blue-300 focus:bg-white focus:ring-2 focus:ring-blue-500/20" placeholder="平台" value={openingDraft.platform} onChange={(event) => setOpeningDraft((draft) => ({ ...draft, platform: event.target.value }))} />
                     </div>
-                    <input className="h-11 w-full rounded-2xl border border-slate-200 bg-white/60 px-4 text-sm font-semibold outline-none transition focus:border-indigo-300 focus:bg-white focus:ring-2 focus:ring-indigo-500/20" placeholder="视频链接" value={openingDraft.videoUrl} onChange={(event) => setOpeningDraft((draft) => ({ ...draft, videoUrl: event.target.value }))} />
-                    <textarea className="w-full resize-none rounded-2xl border border-slate-200 bg-white/60 px-4 py-3 text-sm font-semibold leading-6 outline-none transition focus:border-indigo-300 focus:bg-white focus:ring-2 focus:ring-indigo-500/20" placeholder="效果备注" rows={2} value={openingDraft.performanceNote} onChange={(event) => setOpeningDraft((draft) => ({ ...draft, performanceNote: event.target.value }))} />
-                    <input className="h-11 w-full rounded-2xl border border-slate-200 bg-white/60 px-4 text-sm font-semibold outline-none transition focus:border-indigo-300 focus:bg-white focus:ring-2 focus:ring-indigo-500/20" placeholder="标签，用逗号分隔" value={openingDraft.tags} onChange={(event) => setOpeningDraft((draft) => ({ ...draft, tags: event.target.value }))} />
+                    <input className="h-11 w-full rounded-2xl border border-slate-200 bg-white/60 px-4 text-sm font-semibold outline-none transition focus:border-blue-300 focus:bg-white focus:ring-2 focus:ring-blue-500/20" placeholder="视频链接" value={openingDraft.videoUrl} onChange={(event) => setOpeningDraft((draft) => ({ ...draft, videoUrl: event.target.value }))} />
+                    <textarea className="w-full resize-none rounded-2xl border border-slate-200 bg-white/60 px-4 py-3 text-sm font-semibold leading-6 outline-none transition focus:border-blue-300 focus:bg-white focus:ring-2 focus:ring-blue-500/20" placeholder="效果备注" rows={2} value={openingDraft.performanceNote} onChange={(event) => setOpeningDraft((draft) => ({ ...draft, performanceNote: event.target.value }))} />
+                    <input className="h-11 w-full rounded-2xl border border-slate-200 bg-white/60 px-4 text-sm font-semibold outline-none transition focus:border-blue-300 focus:bg-white focus:ring-2 focus:ring-blue-500/20" placeholder="标签，用逗号分隔" value={openingDraft.tags} onChange={(event) => setOpeningDraft((draft) => ({ ...draft, tags: event.target.value }))} />
                     <button
                       onClick={() => void saveOpening()}
                       className="flex h-11 w-full items-center justify-center gap-2 rounded-2xl bg-slate-900 text-sm font-black text-white shadow-md transition hover:bg-slate-800"
@@ -584,7 +585,7 @@ export default function CreativeFeedingPage({ onBack, onNavigate }: CreativeFeed
                 </section>
                 )}
 
-                <section className="rounded-2xl border border-slate-200/90 bg-white/75 p-5 shadow-sm shadow-slate-200/70 ring-1 ring-white/70">
+                <section className="workbench-ice-panel rounded-2xl border border-slate-200/90 bg-white/75 p-5 shadow-sm shadow-slate-200/70 ring-1 ring-white/70">
               <div className="mb-4 flex flex-wrap items-center gap-2">
                 <div className="relative min-w-[260px] flex-1">
                   <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
@@ -592,10 +593,10 @@ export default function CreativeFeedingPage({ onBack, onNavigate }: CreativeFeed
                     value={query}
                     onChange={(event) => setQuery(event.target.value)}
                     placeholder="搜索开头、画名、标签、分析"
-                    className="h-11 w-full rounded-2xl border border-slate-200 bg-white/60 pl-10 pr-4 text-sm font-semibold outline-none transition focus:border-indigo-300 focus:bg-white focus:ring-2 focus:ring-indigo-500/20"
+                    className="h-11 w-full rounded-2xl border border-slate-200 bg-white/60 pl-10 pr-4 text-sm font-semibold outline-none transition focus:border-blue-300 focus:bg-white focus:ring-2 focus:ring-blue-500/20"
                   />
                 </div>
-                <select value={tagFilter} onChange={(event) => setTagFilter(event.target.value)} className="h-11 rounded-2xl border border-slate-200 bg-white/60 px-3 text-sm font-bold outline-none transition focus:border-indigo-300 focus:bg-white">
+                <select value={tagFilter} onChange={(event) => setTagFilter(event.target.value)} className="h-11 rounded-2xl border border-slate-200 bg-white/60 px-3 text-sm font-bold outline-none transition focus:border-blue-300 focus:bg-white">
                   <option value="">全部标签</option>
                   {tags.map((tag) => <option key={tag} value={tag}>{tag}</option>)}
                 </select>
@@ -604,7 +605,7 @@ export default function CreativeFeedingPage({ onBack, onNavigate }: CreativeFeed
                   className={cn(
                     "flex h-11 items-center gap-2 rounded-2xl border px-4 text-sm font-black transition",
                     sortByLikes
-                      ? "border-indigo-200 bg-indigo-50 text-indigo-700 shadow-sm"
+                      ? "border-blue-200 bg-blue-50 text-blue-700 shadow-sm"
                       : "border-slate-200 bg-white/60 text-slate-600 hover:bg-white hover:text-slate-900"
                   )}
                 >
@@ -661,7 +662,7 @@ export default function CreativeFeedingPage({ onBack, onNavigate }: CreativeFeed
                           <div className="min-w-0 flex-1">
                             <div className="mb-2 flex flex-wrap items-center gap-2">
                               {opening.paintingName && (
-                                <span className="rounded-2xl bg-indigo-50 px-3 py-1.5 text-base font-black text-indigo-700 ring-1 ring-indigo-100">
+                                <span className="rounded-2xl bg-blue-50 px-3 py-1.5 text-base font-black text-blue-700 ring-1 ring-blue-100">
                                   {renderSearchHighlight(opening.paintingName, query)}
                                 </span>
                               )}
@@ -727,7 +728,7 @@ export default function CreativeFeedingPage({ onBack, onNavigate }: CreativeFeed
               </div>
             ) : (
               <div className="grid gap-5 xl:grid-cols-[430px_minmax(0,1fr)]">
-                <section className="rounded-2xl border border-slate-200/90 bg-white/75 p-5 shadow-sm shadow-slate-200/70 ring-1 ring-white/70">
+                <section className="workbench-ice-panel rounded-2xl border border-slate-200/90 bg-white/75 p-5 shadow-sm shadow-slate-200/70 ring-1 ring-white/70">
               <h2 className="mb-4 text-base font-black text-slate-900">本次仿写需求</h2>
               <div className="space-y-3">
                 <input
@@ -745,7 +746,7 @@ export default function CreativeFeedingPage({ onBack, onNavigate }: CreativeFeed
                         <div className="truncate text-sm font-black text-slate-800">{paintingImage.name}</div>
                         <p className="mt-1 text-xs font-bold text-slate-400">图片仅用于本次识别和仿写，不会保存进文案库</p>
                         <div className="mt-2 flex gap-2">
-                          <button type="button" onClick={() => void analyzePaintingImage()} disabled={isAnalyzingImage} className="text-xs font-black text-indigo-600 disabled:opacity-50">
+                          <button type="button" onClick={() => void analyzePaintingImage()} disabled={isAnalyzingImage} className="text-xs font-black text-blue-600 disabled:opacity-50">
                             {isAnalyzingImage ? '正在识别...' : '重新识别'}
                           </button>
                           <button type="button" onClick={removePaintingImage} className="text-xs font-black text-slate-400 hover:text-red-500">移除图片</button>
@@ -790,7 +791,7 @@ export default function CreativeFeedingPage({ onBack, onNavigate }: CreativeFeed
                         value={imageAnalysis}
                         onChange={(event) => setImageAnalysis(event.target.value)}
                         placeholder="识别结果会显示在这里，你可以直接修改后再生成"
-                        className="w-full resize-y border-t-2 border-slate-200 bg-slate-50/70 px-4 py-3 text-xs font-semibold leading-6 text-slate-700 outline-none transition focus:border-indigo-300 focus:bg-white"
+                        className="w-full resize-y border-t-2 border-slate-200 bg-slate-50/70 px-4 py-3 text-xs font-semibold leading-6 text-slate-700 outline-none transition focus:border-blue-300 focus:bg-white"
                       />
                     )}
                   </div>
@@ -798,25 +799,25 @@ export default function CreativeFeedingPage({ onBack, onNavigate }: CreativeFeed
                   <button
                     type="button"
                     onClick={() => paintingImageInputRef.current?.click()}
-                    className="group flex min-h-[210px] w-full flex-col items-center justify-center rounded-2xl border-2 border-dashed border-slate-300 bg-white/90 p-6 text-center shadow-sm transition hover:border-indigo-400 hover:bg-indigo-50/35"
+                    className="group flex min-h-[210px] w-full flex-col items-center justify-center rounded-2xl border-2 border-dashed border-slate-300 bg-white/90 p-6 text-center shadow-sm transition hover:border-blue-400 hover:bg-blue-50/35"
                   >
-                    <span className="relative flex size-16 items-center justify-center rounded-2xl border border-indigo-100 bg-indigo-50 text-indigo-600 shadow-sm transition group-hover:scale-105 group-hover:bg-indigo-100">
+                    <span className="relative flex size-16 items-center justify-center rounded-2xl border border-blue-100 bg-blue-50 text-blue-600 shadow-sm transition group-hover:scale-105 group-hover:bg-blue-100">
                       <ImagePlus className="size-7" />
-                      <span className="absolute -right-1.5 -top-1.5 flex size-5 items-center justify-center rounded-full bg-indigo-600 text-sm font-black text-white shadow-md">+</span>
+                      <span className="absolute -right-1.5 -top-1.5 flex size-5 items-center justify-center rounded-full bg-blue-600 text-sm font-black text-white shadow-md">+</span>
                     </span>
                     <span className="mt-4 block text-base font-black text-slate-800">上传画作图片</span>
-                    <span className="mt-1.5 block text-xs font-bold text-indigo-600">点击选择图片（可选）</span>
+                    <span className="mt-1.5 block text-xs font-bold text-blue-600">点击选择图片（可选）</span>
                     <span className="mt-3 block text-[11px] font-semibold text-slate-400">支持 JPG、PNG、WEBP，单张最大 10MB</span>
                     <span className="mt-1 block text-[11px] font-semibold text-slate-400">AI 将先理解画面，再结合文案库进行创作</span>
                   </button>
                 )}
-                <input className="h-11 w-full rounded-2xl border-2 border-slate-300 bg-white/90 px-4 text-sm font-semibold shadow-sm outline-none transition focus:border-indigo-400 focus:bg-white focus:ring-2 focus:ring-indigo-500/20" placeholder="画名（可选），例如：日照金山" value={generateDraft.paintingName} onChange={(event) => setGenerateDraft((draft) => ({ ...draft, paintingName: event.target.value }))} />
-                <input className="h-11 w-full rounded-2xl border-2 border-slate-300 bg-white/90 px-4 text-sm font-semibold shadow-sm outline-none transition focus:border-indigo-400 focus:bg-white focus:ring-2 focus:ring-indigo-500/20" placeholder="使用场景（可选），例如：客厅沙发墙" value={generateDraft.scene} onChange={(event) => setGenerateDraft((draft) => ({ ...draft, scene: event.target.value }))} />
-                <textarea className="w-full resize-none rounded-2xl border-2 border-slate-300 bg-white/90 px-4 py-3 text-sm font-semibold leading-6 shadow-sm outline-none transition focus:border-indigo-400 focus:bg-white focus:ring-2 focus:ring-indigo-500/20" rows={3} placeholder="想强调的寓意 / 卖点（可选）" value={generateDraft.sellingPoint} onChange={(event) => setGenerateDraft((draft) => ({ ...draft, sellingPoint: event.target.value }))} />
-                <textarea className="w-full resize-none rounded-2xl border-2 border-slate-300 bg-white/90 px-4 py-3 text-sm font-semibold leading-6 shadow-sm outline-none transition focus:border-indigo-400 focus:bg-white focus:ring-2 focus:ring-indigo-500/20" rows={4} placeholder="补充要求（可选）" value={generateDraft.extraRequirement} onChange={(event) => setGenerateDraft((draft) => ({ ...draft, extraRequirement: event.target.value }))} />
+                <input className="h-11 w-full rounded-2xl border-2 border-slate-300 bg-white/90 px-4 text-sm font-semibold shadow-sm outline-none transition focus:border-blue-400 focus:bg-white focus:ring-2 focus:ring-blue-500/20" placeholder="画名（可选），例如：日照金山" value={generateDraft.paintingName} onChange={(event) => setGenerateDraft((draft) => ({ ...draft, paintingName: event.target.value }))} />
+                <input className="h-11 w-full rounded-2xl border-2 border-slate-300 bg-white/90 px-4 text-sm font-semibold shadow-sm outline-none transition focus:border-blue-400 focus:bg-white focus:ring-2 focus:ring-blue-500/20" placeholder="使用场景（可选），例如：客厅沙发墙" value={generateDraft.scene} onChange={(event) => setGenerateDraft((draft) => ({ ...draft, scene: event.target.value }))} />
+                <textarea className="w-full resize-none rounded-2xl border-2 border-slate-300 bg-white/90 px-4 py-3 text-sm font-semibold leading-6 shadow-sm outline-none transition focus:border-blue-400 focus:bg-white focus:ring-2 focus:ring-blue-500/20" rows={3} placeholder="想强调的寓意 / 卖点（可选）" value={generateDraft.sellingPoint} onChange={(event) => setGenerateDraft((draft) => ({ ...draft, sellingPoint: event.target.value }))} />
+                <textarea className="w-full resize-none rounded-2xl border-2 border-slate-300 bg-white/90 px-4 py-3 text-sm font-semibold leading-6 shadow-sm outline-none transition focus:border-blue-400 focus:bg-white focus:ring-2 focus:ring-blue-500/20" rows={4} placeholder="补充要求（可选）" value={generateDraft.extraRequirement} onChange={(event) => setGenerateDraft((draft) => ({ ...draft, extraRequirement: event.target.value }))} />
                 <div>
                   <label className="mb-1 block text-xs font-black text-slate-500">生成数量</label>
-                  <input type="number" min={1} max={30} className="h-11 w-full rounded-2xl border-2 border-slate-300 bg-white/90 px-4 text-sm font-semibold shadow-sm outline-none transition focus:border-indigo-400 focus:bg-white focus:ring-2 focus:ring-indigo-500/20" value={generateDraft.count} onChange={(event) => setGenerateDraft((draft) => ({ ...draft, count: Number(event.target.value) }))} />
+                  <input type="number" min={1} max={30} className="h-11 w-full rounded-2xl border-2 border-slate-300 bg-white/90 px-4 text-sm font-semibold shadow-sm outline-none transition focus:border-blue-400 focus:bg-white focus:ring-2 focus:ring-blue-500/20" value={generateDraft.count} onChange={(event) => setGenerateDraft((draft) => ({ ...draft, count: Number(event.target.value) }))} />
                 </div>
                 <button
                   ref={generateButtonRef}
@@ -838,7 +839,7 @@ export default function CreativeFeedingPage({ onBack, onNavigate }: CreativeFeed
               </div>
                 </section>
 
-                <section ref={generateResultSectionRef} className="rounded-2xl border border-slate-200/90 bg-white/75 p-5 shadow-sm shadow-slate-200/70 ring-1 ring-white/70">
+                <section ref={generateResultSectionRef} className="workbench-ice-panel rounded-2xl border border-slate-200/90 bg-white/75 p-5 shadow-sm shadow-slate-200/70 ring-1 ring-white/70">
               <div className="mb-4 flex items-center justify-between">
                 <div>
                   <h2 className="text-base font-black">仿写结果</h2>
@@ -853,7 +854,7 @@ export default function CreativeFeedingPage({ onBack, onNavigate }: CreativeFeed
                     <button
                       onClick={() => void handleGenerate(true)}
                       disabled={isGenerating}
-                      className="flex h-9 items-center gap-2 rounded-full border-2 border-indigo-200 bg-indigo-50 px-4 text-xs font-black text-indigo-700 transition hover:border-indigo-300 hover:bg-indigo-100 disabled:cursor-not-allowed disabled:opacity-50"
+                      className="flex h-9 items-center gap-2 rounded-full border-2 border-blue-200 bg-blue-50 px-4 text-xs font-black text-blue-700 transition hover:border-blue-300 hover:bg-blue-100 disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       <RefreshCw className="size-4" />
                       重新生成一批
@@ -949,7 +950,7 @@ export default function CreativeFeedingPage({ onBack, onNavigate }: CreativeFeed
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
                   {detailOpening.paintingName && (
-                    <span className="rounded-2xl bg-indigo-50 px-3 py-1.5 text-lg font-black text-indigo-700 ring-1 ring-indigo-100">
+                    <span className="rounded-2xl bg-blue-50 px-3 py-1.5 text-lg font-black text-blue-700 ring-1 ring-blue-100">
                       {detailOpening.paintingName}
                     </span>
                   )}
@@ -1050,7 +1051,7 @@ export default function CreativeFeedingPage({ onBack, onNavigate }: CreativeFeed
                       value={settingsDraft[item.key]}
                       onChange={(event) => setSettingsDraft((draft) => draft ? ({ ...draft, [item.key]: event.target.value }) : draft)}
                       rows={item.rows}
-                      className="w-full resize-none rounded-2xl border border-slate-200 bg-white/60 px-4 py-3 text-sm font-semibold leading-6 outline-none transition focus:border-indigo-300 focus:bg-white focus:ring-2 focus:ring-indigo-500/20"
+                      className="w-full resize-none rounded-2xl border border-slate-200 bg-white/60 px-4 py-3 text-sm font-semibold leading-6 outline-none transition focus:border-blue-300 focus:bg-white focus:ring-2 focus:ring-blue-500/20"
                     />
                   </label>
                 ))}

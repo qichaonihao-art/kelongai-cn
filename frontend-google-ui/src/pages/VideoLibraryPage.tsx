@@ -1322,7 +1322,7 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
       failed: '画质增强失败',
     };
     return (
-      <article key={item.id} className="workbench-ice-panel overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm transition-shadow hover:shadow-md">
+      <article key={item.id} className="workbench-ice-panel min-w-0 flex-[1_1_var(--video-card-basis)] overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm transition-shadow hover:shadow-md">
         <label className="flex cursor-pointer items-center gap-2 border-b border-slate-100 px-3 py-2 text-xs font-bold text-slate-600">
           <input type="checkbox" aria-label={`选择 ${item.originalName}`} checked={checkedVideoIds.has(item.id)} disabled={isDownloadBusy || isDeleting} onChange={(event) => {
             const checked = event.target.checked;
@@ -1337,7 +1337,7 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
           onTouchStart={() => warmVideoPreview(item)}
           onClick={() => openVideoPreview(item)}
           aria-label={`播放 ${item.originalName}`}
-          className="group relative flex aspect-video w-full items-center justify-center overflow-hidden bg-slate-900 text-left"
+          className="group relative flex aspect-video max-h-72 w-full items-center justify-center overflow-hidden bg-slate-900 text-left"
         >
           <Video className="size-8 text-slate-600" />
           <VideoLibraryThumbnail src={item.thumbnailUrl} />
@@ -1497,7 +1497,7 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
         )}
         {isFolderHome && (
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="workbench-ice-category flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={() => setSelectedCategoryId(ALL_CATEGORY_ID)}
@@ -1587,13 +1587,33 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
             <button type="button" onClick={() => setSelectedFolder('')} className="inline-flex h-11 shrink-0 whitespace-nowrap items-center justify-center gap-2 rounded-xl border border-sky-200 bg-white px-4 text-sm font-semibold text-sky-800 shadow-sm hover:bg-sky-50">
               <ArrowLeft className="size-4" />返回文件夹
             </button>
-            <div className="grid flex-1 grid-cols-2 gap-2 rounded-2xl bg-slate-100 p-1.5">
-              <button type="button" onClick={() => setShotRoleView('regular')} aria-pressed={shotRoleView === 'regular'} className={cn('rounded-xl px-3 py-2 text-sm font-black', shotRoleView === 'regular' ? 'bg-white text-sky-700 shadow-sm' : 'text-slate-500')}>
-                普通素材（{items.filter((item) => Number(item.shotRole) !== 1).length}）<span className="mt-0.5 block text-[10px] font-semibold">轻剪均分到镜头2～6</span>
-              </button>
-              <button type="button" onClick={() => setShotRoleView('shot-one')} aria-pressed={shotRoleView === 'shot-one'} className={cn('rounded-xl px-3 py-2 text-sm font-black', shotRoleView === 'shot-one' ? 'bg-white text-amber-700 shadow-sm' : 'text-slate-500')}>
-                镜头一（{items.filter((item) => Number(item.shotRole) === 1).length}）<span className="mt-0.5 block text-[10px] font-semibold">轻剪全部放入镜头1</span>
-              </button>
+            <div role="group" aria-label="素材类型" className="grid flex-1 grid-cols-2 gap-2 rounded-2xl bg-slate-100 p-1.5">
+              {([
+                { id: 'regular', label: '普通素材', description: '轻剪均分到镜头2～6', icon: Film },
+                { id: 'shot-one', label: '镜头一', description: '轻剪全部放入镜头1', icon: Video },
+              ] as const).map(({ id, label, description, icon: Icon }) => {
+                const active = shotRoleView === id;
+                const count = items.filter((item) => (Number(item.shotRole) === 1) === (id === 'shot-one')).length;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setShotRoleView(id)}
+                    className={cn(
+                      'rounded-xl border border-transparent px-2 py-2 text-sm transition-colors sm:px-3',
+                      active ? 'border-sky-200 bg-white text-sky-800 shadow-sm' : 'text-slate-600 hover:bg-white/70',
+                    )}
+                  >
+                    <span className="flex flex-wrap items-center justify-center gap-x-1.5 font-bold">
+                      <Icon className="size-4 shrink-0" aria-hidden="true" />
+                      {label}
+                      <span className="text-xs tabular-nums">（{count}）</span>
+                    </span>
+                    <span className="mt-0.5 block text-[10px] font-semibold">{description}</span>
+                  </button>
+                );
+              })}
             </div>
           </div>
         )}
@@ -1699,7 +1719,7 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
                     <span className="text-[11px] font-bold text-slate-400">{dateGroup.items.length} 个素材</span>
                     <div className="h-px flex-1 bg-slate-200" />
                   </div>
-                  <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+                  <div className="flex flex-wrap gap-3 [--video-card-basis:100%] sm:[--video-card-basis:calc((100%-1.5rem)/3)] lg:[--video-card-basis:calc((100%-2.25rem)/4)] xl:[--video-card-basis:calc((100%-3rem)/5)]">
                     {dateGroup.items.map(renderVideoCard)}
                   </div>
                 </section>

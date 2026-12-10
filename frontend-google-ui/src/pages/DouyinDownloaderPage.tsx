@@ -959,14 +959,14 @@ export default function DouyinDownloaderPage({ onBack, onNavigate }: DouyinDownl
     const isOnline = activeMode === 'link';
     const charCount = (displayTranscript || transcriptResult?.transcript || '').replace(/\s/g, '').length;
     return (
-      <div className="flex h-full flex-col overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04),0_8px_24px_-12px_rgba(79,70,229,0.08)]">
+      <div className="workbench-ice-panel flex h-full flex-col overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04),0_8px_24px_-12px_rgba(79,70,229,0.08)]">
         <div className="flex items-center justify-between gap-3 border-b border-slate-100 px-5 py-4 sm:px-6">
           <div className="flex items-center gap-3">
             <span
               className={cn(
                 'flex size-9 shrink-0 items-center justify-center rounded-xl text-white shadow-xs',
                 isOnline
-                  ? 'bg-gradient-to-br from-indigo-600 to-violet-600 shadow-indigo-500/30'
+                  ? 'bg-gradient-to-br from-blue-600 to-sky-600 shadow-blue-500/30'
                   : 'bg-gradient-to-br from-emerald-600 to-teal-600 shadow-emerald-500/30'
               )}
             >
@@ -979,7 +979,7 @@ export default function DouyinDownloaderPage({ onBack, onNavigate }: DouyinDownl
           {isOnline && onlineVideoDurationLabel && (
             <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-slate-200/80 bg-slate-50 px-3 py-1 text-xs font-medium text-slate-600 tabular-nums">
               <Clock className="size-3.5 text-slate-400" />
-              <span className="font-semibold text-indigo-600">{onlineVideoDurationLabel}</span>
+              <span className="font-semibold text-blue-600">{onlineVideoDurationLabel}</span>
             </span>
           )}
         </div>
@@ -992,15 +992,15 @@ export default function DouyinDownloaderPage({ onBack, onNavigate }: DouyinDownl
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
-                className="relative space-y-4 overflow-hidden rounded-xl border border-indigo-200/80 bg-gradient-to-br from-indigo-50/55 via-white to-violet-50/45 p-4 shadow-[0_4px_16px_-8px_rgba(79,70,229,0.18)]"
+                className="relative space-y-4 overflow-hidden rounded-xl border border-blue-200/80 bg-gradient-to-br from-blue-50/55 via-white to-sky-50/45 p-4 shadow-[0_4px_16px_-8px_rgba(79,70,229,0.18)]"
               >
-                <div className="copy-transfer-scan pointer-events-none absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-indigo-200/35 to-transparent" />
+                <div className="copy-transfer-scan pointer-events-none absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-blue-200/35 to-transparent" />
                 <div className="relative space-y-3">
                   <div className="flex items-center gap-3">
-                    <span className="flex size-8 shrink-0 items-end justify-center gap-[2.5px] rounded-lg bg-gradient-to-br from-indigo-50 to-violet-50 pb-2 ring-1 ring-indigo-200/60">
-                      <span className="ai-wave-bar h-3 w-[2.5px] rounded-full bg-indigo-500" />
-                      <span className="ai-wave-bar h-3.5 w-[2.5px] rounded-full bg-violet-500" />
-                      <span className="ai-wave-bar h-2.5 w-[2.5px] rounded-full bg-indigo-500" />
+                    <span className="flex size-8 shrink-0 items-end justify-center gap-[2.5px] rounded-lg bg-gradient-to-br from-blue-50 to-sky-50 pb-2 ring-1 ring-blue-200/60">
+                      <span className="ai-wave-bar h-3 w-[2.5px] rounded-full bg-blue-500" />
+                      <span className="ai-wave-bar h-3.5 w-[2.5px] rounded-full bg-sky-500" />
+                      <span className="ai-wave-bar h-2.5 w-[2.5px] rounded-full bg-blue-500" />
                       <span className="ai-wave-bar h-3.5 w-[2.5px] rounded-full bg-cyan-500" />
                     </span>
                     <span className="text-xs font-semibold text-slate-900">
@@ -1028,7 +1028,7 @@ export default function DouyinDownloaderPage({ onBack, onNavigate }: DouyinDownl
                             isCompleted
                               ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
                               : isActive
-                                ? 'border-indigo-300 bg-white text-indigo-700 shadow-2xs'
+                                ? 'border-blue-300 bg-white text-blue-700 shadow-2xs'
                                 : 'border-slate-200/70 bg-white/60 text-slate-400'
                           )}
                         >
@@ -1042,10 +1042,10 @@ export default function DouyinDownloaderPage({ onBack, onNavigate }: DouyinDownl
 
                 {displayTranscript && (
                   <div className="relative space-y-2">
-                    <span className="inline-flex rounded-full bg-indigo-50 px-2.5 py-0.5 text-[11px] font-medium text-indigo-700 tabular-nums">
+                    <span className="inline-flex rounded-full bg-blue-50 px-2.5 py-0.5 text-[11px] font-medium text-blue-700 tabular-nums">
                       已实时转写 {displayTranscript.replace(/\s/g, '').length} 字
                     </span>
-                    <div className="max-h-72 overflow-y-auto whitespace-pre-wrap break-words rounded-xl border border-indigo-100/80 bg-white p-4 text-sm leading-7 text-slate-800">
+                    <div className="max-h-72 overflow-y-auto whitespace-pre-wrap break-words rounded-xl border border-blue-100/80 bg-white p-4 text-sm leading-7 text-slate-800">
                       {displayTranscript}
                     </div>
                   </div>
@@ -1090,7 +1090,7 @@ export default function DouyinDownloaderPage({ onBack, onNavigate }: DouyinDownl
                       </span>
                     )}
                     {displayTranscript !== originalTranscript && originalTranscript && (
-                      <span className="rounded-full bg-indigo-50 px-2.5 py-1 text-[11px] font-medium text-indigo-700 ring-1 ring-indigo-200/70">
+                      <span className="rounded-full bg-blue-50 px-2.5 py-1 text-[11px] font-medium text-blue-700 ring-1 ring-blue-200/70">
                         已 AI 校对
                       </span>
                     )}
@@ -1121,7 +1121,7 @@ export default function DouyinDownloaderPage({ onBack, onNavigate }: DouyinDownl
                       type="button"
                       disabled={isPolishing}
                       onClick={handlePolishTranscript}
-                      className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50/70 px-3 text-xs font-semibold text-indigo-700 transition-colors hover:bg-indigo-100/80 disabled:cursor-not-allowed disabled:opacity-60"
+                      className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50/70 px-3 text-xs font-semibold text-blue-700 transition-colors hover:bg-blue-100/80 disabled:cursor-not-allowed disabled:opacity-60"
                     >
                       {isPolishing ? (
                         <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" />
@@ -1224,26 +1224,20 @@ export default function DouyinDownloaderPage({ onBack, onNavigate }: DouyinDownl
       id: 'link' as const,
       title: '在线文案提取',
       icon: Link2,
-      surface: 'border-[#cfc1df] bg-[#ece5f4] hover:bg-[#e5daef]',
-      iconColor: 'bg-[#cdb9df] text-[#50396d]',
-      titleColor: 'text-[#55436a]',
       onClick: () => setActiveMode('link'),
     },
     {
       id: 'local' as const,
       title: '本地文案提取',
       icon: Upload,
-      surface: 'border-[#b1d3ca] bg-[#dceee9] hover:bg-[#d1e7e0]',
-      iconColor: 'bg-[#afd8cb] text-[#235d4e]',
-      titleColor: 'text-[#25594d]',
       onClick: () => setActiveMode('local'),
     },
   ];
 
   if (activeMode === 'menu') {
     return (
-      <div className="min-h-screen bg-[#f7f8f6] text-[#253630]">
-        <header className="sticky top-0 z-30 flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-white/90 px-4 py-2 backdrop-blur-md md:px-6">
+      <div className="workbench-ice workbench-ice--parser min-h-screen bg-[#f7f8f6] text-[#253630]">
+        <header className="workbench-ice-bar sticky top-0 z-30 flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-white/90 px-4 py-2 backdrop-blur-md md:px-6">
           <div className="flex min-w-0 flex-wrap items-center gap-2.5">
             <HomeBackButton onClick={onBack} />
             <ModuleQuickNav current="douyin" onNavigate={onNavigate} />
@@ -1255,7 +1249,7 @@ export default function DouyinDownloaderPage({ onBack, onNavigate }: DouyinDownl
             initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.35, ease: 'easeOut' }}
-            className="mb-8 border-b border-[#dbe4df] pb-5 text-[29px] font-semibold tracking-[-0.025em] text-[#213d34] sm:mb-9 sm:text-[32px]"
+            className="workbench-ice-entry-title mb-8 border-b border-[#dbe4df] pb-5 text-[29px] font-semibold tracking-[-0.025em] text-[#213d34] sm:mb-9 sm:text-[32px]"
           >
             视频解析
           </motion.h1>
@@ -1295,12 +1289,12 @@ export default function DouyinDownloaderPage({ onBack, onNavigate }: DouyinDownl
                     transition: { type: 'spring', stiffness: 300, damping: 20 },
                   }}
                   whileTap={{ scale: 0.985 }}
-                  className={`flex min-h-[152px] cursor-pointer flex-col items-start justify-between rounded-[14px] border p-5 text-left shadow-[0_8px_18px_-14px_rgba(29,57,48,0.35)] transition-[background-color,box-shadow] duration-200 hover:shadow-[0_16px_28px_-18px_rgba(29,57,48,0.35)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3d8660] focus-visible:ring-offset-2 sm:min-h-[164px] sm:p-6 ${tool.surface}`}
+                  className={`flex min-h-[152px] cursor-pointer flex-col items-start justify-between rounded-[14px] border p-5 text-left shadow-[0_8px_18px_-14px_rgba(29,57,48,0.35)] transition-[background-color,box-shadow] duration-200 hover:shadow-[0_16px_28px_-18px_rgba(29,57,48,0.35)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3d8660] focus-visible:ring-offset-2 sm:min-h-[164px] sm:p-6 ${tool.id === 'download' ? tool.surface : 'workbench-ice-entry-card'}`}
                 >
-                  <span className={`flex size-11 items-center justify-center rounded-[11px] ${tool.iconColor}`}>
+                  <span className={`flex size-11 items-center justify-center rounded-[11px] ${tool.id === 'download' ? tool.iconColor : 'workbench-ice-icon workbench-ice-parser-icon'}`}>
                     <Icon className="size-[21px]" strokeWidth={1.75} />
                   </span>
-                  <span className={`text-[18px] font-semibold tracking-[-0.018em] ${tool.titleColor}`}>
+                  <span className={`text-[18px] font-semibold tracking-[-0.018em] ${tool.id === 'download' ? tool.titleColor : ''}`}>
                     {tool.title}
                   </span>
                 </motion.button>
@@ -1313,9 +1307,9 @@ export default function DouyinDownloaderPage({ onBack, onNavigate }: DouyinDownl
   }
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#f7f8fc] bg-[radial-gradient(ellipse_75%_40%_at_50%_-10%,rgba(99,102,241,0.09),transparent)] text-slate-900">
+    <div className="workbench-ice workbench-ice--parser flex min-h-screen flex-col bg-[#f7f8fc] bg-[radial-gradient(ellipse_75%_40%_at_50%_-10%,rgba(99,102,241,0.09),transparent)] text-slate-900">
       {/* Header（对齐创意创作子页面顶栏 + 胶囊子导航） */}
-      <header className="sticky top-0 z-30 flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-white/90 px-4 py-2 backdrop-blur-md md:px-6">
+      <header className="workbench-ice-bar sticky top-0 z-30 flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-white/90 px-4 py-2 backdrop-blur-md md:px-6">
         <div className="flex min-w-0 flex-wrap items-center gap-3">
           <HomeBackButton onClick={() => setActiveMode('menu')} />
           <ModuleQuickNav current="douyin" onNavigate={onNavigate} />
@@ -1331,6 +1325,7 @@ export default function DouyinDownloaderPage({ onBack, onNavigate }: DouyinDownl
             <button
               type="button"
               onClick={() => setActiveMode('link')}
+              aria-pressed={activeMode === 'link'}
               className={cn(
                 'flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-3 text-xs font-bold transition-all',
                 activeMode === 'link' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'
@@ -1342,6 +1337,7 @@ export default function DouyinDownloaderPage({ onBack, onNavigate }: DouyinDownl
             <button
               type="button"
               onClick={() => setActiveMode('local')}
+              aria-pressed={activeMode === 'local'}
               className={cn(
                 'flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-3 text-xs font-bold transition-all',
                 activeMode === 'local' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'
@@ -1394,7 +1390,7 @@ export default function DouyinDownloaderPage({ onBack, onNavigate }: DouyinDownl
               className="grid w-full items-start gap-5 lg:grid-cols-[370px_1fr]"
             >
               {/* 左侧：本地上传区 */}
-              <div className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04),0_8px_24px_-12px_rgba(16,185,129,0.08)]">
+              <div className="workbench-ice-panel overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04),0_8px_24px_-12px_rgba(16,185,129,0.08)]">
                 {/* 顶栏：返回 + 一键切换在线/本地 */}
                 <div className="flex items-center justify-between gap-2 border-b border-slate-100 px-4 py-3">
                   <button
@@ -1415,7 +1411,7 @@ export default function DouyinDownloaderPage({ onBack, onNavigate }: DouyinDownl
                     </button>
                     <button
                       type="button"
-                      className="cursor-default rounded-md bg-white px-2.5 py-1 text-xs font-semibold text-emerald-700 shadow-2xs"
+                      className="cursor-default rounded-md bg-white px-2.5 py-1 text-xs font-semibold text-blue-800 shadow-2xs"
                     >
                       本地提取
                     </button>
@@ -1433,7 +1429,7 @@ export default function DouyinDownloaderPage({ onBack, onNavigate }: DouyinDownl
                         className={cn(
                           'cursor-pointer rounded-md px-2.5 py-1 text-[11px] font-medium transition-all',
                           asrEngine === 'qwen'
-                            ? 'bg-white text-indigo-700 shadow-2xs'
+                            ? 'bg-white text-blue-700 shadow-2xs'
                             : 'text-slate-500 hover:text-slate-800'
                         )}
                       >
@@ -1445,7 +1441,7 @@ export default function DouyinDownloaderPage({ onBack, onNavigate }: DouyinDownl
                         className={cn(
                           'cursor-pointer rounded-md px-2.5 py-1 text-[11px] font-medium transition-all',
                           asrEngine === 'siliconflow'
-                            ? 'bg-white text-emerald-700 shadow-2xs'
+                            ? 'bg-white text-blue-800 shadow-2xs'
                             : 'text-slate-500 hover:text-slate-800'
                         )}
                       >
@@ -1544,7 +1540,7 @@ export default function DouyinDownloaderPage({ onBack, onNavigate }: DouyinDownl
               className="grid w-full items-start gap-5 lg:grid-cols-[370px_1fr]"
             >
               {/* 左侧：在线链接输入区 */}
-              <div className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04),0_8px_24px_-12px_rgba(79,70,229,0.08)]">
+              <div className="workbench-ice-panel overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04),0_8px_24px_-12px_rgba(79,70,229,0.08)]">
                 {/* 顶栏：返回 + 一键切换在线/本地 */}
                 <div className="flex items-center justify-between gap-2 border-b border-slate-100 px-4 py-3">
                   <button
@@ -1558,7 +1554,7 @@ export default function DouyinDownloaderPage({ onBack, onNavigate }: DouyinDownl
                   <div className="inline-flex rounded-lg bg-slate-100/90 p-0.5">
                     <button
                       type="button"
-                      className="cursor-default rounded-md bg-white px-2.5 py-1 text-xs font-semibold text-indigo-700 shadow-2xs"
+                      className="cursor-default rounded-md bg-white px-2.5 py-1 text-xs font-semibold text-blue-700 shadow-2xs"
                     >
                       在线提取
                     </button>
@@ -1574,7 +1570,7 @@ export default function DouyinDownloaderPage({ onBack, onNavigate }: DouyinDownl
 
                 {/* 内容区 */}
                 <div className="space-y-4 p-5">
-                  <div className="relative rounded-xl border border-slate-200 bg-slate-50/40 transition-all focus-within:border-indigo-500 focus-within:bg-white focus-within:ring-2 focus-within:ring-indigo-500/20">
+                  <div className="relative rounded-xl border border-slate-200 bg-slate-50/40 transition-all focus-within:border-blue-500 focus-within:bg-white focus-within:ring-2 focus-within:ring-blue-500/20">
                     <textarea
                       value={input}
                       onChange={(event) => setInput(event.target.value)}
@@ -1604,7 +1600,7 @@ export default function DouyinDownloaderPage({ onBack, onNavigate }: DouyinDownl
                       type="button"
                       disabled={isResolving || isTranscriptLoading}
                       onClick={handleOneClickExtract}
-                      className="flex h-10 flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 text-xs font-semibold text-white shadow-[0_6px_16px_-6px_rgba(79,70,229,0.55)] transition-all hover:from-indigo-500 hover:to-violet-500 disabled:cursor-not-allowed disabled:opacity-50"
+                      className="flex h-10 flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-blue-600 to-sky-600 text-xs font-semibold text-white shadow-[0_6px_16px_-6px_rgba(79,70,229,0.55)] transition-all hover:from-blue-500 hover:to-sky-500 disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       {isResolving || isTranscriptLoading ? (
                         <>
@@ -1632,10 +1628,10 @@ export default function DouyinDownloaderPage({ onBack, onNavigate }: DouyinDownl
                   <button
                     type="button"
                     onClick={() => setShowTranscriptHistory(true)}
-                    className="flex w-full cursor-pointer items-center justify-between rounded-xl border border-slate-200/80 bg-slate-50/70 px-3.5 py-2.5 text-left transition-colors hover:border-indigo-200 hover:bg-indigo-50/40"
+                    className="flex w-full cursor-pointer items-center justify-between rounded-xl border border-slate-200/80 bg-slate-50/70 px-3.5 py-2.5 text-left transition-colors hover:border-blue-200 hover:bg-blue-50/40"
                   >
                     <span className="flex items-center gap-2.5">
-                      <span className="flex size-8 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600">
+                      <span className="flex size-8 items-center justify-center rounded-lg bg-blue-50 text-blue-600">
                         <FileText className="size-4" />
                       </span>
                       <span className="text-xs font-semibold text-slate-800">提取历史</span>
@@ -1660,12 +1656,12 @@ export default function DouyinDownloaderPage({ onBack, onNavigate }: DouyinDownl
             onClick={() => setShowTranscriptHistory(false)}
           >
             <div
-              className="flex max-h-[82vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-2xl"
+              className="workbench-ice-panel flex max-h-[82vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-2xl"
               onClick={(event) => event.stopPropagation()}
             >
               <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
                 <div className="flex items-center gap-2.5">
-                  <span className="flex size-8 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600">
+                  <span className="flex size-8 items-center justify-center rounded-lg bg-blue-50 text-blue-600">
                     <FileText className="size-4" />
                   </span>
                   <h3 className="text-sm font-semibold text-slate-900">近 20 条提取历史</h3>
@@ -1697,7 +1693,7 @@ export default function DouyinDownloaderPage({ onBack, onNavigate }: DouyinDownl
                       return (
                         <div
                           key={item.id}
-                          className="group cursor-pointer rounded-xl border border-slate-200/80 bg-white p-4 transition-all hover:border-indigo-200 hover:bg-indigo-50/25"
+                          className="group cursor-pointer rounded-xl border border-slate-200/80 bg-white p-4 transition-all hover:border-blue-200 hover:bg-blue-50/25"
                           onClick={() => openTranscriptHistoryItem(item)}
                         >
                           <div className="flex items-start justify-between gap-3">
@@ -1709,14 +1705,14 @@ export default function DouyinDownloaderPage({ onBack, onNavigate }: DouyinDownl
                                 <span
                                   className={cn(
                                     'rounded-full px-2 py-0.5 text-[10px] font-medium',
-                                    isLocalHistory ? 'bg-emerald-50 text-emerald-700' : 'bg-indigo-50 text-indigo-700'
+                                    isLocalHistory ? 'bg-emerald-50 text-emerald-700' : 'bg-blue-50 text-blue-700'
                                   )}
                                 >
                                   {isLocalHistory ? '本地音视频' : '在线视频'}
                                 </span>
                                 {item.authorName && <span>{item.authorName}</span>}
                                 {durationLabel && (
-                                  <span className="inline-flex items-center gap-1 text-indigo-600">
+                                  <span className="inline-flex items-center gap-1 text-blue-600">
                                     <Clock className="size-3" />
                                     {durationLabel}
                                   </span>
@@ -1738,7 +1734,7 @@ export default function DouyinDownloaderPage({ onBack, onNavigate }: DouyinDownl
                                   'flex size-8 cursor-pointer items-center justify-center rounded-lg transition-colors',
                                   copiedHistoryId === item.id
                                     ? 'bg-emerald-50 text-emerald-600'
-                                    : 'text-slate-400 hover:bg-slate-100 hover:text-indigo-600'
+                                    : 'text-slate-400 hover:bg-slate-100 hover:text-blue-600'
                                 )}
                                 title="复制逐字稿"
                               >

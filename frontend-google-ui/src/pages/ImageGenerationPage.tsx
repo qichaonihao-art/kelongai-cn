@@ -27,7 +27,6 @@ import { artworkResultUrl, downloadArtwork, NANO_MODEL_ID, NANO_PRICES, NANO_8K_
 import HomeBackButton from "@/src/components/HomeBackButton";
 import { cn } from "@/src/lib/utils";
 import "./copy-transfer.css";
-import "./image-generation-glacier.css";
 import {
   type ImageTask,
   type DownloadProgress,
@@ -280,7 +279,6 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
   const [isUploadingArtwork, setIsUploadingArtwork] = useState(false);
   const artworkUploadRef = useRef<HTMLInputElement>(null);
   const [editingArtwork, setEditingArtwork] = useState<{ task: ImageTask; index: number } | null>(null);
-  const [editorBusy, setEditorBusy] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [tasks, setTasks] = useState<ImageTask[]>([]);
   const [isLoadingTasks, setIsLoadingTasks] = useState(false);
@@ -289,8 +287,7 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
   const [referenceImages, setReferenceImages] = useState<string[]>([]);
   const [isProcessingImages, setIsProcessingImages] = useState(false);
   const [previewItem, setPreviewItem] = useState<{ url: string; originalUrl?: string; task?: ImageTask; index?: number } | null>(null);
-  const [showSidebar, setShowSidebar] = useState(() => typeof window !== 'undefined' && window.matchMedia('(min-width: 1000px)').matches);
-  const [highlightedTaskId, setHighlightedTaskId] = useState<number | null>(null);
+  const [showSidebar, setShowSidebar] = useState(false);
   const [ratioMenuOpen, setRatioMenuOpen] = useState(false);
   const [isDraggingRefImage, setIsDraggingRefImage] = useState(false);
   const [saveDirHandle, setSaveDirHandle] = useState<FileSystemDirectoryHandle | null>(null);
@@ -316,9 +313,6 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
   const refHistoryUrlsRef = useRef<string[]>([]);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const pendingHistoryJump = useRef<number | null>(null);
-  const editorOpener = useRef<HTMLButtonElement | null>(null);
-  const focusComposerOnReturn = useRef(false);
 
   useEffect(() => {
     if (!ratioMenuOpen) return;
@@ -444,23 +438,6 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
   }, [tasks.length]);
-
-  useEffect(() => {
-    if (editingArtwork) return;
-    if (focusComposerOnReturn.current) {
-      focusComposerOnReturn.current = false;
-      textareaRef.current?.focus({ preventScroll: true });
-    }
-    if (pendingHistoryJump.current !== null) {
-      const taskId = pendingHistoryJump.current;
-      pendingHistoryJump.current = null;
-      document.getElementById(`task-${taskId}`)?.scrollIntoView({ block: 'start' });
-    }
-    if (editorOpener.current) {
-      editorOpener.current.focus({ preventScroll: true });
-      editorOpener.current = null;
-    }
-  }, [editingArtwork]);
 
 
   async function loadTasks() {
@@ -754,7 +731,6 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
     setReferenceImages([]);
     setError('');
     setIsSubmitting(true);
-    setHighlightedTaskId(null);
     setTasks((prev) => [optimisticTask, ...prev]);
 
     try {
@@ -1043,93 +1019,114 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
     return new Date(timestamp * 1000).toLocaleString('zh-CN');
   }
 
-  function jumpToTask(id: number) {
-    if (editorBusy) return;
-    setHighlightedTaskId(id);
-    if (editingArtwork) {
-      pendingHistoryJump.current = id;
-      editorOpener.current = null;
-      setEditingArtwork(null);
-    } else {
-      document.getElementById(`task-${id}`)?.scrollIntoView({ block: 'start' });
-    }
-    if (!window.matchMedia('(min-width: 1000px)').matches) setShowSidebar(false);
+  function truncate(str: string, len: number) {
+    return str.length > len ? str.slice(0, len) + '...' : str;
   }
 
-  function startNewGeneration() {
-    setPrompt('');
-    setReferenceImages([]);
-    setHighlightedTaskId(null);
-    if (editingArtwork) {
-      focusComposerOnReturn.current = true;
-      editorOpener.current = null;
-      setEditingArtwork(null);
-    } else {
-      textareaRef.current?.focus({ preventScroll: true });
-    }
-    if (!window.matchMedia('(min-width: 1000px)').matches) setShowSidebar(false);
-  }
+  // ---- Render helpers ----
 
   const sidebarContent = (
-    <>
-      <div className="image-ice-history-heading">
-        <h2><History size={17} aria-hidden="true" />生成记录</h2>
-        <div className="flex items-center gap-2">
-          <span className="tabular-nums">{tasks.length}</span>
-          <button type="button" className="image-ice-history-new" disabled={editorBusy} title="新建生成" onClick={startNewGeneration}>
-            <Plus size={14} aria-hidden="true" />新建
-          </button>
-        </div>
+    <div className="flex h-full flex-col">
+      {/* Sidebar Header */}
+      <div className="flex items-center gap-2 border-b border-slate-200/70 px-3 py-3">
+        <button
+          type="button"
+          onClick={() => {
+            setPrompt('');
+            setReferenceImages([]);
+            textareaRef.current?.focus();
+            scrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+          className="flex h-9 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-blue-600 to-sky-600 px-3 text-xs font-semibold text-white shadow-[0_4px_12px_-4px_rgba(79,70,229,0.5)] transition-all hover:from-blue-500 hover:to-sky-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40"
+        >
+          <Plus className="size-3.5" />
+          新建生成
+        </button>
       </div>
-      <div className="image-ice-history-list">
+
+      {/* Task List */}
+      <div className="flex-1 overflow-y-auto px-2.5 py-2.5">
+        <div className="mb-2 flex items-center justify-between px-1.5 text-[11px] font-semibold text-slate-400">
+          <span>历史记录</span>
+          <span className="tabular-nums">{tasks.length}</span>
+        </div>
         {isLoadingTasks ? (
-          <div role="status" className="flex items-center gap-2 px-3 py-5 text-xs text-slate-600"><Loader2 className="size-4 animate-spin" aria-hidden="true" />正在读取记录…</div>
+          <div className="flex justify-center py-6">
+            <Loader2 className="size-4 animate-spin text-blue-500 motion-reduce:animate-none" />
+          </div>
         ) : tasks.length === 0 ? (
-          <p className="px-3 py-5 text-xs text-slate-600">生成的图片会出现在这里</p>
+          <div className="rounded-xl border border-dashed border-slate-200 px-3 py-6 text-center text-xs text-slate-400">
+            暂无记录
+          </div>
         ) : (
-          <ul className="space-y-1.5">
+          <div className="space-y-1">
             {tasks.map((task) => {
               const meta = getTaskStatusMeta(task.status);
               const StatusIcon = meta.icon;
               const rawThumb = task.result_urls?.[0];
               const thumb = rawThumb ? getImageTaskPreviewUrl(task, 0, rawThumb) : undefined;
-              const current = (editingArtwork?.task.id ?? highlightedTaskId ?? tasks[0]?.id) === task.id;
+              const isSpinning = task.status !== 'completed' && task.status !== 'failed' && task.status !== 'submitted';
               return (
-                <li key={task.id} className="image-ice-history-row" data-current={current}>
-                  <button type="button" className="image-ice-history-pick" disabled={editorBusy} aria-current={current ? 'true' : undefined} onClick={() => jumpToTask(task.id)}>
-                    {thumb ? (
-                      <img src={thumb} alt="" loading="lazy" className="size-11 shrink-0 rounded-lg object-cover" />
-                    ) : (
-                      <span className="flex size-11 shrink-0 items-center justify-center rounded-lg bg-[#e4effb]">
-                        <StatusIcon className={cn('size-4', meta.color, task.status === 'processing' && 'animate-spin motion-reduce:animate-none')} aria-hidden="true" />
-                      </span>
-                    )}
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-xs font-semibold text-[#132e51]" title={task.prompt}>{task.prompt}</span>
-                      <span className="mt-1 flex flex-wrap items-center gap-x-1.5 text-[11px] text-[#51677d]">
-                        <span className={cn('font-medium', meta.color)}>{meta.label}</span>
-                        <span>· {task.resolution.toUpperCase()}</span>
-                      </span>
+                <div
+                  key={task.id}
+                  onClick={() => {
+                    const el = document.getElementById(`task-${task.id}`);
+                    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                  }}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(event) => {
+                    if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
+                      event.preventDefault();
+                      const el = document.getElementById(`task-${task.id}`);
+                      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    }
+                  }}
+                  className="group flex w-full cursor-pointer items-center gap-2.5 rounded-xl border border-transparent px-2 py-2 text-left transition-colors hover:border-slate-200/80 hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/30"
+                >
+                  {thumb ? (
+                    <img
+                      src={thumb}
+                      alt=""
+                      loading="lazy"
+                      className="size-9 shrink-0 rounded-lg object-cover ring-1 ring-slate-900/5"
+                    />
+                  ) : (
+                    <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-400">
+                      <StatusIcon className={cn('size-3.5', meta.color, isSpinning && 'animate-spin motion-reduce:animate-none')} />
                     </span>
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-xs font-medium text-slate-800">{truncate(task.prompt, 28)}</p>
+                    <div className="mt-0.5 flex items-center gap-1.5 text-[10px]">
+                      <span className={cn('font-medium', meta.color)}>{meta.label}</span>
+                      <span className="text-slate-300">·</span>
+                      <span className="text-slate-400 tabular-nums">{task.size}</span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label="删除任务"
+                    onClick={(e) => handleDelete(task.id, e)}
+                    className="shrink-0 cursor-pointer rounded-md p-1 text-slate-400 opacity-0 transition-all hover:bg-rose-50 hover:text-rose-600 group-hover:opacity-100 focus-visible:opacity-100"
+                  >
+                    <Trash2 className="size-3.5" />
                   </button>
-                  <button type="button" disabled={editorBusy} aria-label={`删除记录：${task.prompt}`} title="删除记录" onClick={(event) => void handleDelete(task.id, event)} className="image-ice-history-delete">
-                    <Trash2 size={14} aria-hidden="true" />
-                  </button>
-                </li>
+                </div>
               );
             })}
-          </ul>
+          </div>
         )}
       </div>
-    </>
+    </div>
   );
 
   const welcomeScreen = (
-    <div className="flex min-h-full flex-col items-center justify-center px-4 py-10">
-      <div className="mb-5 flex size-14 items-center justify-center rounded-2xl bg-gradient-to-br from-blue-600 to-sky-600 text-white shadow-[0_10px_28px_-6px_rgba(28,90,167,0.5)]">
+    <div className="flex min-h-[60vh] flex-col items-center justify-center px-4 py-10">
+      <div className="mb-5 flex size-14 items-center justify-center rounded-2xl bg-gradient-to-br from-blue-600 to-sky-600 text-white shadow-[0_10px_28px_-6px_rgba(99,102,241,0.5)]">
         <Sparkles className="size-7" strokeWidth={1.8} />
       </div>
-      <h2 className="mb-6 text-xl font-semibold tracking-tight text-slate-900">从一句描述开始</h2>
+      <h1 className="mb-6 text-xl font-semibold tracking-tight text-slate-900">图片生成</h1>
 
       <div className="grid w-full max-w-2xl gap-2.5 sm:grid-cols-2">
         {EXAMPLE_PROMPTS.map((p, i) => (
@@ -1140,7 +1137,7 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
               setPrompt(p);
               textareaRef.current?.focus();
             }}
-            className="group cursor-pointer rounded-xl border border-slate-200/80 bg-white/90 px-4 py-3.5 text-left text-xs leading-5 text-slate-600 shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition-all hover:border-blue-300 hover:bg-white hover:text-slate-900 hover:shadow-[0_6px_18px_-8px_rgba(28,90,167,0.2)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/30"
+            className="group cursor-pointer rounded-xl border border-slate-200/80 bg-white/90 px-4 py-3.5 text-left text-xs leading-5 text-slate-600 shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition-all hover:border-blue-300 hover:bg-white hover:text-slate-900 hover:shadow-[0_6px_18px_-8px_rgba(79,70,229,0.2)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/30"
           >
             <span className="line-clamp-2">{p}</span>
           </button>
@@ -1162,7 +1159,7 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
         {/* User Prompt Bubble */}
         <div className="flex justify-end">
           <div className="max-w-[85%] sm:max-w-[72%]">
-            <div className="image-ice-prompt rounded-2xl px-4 py-3 text-sm leading-6 text-[#143456]">
+            <div className="workbench-ice-image-prompt rounded-2xl rounded-tr-sm bg-gradient-to-br from-slate-900 to-blue-950 px-4 py-3 text-sm leading-6 text-white shadow-[0_6px_20px_-8px_rgba(15,23,42,0.35)]">
               <p className="whitespace-pre-wrap">{task.prompt}</p>
               {task.reference_images && task.reference_images.length > 0 && (
                 <div className="mt-2.5 flex flex-wrap gap-2">
@@ -1178,17 +1175,17 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
                 </div>
               )}
               <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-                <span className="rounded-md bg-white/75 px-2 py-0.5 text-[10px] font-medium">
+                <span className="rounded-md bg-white/12 px-2 py-0.5 text-[10px] font-medium">
                   {getModelDisplayName(task.model)}
                 </span>
-                <span className="rounded-md bg-white/75 px-2 py-0.5 text-[10px] font-medium tabular-nums">
+                <span className="rounded-md bg-white/12 px-2 py-0.5 text-[10px] font-medium tabular-nums">
                   {formatSizeLabel(task.size)}
                 </span>
-                <span className="rounded-md bg-white/75 px-2 py-0.5 text-[10px] font-medium">
+                <span className="rounded-md bg-white/12 px-2 py-0.5 text-[10px] font-medium">
                   {task.resolution.toUpperCase()}
                 </span>
                 {task.generation_mode && MODE_LABELS[task.generation_mode] && (
-                  <span className="rounded-md bg-white/75 px-2 py-0.5 text-[10px] font-medium">
+                  <span className="rounded-md bg-white/12 px-2 py-0.5 text-[10px] font-medium">
                     {MODE_LABELS[task.generation_mode]}
                   </span>
                 )}
@@ -1253,7 +1250,7 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
                   className={cn(
                     'grid gap-3',
                     task.result_urls.length === 1
-                      ? 'max-w-2xl grid-cols-1'
+                      ? 'max-w-md grid-cols-1'
                       : task.result_urls.length === 2
                         ? 'max-w-lg grid-cols-2'
                         : 'grid-cols-2 sm:grid-cols-3'
@@ -1266,26 +1263,28 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
                     const isDownloading = downloadingImageKey === imageKey;
                     const activeProgress = isDownloading && downloadProgress?.key === imageKey ? downloadProgress : null;
                     const displayUrl = getImageTaskPreviewUrl(task, idx, url);
+                    const is8kImage = String(task.resolution || '').toLowerCase() === '8k';
                     const cardAspectRatio = task.size && task.size.includes(':') ? task.size.replace(':', '/') : '1/1';
                     return (
-                      <div key={idx} className="image-ice-result">
+                      <div
+                        key={idx}
+                        className="group relative overflow-hidden rounded-2xl border border-slate-200/90 bg-slate-100 shadow-[0_4px_16px_-8px_rgba(15,23,42,0.16)]"
+                        style={{ aspectRatio: cardAspectRatio }}
+                      >
                         <button
                           type="button"
-                          className="image-ice-canvas image-ice-result-canvas"
-                          style={{ aspectRatio: cardAspectRatio }}
                           aria-label={`放大查看生成结果 ${idx + 1}`}
+                          className="block h-full w-full cursor-zoom-in"
                           onClick={() => setPreviewItem({ url: displayUrl, originalUrl: url, task, index: idx })}
                         >
-                          <img src={displayUrl} alt="" loading="lazy" />
+                          <img src={displayUrl} alt="" className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.02]" loading="lazy" />
                         </button>
-                        <div className="image-ice-result-actions">
+                        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-slate-950/60 via-slate-950/20 to-transparent opacity-0 transition-opacity duration-200 group-hover:opacity-100" />
+                        <div className="workbench-ice-image-actions absolute bottom-2.5 right-2.5 z-10 flex flex-wrap justify-end items-center gap-1.5">
                           <button
                             type="button"
-                            onClick={(event) => {
-                              editorOpener.current = event.currentTarget;
-                              setEditingArtwork({ task, index: idx });
-                            }}
-                            className="image-ice-primary inline-flex min-h-8 items-center gap-1 rounded-lg px-2.5 text-[11px] font-semibold"
+                            onClick={() => setEditingArtwork({ task, index: idx })}
+                            className="inline-flex h-8 items-center gap-1 rounded-lg bg-white/95 px-2.5 text-[11px] font-semibold text-blue-700 shadow-md hover:bg-white"
                             title="圈选局部、改字、8K 定稿"
                           ><Brush className="size-3.5" />精修 / 定稿</button>
                           <button
@@ -1296,7 +1295,9 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
                               void handleDownload(url, task, idx);
                             }}
                             className={cn(
-                              'image-ice-control inline-flex min-h-8 cursor-pointer items-center justify-center gap-1 rounded-lg px-2 text-[11px] font-semibold disabled:cursor-wait'
+                              'inline-flex h-8 cursor-pointer items-center justify-center gap-1 rounded-lg bg-white/95 text-slate-700 shadow-md backdrop-blur-sm transition-all hover:bg-white hover:text-blue-600 focus-visible:opacity-100 disabled:cursor-wait',
+                              isDownloading ? 'px-2.5 opacity-100 text-blue-700' : 'w-8',
+                              !isDownloading && (is8kImage ? 'opacity-100' : 'opacity-0 group-hover:opacity-100')
                             )}
                             title={
                               isDownloading
@@ -1318,7 +1319,7 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
                                 </span>
                               </>
                             ) : (
-                              <><Download className="size-3.5" aria-hidden="true" />原图</>
+                              <Download className="size-3.5" />
                             )}
                           </button>
                           <button
@@ -1329,10 +1330,10 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
                             }}
                             disabled={Boolean(pushingImageKey) || isPushed}
                             className={cn(
-                              'inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-[11px] font-semibold transition-colors disabled:cursor-default',
+                              'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-[11px] font-semibold shadow-md backdrop-blur-sm transition-all disabled:cursor-default',
                               isPushed
                                 ? 'bg-emerald-600 text-white'
-                                : 'image-ice-control'
+                                : 'bg-white/95 text-blue-700 hover:bg-white'
                             )}
                             title={isPushed ? '已推送到创意创作历史图片' : '推送到创意创作历史图片'}
                           >
@@ -1343,7 +1344,7 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
                             ) : (
                               <ImagePlus className="size-3.5" />
                             )}
-                            {isPushing ? '推送中' : isPushed ? '已推送' : '推送创意'}
+                            {isPushing ? '推送中' : isPushed ? '已推送' : '推送'}
                           </button>
                         </div>
                       </div>
@@ -1376,7 +1377,7 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
               <div
                 role="status"
                 aria-busy="true"
-                className="relative max-w-sm overflow-hidden rounded-2xl border border-blue-200/80 bg-gradient-to-br from-blue-50/55 via-white to-sky-50/45 p-4 shadow-[0_4px_16px_-8px_rgba(28,90,167,0.18)]"
+                className="relative max-w-sm overflow-hidden rounded-2xl border border-blue-200/80 bg-gradient-to-br from-blue-50/55 via-white to-sky-50/45 p-4 shadow-[0_4px_16px_-8px_rgba(79,70,229,0.18)]"
               >
                 <div className="copy-transfer-scan pointer-events-none absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-blue-200/35 to-transparent" />
                 <div className="relative flex items-center gap-3">
@@ -1427,7 +1428,7 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
   });
 
   const inputArea = (
-    <div className="image-ice-composer shrink-0 px-3 py-3 sm:px-4">
+    <div className="workbench-ice-image-composer shrink-0 border-t border-slate-200/80 bg-white/90 px-4 py-3.5 backdrop-blur-md">
       <div className="mx-auto max-w-4xl">
         {error && (
           <div
@@ -1681,7 +1682,7 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
           onDragLeave={handleComposerDragLeave}
           onDrop={handleComposerDrop}
           className={cn(
-            'relative flex items-end gap-2 rounded-2xl border bg-slate-50/50 p-2 transition-all focus-within:border-blue-400 focus-within:bg-white focus-within:shadow-[0_6px_24px_-10px_rgba(28,90,167,0.22)] focus-within:ring-2 focus-within:ring-blue-500/15',
+            'relative flex items-end gap-2 rounded-2xl border bg-slate-50/50 p-2 transition-all focus-within:border-blue-400 focus-within:bg-white focus-within:shadow-[0_6px_24px_-10px_rgba(79,70,229,0.22)] focus-within:ring-2 focus-within:ring-blue-500/15',
             isDraggingRefImage ? 'border-blue-500 bg-blue-50/50' : 'border-slate-200/90'
           )}
         >
@@ -1690,14 +1691,14 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) {
                 e.preventDefault();
                 void handleSubmit();
               }
             }}
             placeholder="描述你想生成的画面…（支持拖拽参考图）"
-            rows={2}
-            className="image-ice-textarea min-w-0 flex-1 resize-y overflow-y-auto bg-transparent px-3.5 py-2.5 text-[15px] leading-relaxed text-slate-800 outline-none placeholder:text-slate-400"
+            rows={4}
+            className="min-h-[104px] max-h-56 flex-1 resize-y overflow-y-auto bg-transparent px-3.5 py-2.5 text-[15px] leading-relaxed text-slate-800 outline-none placeholder:text-slate-400"
           />
           <div className="flex items-center gap-1.5 pb-1 pr-0.5">
             {/* 历史上传参考图复用 */}
@@ -1726,7 +1727,7 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
               </button>
 
               {refHistoryOpen && (
-                <div className="absolute bottom-full right-0 z-40 mb-2 w-[min(20rem,calc(100vw-3rem))] sm:w-96 rounded-2xl border border-slate-200/90 bg-white p-3 shadow-[0_16px_40px_-10px_rgba(15,23,42,0.2)] ring-1 ring-slate-900/5">
+                <div className="absolute bottom-full right-0 z-40 mb-2 w-80 sm:w-96 rounded-2xl border border-slate-200/90 bg-white p-3 shadow-[0_16px_40px_-10px_rgba(15,23,42,0.2)] ring-1 ring-slate-900/5">
                   <div className="mb-2.5 flex items-center justify-between">
                     <div className="flex items-center gap-1.5">
                       <History className="size-3.5 text-blue-600" />
@@ -1814,16 +1815,14 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
               onClick={() => void handleSubmit()}
               disabled={isSubmitting || isProcessingImages || !prompt.trim()}
               className={cn(
-                'flex h-9 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl px-2.5 text-xs font-semibold transition-colors',
+                'flex size-9 cursor-pointer items-center justify-center rounded-xl transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40',
                 isSubmitting || isProcessingImages || !prompt.trim()
                   ? 'cursor-not-allowed bg-slate-200/80 text-slate-400'
-                  : 'image-ice-primary'
+                  : 'bg-gradient-to-r from-blue-600 to-sky-600 text-white shadow-[0_4px_12px_-4px_rgba(79,70,229,0.55)] hover:from-blue-500 hover:to-sky-500'
               )}
-              title="生成图片（Enter）"
-              aria-label="生成图片"
+              title="发送生成（Enter）"
             >
-              {isSubmitting ? <Loader2 className="size-4 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <Send className="size-4" aria-hidden="true" />}
-              <span className="hidden sm:inline">{isSubmitting ? '提交中' : '生成图片'}</span>
+              {isSubmitting ? <Loader2 className="size-4 animate-spin motion-reduce:animate-none" /> : <Send className="size-4" />}
             </button>
           </div>
         </div>
@@ -1841,7 +1840,7 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
   );
 
   return (
-    <div className="image-ice-page">
+    <div className="workbench-ice workbench-ice--image flex h-dvh flex-col overflow-hidden bg-[#f7f8fc] text-slate-900">
       {/* 下载进度悬浮条 */}
       {downloadProgress && (
         <div
@@ -1885,7 +1884,7 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
       )}
 
       {/* Top Header */}
-      <header className="image-ice-header">
+      <header className="workbench-ice-bar sticky top-0 z-30 flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-white/90 px-4 py-2 backdrop-blur-md md:px-6">
         <div className="flex min-w-0 flex-wrap items-center gap-2.5">
           <HomeBackButton onClick={onBack} />
           <ModuleQuickNav current="image" onNavigate={onNavigate} />
@@ -1895,8 +1894,8 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
           <button
             type="button"
             onClick={() => setShowSidebar((v) => !v)}
-            title={showSidebar ? '收起生成记录' : '展开生成记录'}
-            aria-label={showSidebar ? '收起生成记录' : '展开生成记录'}
+            title={showSidebar ? '收起历史侧栏' : '展开历史侧栏'}
+            aria-label={showSidebar ? '收起历史侧栏' : '展开历史侧栏'}
             aria-expanded={showSidebar}
             aria-controls={showSidebar ? 'image-generation-history' : undefined}
             className={cn(
@@ -1957,45 +1956,60 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
         </div>
       )}
 
-      <div className="image-ice-title"><ImagePlus size={24} aria-hidden="true" /><h1>图片生成</h1></div>
-      <div className={cn('image-ice-workbench', showSidebar && 'image-ice-workbench-history')}>
-        {showSidebar && (
-          <aside id="image-generation-history" className="image-ice-history" aria-label="生成记录">
-            {sidebarContent}
-          </aside>
-        )}
-        <main className="image-ice-main">
-          <div ref={scrollRef} className="image-ice-results" hidden={Boolean(editingArtwork)}>
-            <div className="mx-auto max-w-4xl px-3 pb-4 sm:px-5">
-              {tasks.length === 0 ? welcomeScreen : (
-                <div className="flex flex-col divide-y divide-[#d5e4f2]">
+      {/* Main Body */}
+      <div className="flex flex-1 overflow-hidden">
+        {/* Sidebar */}
+        <AnimatePresence>
+          {showSidebar && (
+            <motion.aside
+              initial={{ width: 0, opacity: 0 }}
+              animate={{ width: 260, opacity: 1 }}
+              exit={{ width: 0, opacity: 0 }}
+              transition={{ duration: 0.2 }}
+              id="image-generation-history"
+              aria-label="生成记录"
+              className="workbench-ice-image-history shrink-0 overflow-hidden border-r border-slate-200/80 bg-slate-50/70"
+            >
+              <div className="h-full w-[260px]">{sidebarContent}</div>
+            </motion.aside>
+          )}
+        </AnimatePresence>
+
+        {/* Main Content */}
+        <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
+          {/* Scrollable Area */}
+          <div ref={scrollRef} className="flex-1 overflow-y-auto">
+            <div className="mx-auto max-w-4xl px-4 pb-6">
+              {tasks.length === 0 ? (
+                welcomeScreen
+              ) : (
+                <div className="flex flex-col divide-y divide-slate-200/60">
                   {[...tasks].reverse().map((task) => renderTaskMessage(task))}
                 </div>
               )}
             </div>
           </div>
 
-          {editingArtwork && (
-            <NanoArtworkEditor
-              key={`${editingArtwork.task.id}-${editingArtwork.index}`}
-              task={editingArtwork.task}
-              index={editingArtwork.index}
-              onBusyChange={setEditorBusy}
-              onClose={() => setEditingArtwork(null)}
-              onDownload={() => void handleDownload(editingArtwork.task.result_urls[editingArtwork.index], editingArtwork.task, editingArtwork.index)}
-              onTask={(task) => {
-                editorOpener.current = null;
-                setEditingArtwork(null);
-                setHighlightedTaskId(null);
-                setTasks((previous) => [task, ...previous]);
-                setToastMessage(task.nano?.action === 'layers' ? 'AI 分层已提交，完成后可在生成记录中下载 PSD' :
-                  task.nano?.action === 'upscale' ? '8K 定稿已加入后台队列' : '精修已提交，原图保留在历史记录');
-              }}
-            />
-          )}
-          {!editingArtwork && inputArea}
+          {/* Bottom Input */}
+          {inputArea}
         </main>
       </div>
+
+      {editingArtwork && (
+        <NanoArtworkEditor
+          key={`${editingArtwork.task.id}-${editingArtwork.index}`}
+          task={editingArtwork.task}
+          index={editingArtwork.index}
+          onClose={() => setEditingArtwork(null)}
+          onDownload={() => void handleDownload(editingArtwork.task.result_urls[editingArtwork.index], editingArtwork.task, editingArtwork.index)}
+          onTask={(task) => {
+            setEditingArtwork(null);
+            setTasks((previous) => [task, ...previous]);
+            setToastMessage(task.nano?.action === 'layers' ? 'AI 分层已提交，完成后可在生成记录中下载 PSD' :
+              task.nano?.action === 'upscale' ? '8K 定稿已加入后台队列' : '精修已提交，原图保留在历史记录');
+          }}
+        />
+      )}
 
       {/* Image Preview Lightbox */}
       <AnimatePresence>

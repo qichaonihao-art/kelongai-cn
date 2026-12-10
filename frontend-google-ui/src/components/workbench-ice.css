@@ -98,8 +98,8 @@
   background: #e6f2ff;
   color: #194778;
 }
-.workbench-ice--library button[aria-pressed="true"] > span:first-child { background-color: var(--workbench-primary); }
-.workbench-ice--library button[aria-pressed="true"] > span:nth-child(3) { background-color: #d7e9fc; color: #254973; }
+.workbench-ice--library .workbench-ice-category [aria-pressed="true"] > span:first-child { background-color: var(--workbench-primary); }
+.workbench-ice--library .workbench-ice-category [aria-pressed="true"] > span:nth-child(3) { background-color: #d7e9fc; color: #254973; }
 
 /* Apply the same accent to filled workbench controls. Neutral media wells and status colors stay readable. */
 .workbench-ice :is(button, a):is(.bg-slate-900.text-white, .bg-indigo-600.text-white, .bg-violet-600.text-white):not([aria-pressed="true"]):not([aria-selected="true"]) {
@@ -135,4 +135,26 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .workbench-ice .workbench-ice-video-scroll { scroll-behavior: auto; }
+}
+
+/* The image workbench keeps the collapsible history, transcript, bottom composer and modal editor. */
+.workbench-ice--image .workbench-ice-image-history {
+  border-color: var(--workbench-line);
+  background: #edf6ff;
+}
+.workbench-ice--image .workbench-ice-image-composer {
+  border-color: var(--workbench-line);
+  background: #f5faffeb;
+}
+.workbench-ice--image .workbench-ice-image-prompt {
+  background: linear-gradient(135deg, #173c6b, #275b96);
+}
+.workbench-ice--image .workbench-ice-image-dialog {
+  border: 1px solid #aac8e8;
+  background: linear-gradient(155deg, #f9fcff, #f0f7ff);
+}
+.workbench-ice--image .workbench-ice-image-dialog input[type="range"] { accent-color: var(--workbench-primary); }
+.workbench-ice--parser .workbench-ice-parser-icon { width: 2.75rem; height: 2.75rem; }
+@media (hover: none) {
+  .workbench-ice--image .workbench-ice-image-actions button { opacity: 1; }
 }
