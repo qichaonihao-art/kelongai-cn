@@ -3,8 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { Component, useCallback, useEffect, useLayoutEffect, useRef, useState, type ErrorInfo, type ReactNode } from 'react';
-import './components/workbench-ice.css';
+import { Component, useCallback, useEffect, useRef, useState, type ErrorInfo, type ReactNode } from 'react';
 import { installUsageTelemetry } from './lib/usageTelemetry';
 import LoginPage from './pages/LoginPage';
 import HomePage from './pages/HomePage';
@@ -130,7 +129,6 @@ export default function App() {
   const [incomingCreativeClip, setIncomingCreativeClip] = useState<IncomingCreativeClip | null>(null);
   const [mountedCreativePages, setMountedCreativePages] = useState<CreativeSubPage[]>([]);
   const creativePaneRefs = useRef<Partial<Record<CreativeSubPage, HTMLDivElement | null>>>({});
-  const focusCreativeNav = useRef(false);
 
   const ensureCreativeMounted = useCallback((page: Page) => {
     if (!isCreativeSubPage(page)) return;
@@ -138,20 +136,10 @@ export default function App() {
   }, []);
 
   const navigateTo = useCallback((page: Exclude<Page, 'login'>, options?: { replace?: boolean }) => {
-    focusCreativeNav.current = isCreativeSubPage(page) &&
-      Boolean(document.activeElement?.closest('.workbench-ice-subnav'));
     ensureCreativeMounted(page);
     setCurrentPage(page);
     writePageToHash(page, Boolean(options?.replace));
   }, [ensureCreativeMounted]);
-
-  useLayoutEffect(() => {
-    if (!focusCreativeNav.current || !isCreativeSubPage(currentPage)) return;
-    focusCreativeNav.current = false;
-    creativePaneRefs.current[currentPage]
-      ?.querySelector<HTMLButtonElement>('.workbench-ice-subnav [aria-current="page"]')
-      ?.focus({ preventScroll: true });
-  }, [currentPage]);
 
   useEffect(() => {
     let cancelled = false;

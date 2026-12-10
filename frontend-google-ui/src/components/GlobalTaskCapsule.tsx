@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Activity, AudioLines, ChevronDown, ChevronRight, ChevronUp, CircleCheck, FileText, Film, ListChecks, Minimize2, ScanSearch, X } from 'lucide-react';
-import './glacier-glass.css';
 import type { CreativeTaskDestination } from '../lib/taskCapsuleNavigation';
 import { loadOrCreateDeviceId } from '../lib/voiceStorage';
 import { getKelongDeviceId, querySeedanceTask } from '../lib/creative';
@@ -102,10 +101,10 @@ const STATUS = {
 } as const;
 
 const headerActionStyle =
-  'inline-flex min-h-8 shrink-0 cursor-pointer items-center gap-1 rounded-lg px-2 text-xs font-semibold text-(--stats-secondary) transition-colors hover:bg-white/90 hover:text-(--stats-cyan)';
+  'inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-slate-500 transition-colors hover:bg-blue-50 hover:text-blue-700 focus-visible:outline-2 focus-visible:outline-blue-600';
 
 const rowActionStyle =
-  'inline-flex min-h-8 shrink-0 cursor-pointer items-center gap-0.5 rounded-lg border border-(--stats-line) bg-(--stats-tint) px-2.5 text-xs font-semibold text-(--stats-cyan) transition-colors hover:border-(--stats-cyan) hover:bg-(--stats-cyan) hover:text-white';
+  'inline-flex shrink-0 cursor-pointer items-center gap-0.5 rounded-lg border border-blue-200/80 bg-blue-50/80 px-2.5 py-1 text-[11px] font-semibold text-blue-700 transition-all hover:border-blue-600 hover:bg-blue-600 hover:text-white focus-visible:outline-2 focus-visible:outline-blue-600';
 
 function isActive(item: BackgroundTaskItem) {
   return item.status === 'running' || item.status === 'paused';
@@ -285,19 +284,22 @@ export default function GlobalTaskCapsule({ currentPage, onNavigate }: GlobalTas
   const minimizedCount = hasRunning ? runningCount + pausedCount : visibleItems.length;
 
   return (
-    <div ref={rootRef} className="task-capsule fixed z-40 flex w-max max-w-[calc(100vw-2rem)] flex-col items-end gap-2">
+    <div ref={rootRef} className="fixed right-[max(1rem,env(safe-area-inset-right))] bottom-[max(1rem,env(safe-area-inset-bottom))] z-40 flex w-max max-w-[calc(100vw-2rem)] flex-col items-end gap-2.5 text-slate-900">
       {expanded && !minimized && (
         <section
           id={panelId}
           aria-label="本机任务"
-          className="task-capsule__panel flex max-h-[min(32rem,calc(100dvh-5.5rem))] w-[min(24rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-[18px] border border-(--stats-line)"
+          className="flex max-h-[min(32rem,calc(100dvh-5.5rem))] w-[min(24rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl border border-white/95 bg-white/90 shadow-[0_22px_54px_-16px_rgba(37,99,235,0.24),0_0_0_1px_rgba(191,219,254,0.85)] backdrop-blur-2xl"
         >
-          <header className="task-capsule__header flex shrink-0 flex-wrap items-center justify-between gap-1.5 border-b border-(--stats-line-subtle) px-3 py-2.5">
+          <header className="flex flex-wrap items-center justify-between gap-1.5 border-b border-blue-100/90 bg-gradient-to-r from-[#EFF6FF]/95 to-[#F8FBFF]/95 px-3.5 py-2.5">
             <div className="flex items-center gap-2">
-              <span className="stats-heading-icon !size-8 !rounded-[10px]">
+              <span className="flex size-6 items-center justify-center rounded-lg bg-gradient-to-br from-[#3B82F6] to-[#2563EB] text-white shadow-[0_4px_10px_-4px_rgba(37,99,235,0.6)]">
                 <ListChecks className="size-3.5" aria-hidden="true" />
               </span>
-              <h2 className="text-sm font-bold tracking-tight">本机任务</h2>
+              <h2 className="text-xs font-bold tracking-tight text-slate-900">本机任务</h2>
+              <span className="rounded-full bg-white/90 px-2 py-0.5 text-[10px] font-medium text-slate-500 ring-1 ring-blue-100">
+                仅此设备
+              </span>
             </div>
             <div className="flex items-center gap-0.5">
               <button type="button" className={headerActionStyle} onClick={() => { setMinimized(true); setExpanded(false); triggerRef.current?.focus(); }}>
@@ -309,7 +311,7 @@ export default function GlobalTaskCapsule({ currentPage, onNavigate }: GlobalTas
             </div>
           </header>
 
-          <ul className="task-capsule__list min-h-0 space-y-2 overflow-y-auto p-2.5">
+          <ul className="min-h-0 divide-y divide-blue-100/70 overflow-y-auto overscroll-contain px-3.5">
             {visibleItems.map((item) => {
               const status = STATUS[item.status];
               const isBatch = item.module === 'creative';
@@ -331,13 +333,13 @@ export default function GlobalTaskCapsule({ currentPage, onNavigate }: GlobalTas
                 : item.detail || item.title;
 
               return (
-                <li key={item.id} className="flex items-start gap-2.5 rounded-xl border border-(--stats-line-subtle) bg-white/75 p-2.5">
+                <li key={item.id} className="flex items-start gap-2.5 py-3 transition-colors">
                   <span className={`mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-xl ring-1 ${status.iconBg}`}>
                     <TaskIcon className="size-4" aria-hidden="true" />
                   </span>
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
-                      <span className="text-xs font-bold text-(--stats-ink)">{item.label}</span>
+                      <span className="text-xs font-bold text-slate-900">{item.label}</span>
                       <span className={`rounded-full border px-1.5 py-px text-[10px] font-semibold ${status.badge}`}>
                         {status.label}
                       </span>
@@ -345,7 +347,7 @@ export default function GlobalTaskCapsule({ currentPage, onNavigate }: GlobalTas
                         <span className="text-[10px] font-semibold text-rose-600">失败 {item.failed}</span>
                       )}
                     </div>
-                    <p className="mt-1 [overflow-wrap:anywhere] text-xs leading-5 text-(--stats-secondary)">{detail}</p>
+                    <p className="mt-1 [overflow-wrap:anywhere] text-xs leading-5 text-slate-600">{detail}</p>
                     {progress !== null && (
                       <div className="mt-1.5 flex items-center gap-2">
                         <div role="progressbar" aria-label="视频出片进度" aria-valuenow={progress} className="h-1.5 flex-1 overflow-hidden rounded-full bg-blue-100/90">
@@ -372,7 +374,7 @@ export default function GlobalTaskCapsule({ currentPage, onNavigate }: GlobalTas
             })}
           </ul>
           {canDismiss && (
-            <footer className="flex shrink-0 justify-end border-t border-(--stats-line-subtle) bg-white/65 px-2.5 py-1">
+            <footer className="flex justify-end border-t border-blue-100/80 bg-[#F8FBFF]/90 px-3 py-1.5">
               <button type="button" className={headerActionStyle} onClick={dismissFinished}>清除已结束提示</button>
             </footer>
           )}
@@ -380,7 +382,7 @@ export default function GlobalTaskCapsule({ currentPage, onNavigate }: GlobalTas
       )}
 
       <div
-        className={`task-capsule__trigger flex max-w-full items-center rounded-full border ${tone.capsuleBorder}`}
+        className={`flex max-w-full items-center rounded-full border bg-white/88 shadow-[0_12px_32px_-12px_rgba(37,99,235,0.24),0_2px_6px_rgba(15,23,42,0.06),inset_0_1px_0_rgba(255,255,255,0.96)] backdrop-blur-xl transition-all duration-200 hover:bg-white ${tone.capsuleBorder}`}
       >
         <button
           ref={triggerRef}
@@ -392,7 +394,7 @@ export default function GlobalTaskCapsule({ currentPage, onNavigate }: GlobalTas
           aria-expanded={expanded}
           aria-controls={expanded ? panelId : undefined}
           onClick={() => { setMinimized(false); setExpanded(value => !value); }}
-          className="flex min-h-10 min-w-0 cursor-pointer items-center gap-2 rounded-full px-3.5 text-xs font-semibold hover:bg-white/75"
+          className="flex min-h-9 min-w-0 cursor-pointer items-center gap-2 rounded-full px-3.5 text-xs font-semibold text-slate-800 focus-visible:outline-2 focus-visible:outline-blue-600"
         >
           {first.status === 'completed'
             ? <CircleCheck className="size-4 shrink-0 text-emerald-600" aria-hidden="true" />
@@ -416,7 +418,7 @@ export default function GlobalTaskCapsule({ currentPage, onNavigate }: GlobalTas
           <button
             type="button"
             aria-label="清除任务提示"
-            className="mr-1 grid size-8 shrink-0 cursor-pointer place-items-center rounded-full text-(--stats-muted) transition-colors hover:bg-white hover:text-(--stats-ink)"
+            className="mr-1.5 cursor-pointer rounded-full p-1.5 text-slate-400 transition-colors hover:bg-blue-50 hover:text-slate-700 focus-visible:outline-2 focus-visible:outline-blue-600"
             onClick={dismissFinished}
           >
             <X className="size-3.5" aria-hidden="true" />

@@ -5,7 +5,7 @@ import { artworkFonts, artworkResultUrl, artworkTextFont, downloadArtworkBlob, g
 
 const button = 'inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50';
 const input = 'w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800';
-const primary = 'inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50';
+const primary = 'inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50';
 type Dimensions = { width: number; height: number };
 
 function loadArtwork(url: string): Promise<HTMLImageElement> {
@@ -194,7 +194,7 @@ export default function NanoArtworkEditor({ task, index, onClose, onTask, onDown
       ref={dialogRef}
       aria-labelledby="nano-artwork-title"
       aria-busy={busy}
-      className="workbench-ice-image-dialog m-auto max-h-[94dvh] w-[calc(100%_-_1.5rem)] max-w-5xl overflow-hidden rounded-2xl bg-white p-0 shadow-2xl backdrop:bg-slate-950/70 backdrop:backdrop-blur-sm"
+      className="m-auto max-h-[94dvh] w-[calc(100%_-_1.5rem)] max-w-5xl overflow-hidden rounded-2xl bg-white p-0 shadow-2xl backdrop:bg-slate-950/70 backdrop:backdrop-blur-sm"
       onCancel={(event) => { event.preventDefault(); if (!busy) onClose(); }}
       onClick={(event) => { if (event.target === event.currentTarget && !busy) onClose(); }}
     >
@@ -291,7 +291,7 @@ export default function NanoArtworkEditor({ task, index, onClose, onTask, onDown
                 <p className="text-xs text-slate-500">下载原图和脚本。在 Photoshop 的「文件 → 脚本 → 浏览」中运行脚本，选择同版本原图，即可保存底图和可编辑文字层的 PSD。</p>
               </div>
             )}
-            {busy && <p className="flex items-center gap-1.5 text-xs text-blue-600"><Loader2 size={14} className="animate-spin" />正在准备，请稍候…</p>}
+            {busy && <p className="flex items-center gap-1.5 text-xs text-indigo-600"><Loader2 size={14} className="animate-spin" />正在准备，请稍候…</p>}
             {(error || sizeError) && <p role="alert" className="text-xs text-rose-600">{error || sizeError}</p>}
           </aside>
         </div>

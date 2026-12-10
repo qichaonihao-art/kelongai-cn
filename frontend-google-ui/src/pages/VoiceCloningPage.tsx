@@ -1276,7 +1276,7 @@ export default function VoiceCloningPage({ onBack, onNavigate }: VoiceCloningPag
   }
 
   return (
-    <div className="workbench-ice workbench-ice--cloning min-h-screen bg-background flex flex-col">
+    <div className="min-h-screen bg-background flex flex-col">
       <input
         ref={fileInputRef}
         type="file"
@@ -1285,7 +1285,7 @@ export default function VoiceCloningPage({ onBack, onNavigate }: VoiceCloningPag
         onChange={(event) => handleFileSelect(event.target.files?.[0] || null)}
       />
 
-      <header className="workbench-ice-bar sticky top-0 z-30 flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-white/90 px-4 py-2 backdrop-blur-md md:px-6">
+      <header className="sticky top-0 z-30 flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-white/90 px-4 py-2 backdrop-blur-md md:px-6">
         <div className="flex min-w-0 flex-wrap items-center gap-2.5">
           <HomeBackButton onClick={onBack} />
           <ModuleQuickNav current="voice" onNavigate={onNavigate} />
@@ -1304,14 +1304,14 @@ export default function VoiceCloningPage({ onBack, onNavigate }: VoiceCloningPag
         <motion.section
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
-          className="workbench-ice-panel glass-card rounded-3xl border-white/80 overflow-hidden shadow-glass"
+          className="glass-card rounded-3xl border-white/80 overflow-hidden shadow-glass"
         >
           <button
             onClick={() => setIsApiConfigOpen(!isApiConfigOpen)}
             className="w-full px-6 py-4 flex items-center justify-between hover:bg-white/40 transition-colors"
           >
             <div className="flex items-center gap-3">
-              <div className="workbench-ice-icon size-9 rounded-xl bg-slate-100 flex items-center justify-center text-slate-500">
+              <div className="size-9 rounded-xl bg-slate-100 flex items-center justify-center text-slate-500">
                 <Settings2 className="size-4" />
               </div>
               <div className="flex items-center gap-2.5">
@@ -1347,7 +1347,7 @@ export default function VoiceCloningPage({ onBack, onNavigate }: VoiceCloningPag
                         setCloneError("");
                         setGenerateError("");
                       }}
-                      className="w-full h-10 rounded-xl border border-slate-200 bg-white/60 px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500/20 outline-none transition-all"
+                      className="w-full h-10 rounded-xl border border-slate-200 bg-white/60 px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500/20 outline-none transition-all"
                     >
                       <option value="智谱">智谱</option>
                       <option value="阿里云">阿里云</option>
@@ -1401,13 +1401,13 @@ export default function VoiceCloningPage({ onBack, onNavigate }: VoiceCloningPag
             initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ delay: 0.1 }}
-            className="workbench-ice-panel glass-card rounded-3xl border-white/80 shadow-glass overflow-hidden"
+            className="glass-card rounded-3xl border-white/80 shadow-glass overflow-hidden"
           >
             <div className="px-6 py-4 border-b border-slate-100 flex items-center gap-2"
             >
-              <div className="size-6 rounded-lg bg-blue-50 flex items-center justify-center"
+              <div className="size-6 rounded-lg bg-indigo-50 flex items-center justify-center"
               >
-                <span className="text-[10px] font-black text-blue-600"
+                <span className="text-[10px] font-black text-indigo-600"
                 >01</span>
               </div>
               <span className="text-xs font-bold text-slate-500 uppercase tracking-wider"
@@ -1420,7 +1420,7 @@ export default function VoiceCloningPage({ onBack, onNavigate }: VoiceCloningPag
                   "border-2 border-dashed rounded-2xl p-10 flex flex-col items-center justify-center transition-all duration-300",
                   uploadStatus === 'done'
                     ? "border-emerald-200 bg-emerald-50/30"
-                    : "border-blue-300 bg-blue-50/20",
+                    : "border-indigo-300 bg-indigo-50/20",
                 )}
               >
                 {uploadStatus === 'idle' && (
@@ -1447,7 +1447,7 @@ export default function VoiceCloningPage({ onBack, onNavigate }: VoiceCloningPag
                 {uploadStatus === 'uploading' && (
                   <div className="flex flex-col items-center py-4"
                   >
-                    <Loader2 className="size-8 text-blue-600 animate-spin mb-3" />
+                    <Loader2 className="size-8 text-indigo-600 animate-spin mb-3" />
                     <p className="text-sm font-medium text-slate-600"
                     >正在读取音频...</p>
                   </div>
@@ -1507,7 +1507,7 @@ export default function VoiceCloningPage({ onBack, onNavigate }: VoiceCloningPag
             initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ delay: 0.15 }}
-            className="workbench-ice-panel glass-card rounded-3xl border-white/80 shadow-glass overflow-hidden"
+            className="glass-card rounded-3xl border-white/80 shadow-glass overflow-hidden"
           >
             <div className="px-6 py-4 border-b border-slate-100 flex items-center gap-2"
             >
@@ -1575,7 +1575,7 @@ export default function VoiceCloningPage({ onBack, onNavigate }: VoiceCloningPag
             initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ delay: 0.2 }}
-            className="workbench-ice-panel glass-card rounded-3xl border-white/80 shadow-glass overflow-hidden"
+            className="glass-card rounded-3xl border-white/80 shadow-glass overflow-hidden"
           >
             <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between gap-3"
             >
@@ -1588,7 +1588,7 @@ export default function VoiceCloningPage({ onBack, onNavigate }: VoiceCloningPag
                 </div>
                 <span className="text-xs font-bold text-slate-500 uppercase tracking-wider"
                 >文本转语音</span>
-                <span className="text-[10px] font-bold text-blue-500">
+                <span className="text-[10px] font-bold text-indigo-500">
                   {inputText.length} 字
                 </span>
               </div>
@@ -1626,7 +1626,7 @@ export default function VoiceCloningPage({ onBack, onNavigate }: VoiceCloningPag
                     className={cn(
                       "w-full min-h-[160px] max-h-[600px] rounded-2xl border p-4 text-sm leading-6 outline-none transition-all resize-none",
                       isVoiceReady
-                        ? "border-slate-200 bg-white/60 focus:ring-2 focus:ring-blue-500/10"
+                        ? "border-slate-200 bg-white/60 focus:ring-2 focus:ring-indigo-500/10"
                         : "border-slate-100 bg-slate-50 text-slate-400 cursor-not-allowed",
                     )}
                     placeholder={isVoiceReady ? "请输入您想转换成语音的文本内容..." : "请先完成音色准备"}
@@ -1699,7 +1699,7 @@ export default function VoiceCloningPage({ onBack, onNavigate }: VoiceCloningPag
                       语速
                     </Label>
                     <div className="flex items-center gap-2">
-                      <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[11px] font-black text-blue-600">
+                      <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-black text-indigo-600">
                         {speechRate.toFixed(2)}x
                       </span>
                       <button
@@ -1728,7 +1728,7 @@ export default function VoiceCloningPage({ onBack, onNavigate }: VoiceCloningPag
                       value={speechRate}
                       onChange={(event) => setSpeechRate(Number(event.target.value))}
                       disabled={!isVoiceReady || generateStatus === 'generating'}
-                      className="w-full accent-blue-600 disabled:opacity-50"
+                      className="w-full accent-indigo-600 disabled:opacity-50"
                     />
                   </div>
                   <div className="mt-1 flex justify-between text-[10px] font-bold text-slate-300">
@@ -1781,7 +1781,7 @@ export default function VoiceCloningPage({ onBack, onNavigate }: VoiceCloningPag
 
               {/* Generate button */}
               <button
-                className="w-full h-11 rounded-full text-sm font-bold bg-blue-600 hover:bg-blue-700 text-white shadow-lg shadow-blue-500/20 transition-all active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+                className="w-full h-11 rounded-full text-sm font-bold bg-indigo-600 hover:bg-indigo-700 text-white shadow-lg shadow-indigo-500/20 transition-all active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
                 disabled={!isVoiceReady || generateStatus === 'generating' || !inputText.trim()}
                 onClick={handleGenerateAudio}
               >
@@ -1829,7 +1829,7 @@ export default function VoiceCloningPage({ onBack, onNavigate }: VoiceCloningPag
                                 {(audio.speechRate || DEFAULT_SPEECH_RATE).toFixed(2)}x
                               </span>
                             )}
-                            <span className="text-[10px] font-bold text-blue-600 bg-blue-50 px-1.5 py-0.5 rounded"
+                            <span className="text-[10px] font-bold text-indigo-600 bg-indigo-50 px-1.5 py-0.5 rounded"
                             >{audio.duration}</span>
                           </div>
                         </div>
@@ -1845,7 +1845,7 @@ export default function VoiceCloningPage({ onBack, onNavigate }: VoiceCloningPag
                               initial={false}
                               animate={{ width: `${playbackProgress[audio.id] ?? 0}%` }}
                               transition={{ ease: "linear", duration: 0.1 }}
-                              className="absolute inset-y-0 left-0 bg-blue-500 rounded-full"
+                              className="absolute inset-y-0 left-0 bg-indigo-500 rounded-full"
                             />
                           </div>
                         </button>
@@ -1853,14 +1853,14 @@ export default function VoiceCloningPage({ onBack, onNavigate }: VoiceCloningPag
                       <div className="flex gap-1.5"
                       >
                         <button
-                          className="size-8 rounded-full flex items-center justify-center border border-slate-200 text-slate-500 hover:bg-blue-50 hover:text-blue-600 hover:border-blue-200 transition-all"
+                          className="size-8 rounded-full flex items-center justify-center border border-slate-200 text-slate-500 hover:bg-indigo-50 hover:text-indigo-600 hover:border-indigo-200 transition-all"
                           onClick={() =>
                             handlePlayAudio(audio)}
                         >
                           {playingAudioId === audio.id ? <Pause className="size-4" /> : <Play className="size-4" />}
                         </button>
                         <button
-                          className="size-8 rounded-full flex items-center justify-center border border-slate-200 text-slate-500 hover:bg-blue-50 hover:text-blue-600 hover:border-blue-200 transition-all"
+                          className="size-8 rounded-full flex items-center justify-center border border-slate-200 text-slate-500 hover:bg-indigo-50 hover:text-indigo-600 hover:border-indigo-200 transition-all"
                           onClick={() =>
                             handleDownloadAudio(audio)}
                         >
@@ -1986,7 +1986,7 @@ export default function VoiceCloningPage({ onBack, onNavigate }: VoiceCloningPag
                         className={cn(
                           "relative flex flex-col items-center gap-1 py-2 px-1 rounded-xl text-xs font-bold transition-all overflow-hidden border backdrop-blur-sm",
                           isSelected
-                            ? "bg-blue-600 text-white border-blue-600 shadow-lg shadow-blue-500/25"
+                            ? "bg-indigo-600 text-white border-indigo-600 shadow-lg shadow-indigo-500/25"
                             : "bg-white/60 text-slate-600 border-white/50 hover:bg-white/80 hover:border-white/70",
                         )}
                       >

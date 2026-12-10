@@ -1324,9 +1324,9 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
   }, [message, isErrorMessage]);
 
   return (
-    <div className="workbench-ice workbench-ice--transfer flex min-h-screen flex-col bg-[#f7f8fc] bg-[radial-gradient(ellipse_75%_40%_at_50%_-10%,rgba(99,102,241,0.09),transparent)] text-slate-900">
+    <div className="flex min-h-screen flex-col bg-[#f7f8fc] bg-[radial-gradient(ellipse_75%_40%_at_50%_-10%,rgba(99,102,241,0.09),transparent)] text-slate-900">
       {/* 顶部导航栏 */}
-      <header className="workbench-ice-bar sticky top-0 z-30 flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-white/90 px-4 py-2 backdrop-blur-md md:px-6">
+      <header className="sticky top-0 z-30 flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-white/90 px-4 py-2 backdrop-blur-md md:px-6">
         <div className="flex min-w-0 flex-wrap items-center gap-3">
           <HomeBackButton onClick={onBack} />
           <ModuleQuickNav current="creative" onNavigate={onNavigate} />
@@ -1360,7 +1360,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
         {/* 极简页头 */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <span className="workbench-ice-icon flex size-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-600 to-violet-600 text-white shadow-[0_6px_16px_-4px_rgba(99,102,241,0.45)]">
+            <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-600 to-violet-600 text-white shadow-[0_6px_16px_-4px_rgba(99,102,241,0.45)]">
               <FileAudio className="size-4.5" strokeWidth={1.8} />
             </span>
             <h1 className="text-lg font-semibold tracking-tight text-slate-900">文案转移</h1>
@@ -1402,7 +1402,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
         )}
 
         {/* Step 1: 转换模板配置 */}
-        <section className="workbench-ice-panel min-w-0 rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04),0_8px_24px_-12px_rgba(79,70,229,0.08)]">
+        <section className="rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04),0_8px_24px_-12px_rgba(79,70,229,0.08)]">
           <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5">
             <div className="flex min-w-0 flex-1 items-center gap-3">
               <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-indigo-50 text-[11px] font-bold text-indigo-700 ring-1 ring-indigo-200/70 tabular-nums">
@@ -1788,7 +1788,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
         </section>
 
         {/* Step 2: 空闲时导入素材，批量处理时自动切换为全局任务总览看板，完成后自动恢复 */}
-        <section className="workbench-ice-panel min-w-0 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_8px_24px_-12px_rgba(79,70,229,0.08)] sm:p-6">
+        <section className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_8px_24px_-12px_rgba(79,70,229,0.08)] sm:p-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2.5">
               <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-indigo-50 text-[11px] font-bold text-indigo-700 ring-1 ring-indigo-200/70 tabular-nums">
@@ -2090,7 +2090,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
         </section>
 
         {/* Step 3: 队列与批量处理 */}
-        <section className="workbench-ice-panel min-w-0 rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04),0_8px_24px_-12px_rgba(79,70,229,0.08)]">
+        <section className="rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04),0_8px_24px_-12px_rgba(79,70,229,0.08)]">
           {/* 队列顶栏：统计 + 人工确认开关 + 批量主操作 */}
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4 sm:px-6">
             <div className="flex flex-wrap items-center gap-3">

@@ -1,6 +1,5 @@
-/* Shared surfaces for the Glacier Glass workspace and device task capsule. */
-.stats-console,
-.task-capsule {
+/* Shared surfaces for dynamic monitoring and model learning. */
+.stats-console {
   --stats-ink: #102a49;
   --stats-secondary: #34506c;
   --stats-muted: #51677d;
@@ -159,8 +158,7 @@
 
 .stats-chart :is(:hover, :focus-visible) > .stats-chart-bar { filter: saturate(1.25) brightness(.9); }
 
-.stats-console :is(button, input, select, textarea, summary, a, [tabindex="0"]):focus-visible,
-.task-capsule button:focus-visible {
+.stats-console :is(button, input, select, textarea, summary, a, [tabindex="0"]):focus-visible {
   outline: 2px solid #1565be;
   outline-offset: 2px;
 }
@@ -193,28 +191,10 @@
   .glacier-dialog--drawer { border-radius: 0; }
 }
 
-.task-capsule {
-  right: max(1rem, env(safe-area-inset-right));
-  bottom: max(1rem, env(safe-area-inset-bottom));
-}
-
-.task-capsule__panel,
-.task-capsule__trigger {
-  background: linear-gradient(145deg, #ffffffed, #eef8ffef);
-  box-shadow: 0 16px 44px -20px #244e8593, inset 0 1px #fff;
-  backdrop-filter: blur(16px);
-}
-
-.task-capsule__header {
-  background: linear-gradient(120deg, #e4f2ff, #f2faff 74%, #dcf3fa);
-}
-
-.task-capsule__list { overscroll-behavior: contain; }
-
 @media (prefers-reduced-motion: reduce) {
-  :is(.stats-console, .task-capsule) *,
-  :is(.stats-console, .task-capsule) *::before,
-  :is(.stats-console, .task-capsule) *::after {
+  .stats-console *,
+  .stats-console *::before,
+  .stats-console *::after {
     animation-duration: .01ms !important;
     transition-duration: .01ms !important;
   }

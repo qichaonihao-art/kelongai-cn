@@ -110,7 +110,7 @@ export default function NanoLayerResult({ task }: { task: ImageTask }) {
         ))}
       </fieldset>
       <button type="button" disabled={busy} onClick={() => void exportPsd()}
-        className="inline-flex min-h-9 bg-blue-700 text-white hover:bg-blue-800 items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold disabled:opacity-50">
+        className="inline-flex min-h-9 bg-indigo-600 text-white hover:bg-indigo-700 items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold disabled:opacity-50">
         {busy ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
         {busy ? '正在合成 PSD…' : '下载分层 PSD'}
       </button>
