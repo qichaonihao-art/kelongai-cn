@@ -6085,9 +6085,44 @@ async function handleGetCreativeOpenings(req, res, url) {
   try {
     const library = await loadCreativeOpeningLibrary();
     const openings = filterCreativeOpenings(library.openings, url);
-    sendJson(res, 200, { ok: true, openings, total: openings.length });
+    sendJson(res, 200, { ok: true, openings, total: openings.length, collectorStatus: creativeOpeningCollector.getStatus() });
   } catch (error) {
     sendJson(res, 500, { error: error.message || '读取爆款开头库失败' });
+  }
+}
+
+async function handleBackfillCreativeOpeningsFromLearning(req, res) {
+  try {
+    const { items = [] } = await modelLearning.request('opening-candidates', { limit: 300 });
+    const sourceMap = {
+      'copy-transfer': 'copy_transfer',
+      'voice-transfer': 'voice_transfer',
+      'voice-clone': 'voice_clone',
+    };
+    let queued = 0;
+    let localDuplicates = 0;
+    let skipped = 0;
+    for (const item of items) {
+      const candidateText = item.original || item.text || '';
+      const result = await creativeOpeningCollector.capture({
+        text: candidateText,
+        sourceModule: sourceMap[item.source] || 'copy_transfer',
+        productName: item.productName || '',
+      });
+      if (result.queued) queued += 1;
+      else if (result.reason === 'local_duplicate') localDuplicates += 1;
+      else skipped += 1;
+    }
+    sendJson(res, 200, {
+      ok: true,
+      scanned: items.length,
+      queued,
+      localDuplicates,
+      skipped,
+      collectorStatus: creativeOpeningCollector.getStatus(),
+    });
+  } catch (error) {
+    sendJson(res, 500, { error: error?.message || '从模型学习导入历史开头失败' });
   }
 }
 
@@ -24390,6 +24425,11 @@ function buildBackgroundTasksSummary(deviceId, batchDeviceId = deviceId) {
 
   if (req.method === 'POST' && url.pathname === '/api/creative-feeding/analyze-image') {
     await handleAnalyzeCreativeFeedingImage(req, res);
+    return;
+  }
+
+  if (req.method === 'POST' && url.pathname === '/api/creative-feeding/backfill-from-learning') {
+    await handleBackfillCreativeOpeningsFromLearning(req, res);
     return;
   }
 

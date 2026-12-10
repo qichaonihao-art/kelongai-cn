@@ -865,6 +865,24 @@ if (!isMainThread && workerData?.modelLearning) {
 
   async function request(action, data = {}) {
     if (action === 'reference-uses') return referenceUses(data);
+    if (action === 'opening-candidates') {
+      const limit = Math.min(400, Math.max(10, Math.floor(Number(data.limit) || 300)));
+      const rows = db.prepare("SELECT id, source, text, metadata, analysis, starred, updatedAt FROM samples WHERE status IN ('ready','review') ORDER BY starred DESC, updatedAt DESC LIMIT ?").all(limit);
+      return {
+        items: rows.map((row) => {
+          const meta = safeJson(row.metadata, {});
+          const analysis = safeJson(row.analysis, {});
+          return {
+            id: row.id,
+            source: row.source || '',
+            text: row.text || '',
+            original: trim(meta.original, 4000),
+            productName: trim(analysis?.product?.name, 80),
+            starred: Boolean(row.starred),
+          };
+        }),
+      };
+    }
     if (action === 'health') {
       const countRows = db.prepare('SELECT status, count(*) count FROM samples GROUP BY status').all();
       const counts = { ready: 0, pending: 0, review: 0, error: 0, disabled: 0, archived: 0, processing: 0 };

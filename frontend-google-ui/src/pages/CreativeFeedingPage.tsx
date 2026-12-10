@@ -21,6 +21,7 @@ import HomeBackButton from "@/src/components/HomeBackButton";
 import { cn } from "@/src/lib/utils";
 import {
   analyzeCreativePainting,
+  backfillCreativeOpeningsFromLearning,
   createCreativeOpening,
   deleteCreativeOpening,
   fetchCreativeFeedingSettings,
@@ -178,6 +179,8 @@ export default function CreativeFeedingPage({ onBack, onNavigate }: CreativeFeed
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [isSavingSettings, setIsSavingSettings] = useState(false);
+  const [isBackfilling, setIsBackfilling] = useState(false);
+  const [backfillNotice, setBackfillNotice] = useState('');
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
   const [tagFilter, setTagFilter] = useState('');
@@ -292,6 +295,26 @@ export default function CreativeFeedingPage({ onBack, onNavigate }: CreativeFeed
       await loadData();
     } catch (err) {
       setError(err instanceof Error ? err.message : '删除爆款开头失败');
+    }
+  }
+
+  async function runBackfillFromLearning() {
+    if (isBackfilling) return;
+    setIsBackfilling(true);
+    setError('');
+    setBackfillNotice('');
+    try {
+      const res = await backfillCreativeOpeningsFromLearning();
+      if (res.queued > 0) {
+        setBackfillNotice(`已扫描模型学习 ${res.scanned} 条历史样本，加入 ${res.queued} 条到后台提炼队列（${res.localDuplicates} 条本地合并去重，${res.skipped} 条已处理或跳过）。达标开头将在几分钟内陆续自动入库，稍后点「刷新」查看。`);
+      } else {
+        setBackfillNotice(`已扫描模型学习 ${res.scanned} 条历史样本，暂无新增待提炼开头（${res.localDuplicates} 条已合并复用次数，其余均已处理过）。`);
+      }
+      await loadData();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '从模型学习导入历史开头失败');
+    } finally {
+      setIsBackfilling(false);
     }
   }
 
@@ -633,11 +656,29 @@ export default function CreativeFeedingPage({ onBack, onNavigate }: CreativeFeed
                   <TrendingUp className="size-4" />
                   按点赞排序
                 </button>
+                <button
+                  type="button"
+                  disabled={isBackfilling}
+                  onClick={() => void runBackfillFromLearning()}
+                  title="把模型学习里的历史样本跑一遍三道漏斗，筛选优质开头自动入库"
+                  className="flex h-11 items-center gap-2 rounded-2xl border border-violet-200 bg-violet-50/80 px-4 text-sm font-black text-violet-700 transition hover:bg-violet-100 disabled:opacity-50"
+                >
+                  {isBackfilling ? <Loader2 className="size-4 animate-spin" /> : <Sparkles className="size-4" />}
+                  {isBackfilling ? '正在扫描...' : '导入历史好开头'}
+                </button>
                 <button onClick={() => void loadData()} className="flex h-11 items-center gap-2 rounded-2xl border border-slate-200 bg-white/60 px-4 text-sm font-black text-slate-600 transition hover:bg-white hover:text-slate-900">
                   <RefreshCw className="size-4" />
                   刷新
                 </button>
               </div>
+              {backfillNotice && (
+                <div className="mb-4 flex items-center justify-between gap-2 rounded-2xl border border-violet-200 bg-violet-50/80 px-4 py-2.5 text-xs font-bold text-violet-800">
+                  <span>{backfillNotice}</span>
+                  <button type="button" onClick={() => setBackfillNotice('')} className="shrink-0 text-violet-500 hover:text-violet-800">
+                    <X className="size-4" />
+                  </button>
+                </div>
+              )}
 
               {isLoading ? (
                 <div className="flex h-64 items-center justify-center text-sm font-black text-slate-400">

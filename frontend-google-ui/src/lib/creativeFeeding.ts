@@ -112,6 +112,22 @@ export async function deleteCreativeOpening(id: string) {
   });
 }
 
+export interface CreativeOpeningBackfillResult {
+  ok: boolean;
+  scanned: number;
+  queued: number;
+  localDuplicates: number;
+  skipped: number;
+  collectorStatus?: { queued: number; ignored: number; busy: boolean };
+}
+
+export async function backfillCreativeOpeningsFromLearning() {
+  return requestJson<CreativeOpeningBackfillResult>('/api/creative-feeding/backfill-from-learning', {
+    method: 'POST',
+    body: '{}',
+  });
+}
+
 export async function generateCreativeOpenings(request: CreativeGenerateRequest) {
   return requestJson<{
     ok: boolean;
