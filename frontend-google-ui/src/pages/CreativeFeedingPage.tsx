@@ -722,91 +722,105 @@ export default function CreativeFeedingPage({ onBack, onNavigate }: CreativeFeed
                             <CheckSquare className="size-4" />
                           </button>
                           <div className="min-w-0 flex-1">
-                            <div className="mb-2 flex flex-wrap items-center gap-2">
-                              {opening.source === 'auto' && (
-                                <span className="inline-flex items-center gap-1 rounded-2xl bg-violet-50 px-2.5 py-1 text-xs font-black text-violet-700 ring-1 ring-violet-200/80">
-                                  <Sparkles className="size-3.5" />
-                                  AI 自动收录
-                                </span>
-                              )}
-                              {Number(opening.reuseCount || 1) > 1 && (
-                                <span className="rounded-2xl bg-amber-50 px-2.5 py-1 text-xs font-black text-amber-700 ring-1 ring-amber-200/80">
-                                  团队复用 {opening.reuseCount} 次
-                                </span>
-                              )}
-                              {opening.hookType && (
-                                <span className="rounded-2xl bg-sky-50 px-2.5 py-1 text-xs font-black text-sky-700 ring-1 ring-sky-200/70">
-                                  {renderSearchHighlight(opening.hookType, query)}
-                                </span>
-                              )}
-                              {opening.paintingName && (
-                                <span className="rounded-2xl bg-indigo-50 px-3 py-1.5 text-base font-black text-indigo-700 ring-1 ring-indigo-100">
-                                  {renderSearchHighlight(opening.paintingName, query)}
-                                </span>
-                              )}
-                              {opening.performanceNote && (
-                                <span className={cn(
-                                  "rounded-2xl px-3 py-1.5 text-sm font-black",
-                                  likeScore > 0 ? "bg-emerald-50 text-emerald-700 ring-1 ring-emerald-100" : "bg-slate-100 text-slate-600"
-                                )}>
-                                  {renderSearchHighlight(opening.performanceNote, query)}
-                                </span>
-                              )}
-                            </div>
-                            <p
-                              className="overflow-hidden text-sm font-bold leading-6 text-slate-700"
-                              style={{
-                                display: '-webkit-box',
-                                WebkitLineClamp: 2,
-                                WebkitBoxOrient: 'vertical',
-                              }}
-                            >
-                              {renderSearchHighlight(opening.openingText, query)}
-                            </p>
-                            {opening.templateText && (
-                              <div className="mt-2 rounded-xl bg-violet-50/70 px-3 py-1.5 text-xs font-bold text-violet-900 ring-1 ring-violet-100">
-                                <span className="mr-1.5 text-violet-600">通用模板：</span>
-                                {renderSearchHighlight(opening.templateText, query)}
-                              </div>
-                            )}
-                            {opening.sourceFullText && (
-                              <details
-                                className="mt-2 rounded-xl border border-slate-200/80 bg-slate-50/80 px-3 py-1.5 text-xs text-slate-600"
-                                onClick={(event) => event.stopPropagation()}
-                                onDoubleClick={(event) => event.stopPropagation()}
-                              >
-                                <summary className="cursor-pointer select-none font-bold text-slate-500 hover:text-slate-800">
-                                  查看原文参考（{countOpeningChars(opening.sourceFullText)} 字）
-                                </summary>
-                                <p className="mt-2 whitespace-pre-wrap leading-6 text-slate-600">
-                                  {opening.sourceFullText}
+                            {opening.source === 'auto' ? (
+                              <>
+                                <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
+                                  <span className="inline-flex items-center gap-1 rounded-full bg-violet-50 px-2 py-0.5 text-[11px] font-black text-violet-700 ring-1 ring-violet-200/80">
+                                    <Sparkles className="size-3" />
+                                    AI 收录
+                                  </span>
+                                  {opening.hookType && (
+                                    <span className="rounded-full bg-sky-50 px-2 py-0.5 text-[11px] font-black text-sky-700 ring-1 ring-sky-200/70">
+                                      {renderSearchHighlight(opening.hookType, query)}
+                                    </span>
+                                  )}
+                                  {Number(opening.reuseCount || 1) > 1 && (
+                                    <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-black text-amber-700 ring-1 ring-amber-200/80">
+                                      复用 {opening.reuseCount} 次
+                                    </span>
+                                  )}
+                                </div>
+                                <p
+                                  className="overflow-hidden text-sm font-bold leading-6 text-slate-800"
+                                  style={{
+                                    display: '-webkit-box',
+                                    WebkitLineClamp: 2,
+                                    WebkitBoxOrient: 'vertical',
+                                  }}
+                                >
+                                  {renderSearchHighlight(opening.openingText, query)}
                                 </p>
-                              </details>
+                                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] font-bold text-slate-400">
+                                  <div className="flex items-center gap-2">
+                                    <span>{formatDate(opening.createdAt)}</span>
+                                    <span>·</span>
+                                    <span>{countOpeningChars(opening.openingText)} 字</span>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={(event) => {
+                                      event.stopPropagation();
+                                      setDetailOpening(opening);
+                                    }}
+                                    className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-black text-indigo-600 transition hover:bg-indigo-50 hover:text-indigo-700"
+                                  >
+                                    查看详情（模板 / 分析 / 原文）→
+                                  </button>
+                                </div>
+                              </>
+                            ) : (
+                              <>
+                                <div className="mb-2 flex flex-wrap items-center gap-2">
+                                  {opening.paintingName && (
+                                    <span className="rounded-2xl bg-indigo-50 px-3 py-1.5 text-base font-black text-indigo-700 ring-1 ring-indigo-100">
+                                      {renderSearchHighlight(opening.paintingName, query)}
+                                    </span>
+                                  )}
+                                  {opening.performanceNote && (
+                                    <span className={cn(
+                                      "rounded-2xl px-3 py-1.5 text-sm font-black",
+                                      likeScore > 0 ? "bg-emerald-50 text-emerald-700 ring-1 ring-emerald-100" : "bg-slate-100 text-slate-600"
+                                    )}>
+                                      {renderSearchHighlight(opening.performanceNote, query)}
+                                    </span>
+                                  )}
+                                </div>
+                                <p
+                                  className="overflow-hidden text-sm font-bold leading-6 text-slate-700"
+                                  style={{
+                                    display: '-webkit-box',
+                                    WebkitLineClamp: 2,
+                                    WebkitBoxOrient: 'vertical',
+                                  }}
+                                >
+                                  {renderSearchHighlight(opening.openingText, query)}
+                                </p>
+                                {videoUrl && (
+                                  <button
+                                    type="button"
+                                    onDoubleClick={(event) => {
+                                      event.stopPropagation();
+                                      window.open(videoUrl, '_blank', 'noopener,noreferrer');
+                                    }}
+                                    onClick={(event) => event.stopPropagation()}
+                                    className="mt-2 block max-w-full truncate rounded-xl bg-blue-50 px-3 py-1.5 text-left text-[11px] font-black text-blue-600 transition-colors hover:bg-blue-100"
+                                    title="双击打开视频链接"
+                                  >
+                                    视频链接：{renderSearchHighlight(videoUrl, query)}
+                                  </button>
+                                )}
+                                <div className="mt-3 flex flex-wrap gap-2 text-[11px] font-black">
+                                  {opening.platform && <span className="rounded-full bg-slate-100 px-2.5 py-1 text-slate-600">{renderSearchHighlight(opening.platform, query)}</span>}
+                                  {opening.tags.filter((tag) => !isUrlLike(tag)).map((tag) => <span key={tag} className="rounded-full bg-emerald-50 px-2.5 py-1 text-emerald-700">#{renderSearchHighlight(tag, query)}</span>)}
+                                  <span className="rounded-full bg-slate-100 px-2.5 py-1 text-slate-500">{formatDate(opening.createdAt)}</span>
+                                </div>
+                                <div className="mt-2 flex justify-end">
+                                  <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-black text-slate-500">
+                                    总字数：{countOpeningChars(opening.openingText)}
+                                  </span>
+                                </div>
+                              </>
                             )}
-                            {videoUrl && (
-                              <button
-                                type="button"
-                                onDoubleClick={(event) => {
-                                  event.stopPropagation();
-                                  window.open(videoUrl, '_blank', 'noopener,noreferrer');
-                                }}
-                                onClick={(event) => event.stopPropagation()}
-                                className="mt-2 block max-w-full truncate rounded-xl bg-blue-50 px-3 py-1.5 text-left text-[11px] font-black text-blue-600 transition-colors hover:bg-blue-100"
-                                title="双击打开视频链接"
-                              >
-                                视频链接：{renderSearchHighlight(videoUrl, query)}
-                              </button>
-                            )}
-                            <div className="mt-3 flex flex-wrap gap-2 text-[11px] font-black">
-                              {opening.platform && <span className="rounded-full bg-slate-100 px-2.5 py-1 text-slate-600">{renderSearchHighlight(opening.platform, query)}</span>}
-                              {opening.tags.filter((tag) => !isUrlLike(tag)).map((tag) => <span key={tag} className="rounded-full bg-emerald-50 px-2.5 py-1 text-emerald-700">#{renderSearchHighlight(tag, query)}</span>)}
-                              <span className="rounded-full bg-slate-100 px-2.5 py-1 text-slate-500">{formatDate(opening.createdAt)}</span>
-                            </div>
-                            <div className="mt-2 flex justify-end">
-                              <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-black text-slate-500">
-                                总字数：{countOpeningChars(opening.openingText)}
-                              </span>
-                            </div>
                           </div>
                           <div className="flex shrink-0 gap-1">
                             <button onClick={() => { setEditingId(opening.id); setOpeningDraft(openingToDraft(opening)); setIsOpeningFormCollapsed(false); }} className="flex size-8 items-center justify-center rounded-xl text-slate-400 hover:bg-slate-100 hover:text-slate-700" title="编辑">
@@ -1047,6 +1061,27 @@ export default function CreativeFeedingPage({ onBack, onNavigate }: CreativeFeed
             <div className="flex items-start justify-between gap-4 border-b border-slate-100 px-5 py-4">
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
+                  {detailOpening.source === 'auto' && (
+                    <span className="inline-flex items-center gap-1 rounded-2xl bg-violet-50 px-3 py-1.5 text-xs font-black text-violet-700 ring-1 ring-violet-200/80">
+                      <Sparkles className="size-3.5" />
+                      AI 自动收录
+                    </span>
+                  )}
+                  {detailOpening.hookType && (
+                    <span className="rounded-2xl bg-sky-50 px-3 py-1.5 text-xs font-black text-sky-700 ring-1 ring-sky-200/70">
+                      {detailOpening.hookType}
+                    </span>
+                  )}
+                  {detailOpening.scene && (
+                    <span className="rounded-2xl bg-slate-100 px-3 py-1.5 text-xs font-black text-slate-600">
+                      场景：{detailOpening.scene}
+                    </span>
+                  )}
+                  {Number(detailOpening.reuseCount || 1) > 1 && (
+                    <span className="rounded-2xl bg-amber-50 px-3 py-1.5 text-xs font-black text-amber-700 ring-1 ring-amber-200/80">
+                      团队复用 {detailOpening.reuseCount} 次
+                    </span>
+                  )}
                   {detailOpening.paintingName && (
                     <span className="rounded-2xl bg-indigo-50 px-3 py-1.5 text-lg font-black text-indigo-700 ring-1 ring-indigo-100">
                       {detailOpening.paintingName}
@@ -1083,13 +1118,39 @@ export default function CreativeFeedingPage({ onBack, onNavigate }: CreativeFeed
               </button>
             </div>
 
-            <div className="max-h-[60vh] overflow-y-auto p-5">
+            <div className="max-h-[60vh] space-y-3 overflow-y-auto p-5">
               <div className="rounded-3xl bg-slate-50 p-5">
                 <div className="mb-2 text-xs font-black text-slate-400">完整开头文案</div>
                 <p className="whitespace-pre-wrap text-base font-bold leading-8 text-slate-900">
                   {detailOpening.openingText}
                 </p>
               </div>
+              {detailOpening.templateText && (
+                <div className="rounded-3xl border border-violet-100 bg-violet-50/70 p-4">
+                  <div className="mb-1.5 text-xs font-black text-violet-600">去产品名通用模板</div>
+                  <p className="whitespace-pre-wrap text-sm font-bold leading-7 text-violet-950">
+                    {detailOpening.templateText}
+                  </p>
+                </div>
+              )}
+              {detailOpening.reasonAnalysis && (
+                <div className="rounded-3xl border border-slate-200/80 bg-white p-4">
+                  <div className="mb-1.5 text-xs font-black text-slate-400">爆点分析</div>
+                  <p className="whitespace-pre-wrap text-sm font-semibold leading-7 text-slate-700">
+                    {detailOpening.reasonAnalysis}
+                  </p>
+                </div>
+              )}
+              {detailOpening.sourceFullText && (
+                <details className="rounded-3xl border border-slate-200/80 bg-slate-50/80 p-4 text-xs text-slate-600">
+                  <summary className="cursor-pointer select-none font-black text-slate-500 hover:text-slate-800">
+                    查看原文参考（{countOpeningChars(detailOpening.sourceFullText)} 字）
+                  </summary>
+                  <p className="mt-2.5 whitespace-pre-wrap text-sm font-medium leading-7 text-slate-600">
+                    {detailOpening.sourceFullText}
+                  </p>
+                </details>
+              )}
             </div>
 
             <div className="flex justify-between gap-2 border-t border-slate-100 px-5 py-4">
