@@ -28,13 +28,14 @@ export function isNanoImageDataUrl(url) {
   return typeof url === 'string' && /^data:image\/(png|jpeg|webp);base64,/i.test(url) && url.length <= 27962054;
 }
 
-export function planNanoImage({ body, sourceUrl, sourceSize }) {
+export function planNanoImage({ body, sourceUrl, sourceSize, sourceResolution }) {
   const prompt = String(body.prompt || '').trim();
   const action = body.nano_action || 'generate';
   let size = String(body.size || '1:1');
   let resolution = String(body.resolution || '1K').toUpperCase();
   const payload = { model: NANO_IMAGE_MODEL, n: 1, output_format: 'png' };
   let intermediate = false;
+  let nativeLayers = false;
   let tier;
   if (action === 'generate') {
     if (!prompt) throw new Error('请输入提示词');
@@ -61,6 +62,7 @@ export function planNanoImage({ body, sourceUrl, sourceSize }) {
       if (prompt.length > 240) throw new Error('分层要求最多 240 字');
       if (width / height < 1 / 8 || width / height > 8) throw new Error('AI 分层支持 1:8 到 8:1 的原图比例');
       tier = resolution = '2K';
+      nativeLayers = body.native_layers === true;
       Object.assign(payload, {
         layer_decomposition: true,
         resolution,
@@ -87,16 +89,20 @@ export function planNanoImage({ body, sourceUrl, sourceSize }) {
       tier = resolution;
     } else if (action === 'upscale') {
       if (width / height < 1 / 8 || width / height > 8) throw new Error('超分图片比例须在 1:8 到 8:1 之间');
-      if (pixels >= 8192 * 8192) throw new Error('该图片已经达到 8K 档面积');
-      if (pixels * 4 <= NANO_UPSCALE_MIN_PIXELS) throw new Error('图片尺寸过小，放大到 2 倍仍无法满足 8K 门槛。请使用更高清的底图');
-      intermediate = pixels <= NANO_UPSCALE_MIN_PIXELS || Math.max(width, height) < 2048;
-      tier = intermediate ? '2K' : '8K';
-      resolution = '8K';
+      resolution = String(body.resolution || '8K').toUpperCase();
+      const target = { '2K': 2048, '4K': 4096, '8K': 8192 }[resolution];
+      if (!target) throw new Error('请选择 2K、4K 或 8K 超分');
+      if (Number.parseInt(sourceResolution, 10) >= Number.parseInt(resolution, 10) || pixels >= target * target) {
+        throw new Error(`该图片已达到 ${resolution} 档，请选择更高的分辨率`);
+      }
+      if (resolution === '8K' && pixels * 4 <= NANO_UPSCALE_MIN_PIXELS) throw new Error('图片尺寸过小，放大到 2 倍仍无法满足 8K 门槛。请使用更高清的底图');
+      intermediate = resolution === '8K' && (pixels <= NANO_UPSCALE_MIN_PIXELS || Math.max(width, height) < 2048);
+      tier = intermediate ? '2K' : resolution;
       Object.assign(payload, { task: 'upscale', resolution: tier });
     } else {
       throw new Error('不支持此图片操作');
     }
   }
   const estimatedCny = action === 'layers' ? nanoEstimate(...Array(7).fill(tier)) : intermediate ? nanoEstimate('2K', '8K') : nanoEstimate(tier);
-  return { payload, action, size, resolution, tier, intermediate, estimatedCny, heavy: resolution === '8K' };
+  return { payload, action, size, resolution, tier, intermediate, nativeLayers, estimatedCny, heavy: resolution === '8K' };
 }

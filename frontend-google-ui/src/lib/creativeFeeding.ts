@@ -12,6 +12,7 @@ export interface CreativeFeedingSettings {
 export interface CreativeOpening {
   id: string;
   openingText: string;
+  templateText?: string;
   paintingName: string;
   scene: string;
   hookType: string;
@@ -20,6 +21,11 @@ export interface CreativeOpening {
   performanceNote: string;
   reasonAnalysis: string;
   tags: string[];
+  source?: 'manual' | 'auto';
+  sourceModule?: string;
+  sourceFullText?: string;
+  reuseCount?: number;
+  qualityScore?: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -72,10 +78,11 @@ export async function saveCreativeFeedingSettings(settings: CreativeFeedingSetti
   return json.settings;
 }
 
-export async function fetchCreativeOpenings(filters?: { q?: string; tag?: string }) {
+export async function fetchCreativeOpenings(filters?: { q?: string; tag?: string; source?: string }) {
   const params = new URLSearchParams();
   if (filters?.q) params.set('q', filters.q);
   if (filters?.tag) params.set('tag', filters.tag);
+  if (filters?.source) params.set('source', filters.source);
   const query = params.toString();
   const json = await requestJson<{ ok: boolean; openings: CreativeOpening[]; total: number }>(
     `/api/creative-feeding/openings${query ? `?${query}` : ''}`

@@ -17,13 +17,14 @@ import {
   Sparkles,
   History,
   Brush,
+  Layers,
   ZoomIn,
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import ModuleQuickNav, { type ModuleId } from "@/src/components/ModuleQuickNav";
 import NanoArtworkEditor from "@/src/components/NanoArtworkEditor";
 import NanoLayerResult from "@/src/components/NanoLayerResult";
-import { artworkResultUrl, downloadArtwork, NANO_MODEL_ID, NANO_PRICES, NANO_8K_MIN_PIXELS, nanoYuan, type NanoTier } from "@/src/lib/nanoArtwork";
+import { artworkResultUrl, downloadArtwork, getArtworkText, NANO_MODEL_ID, NANO_PRICES, NANO_UPSCALE_TIERS, nanoUpscaleOptions, nanoUpscaleQuote, nanoYuan, renderArtworkPng, type NanoTier, type NanoUpscaleTier } from "@/src/lib/nanoArtwork";
 import HomeBackButton from "@/src/components/HomeBackButton";
 import { cn } from "@/src/lib/utils";
 import "./copy-transfer.css";
@@ -277,8 +278,9 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
   const [nanoResolution, setNanoResolution] = useState<NanoTier>('1K');
   const [nanoTransparent, setNanoTransparent] = useState(false);
   const [isUploadingArtwork, setIsUploadingArtwork] = useState(false);
+  const [uploadUpscaleTier, setUploadUpscaleTier] = useState<NanoUpscaleTier>('8K');
   const artworkUploadRef = useRef<HTMLInputElement>(null);
-  const [editingArtwork, setEditingArtwork] = useState<{ task: ImageTask; index: number } | null>(null);
+  const [editingArtwork, setEditingArtwork] = useState<{ task: ImageTask; index: number; initialExport?: boolean } | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [tasks, setTasks] = useState<ImageTask[]>([]);
   const [isLoadingTasks, setIsLoadingTasks] = useState(false);
@@ -795,18 +797,15 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
       const image = await loadImageFromObjectUrl(objectUrl);
       const width = image.naturalWidth;
       const height = image.naturalHeight;
-      const pixels = width * height;
-      if (pixels * 4 <= NANO_8K_MIN_PIXELS) throw new Error('图片尺寸过小，请选择更高清的底图');
-      if (pixels >= 8192 * 8192) throw new Error('该图片已经达到 8K 档面积');
-      const intermediate = pixels <= NANO_8K_MIN_PIXELS || Math.max(width, height) < 2048;
-      const estimate = intermediate ? nanoYuan('2K', '8K') : nanoYuan('8K');
-      if (!window.confirm(`按原比例超分 ${width} × ${height} 的图片，预计约 ¥${estimate.toFixed(2)}${intermediate ? '（含 2K 中间图）' : ''}。继续提交？`)) return;
+      if (!nanoUpscaleOptions(width, height).includes(uploadUpscaleTier)) throw new Error('当前图片的像素尺寸不适合所选超分档位，请调整目标');
+      const { price, intermediate } = nanoUpscaleQuote(uploadUpscaleTier, width, height);
+      if (!window.confirm(`按原比例超分到 ${uploadUpscaleTier}，预计约 ¥${price.toFixed(2)}${intermediate ? '（含 2K 中间图）' : ''}。继续提交？`)) return;
       const uploadedSource = await readFileAsDataUrl(file);
       const task = await createImageTask('', 'auto', 'upscale', undefined, undefined, {
-        model: NANO_MODEL_ID, nanoAction: 'upscale', source: { width, height }, uploadedSource,
+        model: NANO_MODEL_ID, nanoAction: 'upscale', resolution: uploadUpscaleTier, source: { width, height }, uploadedSource,
       });
       setTasks((previous) => [task, ...previous]);
-      setToastMessage('8K 定稿已加入后台队列');
+      setToastMessage(`${uploadUpscaleTier} 定稿已加入后台队列`);
     } catch (error) {
       setError(error instanceof Error ? error.message : '上传失败');
     } finally {
@@ -855,8 +854,10 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
     setToastMessage('已取消固定保存目录，恢复默认浏览器下载');
   }
 
-  async function handleDownload(url: string, task?: ImageTask, resultIndex?: number) {
+  async function handleDownload(url: string, task?: ImageTask, resultIndex?: number, includeFinalText = false) {
     const streamNanoOriginal = task && typeof resultIndex === 'number' && task.model === NANO_MODEL_ID && task.resolution.toLowerCase() === '8k';
+    const finalText = includeFinalText && task && resultIndex !== undefined ? getArtworkText(task.id, resultIndex) : null;
+    const hasFinalText = Boolean(finalText?.value.trim());
     const downloadKey = task && typeof resultIndex === 'number' ? `${task.id}-${resultIndex}` : url;
     if (downloadingImageKey === downloadKey) return;
     setError('');
@@ -901,7 +902,7 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
         percent: null,
       });
 
-      if (streamNanoOriginal && task && resultIndex !== undefined) {
+      if (streamNanoOriginal && !hasFinalText && task && resultIndex !== undefined) {
         const original = artworkResultUrl(task.id, resultIndex);
         if (!activeDirHandle) {
           downloadArtwork(original + '?attachment=1');
@@ -927,7 +928,9 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
       }
 
       let blob: Blob;
-      if (task && typeof resultIndex === 'number' && task.id > 0) {
+      if (hasFinalText && finalText && task && resultIndex !== undefined) {
+        blob = await renderArtworkPng(artworkResultUrl(task.id, resultIndex) + '?download=1', finalText);
+      } else if (task && typeof resultIndex === 'number' && task.id > 0) {
         try {
           blob = await getImageTaskResultBlob(task.id, resultIndex, {
             download: true,
@@ -969,7 +972,7 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
         setToastMessage('当前浏览器或非 HTTPS 环境不支持自动建文件夹，已直接下载');
       }
     } catch (err) {
-      if (err instanceof Error && (streamNanoOriginal || /权限/.test(err.message))) {
+      if (err instanceof Error && (hasFinalText || streamNanoOriginal || /权限/.test(err.message))) {
         setError(err.message);
         return;
       }
@@ -1151,6 +1154,7 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
     const StatusIcon = meta.icon;
     const isFailed = task.status === 'failed';
     const isLayered = task.nano?.action === 'layers';
+    const outputResolution = (task.nano?.source_resolution || task.resolution).toUpperCase();
     const isCompleted = task.status === 'completed' && task.result_urls.length > 0;
     const isSpinning = !isCompleted && !isFailed && ['pending', 'processing'].includes(task.status);
 
@@ -1182,7 +1186,7 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
                   {formatSizeLabel(task.size)}
                 </span>
                 <span className="rounded-md bg-white/12 px-2 py-0.5 text-[10px] font-medium">
-                  {task.resolution.toUpperCase()}
+                  {outputResolution}
                 </span>
                 {task.generation_mode && MODE_LABELS[task.generation_mode] && (
                   <span className="rounded-md bg-white/12 px-2 py-0.5 text-[10px] font-medium">
@@ -1264,6 +1268,7 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
                     const activeProgress = isDownloading && downloadProgress?.key === imageKey ? downloadProgress : null;
                     const displayUrl = getImageTaskPreviewUrl(task, idx, url);
                     const is8kImage = String(task.resolution || '').toLowerCase() === '8k';
+                    const isUpscaled = task.nano?.action === 'upscale';
                     const cardAspectRatio = task.size && task.size.includes(':') ? task.size.replace(':', '/') : '1/1';
                     return (
                       <div
@@ -1281,23 +1286,31 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
                         </button>
                         <div className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-slate-950/60 via-slate-950/20 to-transparent opacity-0 transition-opacity duration-200 group-hover:opacity-100" />
                         <div className="absolute bottom-2.5 right-2.5 z-10 flex flex-wrap justify-end items-center gap-1.5">
-                          <button
+                          {isUpscaled && <button type="button"
+                            onClick={() => setEditingArtwork({ task, index: idx, initialExport: true })}
+                            className="inline-flex h-8 items-center gap-1 rounded-lg bg-white/95 px-2.5 text-[11px] font-semibold text-indigo-700 shadow-md hover:bg-white"
+                          ><Layers className="size-3.5" />导出分层 PSD</button>}
+                          {!isUpscaled && <button
                             type="button"
                             onClick={() => setEditingArtwork({ task, index: idx })}
                             className="inline-flex h-8 items-center gap-1 rounded-lg bg-white/95 px-2.5 text-[11px] font-semibold text-indigo-700 shadow-md hover:bg-white"
                             title="圈选局部、改字、8K 定稿"
-                          ><Brush className="size-3.5" />精修 / 定稿</button>
+                          ><Brush className="size-3.5" />精修 / 定稿</button>}
+                          {!isUpscaled && !is8kImage && task.model === NANO_MODEL_ID && <button type="button"
+                            onClick={() => setEditingArtwork({ task, index: idx, initialExport: true })}
+                            className="inline-flex h-8 items-center gap-1 rounded-lg bg-white/95 px-2.5 text-[11px] font-semibold text-indigo-700 shadow-md hover:bg-white"
+                          ><ZoomIn className="size-3.5" />超分</button>}
                           <button
                             type="button"
                             disabled={isDownloading}
                             onClick={(e) => {
                               e.stopPropagation();
-                              void handleDownload(url, task, idx);
+                              void handleDownload(url, task, idx, isUpscaled);
                             }}
                             className={cn(
                               'inline-flex h-8 cursor-pointer items-center justify-center gap-1 rounded-lg bg-white/95 text-slate-700 shadow-md backdrop-blur-sm transition-all hover:bg-white hover:text-indigo-600 focus-visible:opacity-100 disabled:cursor-wait',
-                              isDownloading ? 'px-2.5 opacity-100 text-indigo-700' : 'w-8',
-                              !isDownloading && (is8kImage ? 'opacity-100' : 'opacity-0 group-hover:opacity-100')
+                              isDownloading || isUpscaled ? 'px-2.5 opacity-100 text-indigo-700' : 'w-8',
+                              !isDownloading && (is8kImage || isUpscaled ? 'opacity-100' : 'opacity-0 group-hover:opacity-100')
                             )}
                             title={
                               isDownloading
@@ -1319,7 +1332,7 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
                                 </span>
                               </>
                             ) : (
-                              <Download className="size-3.5" />
+                              <><Download className="size-3.5" />{isUpscaled && <span className="text-[11px] font-semibold">下载 {task.resolution.toUpperCase()} PNG</span>}</>
                             )}
                           </button>
                           <button
@@ -1389,10 +1402,10 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
                   </span>
                   <div className="min-w-0">
                     <p className="text-xs font-semibold text-slate-900">
-                      {task.status === 'queued' ? '8K 定稿排队中…' : task.status === 'submitted' ? '已提交，正在连接模型…' : isLayered ? '正在拆分背景和前景…' : task.nano?.action === 'upscale' ? `正在进行 ${task.nano.tier} 超分…` : task.nano?.action === 'mask' ? '正在修改圈选区域…' : '正在绘制图像…'}
+                      {task.status === 'queued' ? `${task.resolution.toUpperCase()} 定稿排队中…` : task.status === 'submitted' ? '已提交，正在连接模型…' : isLayered ? '正在识别背景和前景…' : task.nano?.action === 'upscale' ? `正在进行 ${task.nano.tier} 超分…` : task.nano?.action === 'mask' ? '正在修改圈选区域…' : '正在绘制图像…'}
                     </p>
                     <p className="mt-0.5 text-[11px] text-slate-500 tabular-nums">
-                      {formatSizeLabel(task.size)} · {task.resolution.toUpperCase()} · {task.nano ? `${isLayered ? '预扣约' : '预计约'} ¥${task.nano.estimated_cny.toFixed(2)}` : task.resolution.toLowerCase() === '8k' ? '约需 2–3 分钟' : '约需 30–60 秒'}
+                      {formatSizeLabel(task.size)} · {outputResolution} · {task.nano ? `${isLayered ? '预扣约' : '预计约'} ¥${task.nano.estimated_cny.toFixed(2)}` : task.resolution.toLowerCase() === '8k' ? '约需 2–3 分钟' : '约需 30–60 秒'}
                     </p>
                   </div>
                 </div>
@@ -1630,6 +1643,11 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
           {isNanoModel && (
             <>
               <input type="file" accept="image/png,image/jpeg,image/webp" hidden ref={artworkUploadRef} onChange={(event) => void handleUploadForUpscale(event)} />
+              <select aria-label="上传超分目标" value={uploadUpscaleTier} disabled={isUploadingArtwork}
+                onChange={(event) => setUploadUpscaleTier(event.target.value as NanoUpscaleTier)}
+                className="rounded-lg border border-slate-200 bg-white px-1.5 py-1 text-xs text-slate-700">
+                {NANO_UPSCALE_TIERS.map(tier => <option key={tier} value={tier}>{tier}</option>)}
+              </select>
               <button type="button" disabled={isUploadingArtwork} onClick={() => artworkUploadRef.current?.click()}
                 className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-indigo-200 px-2.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-50 disabled:opacity-50">
                 {isUploadingArtwork ? <Loader2 className="size-3.5 animate-spin" /> : <ZoomIn className="size-3.5" />}上传图片超分
@@ -1995,13 +2013,14 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
           key={`${editingArtwork.task.id}-${editingArtwork.index}`}
           task={editingArtwork.task}
           index={editingArtwork.index}
+          initialExport={editingArtwork.initialExport}
           onClose={() => setEditingArtwork(null)}
           onDownload={() => void handleDownload(editingArtwork.task.result_urls[editingArtwork.index], editingArtwork.task, editingArtwork.index)}
           onTask={(task) => {
             setEditingArtwork(null);
             setTasks((previous) => [task, ...previous]);
             setToastMessage(task.nano?.action === 'layers' ? 'AI 分层已提交，完成后可在生成记录中下载 PSD' :
-              task.nano?.action === 'upscale' ? '8K 定稿已加入后台队列' : '精修已提交，原图保留在历史记录');
+              task.nano?.action === 'upscale' ? `${task.resolution.toUpperCase()} 定稿已加入后台队列` : '精修已提交，原图保留在历史记录');
           }}
         />
       )}

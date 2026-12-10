@@ -12,6 +12,8 @@ import { scheduleProtectedCleanup } from './media-lifetime.mjs';
 import { inspectCopyEditResponse } from './copy-edit-response.mjs';
 import { createUsageInsights } from './usage-insights.mjs';
 import { createModelLearning } from './model-learning.mjs';
+import { createCreativeOpeningCollector } from './creative-opening-collector.mjs';
+import { createCreativeOpeningStore } from './creative-opening-store.mjs';
 import { createCopyTransferTemplateStore } from './copy-transfer-templates.mjs';
 import { createUsageStatsService, estimateTokensFromText } from './usage-stats.mjs';
 import { replacementProductFromPrompt, validateReplacementPrompt, replacementStructureRule } from './product-replacement.mjs';
@@ -28,6 +30,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { DatabaseSync } from 'node:sqlite';
 import { WebSocket } from 'ws';
+import { Worker } from 'node:worker_threads';
 import { config as loadDotenv } from 'dotenv';
 import { tryHandleCopypilotRoute } from './copypilot-adapter.mjs';
 import { ORNAMENT_STRUCTURE_RULE, ornamentReferenceGuide, ornamentVideoReferenceGuide, ornamentWanVideoMotionLock, requireCurrentOrnamentProfile, isOrnamentProduct, normalizeOrnamentProfile, ORNAMENT_FRAMEWORKS, ornamentDuration, buildOrnamentVideoRequest, buildOrnamentIdeasRequest, ensureOrnamentPrompt, ornamentProfileFromPrompt, inspectOrnamentMotionIssues } from './ornament-creative.mjs';
@@ -5633,9 +5636,14 @@ function sanitizeCreativeOpening(input = {}, previous = null, options = {}) {
   const now = new Date().toISOString();
   const openingText = readValue(input?.openingText, previous?.openingText);
   const createdAt = readValue(previous?.createdAt, input?.createdAt) || now;
+  const rawSource = readValue(input?.source, previous?.source);
+  const source = rawSource === 'auto' ? 'auto' : 'manual';
+  const rawReuse = Number(input?.reuseCount ?? previous?.reuseCount ?? 1);
+  const rawScore = Number(input?.qualityScore ?? previous?.qualityScore ?? 0);
   return {
     id: readValue(previous?.id, input?.id) || createCreativeFeedingId(),
     openingText,
+    templateText: readValue(input?.templateText, previous?.templateText),
     paintingName: readValue(input?.paintingName, previous?.paintingName),
     scene: readValue(input?.scene, previous?.scene),
     hookType: readValue(input?.hookType, previous?.hookType),
@@ -5644,6 +5652,11 @@ function sanitizeCreativeOpening(input = {}, previous = null, options = {}) {
     performanceNote: readValue(input?.performanceNote, previous?.performanceNote),
     reasonAnalysis: readValue(input?.reasonAnalysis, previous?.reasonAnalysis),
     tags: sanitizeCreativeOpeningTags(input?.tags ?? previous?.tags),
+    source,
+    sourceModule: readValue(input?.sourceModule, previous?.sourceModule),
+    sourceFullText: readValue(input?.sourceFullText, previous?.sourceFullText).slice(0, 4000),
+    reuseCount: Number.isFinite(rawReuse) && rawReuse >= 1 ? Math.round(rawReuse) : 1,
+    qualityScore: Number.isFinite(rawScore) && rawScore >= 0 ? Math.min(5, Math.round(rawScore)) : 0,
     createdAt,
     updatedAt: options.touch ? now : (readValue(input?.updatedAt, previous?.updatedAt) || createdAt)
   };
@@ -5690,39 +5703,10 @@ async function saveCreativeFeedingSettings(settings) {
   return sanitized;
 }
 
-async function loadCreativeOpeningLibrary() {
-  try {
-    const raw = await readFile(CREATIVE_OPENING_LIBRARY_FILE, 'utf8');
-    const parsed = parseJsonString(raw, {});
-    const openings = Array.isArray(parsed?.openings)
-      ? parsed.openings
-          .map((item) => sanitizeCreativeOpening(item))
-          .filter((item) => item.openingText)
-          .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
-      : [];
-    return { version: 1, openings };
-  } catch (error) {
-    if (error?.code !== 'ENOENT') {
-      console.error('[creative feeding] library load_failed', { message: error?.message || '' });
-    }
-    const emptyLibrary = { version: 1, openings: [] };
-    await writeRuntimeJsonWithBackup(CREATIVE_OPENING_LIBRARY_FILE, emptyLibrary);
-    return emptyLibrary;
-  }
-}
-
-async function saveCreativeOpeningLibrary(openings) {
-  const payload = {
-    version: 1,
-    openings: openings
-      .map((item) => sanitizeCreativeOpening(item))
-      .filter((item) => item.openingText)
-      .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt))),
-    updatedAt: new Date().toISOString()
-  };
-  await writeRuntimeJsonWithBackup(CREATIVE_OPENING_LIBRARY_FILE, payload);
-  return payload.openings;
-}
+const { load: loadCreativeOpeningLibrary, mutate: mutateCreativeOpeningLibrary } = createCreativeOpeningStore({
+  file: CREATIVE_OPENING_LIBRARY_FILE,
+  sanitize: sanitizeCreativeOpening,
+});
 
 function sanitizeCopyLibraryItem(input, previous = {}, options = {}) {
   const now = new Date().toISOString();
@@ -5786,12 +5770,16 @@ async function saveCopyLibrary(items) {
 function filterCreativeOpenings(openings, url) {
   const query = readValue(url.searchParams.get('q')).toLowerCase();
   const tag = readValue(url.searchParams.get('tag'));
+  const source = readValue(url.searchParams.get('source'));
 
   return openings.filter((item) => {
+    if (source === 'manual' && item.source === 'auto') return false;
+    if (source === 'auto' && item.source !== 'auto') return false;
     if (tag && !item.tags.includes(tag)) return false;
     if (!query) return true;
     return [
       item.openingText,
+      item.templateText,
       item.paintingName,
       item.scene,
       item.hookType,
@@ -6111,9 +6099,8 @@ async function handleCreateCreativeOpening(req, res) {
       sendJson(res, 400, { error: '开头文案不能为空' });
       return;
     }
-    const library = await loadCreativeOpeningLibrary();
-    const openings = await saveCreativeOpeningLibrary([opening, ...library.openings]);
-    sendJson(res, 200, { ok: true, opening: openings.find((item) => item.id === opening.id) || opening });
+    await mutateCreativeOpeningLibrary(openings => ({ openings: [opening, ...openings] }));
+    sendJson(res, 200, { ok: true, opening });
   } catch (error) {
     sendJson(res, 500, { error: error.message || '新增爆款开头失败' });
   }
@@ -6122,21 +6109,15 @@ async function handleCreateCreativeOpening(req, res) {
 async function handleUpdateCreativeOpening(req, res, id) {
   try {
     const body = await readRequestBody(req);
-    const library = await loadCreativeOpeningLibrary();
-    const index = library.openings.findIndex((item) => item.id === id);
-    if (index < 0) {
-      sendJson(res, 404, { error: '爆款开头不存在' });
-      return;
-    }
-    const opening = sanitizeCreativeOpening(body, library.openings[index], { touch: true });
-    if (!opening.openingText) {
-      sendJson(res, 400, { error: '开头文案不能为空' });
-      return;
-    }
-    const next = [...library.openings];
-    next[index] = opening;
-    await saveCreativeOpeningLibrary(next);
-    sendJson(res, 200, { ok: true, opening });
+    const outcome = await mutateCreativeOpeningLibrary(openings => {
+      const index = openings.findIndex(item => item.id === id);
+      if (index < 0) return { result: { status: 404, body: { error: '爆款开头不存在' } } };
+      const opening = sanitizeCreativeOpening(body, openings[index], { touch: true });
+      if (!opening.openingText) return { result: { status: 400, body: { error: '开头文案不能为空' } } };
+      openings[index] = opening;
+      return { openings, result: { status: 200, body: { ok: true, opening } } };
+    });
+    sendJson(res, outcome.status, outcome.body);
   } catch (error) {
     sendJson(res, 500, { error: error.message || '更新爆款开头失败' });
   }
@@ -6144,13 +6125,16 @@ async function handleUpdateCreativeOpening(req, res, id) {
 
 async function handleDeleteCreativeOpening(req, res, id) {
   try {
-    const library = await loadCreativeOpeningLibrary();
-    const next = library.openings.filter((item) => item.id !== id);
-    if (next.length === library.openings.length) {
+    const removed = await mutateCreativeOpeningLibrary(async openings => {
+      const opening = openings.find(item => item.id === id);
+      if (!opening) return { result: false };
+      await creativeOpeningCollector.recordDeletedOpening(opening);
+      return { openings: openings.filter(item => item.id !== id), result: true };
+    });
+    if (!removed) {
       sendJson(res, 404, { error: '爆款开头不存在' });
       return;
     }
-    await saveCreativeOpeningLibrary(next);
     sendJson(res, 200, { ok: true });
   } catch (error) {
     sendJson(res, 500, { error: error.message || '删除爆款开头失败' });
@@ -6264,6 +6248,9 @@ async function uploadApimartReferenceImages(imageUrls, token) {
 
 const nanoSubmissions = new Set();
 let nanoWorkerBusy = false;
+const NANO_LAYER_REFERENCE_BYTES = 18 * 1024 * 1024;
+const NANO_LAYER_REFERENCE_EDGE = 2048;
+const NANO_LAYER_SOURCE_BYTES = 256 * 1024 * 1024;
 
 function hasActiveNanoHeavyTask() {
   return Boolean(getCollectionDb().prepare(`
@@ -6292,10 +6279,87 @@ function failNanoImage(id, message) {
   dbUpdateImageTaskStatus(id, { status: 'failed', errorMessage: message, completedAt: Math.floor(Date.now() / 1000) });
 }
 
+async function prepareNanoImageReference(sourceUrl, token, forUpscale = false) {
+  const response = await fetch(sourceUrl, {
+    headers: { Accept: 'image/*' },
+    signal: AbortSignal.timeout(IMAGE_RESULT_FETCH_TIMEOUT_MS),
+  });
+  if (!response.ok || !response.body) {
+    await response.body?.cancel().catch(() => {});
+    throw new Error(`读取原图失败（HTTP ${response.status}），请检查原图是否还能下载`);
+  }
+  const contentLength = Number(response.headers.get('content-length'));
+  if (contentLength > 0 && contentLength <= NANO_LAYER_REFERENCE_BYTES && !response.headers.get('content-encoding')) {
+    await response.body.cancel().catch(() => {});
+    return sourceUrl;
+  }
+  if (contentLength > NANO_LAYER_SOURCE_BYTES) {
+    await response.body.cancel().catch(() => {});
+    throw new Error('原图超过 256 MB，请选择较小的画稿版本');
+  }
+
+  let directory;
+  let bytes = 0;
+  try {
+    directory = await mkdtemp(path.join(tmpdir(), 'nano-image-reference-'));
+    const sourcePath = path.join(directory, 'source.img');
+    const referencePath = path.join(directory, 'reference.png');
+    const sizeLimit = new Transform({
+      transform(chunk, _encoding, callback) {
+        bytes += chunk.length;
+        if (bytes > NANO_LAYER_SOURCE_BYTES) {
+          callback(new Error('原图超过 256 MB，请选择较小的画稿版本'));
+          return;
+        }
+        callback(null, chunk);
+      },
+    });
+    await pipeline(Readable.fromWeb(response.body), sizeLimit, createWriteStream(sourcePath));
+    if (!bytes) throw new Error('原图内容为空');
+    if (bytes <= NANO_LAYER_REFERENCE_BYTES) return sourceUrl;
+
+    try {
+      const edge = NANO_LAYER_REFERENCE_EDGE;
+      // Keep large upscale references above the provider's 8K pixel threshold.
+      const scale = forUpscale
+        ? "scale='max(1,round(iw*min(1,sqrt(3800000/(iw*ih)))))':'max(1,round(ih*min(1,sqrt(3800000/(iw*ih)))))'"
+        : `scale='min(${edge},iw)':'min(${edge},ih)':force_original_aspect_ratio=decrease`;
+      await execFileAsync('ffmpeg', [
+        '-hide_banner', '-loglevel', 'error', '-threads', '1', '-filter_threads', '1',
+        '-i', sourcePath,
+        '-vf', `${scale}:flags=lanczos,setsar=1`,
+        '-frames:v', '1', '-c:v', 'png', '-pix_fmt', 'rgba', '-threads', '1', referencePath,
+      ], { maxBuffer: 1024 * 1024, timeout: 60000 });
+    } catch {
+      throw new Error('无法转换大图，请确认原图可以正常打开');
+    }
+    const output = await stat(referencePath);
+    if (output.size === 0 || output.size > NANO_LAYER_REFERENCE_BYTES) {
+      throw new Error('无法生成符合接口大小限制的参考图');
+    }
+    const base64 = await readFile(referencePath, 'base64');
+    const [url] = await uploadApimartReferenceImages([`data:image/png;base64,${base64}`], token);
+    if (!/^https?:\/\//i.test(url)) throw new Error('参考图上传后未取得可用地址');
+    return url;
+  } finally {
+    if (!response.body.locked) await response.body.cancel().catch(() => {});
+    if (directory) await rm(directory, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
 async function submitNanoImage(id, token, nano, payload) {
   nanoSubmissions.add(id);
   try {
     dbUpdateImageTaskStatus(id, { status: 'submitted', externalTaskId: '', nano });
+    if (nano.action === 'layers' || nano.action === 'upscale') {
+      try {
+        const referenceUrl = await prepareNanoImageReference(payload.image_urls[0], token, nano.action === 'upscale');
+        payload = { ...payload, image_urls: [referenceUrl] };
+      } catch (error) {
+        failNanoImage(id, `准备${nano.action === 'layers' ? '分层' : '超分'}参考图失败：${error.message}`);
+        return;
+      }
+    }
     const job = await requestNanoImage('/images/generations', token, payload);
     if (!job?.task_id) throw new Error('APIMart 未返回任务编号');
     dbUpdateImageTaskStatus(id, { status: 'processing', externalTaskId: job.task_id });
@@ -6321,7 +6385,8 @@ async function handleCreateNanoImage(body, res) {
   const sourceUrl = historySource || uploadedSource;
   let plan;
   try {
-    plan = planNanoImage({ body, sourceUrl, sourceSize: source?.size || (uploadedSource ? `${Number(body.source_width)}:${Number(body.source_height)}` : undefined) });
+    plan = planNanoImage({ body, sourceUrl, sourceResolution: source?.resolution,
+      sourceSize: source?.size || (uploadedSource ? `${Number(body.source_width)}:${Number(body.source_height)}` : undefined) });
   } catch (error) {
     sendJson(res, 400, { error: error.message });
     return;
@@ -6337,6 +6402,21 @@ async function handleCreateNanoImage(body, res) {
       sendJson(res, 409, { error: `此画稿已有分层任务 #${pending.id}，请在生成记录里查看` });
       return;
     }
+  }
+  const overlay = plan.nativeLayers ? body.artwork_overlay : null;
+  let overlayBytes;
+  if (overlay) {
+    const match = typeof overlay.png === 'string' && overlay.png.match(/^data:image\/png;base64,([a-z0-9+/]+={0,2})$/i);
+    const left = overlay.left;
+    const top = overlay.top;
+    const bytes = match && match[1].length <= 12_000_000 ? Buffer.from(match[1], 'base64') : null;
+    const size = bytes && nanoPngDimensions(bytes);
+    if (!size?.width || !size.height || !Number.isInteger(left) || !Number.isInteger(top)
+        || left < 0 || top < 0 || left + size.width > body.source_width || top + size.height > body.source_height) {
+      sendJson(res, 400, { error: '画稿文字图层无效，请重新打开定稿再试' });
+      return;
+    }
+    overlayBytes = bytes;
   }
   const queued = plan.action === 'upscale';
   if (plan.heavy && !queued && (hasActiveNanoHeavyTask() || getCollectionDb().prepare("SELECT 1 FROM image_generation_tasks WHERE model = ? AND status = 'queued' LIMIT 1").get(NANO_IMAGE_MODEL))) {
@@ -6364,17 +6444,29 @@ async function handleCreateNanoImage(body, res) {
   }
   const nano = {
     action: plan.action, tier: plan.tier, intermediate: plan.intermediate, estimated_cny: plan.estimatedCny,
+    ...(plan.nativeLayers ? { native_layers: true, source_resolution: source.resolution } : {}),
+    ...(overlayBytes ? { artwork_overlay: { left: overlay.left, top: overlay.top } } : {}),
     ...(historySource && plan.action !== 'generate' ? { source_task_id: sourceId, source_index: sourceIndex } : {}),
     ...(queued ? { source_url: inputUrl } : {}),
   };
   const task = dbInsertImageTask({
-    prompt: plan.action === 'upscale' ? '保留原图构图 · 8K 超分' : plan.action === 'layers'
+    prompt: plan.action === 'upscale' ? `保留原图构图 · ${plan.resolution} 超分` : plan.action === 'layers'
       ? ['AI 分层', String(body.prompt || '').trim()].filter(Boolean).join(' · ')
       : plan.payload.prompt,
     size: plan.size, resolution: plan.resolution.toLowerCase(),
     quality: plan.payload.background || '', model: NANO_IMAGE_MODEL, generationMode: plan.action,
     nano, status: queued ? 'queued' : 'submitted',
   });
+  if (overlayBytes) {
+    try {
+      await mkdir(NANO_ARTWORK_OVERLAY_DIR, { recursive: true });
+      await writeFile(path.join(NANO_ARTWORK_OVERLAY_DIR, `task-${task.id}.png`), overlayBytes);
+    } catch {
+      failNanoImage(task.id, '保存画稿文字层失败，请重新提交');
+      sendJson(res, 500, { error: '保存画稿文字层失败，请重新提交' });
+      return;
+    }
+  }
   if (!queued) void submitNanoImage(task.id, token, nano, plan.payload);
   sendJson(res, 200, { ok: true, task });
 }
@@ -6462,6 +6554,7 @@ async function advanceNanoImage(task, token) {
     return;
   }
   dbUpdateImageTaskStatus(task.id, { status: 'completed', resultUrls: urls, completedAt: Math.floor(Date.now() / 1000), nano: settled });
+  if (nano.native_layers) enqueueNanoArtworkPsd({ ...task, result_urls: urls, status: 'completed' });
   if (task.resolution === '8k') void ensureImageTaskResultPreview(task.id, 0, new URL(urls[0])).catch(() => {});
 }
 
@@ -6885,6 +6978,9 @@ async function handleDeleteImageTask(req, res, id) {
       return;
     }
     dbDeleteImageTask(Number(id));
+    if (task?.nano?.artwork_overlay) void unlink(path.join(NANO_ARTWORK_OVERLAY_DIR, `task-${task.id}.png`)).catch(() => {});
+    const exported = nanoArtworkPsdJobs.get(Number(id));
+    if (exported) discardNanoArtworkPsd(Number(id), exported);
     sendJson(res, 200, { ok: true });
   } catch (error) {
     sendJson(res, 500, { error: error.message || '删除任务失败' });
@@ -6894,6 +6990,98 @@ async function handleDeleteImageTask(req, res, id) {
 const IMAGE_PREVIEW_CACHE_DIR = path.join(RUNTIME_STATE_DIR, 'image-previews');
 const IMAGE_PREVIEW_MAX_EDGE = 1280;
 const IMAGE_RESULT_FETCH_TIMEOUT_MS = 5 * 60 * 1000;
+const NANO_ARTWORK_OVERLAY_DIR = path.join(RUNTIME_STATE_DIR, 'image-artwork-overlays');
+const nanoArtworkPsdJobs = new Map();
+let nanoArtworkPsdQueue = Promise.resolve();
+
+function discardNanoArtworkPsd(id, job) {
+  if (nanoArtworkPsdJobs.get(id) === job) nanoArtworkPsdJobs.delete(id);
+  job.discarded = true;
+  if (job.directory && job.status !== 'processing') void rm(job.directory, { recursive: true, force: true }).catch(() => {});
+}
+
+function enqueueNanoArtworkPsd(task) {
+  if (['queued', 'processing', 'ready'].includes(nanoArtworkPsdJobs.get(task.id)?.status)) return;
+  const job = { status: 'queued' };
+  nanoArtworkPsdJobs.set(task.id, job);
+  nanoArtworkPsdQueue = nanoArtworkPsdQueue.then(async () => {
+    if (job.discarded) return;
+    job.status = 'processing';
+    try {
+      const source = dbGetImageTaskById(task.nano.source_task_id);
+      const sourceUrl = source?.result_urls[task.nano.source_index];
+      if (!sourceUrl) throw new Error('这次分层对应的高清原图已无法读取');
+      job.directory = await mkdtemp(path.join(tmpdir(), 'nano-artwork-psd-'));
+      const info = await statfs(job.directory);
+      if (info.bavail * info.bsize < 2 * 1024 * 1024 * 1024) throw new Error('临时磁盘空间不足，暂时无法打包高清 PSD');
+      await new Promise((resolve, reject) => {
+        const overlay = task.nano.artwork_overlay;
+        const worker = new Worker(new URL('./nano-artwork-psd.mjs', import.meta.url), {
+          workerData: { directory: job.directory, sourceUrl, layerUrls: task.result_urls,
+            overlay: overlay && { ...overlay, file: path.join(NANO_ARTWORK_OVERLAY_DIR, `task-${task.id}.png`) } },
+        });
+        worker.once('message', ({ filename, error }) => {
+          if (error) reject(new Error(error));
+          else resolve(filename);
+        });
+        worker.once('error', reject);
+        worker.once('exit', code => reject(new Error(`图层打包进程退出（${code}）`)));
+      });
+      job.status = 'ready';
+    } catch (error) {
+      job.status = 'failed';
+      job.error = error.message;
+    } finally {
+      if (job.directory && (job.status !== 'ready' || job.discarded)) {
+        await rm(job.directory, { recursive: true, force: true }).catch(() => {});
+      }
+      setTimeout(() => discardNanoArtworkPsd(task.id, job), 60 * 60 * 1000).unref();
+    }
+  });
+}
+
+async function handleNanoArtworkPsd(req, res, id, url) {
+  const task = dbGetImageTaskById(id);
+  if (!task?.nano?.native_layers || task.status !== 'completed') {
+    sendJson(res, 404, { error: '高清分层任务不存在或还未完成' });
+    return;
+  }
+  if (req.method === 'POST') {
+    const existing = nanoArtworkPsdJobs.get(id);
+    if (existing?.status === 'ready') discardNanoArtworkPsd(id, existing);
+    enqueueNanoArtworkPsd(task);
+  }
+  const job = nanoArtworkPsdJobs.get(id);
+  const download = url.searchParams.get('download') === '1';
+  const preview = url.searchParams.get('preview');
+  if (!download && preview === null) {
+    sendJson(res, 200, { status: job?.status || 'idle', error: job?.error });
+    return;
+  }
+  if (job?.status !== 'ready') {
+    sendJson(res, 409, { error: job?.error || '高清 PSD 尚未准备好' });
+    return;
+  }
+  if (preview !== null && (!/^(0|[1-9]\d*)$/.test(preview)
+      || Number(preview) >= task.result_urls.length + Number(Boolean(task.nano.artwork_overlay)))) {
+    sendJson(res, 404, { error: '图层预览不存在' });
+    return;
+  }
+  const file = path.join(job.directory, download ? 'artwork.psd' : `preview-${preview}.png`);
+  const info = await stat(file).catch(() => null);
+  if (!info) {
+    sendJson(res, 404, { error: '导出文件已过期，请重新打包' });
+    return;
+  }
+  res.writeHead(200, {
+    'Content-Type': download ? 'image/vnd.adobe.photoshop' : 'image/png',
+    'Content-Length': info.size,
+    'Cache-Control': 'private, no-store',
+    ...(download ? { 'Content-Disposition': `attachment; filename="artwork-${id}-${task.nano.source_resolution || 'HD'}-layers.psd"` } : {}),
+  });
+  await pipeline(createReadStream(file), res).catch(() => {});
+}
+
 const imagePreviewInFlight = new Map();
 let imagePreviewQueue = Promise.resolve();
 
@@ -22060,6 +22248,15 @@ async function handleDouyinExtractTranscript(req, res) {
         segmentCount: audioSegments.length
       });
 
+      if (transcript) {
+        captureCreativeOpening({
+          text: transcript,
+          sourceModule: 'online_extract',
+          videoUrl: resolved.normalizedUrl || redirectInfo.normalizedUrl || extracted.url || '',
+          platform: '抖音',
+        });
+      }
+
       sendJson(res, 200, {
         ok: true,
         transcriptOk: true,
@@ -22261,6 +22458,13 @@ async function handleDouyinExtractLocalTranscript(req, res) {
       videoId: 'local',
       segmentCount: audioSegments.length
     });
+
+    if (transcript) {
+      captureCreativeOpening({
+        text: transcript,
+        sourceModule: 'local_extract',
+      });
+    }
 
     sendJson(res, 200, {
       ok: true,
@@ -23161,11 +23365,48 @@ usageInsights = createUsageInsights({
   onUsage: usage => usageStatsService.recordUsage({ category: 'text', subType: 'usage_insights', provider: 'deepseek', model: 'deepseek-flash', status: 'succeeded', inputTokens: Number(usage.prompt_tokens) || 0, outputTokens: Number(usage.completion_tokens) || 0, unit: 'token' }),
 });
 
+const creativeOpeningCollector = createCreativeOpeningCollector({
+  runtimeStateDir: RUNTIME_STATE_DIR,
+  getApiKey: () => readValue(SERVER_CONFIG.arkApiKey),
+  baseUrl: 'https://ark.cn-beijing.volces.com/api/v3',
+  model: DEFAULT_DOUBAO_LITE_MODEL,
+  loadOpenings: async () => (await loadCreativeOpeningLibrary()).openings,
+  mutateOpenings: mutateCreativeOpeningLibrary,
+  createOpeningItem: (input) => sanitizeCreativeOpening(input, null, { touch: true }),
+  onUsage: (usage) => usageStatsService.recordUsage({
+    category: 'text',
+    subType: 'creative_opening_collect',
+    provider: 'volcengine',
+    model: DEFAULT_DOUBAO_LITE_MODEL,
+    status: 'succeeded',
+    inputTokens: Number(usage.input_tokens ?? usage.prompt_tokens) || 0,
+    outputTokens: Number(usage.output_tokens ?? usage.completion_tokens) || 0,
+    unit: 'token',
+    meta: {
+      exactUsage: Boolean(usage.input_tokens || usage.output_tokens || usage.prompt_tokens),
+      cachedTokens: Number(usage.input_tokens_details?.cached_tokens ?? usage.prompt_tokens_details?.cached_tokens) || 0,
+    },
+  }),
+});
+
+function captureCreativeOpening(input) {
+  void creativeOpeningCollector.capture(input).then(result => {
+    if (result.reason === 'queue_full') {
+      console.warn('[opening-collector] queue_full', { sourceModule: input.sourceModule });
+    }
+  }).catch(error => {
+    console.warn('[opening-collector] capture_failed', { sourceModule: input.sourceModule, message: error?.message || '' });
+  });
+}
+
 function observeCloneCopy(req, res, body) {
   if (shouldUseVoiceCloneMock(body) || String(req.url || '').startsWith('/api/local-editor/')) return;
   const text = String(body.text || body.input || '');
   res.once?.('finish', () => {
-    if (res.statusCode >= 200 && res.statusCode < 300) modelLearning.capture({ source: 'voice-clone', text });
+    if (res.statusCode >= 200 && res.statusCode < 300) {
+      modelLearning.capture({ source: 'voice-clone', text });
+      captureCreativeOpening({ text, sourceModule: 'voice_clone' });
+    }
   });
 }
 
@@ -23174,7 +23415,14 @@ const copyTransferService = createCopyTransferService({
   voiceService: copyVoiceService,
   exec: execFileAsync,
   scheduleCleanup: scheduleCopyTransferCleanup,
-  onSubmittedCopy: (sample) => modelLearning.capture(sample),
+  onSubmittedCopy: (sample) => {
+    modelLearning.capture(sample);
+    captureCreativeOpening({
+      text: sample?.original || sample?.text || '',
+      sourceModule: 'copy_transfer',
+      productName: sample?.product?.name || '',
+    });
+  },
   probeDuration: async (filePath) => {
     const { stdout } = await execFileAsync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=noprint_wrappers=1:nokey=1', filePath]);
     return Number(stdout.trim());
@@ -23494,6 +23742,7 @@ async function handleVoiceTransferRoute(req, res, url) {
       const body = await readRequestBody(req);
       const result = await voiceTransferService.synthesizeMp3(body, req);
       modelLearning.capture({ source: 'voice-transfer', text: body.text });
+      captureCreativeOpening({ text: body.text, sourceModule: 'voice_transfer' });
       sendJson(res, 200, result);
       return;
     }
@@ -24681,6 +24930,12 @@ function buildBackgroundTasksSummary(deviceId, batchDeviceId = deviceId) {
     return;
   }
 
+  const artworkPsdMatch = url.pathname.match(/^\/api\/image\/tasks\/(\d+)\/artwork-psd$/);
+  if (artworkPsdMatch && ['GET', 'POST'].includes(req.method)) {
+    await handleNanoArtworkPsd(req, res, Number(artworkPsdMatch[1]), url);
+    return;
+  }
+
   if (req.method === 'GET' && url.pathname.startsWith('/api/image/tasks/')) {
     const id = url.pathname.replace(/^\/api\/image\/tasks\//, '');
     await handleGetImageTaskStatus(req, res, id);
@@ -24778,6 +25033,7 @@ if (process.env.KELONG_SKIP_LISTEN !== '1') {
     personReplacement.start();
     setInterval(() => void tickNanoImages(), 4000).unref();
     setInterval(() => void pruneUploadTempDirIfDiskLow('periodic'), 30 * 60 * 1000).unref();
+    creativeOpeningCollector.start();
   });
 }
 

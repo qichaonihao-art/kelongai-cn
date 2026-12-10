@@ -181,6 +181,7 @@ export default function CreativeFeedingPage({ onBack, onNavigate }: CreativeFeed
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
   const [tagFilter, setTagFilter] = useState('');
+  const [sourceFilter, setSourceFilter] = useState<'' | 'manual' | 'auto'>('');
   const [sortByLikes, setSortByLikes] = useState(false);
   const [openingDraft, setOpeningDraft] = useState(emptyOpeningDraft);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -222,7 +223,7 @@ export default function CreativeFeedingPage({ onBack, onNavigate }: CreativeFeed
     });
   }, [openings, sortByLikes]);
 
-  async function loadData(filters = { q: query, tag: tagFilter }) {
+  async function loadData(filters = { q: query, tag: tagFilter, source: sourceFilter }) {
     setIsLoading(true);
     setError('');
     try {
@@ -241,17 +242,17 @@ export default function CreativeFeedingPage({ onBack, onNavigate }: CreativeFeed
   }
 
   useEffect(() => {
-    void loadData({ q: '', tag: '' });
+    void loadData({ q: '', tag: '', source: '' });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      void loadData({ q: query, tag: tagFilter });
+      void loadData({ q: query, tag: tagFilter, source: sourceFilter });
     }, 250);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query, tagFilter]);
+  }, [query, tagFilter, sourceFilter]);
 
   useEffect(() => {
     setDetailCopyStatus('idle');
@@ -599,6 +600,27 @@ export default function CreativeFeedingPage({ onBack, onNavigate }: CreativeFeed
                   <option value="">全部标签</option>
                   {tags.map((tag) => <option key={tag} value={tag}>{tag}</option>)}
                 </select>
+                <div className="inline-flex h-11 items-center rounded-2xl border border-slate-200 bg-white/60 p-1 text-xs font-black">
+                  {([
+                    ['', '全部'],
+                    ['manual', '人工精选'],
+                    ['auto', 'AI 自动收录'],
+                  ] as const).map(([val, label]) => (
+                    <button
+                      key={val || 'all'}
+                      type="button"
+                      onClick={() => setSourceFilter(val)}
+                      className={cn(
+                        "h-full rounded-xl px-3 transition",
+                        sourceFilter === val
+                          ? "bg-indigo-600 text-white shadow-sm"
+                          : "text-slate-600 hover:bg-white hover:text-slate-900"
+                      )}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
                 <button
                   onClick={() => setSortByLikes((value) => !value)}
                   className={cn(
@@ -660,6 +682,22 @@ export default function CreativeFeedingPage({ onBack, onNavigate }: CreativeFeed
                           </button>
                           <div className="min-w-0 flex-1">
                             <div className="mb-2 flex flex-wrap items-center gap-2">
+                              {opening.source === 'auto' && (
+                                <span className="inline-flex items-center gap-1 rounded-2xl bg-violet-50 px-2.5 py-1 text-xs font-black text-violet-700 ring-1 ring-violet-200/80">
+                                  <Sparkles className="size-3.5" />
+                                  AI 自动收录
+                                </span>
+                              )}
+                              {Number(opening.reuseCount || 1) > 1 && (
+                                <span className="rounded-2xl bg-amber-50 px-2.5 py-1 text-xs font-black text-amber-700 ring-1 ring-amber-200/80">
+                                  团队复用 {opening.reuseCount} 次
+                                </span>
+                              )}
+                              {opening.hookType && (
+                                <span className="rounded-2xl bg-sky-50 px-2.5 py-1 text-xs font-black text-sky-700 ring-1 ring-sky-200/70">
+                                  {renderSearchHighlight(opening.hookType, query)}
+                                </span>
+                              )}
                               {opening.paintingName && (
                                 <span className="rounded-2xl bg-indigo-50 px-3 py-1.5 text-base font-black text-indigo-700 ring-1 ring-indigo-100">
                                   {renderSearchHighlight(opening.paintingName, query)}
@@ -684,6 +722,26 @@ export default function CreativeFeedingPage({ onBack, onNavigate }: CreativeFeed
                             >
                               {renderSearchHighlight(opening.openingText, query)}
                             </p>
+                            {opening.templateText && (
+                              <div className="mt-2 rounded-xl bg-violet-50/70 px-3 py-1.5 text-xs font-bold text-violet-900 ring-1 ring-violet-100">
+                                <span className="mr-1.5 text-violet-600">通用模板：</span>
+                                {renderSearchHighlight(opening.templateText, query)}
+                              </div>
+                            )}
+                            {opening.sourceFullText && (
+                              <details
+                                className="mt-2 rounded-xl border border-slate-200/80 bg-slate-50/80 px-3 py-1.5 text-xs text-slate-600"
+                                onClick={(event) => event.stopPropagation()}
+                                onDoubleClick={(event) => event.stopPropagation()}
+                              >
+                                <summary className="cursor-pointer select-none font-bold text-slate-500 hover:text-slate-800">
+                                  查看原文参考（{countOpeningChars(opening.sourceFullText)} 字）
+                                </summary>
+                                <p className="mt-2 whitespace-pre-wrap leading-6 text-slate-600">
+                                  {opening.sourceFullText}
+                                </p>
+                              </details>
+                            )}
                             {videoUrl && (
                               <button
                                 type="button"

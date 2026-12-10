@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import { Brush, Download, Layers, Loader2, RotateCcw, Type, X, ZoomIn } from 'lucide-react';
 import { createImageTask, getImageTaskPreviewUrl, type ImageTask } from '@/src/lib/image';
-import { artworkFonts, artworkResultUrl, artworkTextFont, downloadArtworkBlob, getArtworkText, NANO_8K_MIN_PIXELS, NANO_LAYER_DEPOSIT, NANO_MODEL_ID, nanoYuan, photoshopArtworkScript, storeArtworkText, type ArtworkText } from '@/src/lib/nanoArtwork';
+import { artworkFonts, artworkResultUrl, artworkTextFont, artworkTextOverlay, downloadArtworkBlob, getArtworkText, NANO_LAYER_DEPOSIT, NANO_MODEL_ID, nanoUpscaleOptions, nanoUpscaleQuote, nanoYuan, photoshopArtworkScript, renderArtworkPng, storeArtworkText, type ArtworkText, type NanoUpscaleTier } from '@/src/lib/nanoArtwork';
 
 const button = 'inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50';
 const input = 'w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800';
@@ -17,18 +17,20 @@ function loadArtwork(url: string): Promise<HTMLImageElement> {
   });
 }
 
-export default function NanoArtworkEditor({ task, index, onClose, onTask, onDownload }: {
+export default function NanoArtworkEditor({ task, index, initialExport, onClose, onTask, onDownload }: {
   task: ImageTask;
   index: number;
+  initialExport?: boolean;
   onClose: () => void;
   onTask: (task: ImageTask) => void;
   onDownload: () => void;
 }) {
-  const [mode, setMode] = useState<'mask' | 'text' | 'export'>(() => task.resolution.toLowerCase() === '8k' ? 'export' : 'mask');
+  const [mode, setMode] = useState<'mask' | 'text' | 'export'>(() => initialExport || task.resolution.toLowerCase() === '8k' ? 'export' : 'mask');
   const [dimensions, setDimensions] = useState<Dimensions>();
   const [layer, setLayer] = useState(() => getArtworkText(task.id, index));
   const [prompt, setPrompt] = useState('');
   const [layerPrompt, setLayerPrompt] = useState('');
+  const [upscaleTier, setUpscaleTier] = useState<NanoUpscaleTier>('8K');
   const [brush, setBrush] = useState(5);
   const [marked, setMarked] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -43,9 +45,9 @@ export default function NanoArtworkEditor({ task, index, onClose, onTask, onDown
   const pixels = dimensions ? dimensions.width * dimensions.height : 0;
   const canMask = dimensions && pixels >= 250000 && pixels <= 4194304 &&
     dimensions.width / dimensions.height >= 1 / 8 && dimensions.width / dimensions.height <= 8;
-  const at8K = task.resolution.toLowerCase() === '8k' || pixels >= 8192 * 8192;
-  const needsIntermediate = Boolean(dimensions && (pixels <= NANO_8K_MIN_PIXELS || Math.max(dimensions.width, dimensions.height) < 2048));
-  const upscaleEstimate = needsIntermediate ? nanoYuan('2K', '8K') : nanoYuan('8K');
+  const upscaleOptions = dimensions ? nanoUpscaleOptions(dimensions.width, dimensions.height, task.resolution) : [];
+  const targetTier = upscaleOptions.includes(upscaleTier) ? upscaleTier : upscaleOptions.at(-1);
+  const quote = dimensions && targetTier ? nanoUpscaleQuote(targetTier, dimensions.width, dimensions.height) : null;
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -147,6 +149,8 @@ export default function NanoArtworkEditor({ task, index, onClose, onTask, onDown
         clearText ? '只清除蒙版范围内的旧文字，用周围相同的底色和纹理自然补全。保持构图、画面风格和其他元素，不添加任何新字。' : action === 'layers' ? layerPrompt.trim() : prompt.trim(),
         task.size, action, undefined, undefined, {
           model: NANO_MODEL_ID, nanoAction: action, source: { id: task.id, index, ...dimensions },
+          ...(action === 'upscale' ? { resolution: targetTier } : {}),
+          ...(action === 'layers' ? { nativeLayers: true, artworkOverlay: await artworkTextOverlay(layer, dimensions.width, dimensions.height) } : {}),
           ...(action === 'mask' ? { mask: await prepareMask() } : {}),
         },
       );
@@ -164,23 +168,7 @@ export default function NanoArtworkEditor({ task, index, onClose, onTask, onDown
     setError('');
     setBusy(true);
     try {
-      const image = await loadArtwork(full);
-      const canvas = document.createElement('canvas');
-      canvas.width = image.naturalWidth;
-      canvas.height = image.naturalHeight;
-      const context = canvas.getContext('2d');
-      if (!context) throw new Error('浏览器无法合成原图，可使用 Photoshop 脚本导出');
-      const fontSize = canvas.width * layer.size / 100;
-      context.drawImage(image, 0, 0);
-      context.font = `${fontSize}px ${artworkTextFont(layer.font).browser}`;
-      await document.fonts.load(context.font, layer.value);
-      context.fillStyle = layer.color;
-      context.textAlign = 'center';
-      context.textBaseline = 'alphabetic';
-      context.fillText(layer.value.trim(), canvas.width * layer.x / 100, canvas.height * layer.y / 100);
-      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
-      canvas.width = canvas.height = 0;
-      if (!blob) throw new Error('浏览器未能导出 PNG，可使用 Photoshop 脚本导出');
+      const blob = await renderArtworkPng(full, layer);
       downloadArtworkBlob(blob, `artwork-${task.id}-${index + 1}-文字版.png`);
     } catch (err) {
       setError(err instanceof Error ? err.message : '下载失败');
@@ -273,18 +261,23 @@ export default function NanoArtworkEditor({ task, index, onClose, onTask, onDown
             )}
             {mode === 'export' && (
               <div className="space-y-3">
-                {!at8K && <div className="space-y-1.5">
-                  <button type="button" className={primary} disabled={busy || !dimensions} onClick={() => void submit('upscale')}><ZoomIn size={15} />按原比例超分到 8K</button>
-                  {dimensions && <p className="text-xs text-slate-500">预计约 ¥{upscaleEstimate.toFixed(2)}{needsIntermediate ? '，含 2K 中间图' : ''}。可切换页面等待后台完成。</p>}
+                {targetTier && <div className="space-y-1.5">
+                  <div className="flex flex-wrap gap-2">
+                    <select aria-label="超分目标" className={`${input} !w-auto`} value={targetTier} disabled={busy} onChange={(event) => setUpscaleTier(event.target.value as NanoUpscaleTier)}>
+                      {upscaleOptions.map(tier => <option key={tier} value={tier}>{tier}</option>)}
+                    </select>
+                    <button type="button" className={primary} disabled={busy} onClick={() => void submit('upscale')}><ZoomIn size={15} />按原比例超分</button>
+                  </div>
+                  {quote && <p className="text-xs text-slate-500">预计约 ¥{quote.price.toFixed(2)}{quote.intermediate ? '，含 2K 中间图' : ''}。可切换页面等待后台完成。</p>}
                 </div>}
                 <div className="space-y-1.5 border-y border-slate-200 py-3">
                   <label className="block text-xs font-semibold" htmlFor="nano-layer-elements">想单独编辑的元素</label>
                   <input id="nano-layer-elements" className={input} value={layerPrompt} maxLength={240} disabled={busy} onChange={(event) => setLayerPrompt(event.target.value)} placeholder="例如：牡丹、喜鹊、枝叶（可留空自动识别）" />
-                  <button type="button" className={primary} disabled={busy || !dimensions} onClick={() => void submit('layers')}><Layers size={14} />AI 分层</button>
-                  <p className="text-xs text-slate-500">2K 分层，预扣约 ¥{NANO_LAYER_DEPOSIT.toFixed(2)}，按实际用量结算。完成后可在生成记录里预览并下载 PSD。</p>
+                  <button type="button" className={primary} disabled={busy || !dimensions} onClick={() => void submit('layers')}><Layers size={14} />导出 {task.resolution.toUpperCase()} 分层 PSD</button>
+                  <p className="text-xs text-slate-500">按当前画稿尺寸提取图层。AI 识别预扣约 ¥{NANO_LAYER_DEPOSIT.toFixed(2)}，按实际用量结算。</p>
                 </div>
                 <div className="flex flex-wrap gap-1.5">
-                  <button type="button" className={button} onClick={onDownload}><Download size={14} />原图</button>
+                  <button type="button" className={button} onClick={onDownload}><Download size={14} />下载 PNG</button>
                   <button type="button" className={button} disabled={busy || !layer.value.trim()} onClick={() => void exportPng()}>带字 PNG</button>
                   <button type="button" className={button} onClick={() => downloadArtworkBlob(new Blob([photoshopArtworkScript(layer, task.id, index)], { type: 'text/plain' }), `artwork-${task.id}-${index + 1}-photoshop.jsx`)}>Photoshop 脚本</button>
                 </div>

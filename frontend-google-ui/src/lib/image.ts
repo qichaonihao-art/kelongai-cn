@@ -20,6 +20,9 @@ export interface ImageTask {
     actual_cny?: number | null;
     source_task_id?: number;
     source_index?: number;
+    native_layers?: boolean;
+    source_resolution?: string;
+    artwork_overlay?: { left: number; top: number };
   } | null;
 }
 
@@ -144,6 +147,8 @@ export async function createImageTask(
     nanoAction?: 'mask' | 'upscale' | 'layers';
     source?: { id?: number; index?: number; width: number; height: number };
     uploadedSource?: string;
+    nativeLayers?: boolean;
+    artworkOverlay?: { png: string; left: number; top: number };
     mask?: string;
   }
 ): Promise<ImageTask> {
@@ -163,6 +168,8 @@ export async function createImageTask(
       source_height: options?.source?.height,
       mask_url: options?.mask,
       uploaded_source: options?.uploadedSource,
+      native_layers: options?.nativeLayers,
+      artwork_overlay: options?.artworkOverlay,
       ...(options?.model ? { model: options.model } : {}),
       ...(options?.resolution ? { resolution: options.resolution } : {}),
       ...(options?.n !== undefined ? { n: options.n } : {}),
