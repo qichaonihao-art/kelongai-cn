@@ -15,6 +15,7 @@ export type UploadHistoryScope =
   | 'ornament-side'
   | 'ornament-frame'
   | 'ornament-back'
+  | 'copywriting-product'
   | 'copy-transfer-source'
   | 'copy-transfer-target'
   | 'image-generation-ref';

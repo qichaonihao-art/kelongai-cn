@@ -6068,7 +6068,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
     : roundCost(seedanceDuration * selectedVideoRate);
 
   return (
-    <div className="h-screen bg-slate-200 flex flex-col">
+    <div className="workbench-ice workbench-ice--video h-screen bg-slate-200 flex flex-col">
       <input
         ref={fileInputRef}
         type="file"
@@ -6123,7 +6123,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
         onChange={(event) => handleImageToVideoPaintingChange(event.target.files?.[0] || null)}
       />
 
-      <header className="sticky top-0 z-30 flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-white/90 px-4 py-2 backdrop-blur-md md:px-6">
+      <header className="workbench-ice-bar sticky top-0 z-30 flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-white/90 px-4 py-2 backdrop-blur-md md:px-6">
         <div className="flex min-w-0 flex-wrap items-center gap-2.5">
           <HomeBackButton onClick={onBack} />
           <ModuleQuickNav current="creative" onNavigate={onNavigate} />
@@ -6132,8 +6132,8 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
             onSwitchVideo={() => {}}
             onSwitchClip={onSwitchToClip ?? (() => {})}
             onSwitchCopy={onSwitchToCopy ?? (() => {})}
-            onSwitchVoiceTransfer={onSwitchToVoiceTransfer ?? (() => {})}
-            onSwitchCopyTransfer={onSwitchToCopyTransfer ?? (() => {})}
+            onSwitchVoiceTransfer={onSwitchToVoiceTransfer}
+            onSwitchCopyTransfer={onSwitchToCopyTransfer}
           />
         </div>
         <div className="flex items-center gap-4">
@@ -6165,19 +6165,13 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
 
       <div
         ref={scrollRef}
-        className="flex-1 overflow-y-auto p-3 md:p-4 space-y-4 scroll-smooth"
+        className="workbench-ice-video-scroll min-h-0 flex-1 overflow-y-auto p-3 md:p-4 space-y-4 scroll-smooth"
       >
         <div className="max-w-6xl mx-auto w-full space-y-6">
           <section className="grid gap-6 lg:grid-cols-2">
-            <div className="rounded-[22px] border border-slate-300 bg-white p-4 shadow-[0_10px_40px_rgba(15,23,42,0.1)] md:p-5">
-              <div className="mb-4 flex min-h-[49px] items-start justify-between gap-3">
-                <div>
-                  <div className="mb-1 flex items-center gap-2 text-[10px] font-black uppercase tracking-[0.2em] text-indigo-500">
-                    <Film className="size-3.5" />
-                    模块一
-                  </div>
-                  <h2 className="text-base font-black text-slate-900">视频反推提示词</h2>
-                </div>
+            <div className="workbench-ice-panel min-w-0 rounded-[22px] border border-slate-300 bg-white p-4 md:p-5">
+              <div className="workbench-ice-panel-head mb-4 flex min-h-[49px] flex-wrap items-center justify-between gap-3">
+                <h2 className="workbench-ice-heading text-base font-black text-slate-900"><span className="workbench-ice-icon"><Film size={17} aria-hidden="true" /></span>视频反推提示词</h2>
                 <div className="flex shrink-0 items-center gap-2">
                   <div className={cn(
                     "relative rounded-full border px-1 shadow-sm transition-colors",
@@ -7946,15 +7940,9 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
 
             </div>
 
-            <div ref={seedancePanelRef} className="rounded-[22px] border border-slate-300 bg-white p-4 shadow-[0_10px_40px_rgba(15,23,42,0.1)] md:p-5">
-              <div className="mb-4 flex min-h-[49px] items-start justify-between gap-3">
-                <div>
-                  <div className="mb-1 flex items-center gap-2 text-[10px] font-black uppercase tracking-[0.2em] text-violet-500">
-                    <Sparkles className="size-3.5" />
-                    模块二
-                  </div>
-                  <h2 className="text-base font-black text-slate-900">AI 生成视频</h2>
-                </div>
+            <div ref={seedancePanelRef} className="workbench-ice-panel min-w-0 rounded-[22px] border border-slate-300 bg-white p-4 md:p-5">
+              <div className="workbench-ice-panel-head mb-4 flex min-h-[49px] flex-wrap items-center justify-between gap-3">
+                <h2 className="workbench-ice-heading text-base font-black text-slate-900"><span className="workbench-ice-icon"><Sparkles size={17} aria-hidden="true" /></span>AI 生成视频</h2>
                 <div className={cn("flex flex-col items-end gap-1.5", showPersonReplacement && "hidden")}>
                   <select
                     value={seedanceModel}

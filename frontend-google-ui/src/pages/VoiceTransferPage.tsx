@@ -742,7 +742,7 @@ export default function VoiceTransferPage({
       : 100;
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#f7f8fc] bg-[radial-gradient(ellipse_75%_40%_at_50%_-10%,rgba(124,58,237,0.09),transparent)] text-slate-900">
+    <div className="workbench-ice workbench-ice--voice flex min-h-screen flex-col bg-[#f7f8fc] bg-[radial-gradient(ellipse_75%_40%_at_50%_-10%,rgba(124,58,237,0.09),transparent)] text-slate-900">
       <input
         ref={fileInputRef}
         type="file"
@@ -755,7 +755,7 @@ export default function VoiceTransferPage({
       />
 
       {/* 顶部导航栏 */}
-      <header className="sticky top-0 z-30 flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-white/90 px-4 py-2 backdrop-blur-md md:px-6">
+      <header className="workbench-ice-bar sticky top-0 z-30 flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-white/90 px-4 py-2 backdrop-blur-md md:px-6">
         <div className="flex min-w-0 flex-wrap items-center gap-3">
           <HomeBackButton onClick={onBack} />
           <ModuleQuickNav current="creative" onNavigate={onNavigate} />
@@ -805,7 +805,7 @@ export default function VoiceTransferPage({
         {/* 极简页头 */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-violet-600 to-indigo-600 text-white shadow-[0_6px_16px_-4px_rgba(124,58,237,0.45)]">
+            <span className="workbench-ice-icon flex size-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-violet-600 to-indigo-600 text-white shadow-[0_6px_16px_-4px_rgba(124,58,237,0.45)]">
               <AudioLines className="size-4.5" strokeWidth={1.8} />
             </span>
             <h1 className="text-lg font-semibold tracking-tight text-slate-900">音色转移</h1>
@@ -869,7 +869,7 @@ export default function VoiceTransferPage({
         {/* 主工作区：左原声提取 · 右文案合成 */}
         <div className="grid grid-cols-1 items-stretch gap-5 lg:grid-cols-2">
           {/* 左栏：Step 1 原声素材 */}
-          <section className="flex flex-col rounded-2xl border border-slate-200/80 bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_8px_24px_-12px_rgba(124,58,237,0.08)] sm:p-6">
+          <section className="workbench-ice-panel min-w-0 flex flex-col rounded-2xl border border-slate-200/80 bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_8px_24px_-12px_rgba(124,58,237,0.08)] sm:p-6">
             <div className="mb-4 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2.5">
                 <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-violet-50 text-[11px] font-bold text-violet-700 ring-1 ring-violet-200/70 tabular-nums">
@@ -1373,7 +1373,7 @@ export default function VoiceTransferPage({
           </section>
 
           {/* 右栏：Step 2 目标文案与输出 */}
-          <section className="flex flex-col rounded-2xl border border-slate-200/80 bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_8px_24px_-12px_rgba(124,58,237,0.08)] sm:p-6">
+          <section className="workbench-ice-panel min-w-0 flex flex-col rounded-2xl border border-slate-200/80 bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_8px_24px_-12px_rgba(124,58,237,0.08)] sm:p-6">
             <div className="mb-4 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2.5">
                 <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-violet-50 text-[11px] font-bold text-violet-700 ring-1 ring-violet-200/70 tabular-nums">

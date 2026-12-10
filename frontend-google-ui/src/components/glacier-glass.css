@@ -232,3 +232,63 @@
 .stats-toolbar .glacier-nav [aria-current="page"] > span:first-child {
   background: var(--glacier-primary);
 }
+
+.stats-provider-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: .65rem;
+}
+
+.stats-provider-card {
+  min-width: 0;
+  padding: .72rem;
+  border: 1px solid var(--stats-line);
+}
+
+.stats-provider-icon {
+  --provider-ink: #3e6380;
+  --provider-top: #edf8ff;
+  --provider-bottom: #daeaf6;
+  display: inline-grid;
+  width: 2.5rem;
+  height: 2.5rem;
+  flex: none;
+  place-items: center;
+  border: 1px solid color-mix(in srgb, var(--provider-ink) 15%, #fff);
+  border-radius: .76rem;
+  color: var(--provider-ink);
+  background: linear-gradient(145deg, var(--provider-top), var(--provider-bottom));
+  box-shadow: inset 0 1px #fffc, 0 6px 13px -9px var(--provider-ink);
+}
+
+.stats-provider-icon > svg { width: 1.28rem; height: 1.28rem; }
+.stats-provider-icon[data-tone="ember"] { --provider-ink: #a63c25; --provider-top: #fff6ef; --provider-bottom: #ffdfce; }
+.stats-provider-icon[data-tone="amber"] { --provider-ink: #8b4809; --provider-top: #fff9e9; --provider-bottom: #ffe7c0; }
+.stats-provider-icon[data-tone="blue"] { --provider-ink: #1956ad; --provider-top: #f1f8ff; --provider-bottom: #d3e8ff; }
+.stats-provider-icon[data-tone="indigo"] { --provider-ink: #3e409d; --provider-top: #f4f5ff; --provider-bottom: #dfe2ff; }
+.stats-provider-icon[data-tone="purple"] { --provider-ink: #773c8d; --provider-top: #fcf4ff; --provider-bottom: #eedcfa; }
+.stats-provider-icon[data-tone="teal"] { --provider-ink: #0a6764; --provider-top: #eefdff; --provider-bottom: #cdeeea; }
+
+.stats-provider-icon-compact {
+  width: 1.36rem;
+  height: 1.36rem;
+  border-radius: .41rem;
+  box-shadow: inset 0 1px #fffc;
+}
+
+.stats-provider-icon-compact > svg { width: .82rem; height: .82rem; }
+
+.stats-provider-track {
+  flex: 1;
+  height: .27rem;
+  overflow: hidden;
+  border-radius: 99px;
+  background: var(--stats-raised);
+}
+
+.stats-provider-track > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #3e80cf, #70b7e4);
+}

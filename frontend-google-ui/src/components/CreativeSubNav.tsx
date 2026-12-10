@@ -24,15 +24,14 @@ export default function CreativeSubNav({
     { id: 'video' as const, label: '视频创作', icon: Video, onClick: onSwitchVideo },
     { id: 'clip' as const, label: '镜头截取', icon: Scissors, onClick: onSwitchClip },
     { id: 'copy' as const, label: '文案创作', icon: FileText, onClick: onSwitchCopy },
-    { id: 'voice-transfer' as const, label: '音色转移', icon: AudioLines, onClick: onSwitchVoiceTransfer ?? (() => {}) },
-    { id: 'copy-transfer' as const, label: '文案转移', icon: FileAudio, onClick: onSwitchCopyTransfer ?? (() => {}) },
+    { id: 'voice-transfer' as const, label: '音色转移', icon: AudioLines, onClick: onSwitchVoiceTransfer },
+    { id: 'copy-transfer' as const, label: '文案转移', icon: FileAudio, onClick: onSwitchCopyTransfer },
   ];
 
   return (
-    <div
-      role="navigation"
+    <nav
       aria-label="创意创作子功能"
-      className="inline-flex h-9 max-w-full shrink-0 items-center gap-0.5 overflow-x-auto rounded-full border border-slate-200/90 bg-slate-100/85 p-1 shadow-[inset_0_1px_1px_rgba(15,23,42,0.03)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      className="workbench-ice-subnav inline-flex h-9 max-w-full shrink-0 items-center gap-0.5 overflow-x-auto rounded-full border border-slate-200/90 bg-slate-100/85 p-1 shadow-[inset_0_1px_1px_rgba(15,23,42,0.03)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
     >
       {items.map((item) => {
         const Icon = item.icon;
@@ -42,8 +41,9 @@ export default function CreativeSubNav({
             key={item.id}
             type="button"
             aria-current={isActive ? 'page' : undefined}
+            disabled={!isActive && !item.onClick}
             onClick={() => {
-              if (!isActive) item.onClick();
+              if (!isActive) item.onClick?.();
             }}
             className={cn(
               'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-xs transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900/20',
@@ -52,11 +52,11 @@ export default function CreativeSubNav({
                 : 'cursor-pointer font-medium text-slate-600 hover:bg-white/75 hover:text-slate-950',
             )}
           >
-            <Icon className="size-3.5" strokeWidth={2} />
+            <Icon className="size-3.5" strokeWidth={2} aria-hidden="true" />
             <span className="whitespace-nowrap leading-none">{item.label}</span>
           </button>
         );
       })}
-    </div>
+    </nav>
   );
 }

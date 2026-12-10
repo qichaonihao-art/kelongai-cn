@@ -634,7 +634,7 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
   ) : (
     <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
       {visibleFolders.map((folder) => (
-        <div key={folder} className="group relative flex aspect-[1.35] flex-col items-center justify-center rounded-2xl border border-slate-200 bg-white p-4 text-center shadow-sm transition-all hover:-translate-y-0.5 hover:border-sky-300 hover:shadow-md">
+        <div key={folder} className="workbench-ice-panel workbench-ice-folder group relative flex aspect-[1.35] flex-col items-center justify-center rounded-2xl border border-slate-200 bg-white p-4 text-center shadow-sm transition-all hover:-translate-y-0.5 hover:border-sky-300 hover:shadow-md">
           {(folderUnreadCounts.get(folder) || 0) > 0 && (
             <span className="absolute right-3 top-3 flex min-w-6 h-6 items-center justify-center rounded-full bg-red-500 px-1.5 text-[10px] font-black text-white shadow-sm">
               {(folderUnreadCounts.get(folder) || 0) > 99 ? '99+' : folderUnreadCounts.get(folder)}
@@ -649,12 +649,12 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
             {recentFolders.has(folder) && <span className="mt-1 text-[11px] font-bold text-emerald-700">近 7 天有新增</span>}
           </button>
           {folder !== DEFAULT_FOLDER && (
-            <button type="button" onClick={() => startRenameFolder(folder)} disabled={deletingFolder !== null || isDeleting || isDownloadBusy || isRenamingFolder} className="pointer-events-none absolute bottom-2 left-2 inline-flex size-7 items-center justify-center rounded-lg text-slate-400 opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 hover:bg-sky-50 hover:text-sky-600 disabled:cursor-not-allowed disabled:opacity-50" title={`重命名文件夹“${folder}”`} aria-label={`重命名${folder}文件夹`}>
+            <button type="button" onClick={() => startRenameFolder(folder)} disabled={deletingFolder !== null || isDeleting || isDownloadBusy || isRenamingFolder} className="workbench-ice-folder-action pointer-events-none absolute bottom-2 left-2 inline-flex size-7 items-center justify-center rounded-lg text-slate-400 opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 hover:bg-sky-50 hover:text-sky-600 disabled:cursor-not-allowed disabled:opacity-50" title={`重命名文件夹“${folder}”`} aria-label={`重命名${folder}文件夹`}>
               <Pencil className="size-4" />
             </button>
           )}
           {folder !== DEFAULT_FOLDER && (
-            <button type="button" onClick={() => void handleDeleteFolder(folder)} disabled={deletingFolder !== null || isDeleting || isDownloadBusy} className={cn('pointer-events-none absolute bottom-2 right-2 inline-flex size-7 items-center justify-center rounded-lg text-slate-400 opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 hover:bg-red-50 hover:text-red-600 disabled:cursor-wait disabled:opacity-50', deletingFolder === folder && 'pointer-events-auto opacity-100')} title={`删除文件夹“${folder}”（仅限空文件夹）`} aria-label={`删除${folder}文件夹`}>
+            <button type="button" onClick={() => void handleDeleteFolder(folder)} disabled={deletingFolder !== null || isDeleting || isDownloadBusy} className={cn('workbench-ice-folder-action pointer-events-none absolute bottom-2 right-2 inline-flex size-7 items-center justify-center rounded-lg text-slate-400 opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 hover:bg-red-50 hover:text-red-600 disabled:cursor-wait disabled:opacity-50', deletingFolder === folder && 'pointer-events-auto opacity-100')} title={`删除文件夹“${folder}”（仅限空文件夹）`} aria-label={`删除${folder}文件夹`}>
               {deletingFolder === folder ? <Loader2 className="size-4 animate-spin" /> : <Trash2 className="size-4" />}
             </button>
           )}
@@ -1322,7 +1322,7 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
       failed: '画质增强失败',
     };
     return (
-      <article key={item.id} className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm transition-shadow hover:shadow-md">
+      <article key={item.id} className="workbench-ice-panel overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm transition-shadow hover:shadow-md">
         <label className="flex cursor-pointer items-center gap-2 border-b border-slate-100 px-3 py-2 text-xs font-bold text-slate-600">
           <input type="checkbox" aria-label={`选择 ${item.originalName}`} checked={checkedVideoIds.has(item.id)} disabled={isDownloadBusy || isDeleting} onChange={(event) => {
             const checked = event.target.checked;
@@ -1336,12 +1336,13 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
           onFocus={() => warmVideoPreview(item)}
           onTouchStart={() => warmVideoPreview(item)}
           onClick={() => openVideoPreview(item)}
+          aria-label={`播放 ${item.originalName}`}
           className="group relative flex aspect-video w-full items-center justify-center overflow-hidden bg-slate-900 text-left"
         >
           <Video className="size-8 text-slate-600" />
           <VideoLibraryThumbnail src={item.thumbnailUrl} />
           <span className="absolute inset-0 flex items-center justify-center bg-slate-950/0 text-white transition-colors group-hover:bg-slate-950/30">
-            <Play className="size-7 opacity-0 drop-shadow transition-opacity group-hover:opacity-100" />
+            <Play className="workbench-ice-play size-7 opacity-0 drop-shadow transition-opacity group-hover:opacity-100" aria-hidden="true" />
           </span>
           {isUnread && <span className="absolute right-2 top-2 rounded-full bg-red-500 px-2 py-0.5 text-[10px] font-black text-white shadow-sm">新</span>}
         </button>
@@ -1430,7 +1431,7 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
   }
 
   return (
-    <div className="min-h-screen bg-slate-100 text-slate-900">
+    <div className="workbench-ice workbench-ice--library min-h-screen bg-slate-100 text-slate-900">
       {notice && (
         <div
           role="status"
@@ -1443,7 +1444,7 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
           </div>
         </div>
       )}
-      <header className="sticky top-0 z-30 flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-white/90 px-4 py-2 backdrop-blur-md md:px-6">
+      <header className="workbench-ice-bar sticky top-0 z-30 flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-white/90 px-4 py-2 backdrop-blur-md md:px-6">
         <div className="flex min-w-0 flex-wrap items-center gap-2.5">
           <HomeBackButton onClick={onBack} />
           <ModuleQuickNav current="video-library" onNavigate={onNavigate} />
@@ -1479,7 +1480,13 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
         </div>
       </header>
       <main className="px-3 py-4 md:px-6">
-      <section className="mx-auto max-w-7xl rounded-2xl border border-white/80 bg-white/90 p-3 shadow-sm md:p-4">
+      <div className="mx-auto mb-4 max-w-7xl">
+        <h1 className="workbench-ice-heading text-xl font-black tracking-tight">
+          <span className="workbench-ice-icon"><FolderOpen size={18} aria-hidden="true" /></span>
+          <span className="min-w-0 break-words">{selectedFolder || '视频素材库'}</span>
+        </h1>
+      </div>
+      <section className="workbench-ice-panel mx-auto max-w-7xl rounded-2xl border border-white/80 bg-white/90 p-3 shadow-sm md:p-4">
         {error && (
           <div className={cn('flex items-center justify-between gap-3 rounded-2xl bg-red-50 px-4 py-2.5 text-xs font-bold text-red-600', (selectedFolder || isFolderHome) && 'mb-3')}>
             <span>{error}</span>
@@ -1494,6 +1501,7 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
               <button
                 type="button"
                 onClick={() => setSelectedCategoryId(ALL_CATEGORY_ID)}
+                aria-pressed={selectedCategoryId === ALL_CATEGORY_ID}
                 className={cn(
                   'inline-flex h-9 items-center gap-2 rounded-xl border px-3.5 text-xs font-black transition-all duration-150',
                   selectedCategoryId === ALL_CATEGORY_ID
@@ -1516,6 +1524,7 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
                     key={category.id}
                     type="button"
                     onClick={() => setSelectedCategoryId(category.id)}
+                    aria-pressed={active}
                     className={cn(
                       'relative inline-flex h-9 items-center gap-2 rounded-xl border px-3.5 text-xs font-black transition-all duration-150',
                       active
@@ -1538,6 +1547,7 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
                 <button
                   type="button"
                   onClick={() => setSelectedCategoryId(OTHER_CATEGORY_ID)}
+                aria-pressed={selectedCategoryId === OTHER_CATEGORY_ID}
                   className={cn(
                     'relative inline-flex h-9 items-center gap-2 rounded-xl border px-3.5 text-xs font-black transition-all duration-150',
                     selectedCategoryId === OTHER_CATEGORY_ID
@@ -1574,14 +1584,14 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
         )}
         {selectedFolder && (
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-            <button type="button" onClick={() => setSelectedFolder('')} className="inline-flex h-11 shrink-0 whitespace-nowrap items-center justify-center gap-2 rounded-xl border-2 border-slate-800 bg-slate-900 px-4 text-sm font-black text-white shadow-sm transition-all hover:-translate-y-0.5 hover:bg-slate-800 hover:shadow-md">
+            <button type="button" onClick={() => setSelectedFolder('')} className="inline-flex h-11 shrink-0 whitespace-nowrap items-center justify-center gap-2 rounded-xl border border-sky-200 bg-white px-4 text-sm font-semibold text-sky-800 shadow-sm hover:bg-sky-50">
               <ArrowLeft className="size-4" />返回文件夹
             </button>
             <div className="grid flex-1 grid-cols-2 gap-2 rounded-2xl bg-slate-100 p-1.5">
-              <button type="button" onClick={() => setShotRoleView('regular')} className={cn('rounded-xl px-3 py-2 text-sm font-black', shotRoleView === 'regular' ? 'bg-white text-sky-700 shadow-sm' : 'text-slate-500')}>
+              <button type="button" onClick={() => setShotRoleView('regular')} aria-pressed={shotRoleView === 'regular'} className={cn('rounded-xl px-3 py-2 text-sm font-black', shotRoleView === 'regular' ? 'bg-white text-sky-700 shadow-sm' : 'text-slate-500')}>
                 普通素材（{items.filter((item) => Number(item.shotRole) !== 1).length}）<span className="mt-0.5 block text-[10px] font-semibold">轻剪均分到镜头2～6</span>
               </button>
-              <button type="button" onClick={() => setShotRoleView('shot-one')} className={cn('rounded-xl px-3 py-2 text-sm font-black', shotRoleView === 'shot-one' ? 'bg-white text-amber-700 shadow-sm' : 'text-slate-500')}>
+              <button type="button" onClick={() => setShotRoleView('shot-one')} aria-pressed={shotRoleView === 'shot-one'} className={cn('rounded-xl px-3 py-2 text-sm font-black', shotRoleView === 'shot-one' ? 'bg-white text-amber-700 shadow-sm' : 'text-slate-500')}>
                 镜头一（{items.filter((item) => Number(item.shotRole) === 1).length}）<span className="mt-0.5 block text-[10px] font-semibold">轻剪全部放入镜头1</span>
               </button>
             </div>
@@ -1919,14 +1929,17 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
           onMouseDown={() => setSelectedItem(null)}
         >
           <div
-            className="w-full max-w-4xl rounded-3xl bg-white p-4 shadow-2xl sm:p-5"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="video-library-preview-title"
+            className="workbench-ice-panel max-h-[calc(100dvh-1.5rem)] w-full max-w-4xl overflow-y-auto rounded-3xl border bg-white p-4 shadow-2xl sm:max-h-[calc(100dvh-2.5rem)] sm:p-5"
             onMouseDown={(event) => event.stopPropagation()}
           >
             {/* Header: title, progress counter, checked count, close */}
             <div className="flex items-center justify-between gap-3 px-1 pb-3">
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
-                  <h2 className="truncate text-base font-black text-slate-900 sm:text-lg">{selectedItem.originalName}</h2>
+                  <h2 id="video-library-preview-title" className="min-w-0 break-all text-base font-black text-slate-900 sm:text-lg">{selectedItem.originalName}</h2>
                   {selectedItemIndex >= 0 && (
                     <span className="inline-flex shrink-0 items-center rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-black text-slate-600 tabular-nums">
                       第 {selectedItemIndex + 1} / {previewItems.length} 条

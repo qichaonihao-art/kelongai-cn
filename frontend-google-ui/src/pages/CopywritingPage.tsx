@@ -304,7 +304,7 @@ function ScriptCard({
   }
 
   return (
-    <article className="rounded-2xl border border-slate-200/85 bg-white p-5 transition-colors hover:border-slate-300">
+    <article className="workbench-ice-panel rounded-2xl border border-slate-200/85 bg-white p-5 transition-colors hover:border-slate-300">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
         <div className="flex flex-wrap items-center gap-2">
           <span className="font-mono text-xs font-semibold text-slate-400 tabular-nums">#{String(index + 1).padStart(2, '0')}</span>
@@ -491,6 +491,26 @@ export default function CopywritingPage({
   // History picker
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historyItems, setHistoryItems] = useState<UploadHistorySummaryItem[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState('');
+  const [historyPreviewUrls, setHistoryPreviewUrls] = useState<Map<number, string>>(() => new Map());
+  const historyTrigger = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    const urls = new Map<number, string>();
+    if (historyOpen) {
+      for (const item of historyItems) {
+        if (item.previewBlob) urls.set(item.id, URL.createObjectURL(item.previewBlob));
+      }
+    }
+    setHistoryPreviewUrls(urls);
+    return () => urls.forEach((url) => URL.revokeObjectURL(url));
+  }, [historyItems, historyOpen]);
+
+  function closeHistoryPicker() {
+    setHistoryOpen(false);
+    historyTrigger.current?.focus({ preventScroll: true });
+  }
 
   // Model learning live preview
   const [learningPreview, setLearningPreview] = useState<LearningContextPreview | null>(null);
@@ -568,7 +588,7 @@ export default function CopywritingPage({
     }
   }, [activeTab, librarySearch, refreshLibrary]);
 
-  async function selectImageFile(file: File) {
+  async function selectImageFile(file: File, remember = true) {
     if (imagePreviewUrl) URL.revokeObjectURL(imagePreviewUrl);
     const url = URL.createObjectURL(file);
     setImageFile(file);
@@ -580,9 +600,11 @@ export default function CopywritingPage({
     } catch {
       setImageThumb('');
     }
-    try {
-      await saveUploadHistory(file, 'creative-painting-image');
-    } catch { /* non-blocking */ }
+    if (remember) {
+      try {
+        await saveUploadHistory(file, 'image', 'copywriting-product');
+      } catch { /* non-blocking */ }
+    }
   }
 
   function handleDrop(e: DragEvent<HTMLDivElement>) {
@@ -596,24 +618,30 @@ export default function CopywritingPage({
 
   async function openHistoryPicker() {
     setHistoryOpen(true);
+    setHistoryLoading(true);
+    setHistoryError('');
     try {
-      const list = await loadUploadHistorySummaries('creative-painting-image');
-      setHistoryItems(list.slice(0, 24));
+      const [current, general] = await Promise.all([
+        loadUploadHistorySummaries('image', 'copywriting-product'),
+        loadUploadHistorySummaries(),
+      ]);
+      const legacy = general.filter((item) => String(item.kind) === 'creative-painting-image');
+      setHistoryItems([...current, ...legacy].sort((a, b) => b.timestamp - a.timestamp).slice(0, 24));
     } catch {
-      setHistoryItems([]);
+      setHistoryError('读取历史图库失败，请重试。');
+    } finally {
+      setHistoryLoading(false);
     }
   }
 
-  async function pickFromHistory(id: string) {
+  async function pickFromHistory(id: number) {
     try {
       const item = await getUploadHistoryItem(id);
-      if (item?.blob) {
-        const file = blobToFile(item.blob, item.name || 'product.jpg', item.mimeType || 'image/jpeg');
-        await selectImageFile(file);
-        setHistoryOpen(false);
-      }
-    } catch {
-      setError('读取历史图片失败');
+      if (!item) throw new Error('历史图片已过期，请重新上传原图。');
+      await selectImageFile(blobToFile(item), false);
+      closeHistoryPicker();
+    } catch (historyReadError) {
+      setHistoryError(historyReadError instanceof Error ? historyReadError.message : '读取历史图片失败。');
     }
   }
 
@@ -860,18 +888,19 @@ export default function CopywritingPage({
   );
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#F6F7F9] text-slate-900">
+    <div className="workbench-ice workbench-ice--copy flex min-h-screen flex-col bg-[#F6F7F9] text-slate-900">
       {/* Sticky Minimal Top Bar */}
-      <header className="sticky top-0 z-30 flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-white/90 px-4 py-2 backdrop-blur-md md:px-6">
+      <header className="workbench-ice-bar sticky top-0 z-30 flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-white/90 px-4 py-2 backdrop-blur-md md:px-6">
         <div className="flex min-w-0 flex-wrap items-center gap-2.5">
           <HomeBackButton onClick={onBack} />
           <ModuleQuickNav current="creative" onNavigate={onNavigate} />
           <CreativeSubNav
             current="copy"
-            onSelectVideo={onSwitchToVideo}
-            onSelectClip={onSwitchToClip}
-            onSelectVoiceTransfer={onSwitchToVoiceTransfer}
-            onSelectCopyTransfer={onSwitchToCopyTransfer}
+            onSwitchVideo={onSwitchToVideo}
+            onSwitchClip={onSwitchToClip}
+            onSwitchCopy={() => {}}
+            onSwitchVoiceTransfer={onSwitchToVoiceTransfer}
+            onSwitchCopyTransfer={onSwitchToCopyTransfer}
           />
         </div>
         <button
@@ -887,9 +916,9 @@ export default function CopywritingPage({
 
       <main className="mx-auto w-full max-w-[1380px] flex-1 px-4 py-6 md:px-6">
         {/* Editorial Header + Product Type Switcher */}
-        <section className="mb-5 flex flex-col gap-4 rounded-2xl border border-slate-200/85 bg-white p-5 lg:flex-row lg:items-center lg:justify-between">
+        <section className="workbench-ice-panel mb-5 flex flex-col gap-4 rounded-2xl border border-slate-200/85 bg-white p-5 lg:flex-row lg:items-center lg:justify-between">
           <div>
-            <h1 className="text-xl font-semibold tracking-tight text-slate-950">文案创作</h1>
+            <h1 className="workbench-ice-heading text-xl font-semibold tracking-tight"><span className="workbench-ice-icon"><FileText size={18} aria-hidden="true" /></span>文案创作</h1>
             <p className="mt-1 text-sm text-slate-500">
               接入「模型学习」团队记忆与去 AI 味偏好，按产品形态自动锁定物理事实，写出自然活人感口播。
             </p>
@@ -986,11 +1015,12 @@ export default function CopywritingPage({
         <div className="grid gap-6 lg:grid-cols-12 lg:items-start">
           {/* LEFT RAIL: Product Setup & Optional Image Analysis */}
           <aside className="space-y-4 lg:sticky lg:top-20 lg:col-span-4">
-            <section className="rounded-2xl border border-slate-200/85 bg-white p-4 sm:p-5">
+            <section className="workbench-ice-panel rounded-2xl border border-slate-200/85 bg-white p-4 sm:p-5">
               <div className="flex items-center justify-between">
                 <h2 className="text-sm font-semibold text-slate-900">产品资料（{meta.shortLabel}）</h2>
                 <button
                   type="button"
+                  ref={historyTrigger}
                   onClick={() => void openHistoryPicker()}
                   className="inline-flex cursor-pointer items-center gap-1 text-xs font-medium text-slate-500 hover:text-slate-900"
                 >
@@ -1537,21 +1567,27 @@ export default function CopywritingPage({
 
       {/* History Picker Modal */}
       {historyOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/35 p-4" onClick={() => setHistoryOpen(false)}>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/35 p-4" onClick={closeHistoryPicker}>
           <div
             role="dialog"
             aria-modal="true"
             aria-label="选择历史上传的产品图"
-            className="max-h-[80vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
+            className="workbench-ice-panel max-h-[80dvh] w-full max-w-2xl overflow-y-auto rounded-2xl border bg-white p-5 shadow-2xl"
+            onClick={(event) => event.stopPropagation()}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') closeHistoryPicker();
+            }}
           >
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <h3 className="text-base font-semibold text-slate-900">历史上传的产品图</h3>
-              <button type="button" onClick={() => setHistoryOpen(false)} className="cursor-pointer text-slate-400 hover:text-slate-700" aria-label="关闭">
+              <button type="button" autoFocus onClick={closeHistoryPicker} className="cursor-pointer text-slate-400 hover:text-slate-700" aria-label="关闭">
                 <X className="size-5" />
               </button>
             </div>
-            {historyItems.length === 0 ? (
+            {!!historyError && <p role="alert" className="mt-3 rounded-xl bg-rose-50 p-3 text-xs text-rose-700">{historyError}</p>}
+            {historyLoading ? (
+              <p role="status" className="py-8 text-center text-sm text-slate-600">正在读取历史图库…</p>
+            ) : historyItems.length === 0 ? (
               <p className="py-12 text-center text-sm text-slate-500">暂无历史上传记录。</p>
             ) : (
               <div className="mt-4 grid grid-cols-3 gap-3 sm:grid-cols-4">
@@ -1562,14 +1598,14 @@ export default function CopywritingPage({
                     onClick={() => void pickFromHistory(item.id)}
                     className="group cursor-pointer overflow-hidden rounded-xl border border-slate-200 bg-slate-50 text-left transition-colors hover:border-zinc-900"
                   >
-                    {item.previewDataUrl ? (
-                      <img src={item.previewDataUrl} alt={item.name} className="aspect-square w-full object-cover" />
+                    {historyPreviewUrls.get(item.id) ? (
+                      <img src={historyPreviewUrls.get(item.id)} alt={item.name} className="aspect-square w-full object-cover" />
                     ) : (
                       <div className="flex aspect-square items-center justify-center text-xs text-slate-400">无预览</div>
                     )}
                     <div className="p-2">
                       <div className="truncate text-xs font-medium text-slate-700">{item.name}</div>
-                      <div className="mt-0.5 text-[10px] text-slate-400">{formatHistoryTime(item.createdAt)}</div>
+                      <div className="mt-0.5 text-[10px] text-slate-400">{formatHistoryTime(item.timestamp)}</div>
                     </div>
                   </button>
                 ))}

@@ -57,7 +57,22 @@ export function planNanoImage({ body, sourceUrl, sourceSize }) {
     size = sourceSize || 'auto';
     const pixels = width * height;
     payload.image_urls = [sourceUrl];
-    if (action === 'mask') {
+    if (action === 'layers') {
+      if (prompt.length > 240) throw new Error('分层要求最多 240 字');
+      if (width / height < 1 / 8 || width / height > 8) throw new Error('AI 分层支持 1:8 到 8:1 的原图比例');
+      tier = resolution = '2K';
+      Object.assign(payload, {
+        layer_decomposition: true,
+        resolution,
+        thinking_level: 'high',
+        prompt: [
+          '把参考画稿拆成同尺寸、同坐标的独立图层，从下到上返回。第一张是不透明背景，移除拆出的前景后，仅补绘其遮挡区域。',
+          '其余每张只放一个独立的前景元素，其它区域真正透明。保留原位置、比例、边缘、层叠顺序和色彩，合成后尽量匹配原稿。',
+          '不要输出拼贴、对比图、预览图或画出来的棋盘格。最多拆出 6 个前景层。',
+          prompt ? `优先拆分这些元素：${prompt}` : '按画面内容识别可单独移动的主要元素。',
+        ].join('\n'),
+      });
+    } else if (action === 'mask') {
       if (!prompt) throw new Error('请输入局部修改要求');
       if (pixels < 250000 || pixels > 4194304 || width / height < 1 / 8 || width / height > 8) {
         throw new Error('局部精修支持 25 万到 419 万像素，请选择符合范围的草稿');
@@ -82,6 +97,6 @@ export function planNanoImage({ body, sourceUrl, sourceSize }) {
       throw new Error('不支持此图片操作');
     }
   }
-  const estimatedCny = intermediate ? nanoEstimate('2K', '8K') : nanoEstimate(tier);
+  const estimatedCny = action === 'layers' ? nanoEstimate(...Array(7).fill(tier)) : intermediate ? nanoEstimate('2K', '8K') : nanoEstimate(tier);
   return { payload, action, size, resolution, tier, intermediate, estimatedCny, heavy: resolution === '8K' };
 }

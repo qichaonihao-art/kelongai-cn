@@ -3,6 +3,7 @@ export const NANO_PRICES = { '1K': 0.2688, '2K': 0.4032, '4K': 0.9072, '8K': 2.7
 export type NanoTier = keyof typeof NANO_PRICES;
 export const NANO_8K_MIN_PIXELS = 2097152;
 export const nanoYuan = (...tiers: NanoTier[]) => tiers.reduce((sum, tier) => sum + NANO_PRICES[tier] * 0.667, 0);
+export const NANO_LAYER_DEPOSIT = 7 * nanoYuan('2K');
 
 export interface ArtworkText {
   value: string;

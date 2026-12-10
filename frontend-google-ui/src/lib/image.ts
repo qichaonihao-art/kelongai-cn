@@ -15,7 +15,7 @@ export interface ImageTask {
   completed_at: number | null;
   nano?: {
     tier: string;
-    action: 'generate' | 'mask' | 'upscale';
+    action: 'generate' | 'mask' | 'upscale' | 'layers';
     estimated_cny: number;
     actual_cny?: number | null;
     source_task_id?: number;
@@ -141,7 +141,7 @@ export async function createImageTask(
     resolution?: string;
     n?: number;
     background?: 'transparent' | 'opaque';
-    nanoAction?: 'mask' | 'upscale';
+    nanoAction?: 'mask' | 'upscale' | 'layers';
     source?: { id?: number; index?: number; width: number; height: number };
     uploadedSource?: string;
     mask?: string;

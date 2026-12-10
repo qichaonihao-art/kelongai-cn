@@ -6326,6 +6326,18 @@ async function handleCreateNanoImage(body, res) {
     sendJson(res, 400, { error: error.message });
     return;
   }
+  if (plan.action === 'layers') {
+    const pending = getCollectionDb().prepare(`
+      SELECT id FROM image_generation_tasks
+      WHERE model = ? AND generation_mode = 'layers' AND status IN ('submitted', 'processing')
+      AND json_extract(nano, '$.source_task_id') = ? AND json_extract(nano, '$.source_index') = ?
+      LIMIT 1
+    `).get(NANO_IMAGE_MODEL, sourceId, sourceIndex);
+    if (pending) {
+      sendJson(res, 409, { error: `此画稿已有分层任务 #${pending.id}，请在生成记录里查看` });
+      return;
+    }
+  }
   const queued = plan.action === 'upscale';
   if (plan.heavy && !queued && (hasActiveNanoHeavyTask() || getCollectionDb().prepare("SELECT 1 FROM image_generation_tasks WHERE model = ? AND status = 'queued' LIMIT 1").get(NANO_IMAGE_MODEL))) {
     sendJson(res, 409, { error: '有一张 8K 图片正在处理，请稍后生成，或先出一张 1K 草稿' });
@@ -6356,7 +6368,9 @@ async function handleCreateNanoImage(body, res) {
     ...(queued ? { source_url: inputUrl } : {}),
   };
   const task = dbInsertImageTask({
-    prompt: plan.action === 'upscale' ? '保留原图构图 · 8K 超分' : plan.payload.prompt,
+    prompt: plan.action === 'upscale' ? '保留原图构图 · 8K 超分' : plan.action === 'layers'
+      ? ['AI 分层', String(body.prompt || '').trim()].filter(Boolean).join(' · ')
+      : plan.payload.prompt,
     size: plan.size, resolution: plan.resolution.toLowerCase(),
     quality: plan.payload.background || '', model: NANO_IMAGE_MODEL, generationMode: plan.action,
     nano, status: queued ? 'queued' : 'submitted',
@@ -6404,11 +6418,13 @@ async function advanceNanoImage(task, token) {
     return;
   }
   const urls = (upstream.result?.images || []).flatMap((image) => image.url || []).filter((url) => typeof url === 'string' && /^https?:\/\//.test(url));
+  const isLayered = nano.action === 'layers';
+  const quantity = isLayered ? urls.length : 1;
   const cost = nanoActualCost(upstream);
   usageStatsService.recordUsage({
     eventKey: `nano-image:${task.id}:${nano.tier}`, category: 'image', subType: 'nano_banana', provider: 'apimart',
-    model: NANO_IMAGE_MODEL, status: 'succeeded', quantity: 1, unit: 'image', resolution: nano.tier,
-    meta: { nanoCostCny: cost ?? nanoEstimate(nano.tier) },
+    model: NANO_IMAGE_MODEL, status: 'succeeded', quantity, unit: 'image', resolution: nano.tier,
+    meta: { nanoCostCny: cost ?? nanoEstimate(...Array(quantity).fill(nano.tier)) },
   });
   const costs = [...(nano.costs || []), cost];
   const settled = {
@@ -6418,6 +6434,11 @@ async function advanceNanoImage(task, token) {
   if (!urls.length) {
     dbUpdateImageTaskStatus(task.id, { nano: settled });
     failNanoImage(task.id, 'APIMart 未返回可读取的图片');
+    return;
+  }
+  if (isLayered && (urls.length < 2 || urls.length > 7 || new Set(urls).size !== urls.length)) {
+    dbUpdateImageTaskStatus(task.id, { nano: settled });
+    failNanoImage(task.id, `APIMart 返回了 ${urls.length} 张图片，未取得可用的独立图层，请核对上游任务编号 ${task.external_task_id}`);
     return;
   }
   if (nano.intermediate) {

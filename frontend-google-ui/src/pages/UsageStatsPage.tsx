@@ -9,6 +9,14 @@ import {
   CheckCircle2,
   Clock,
   Copy,
+  Brackets,
+  Cloud,
+  Flame,
+  Layers,
+  Network,
+  Radio,
+  Waves,
+  Workflow,
   Coins,
   Download,
   FileText,
@@ -37,6 +45,7 @@ import {
   type ErrorStatsResponse,
   type PricingConfigItem,
   type UsageCategoryId,
+  type UsageModelBreakdown,
   type UsageRange,
   type UsageStatsResponse,
 } from '../lib/usageStats';
@@ -44,6 +53,37 @@ import {
 interface UsageStatsPageProps {
   onBack: () => void;
   onNavigate?: (module: ModuleId) => void;
+}
+
+const PROVIDER_MARKS = new Map([
+  ['volcengine', { Icon: Flame, tone: 'ember' }],
+  ['aliyun', { Icon: Brackets, tone: 'amber' }],
+  ['deepseek', { Icon: Waves, tone: 'blue' }],
+  ['apimart', { Icon: Workflow, tone: 'indigo' }],
+  ['minimax', { Icon: Radio, tone: 'purple' }],
+  ['zhipu', { Icon: Network, tone: 'teal' }],
+  ['siliconflow', { Icon: Layers, tone: 'teal' }],
+]);
+
+function UsageProviderIcon({ provider, compact = false }: { provider: string; compact?: boolean }) {
+  const { Icon, tone } = PROVIDER_MARKS.get(provider.trim().toLowerCase()) ?? { Icon: Cloud, tone: 'neutral' };
+  return (
+    <span className={`stats-provider-icon${compact ? ' stats-provider-icon-compact' : ''}`} data-tone={tone} aria-hidden="true">
+      <Icon strokeWidth={1.8} />
+    </span>
+  );
+}
+
+function groupUsageProviders(models: UsageModelBreakdown[]) {
+  const groups = new Map<string, { id: string; label: string; cost: number; calls: number }>();
+  for (const model of models) {
+    const id = model.provider.trim().toLowerCase();
+    const group = groups.get(id) ?? { id, label: model.providerLabel || model.provider || '其他平台', cost: 0, calls: 0 };
+    group.cost += model.totalCostCny;
+    group.calls += model.successCount + model.failedCount;
+    groups.set(id, group);
+  }
+  return [...groups.values()].sort((a, b) => b.cost - a.cost || b.calls - a.calls || a.label.localeCompare(b.label, 'zh-CN'));
 }
 
 const RANGE_OPTIONS: Array<{ id: UsageRange; label: string }> = [
@@ -317,6 +357,9 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
     if (selectedCategory === 'all') return list;
     return list.filter((m) => m.category === selectedCategory);
   }, [stats, selectedCategory]);
+
+  const providers = useMemo(() => groupUsageProviders(filteredModels), [filteredModels]);
+  const providerTotal = providers.reduce((total, provider) => total + provider.cost, 0);
 
   const filteredEvents = useMemo(() => {
     const list = stats?.recentEvents || [];
@@ -693,6 +736,44 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
           </div>
         </section>
 
+        <section aria-labelledby="stats-provider-heading">
+          <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+            <h2 id="stats-provider-heading" className="inline-flex items-center gap-2 text-sm font-bold text-(--stats-ink)">
+              <Cloud className="size-4 text-(--stats-cyan)" aria-hidden="true" /> 平台消耗汇总
+            </h2>
+            {stats && <span className="text-xs text-(--stats-muted)">
+              {selectedCategory !== 'all' && `${stats.categories.find(category => category.id === selectedCategory)?.label ?? '当前分类'} · `}
+              预估合计 <strong className="ml-1 font-mono text-(--stats-ink) tabular-nums">{formatCny(providerTotal)}</strong>
+            </span>}
+          </div>
+          {providers.length > 0 ? <ul className="stats-provider-grid">
+            {providers.map(provider => {
+              const share = providerTotal > 0 ? (provider.cost / providerTotal) * 100 : 0;
+              return (
+                <li key={provider.id} className="stats-glass-card stats-provider-card">
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <UsageProviderIcon provider={provider.id} />
+                    <div className="min-w-0">
+                      <p className="break-words text-xs font-semibold text-(--stats-secondary)">{provider.label}</p>
+                      <p className="mt-1 break-words font-mono text-lg font-bold leading-tight text-(--stats-ink) tabular-nums">{formatCny(provider.cost)}</p>
+                    </div>
+                  </div>
+                  {providerTotal > 0 && (
+                    <div className="mt-2 flex items-center gap-2">
+                      <span className="stats-provider-track" aria-hidden="true"><span style={{ width: `${share}%` }} /></span>
+                      <span aria-label={`费用占比 ${share.toFixed(1)}%`} className="font-mono text-[11px] text-(--stats-muted) tabular-nums">{share.toFixed(1)}%</span>
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+          </ul> : (
+            <p className="stats-glass-card rounded-xl border border-(--stats-line) px-3.5 py-4 text-xs text-(--stats-muted)">
+              {loading ? '正在读取平台用量…' : error ? '平台用量暂不可用' : '所选范围暂无平台用量'}
+            </p>
+          )}
+        </section>
+
         {/* Daily Spend Trend (shown for multi-day ranges from 2026-12-04 onwards) */}
         {range !== 'today' && (stats?.dailyTrend?.length || 0) >= 1 && (
           <section className="rounded-xl border border-(--stats-line) bg-(--stats-panel) p-4 shadow-xs">
@@ -808,7 +889,9 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
                             ))}
                           </div>
                         </td>
-                        <td className="px-3 py-2.5 text-(--stats-secondary)">{row.providerLabel}</td>
+                        <td className="px-3 py-2.5 text-(--stats-secondary)">
+                          <span className="inline-flex items-center gap-1.5"><UsageProviderIcon provider={row.provider} compact />{row.providerLabel}</span>
+                        </td>
                         <td className="px-3 py-2.5">
                           <span className="rounded bg-(--stats-raised) px-2 py-0.5 text-[11px] font-medium text-(--stats-secondary)">
                             {row.categoryLabel}
@@ -855,7 +938,7 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
             <div className="max-h-[420px] overflow-y-auto divide-y divide-(--stats-line-subtle)">
               {filteredEvents.map((ev) => (
                 <div key={ev.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 text-xs hover:bg-(--stats-inset)">
-                  <div className="flex items-center gap-2.5">
+                  <div className="flex min-w-0 flex-wrap items-center gap-2">
                     <span className="font-mono text-[11px] text-(--stats-muted) tabular-nums">
                       {ev.createdDate.slice(5)} {formatTimeHm(ev.createdAt)}
                     </span>
@@ -872,7 +955,7 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
                       </span>
                     )}
                     <span className="font-semibold text-(--stats-ink)">{ev.modelLabel}</span>
-                    <span className="text-(--stats-muted)">· {ev.providerLabel}</span>
+                    <span className="inline-flex items-center gap-1.5 text-(--stats-muted)"><UsageProviderIcon provider={ev.provider} compact />{ev.providerLabel}</span>
                     {ev.resolution && (
                       <span className="rounded bg-(--stats-raised) px-1.5 py-0.5 font-mono text-[10px] text-(--stats-secondary)">
                         {ev.resolution.toUpperCase()}

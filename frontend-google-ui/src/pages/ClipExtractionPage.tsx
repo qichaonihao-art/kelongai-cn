@@ -1173,17 +1173,16 @@ export default function ClipExtractionPage({
   const waveformLeftPercent = -(audioZoomStart / audioZoomDuration) * 100;
   const timedTranscriptWords = getTimedTranscriptWords();
   return (
-    <div className="relative flex min-h-screen flex-col overflow-hidden bg-[#eef3f8] text-slate-900">
-      <div className="pointer-events-none absolute inset-x-0 top-14 h-[420px] bg-[radial-gradient(circle_at_15%_10%,rgba(6,182,212,0.12),transparent_34%),radial-gradient(circle_at_85%_20%,rgba(139,92,246,0.12),transparent_34%)]" />
+    <div className="workbench-ice workbench-ice--clip relative flex min-h-screen flex-col overflow-hidden bg-[#eef3f8] text-slate-900">
       <input ref={inputRef} type="file" accept="video/*,.mp4,.mov,.m4v,.webm,.mkv" className="hidden" onChange={(event) => {
         const file = event.target.files?.[0];
         if (file) uploadFile(file);
       }} />
-      <header className="sticky top-0 z-30 flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-white/90 px-4 py-2 backdrop-blur-md md:px-6">
+      <header className="workbench-ice-bar sticky top-0 z-30 flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-white/90 px-4 py-2 backdrop-blur-md md:px-6">
         <div className="flex min-w-0 flex-wrap items-center gap-2.5">
           <HomeBackButton onClick={onBack} />
           <ModuleQuickNav current="creative" onNavigate={onNavigate} />
-          <CreativeSubNav current="clip" onSwitchVideo={onSwitchToVideo} onSwitchClip={() => {}} onSwitchCopy={onSwitchToCopy} onSwitchVoiceTransfer={onSwitchToVoiceTransfer ?? (() => {})} onSwitchCopyTransfer={onSwitchToCopyTransfer ?? (() => {})} />
+          <CreativeSubNav current="clip" onSwitchVideo={onSwitchToVideo} onSwitchClip={() => {}} onSwitchCopy={onSwitchToCopy} onSwitchVoiceTransfer={onSwitchToVoiceTransfer} onSwitchCopyTransfer={onSwitchToCopyTransfer} />
         </div>
         <div className="hidden text-xs font-bold text-slate-500 sm:block">最大 1GB · 临时使用</div>
       </header>
@@ -1191,7 +1190,7 @@ export default function ClipExtractionPage({
       <main className="relative mx-auto w-full max-w-6xl flex-1 p-4 md:p-6">
         <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
           <div>
-            <h1 className="flex items-center gap-2 text-xl font-black tracking-tight text-slate-950"><Scissors className="size-5 text-cyan-600" />镜头截取</h1>
+            <h1 className="workbench-ice-heading text-xl font-black tracking-tight"><span className="workbench-ice-icon"><Scissors size={18} aria-hidden="true" /></span>镜头截取</h1>
             <p className="mt-1 text-sm text-slate-500">自动找到第一个镜头，也可按需识别前 2–5 个镜头。</p>
           </div>
           <div className="text-xs font-semibold text-slate-400">最大 1GB · 临时文件自动清理</div>
@@ -1200,10 +1199,10 @@ export default function ClipExtractionPage({
         {(error || notice) && <div className={cn('mb-4 flex items-start gap-2 rounded-xl border px-4 py-3 text-sm font-bold', error ? 'border-red-200 bg-red-50 text-red-700' : 'border-cyan-200 bg-cyan-50 text-cyan-900')}><span className={cn('mt-0.5 grid size-4 shrink-0 place-items-center rounded-full text-[9px] text-white', error ? 'bg-red-500' : 'bg-cyan-500')}>{error ? '!' : 'i'}</span><span>{error || notice}</span></div>}
 
         {!source ? (
-          <section className="overflow-hidden rounded-2xl border border-slate-300/90 bg-white shadow-[0_12px_35px_-24px_rgba(15,23,42,0.55)] ring-1 ring-white/80">
+          <section className="workbench-ice-panel overflow-hidden rounded-2xl border border-slate-300/90 bg-white shadow-[0_12px_35px_-24px_rgba(15,23,42,0.55)] ring-1 ring-white/80">
             <div className="grid grid-cols-2 border-b border-slate-300/80 bg-gradient-to-r from-slate-100 via-white to-slate-100 p-1.5">
-              <button type="button" disabled={onlineLoading || uploading} onClick={() => setSourceMode('link')} className={cn('flex h-11 items-center justify-center gap-2 rounded-xl border text-sm font-black transition', sourceMode === 'link' ? 'border-cyan-200 bg-white text-cyan-700 shadow-[0_4px_14px_-8px_rgba(8,145,178,0.8)]' : 'border-transparent text-slate-500 hover:border-slate-200 hover:bg-white/70 hover:text-slate-800')}><Link2 className="size-4" />链接解析</button>
-              <button type="button" disabled={onlineLoading || uploading} onClick={() => setSourceMode('upload')} className={cn('flex h-11 items-center justify-center gap-2 rounded-xl border text-sm font-black transition', sourceMode === 'upload' ? 'border-violet-200 bg-white text-violet-700 shadow-[0_4px_14px_-8px_rgba(124,58,237,0.8)]' : 'border-transparent text-slate-500 hover:border-slate-200 hover:bg-white/70 hover:text-slate-800')}><Upload className="size-4" />本地上传</button>
+              <button type="button" disabled={onlineLoading || uploading} aria-pressed={sourceMode === 'link'} onClick={() => setSourceMode('link')} className={cn('flex h-11 items-center justify-center gap-2 rounded-xl border text-sm font-black transition', sourceMode === 'link' ? 'border-cyan-200 bg-white text-cyan-700 shadow-[0_4px_14px_-8px_rgba(8,145,178,0.8)]' : 'border-transparent text-slate-500 hover:border-slate-200 hover:bg-white/70 hover:text-slate-800')}><Link2 className="size-4" />链接解析</button>
+              <button type="button" disabled={onlineLoading || uploading} aria-pressed={sourceMode === 'upload'} onClick={() => setSourceMode('upload')} className={cn('flex h-11 items-center justify-center gap-2 rounded-xl border text-sm font-black transition', sourceMode === 'upload' ? 'border-violet-200 bg-white text-violet-700 shadow-[0_4px_14px_-8px_rgba(124,58,237,0.8)]' : 'border-transparent text-slate-500 hover:border-slate-200 hover:bg-white/70 hover:text-slate-800')}><Upload className="size-4" />本地上传</button>
             </div>
 
             {sourceMode === 'link' ? <div className="mx-auto max-w-4xl bg-[radial-gradient(circle_at_90%_10%,rgba(6,182,212,0.07),transparent_30%)] p-5 md:p-7">
@@ -1211,7 +1210,7 @@ export default function ClipExtractionPage({
                 <div><div className="text-sm font-black text-slate-800">粘贴视频链接或分享文字</div><div className="mt-1 text-xs text-slate-400">支持抖音、快手和微信视频号</div></div>
                 <button type="button" disabled={onlineLoading} onClick={() => void openWechatConfig()} className="flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-600 shadow-sm hover:border-cyan-300 hover:text-cyan-700"><Settings className="size-3.5" />视频号 Cookie</button>
               </div>
-              <textarea value={linkInput} disabled={onlineLoading} onChange={(event) => setLinkInput(event.target.value)} onKeyDown={(event) => { if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') void parseAndLoadOnlineVideo(); }} placeholder="粘贴链接，例如：https://v.douyin.com/…" className="min-h-24 w-full resize-y rounded-xl border border-slate-300 bg-slate-50/80 px-4 py-3 text-sm font-semibold leading-6 shadow-inner shadow-slate-200/40 outline-none transition focus:border-cyan-500 focus:bg-white focus:ring-4 focus:ring-cyan-100 disabled:opacity-60" />
+              <textarea value={linkInput} disabled={onlineLoading} onChange={(event) => setLinkInput(event.target.value)} onKeyDown={(event) => { if (!event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229 && (event.metaKey || event.ctrlKey) && event.key === 'Enter') void parseAndLoadOnlineVideo(); }} placeholder="粘贴链接，例如：https://v.douyin.com/…" className="min-h-24 w-full resize-y rounded-xl border border-slate-300 bg-slate-50/80 px-4 py-3 text-sm font-semibold leading-6 shadow-inner shadow-slate-200/40 outline-none transition focus:border-cyan-500 focus:bg-white focus:ring-4 focus:ring-cyan-100 disabled:opacity-60" />
               <button type="button" disabled={onlineLoading || !linkInput.trim()} onClick={() => void parseAndLoadOnlineVideo()} className="mt-3 flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-cyan-600 to-sky-600 text-sm font-black text-white shadow-[0_8px_20px_-12px_rgba(8,145,178,0.9)] transition hover:from-cyan-700 hover:to-sky-700 disabled:cursor-not-allowed disabled:from-cyan-300 disabled:to-sky-300 disabled:shadow-none">{onlineLoading ? <LoaderCircle className="size-4 animate-spin" /> : <WandSparkles className="size-4" />}{onlineLoading ? '解析引擎运行中…' : '解析并开始截取'}</button>
               {onlineLoading && onlineProgress && <div className="relative mt-4 overflow-hidden rounded-2xl border border-cyan-200/80 bg-gradient-to-br from-cyan-50 via-white to-sky-50 p-4 text-slate-700 shadow-[0_8px_24px_-16px_rgba(8,145,178,0.25)]" role="status" aria-live="polite">
                 <div className="pointer-events-none absolute inset-0 opacity-40 [background-image:linear-gradient(rgba(8,145,178,0.08)_1px,transparent_1px),linear-gradient(90deg,rgba(8,145,178,0.08)_1px,transparent_1px)] [background-size:22px_22px]" />
@@ -1230,7 +1229,7 @@ export default function ClipExtractionPage({
                 </div>
                 <div className="relative mt-3 h-1.5 overflow-hidden rounded-full bg-cyan-100/80"><div className="h-full rounded-full bg-gradient-to-r from-cyan-500 via-sky-400 to-sky-500 shadow-[0_0_8px_rgba(6,182,212,0.2)] transition-[width] duration-500" style={{ width: `${onlineProgress.percent}%` }} /></div>
               </div>}
-            </div> : <div className="p-5 md:p-7"><button type="button" disabled={uploading} onClick={() => inputRef.current?.click()} className="group flex min-h-52 w-full flex-col items-center justify-center rounded-2xl border-2 border-dashed border-violet-200 bg-violet-50/40 px-6 transition hover:border-violet-400 hover:bg-violet-50 disabled:cursor-wait">
+            </div> : <div className="p-5 md:p-7"><button type="button" disabled={uploading} onClick={() => inputRef.current?.click()} className="workbench-ice-drop group flex min-h-52 w-full flex-col items-center justify-center rounded-2xl border-2 border-dashed border-violet-200 bg-violet-50/40 px-6 transition hover:border-violet-400 hover:bg-violet-50 disabled:cursor-wait">
               <span className="grid size-14 place-items-center rounded-2xl bg-violet-600 text-white shadow-md"><Upload className="size-6" /></span>
               <div className="mt-4 text-base font-black text-slate-900">{uploading ? `正在上传 ${uploadProgress}%` : '选择本地视频'}</div>
               <div className="mt-1 text-xs text-slate-400">最大 1GB</div>
@@ -1239,7 +1238,7 @@ export default function ClipExtractionPage({
           </section>
         ) : (
           <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1.55fr)_minmax(300px,0.65fr)]">
-            <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+            <section className="workbench-ice-panel min-w-0 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
               <div className="mb-3 flex items-center justify-between gap-3">
                 <div className="min-w-0"><div className="truncate text-sm font-black text-slate-900">{source.fileName}</div><div className="mt-0.5 text-xs text-slate-400">{formatSize(source.size)} · {source.width}×{source.height} · {source.durationSeconds.toFixed(1)} 秒</div></div>
                 <button type="button" onClick={reset} className="shrink-0 rounded-lg border border-slate-200 px-3 py-2 text-xs font-bold text-slate-600 hover:bg-slate-50">更换视频</button>
@@ -1276,7 +1275,7 @@ export default function ClipExtractionPage({
             </section>
 
             <aside className="space-y-4 lg:sticky lg:top-20">
-              <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+              <section className="workbench-ice-panel min-w-0 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
                 <div className="flex items-center justify-between"><h2 className="text-sm font-black text-slate-900">截取前几个镜头？</h2><span className="rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-black text-slate-600">{selectedDuration.toFixed(1)} 秒</span></div>
                 <p className="mt-1 text-xs leading-5 text-slate-400">默认只识别第一个；选择更多时再继续分析。</p>
                 <div className="mt-3 grid grid-cols-5 gap-1.5 rounded-xl bg-slate-100 p-1.5">
