@@ -1322,7 +1322,7 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
       failed: '画质增强失败',
     };
     return (
-      <article key={item.id} className="min-w-0 flex-[1_1_var(--video-card-basis)] overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm transition-shadow hover:shadow-md">
+      <article key={item.id} className="min-w-0 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm transition-shadow hover:shadow-md">
         <label className="flex cursor-pointer items-center gap-2 border-b border-slate-100 px-3 py-2 text-xs font-bold text-slate-600">
           <input type="checkbox" aria-label={`选择 ${item.originalName}`} checked={checkedVideoIds.has(item.id)} disabled={isDownloadBusy || isDeleting} onChange={(event) => {
             const checked = event.target.checked;
@@ -1337,7 +1337,7 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
           onTouchStart={() => warmVideoPreview(item)}
           onClick={() => openVideoPreview(item)}
           aria-label={`播放 ${item.originalName}`}
-          className="group relative flex aspect-video max-h-72 w-full items-center justify-center overflow-hidden bg-slate-900 text-left"
+          className="group relative flex aspect-video w-full items-center justify-center overflow-hidden bg-slate-900 text-left"
         >
           <Video className="size-8 text-slate-600" />
           <VideoLibraryThumbnail src={item.thumbnailUrl} />
@@ -1710,7 +1710,7 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
                     <span className="text-[11px] font-bold text-slate-400">{dateGroup.items.length} 个素材</span>
                     <div className="h-px flex-1 bg-slate-200" />
                   </div>
-                  <div className="flex flex-wrap gap-3 [--video-card-basis:100%] sm:[--video-card-basis:calc((100%-1.5rem)/3)] lg:[--video-card-basis:calc((100%-2.25rem)/4)] xl:[--video-card-basis:calc((100%-3rem)/5)]">
+                  <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
                     {dateGroup.items.map(renderVideoCard)}
                   </div>
                 </section>
