@@ -1,0 +1,101 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { setImmediate as tick } from 'node:timers/promises';
+import { createRenderQueue, createSpeechCoordinator, speechLog } from './speech-coordination.mjs';
+import { createVoiceTransferService } from './voice-transfer.mjs';
+
+test('healthy overlap is unpaced, limited traffic alternates, solo work immediately recovers', async () => {
+  const events = [];
+  const c = createSpeechCoordinator({ record: e => events.push(e), gapMs: 5 });
+  const order = [];
+  await c.scope('asr', 'copy', async () => {
+    const copy = c.current();
+    await c.request('submit', async () => {});
+    const blocked = Promise.withResolvers();
+    const started = Promise.withResolvers();
+    const editor = c.scope('asr', 'editor', async () => {
+      await c.request('submit', async () => {});
+      await assert.rejects(c.request('query', async () => { throw Object.assign(new Error('limited'), { statusCode: 429 }); }));
+      started.resolve();
+      await blocked.promise;
+      await c.request('query', async () => order.push('editor'));
+    });
+    await started.promise;
+    assert.equal(c.current(), copy);
+    const requests = [1, 2].map(() => c.request('query', async () => order.push('copy')));
+    blocked.resolve();
+    await Promise.all([...requests, editor]);
+    await c.request('submit', async () => {});
+  });
+  assert.deepEqual(order, ['copy', 'editor', 'copy']);
+  assert.equal(events[0].overlap, false);
+  assert.equal(events[1].paced, false);
+  assert.equal(events[2].avoidance, true);
+  assert.equal(events.at(-1).paced, false);
+});
+
+test('two slow responses only affect the overlapping resource', async () => {
+  let now = 0;
+  const events = [];
+  const c = createSpeechCoordinator({ now: () => now, record: e => events.push(e) });
+  await c.scope('asr', 'copy', () => c.scope('asr', 'editor', async () => {
+    for (let i = 0; i < 2; i++) await c.request('query', async () => { now += 5000; });
+    await c.scope('voice', 'copy', () => c.request('create', async () => {}));
+    now += 16000;
+    await c.request('query', async () => {});
+  }));
+  assert.deepEqual(events.map(e => e.avoidance), [false, true, false, false]);
+});
+
+for (const timeout of [false, true]) test('deployment releases render slot and ' + (timeout ? 'expires at five minutes' : 'resumes without recloning'), async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'copy-coordination-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const vocalId = 'b'.repeat(24);
+  await writeFile(path.join(dir, vocalId + '_vt_vocal.wav'), 'vocal');
+  const schedule = createRenderQueue();
+  const c = createSpeechCoordinator();
+  const events = [];
+  let now = 0, creates = 0;
+  const service = createVoiceTransferService({
+    uploadTempDir: dir, getConfig: () => ({ aliyunApiKey: 'mock' }), ensureTools: async () => {},
+    deploymentContext: c.current, voiceDeployTimeoutMs: 300000, deployNow: () => now,
+    sleepImpl: async ms => { await tick(); now += ms; },
+    exec: async (_cmd, args) => writeFile(args.at(-1), 'mp3'),
+    aliyunVoiceService: {
+      create: async () => { creates++; return { output: { voice_id: 'test' } }; },
+      synthesize: async ({ beforeSpeech }) => {
+        if (timeout || now < 90000) throw Object.assign(new Error('DEPLOYING'), { statusCode: 409 });
+        await beforeSpeech();
+        events.push('tts');
+        return Buffer.from('wav');
+      },
+    },
+  });
+  const first = schedule(slot => c.scope('voice', 'copy', () => service.synthesizeMp3({ vocalId, text: '测试' }, {}),
+    { ...slot, record: e => events.push(e.status) }));
+  const second = schedule(async () => { assert.equal(now, 60000); events.push('second'); });
+  if (timeout) {
+    await assert.rejects(first, e => e.diagnostic.code === 'voice_deploy_pending');
+    assert.equal(now, 300000);
+    assert.deepEqual(events, ['background', 'second', 'timeout']);
+  } else {
+    await first;
+    assert.deepEqual(events, ['background', 'second', 'ready', 'tts']);
+  }
+  await second;
+  assert.equal(creates, 1);
+  await schedule(async () => events.push('next'));
+});
+
+test('diagnostics use the requested Beijing date range', () => {
+  const db = new DatabaseSync(':memory:');
+  const log = speechLog(() => db);
+  log.record({ source: 'copy', action: 'query' });
+  assert.equal(log.read({ from: '2000-01-01', to: '2000-01-02' }).events.length, 0);
+  assert.equal(log.read({ from: '2000-01-01', to: '2100-01-01' }).events[0].source, 'copy');
+  db.close();
+});

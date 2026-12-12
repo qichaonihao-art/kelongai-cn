@@ -18,7 +18,14 @@ export interface CopyProfile {
   [key: string]: unknown;
 }
 
-export interface CopyOriginalItem {
+export interface CopyOrigin {
+  taskId?: string;
+  candidateId?: string;
+  parentCandidateId?: string;
+  referenceUseId?: string;
+}
+
+export interface CopyOriginalItem extends CopyOrigin {
   learningUsage?: LearningReceipt;
   id: string;
   mode: 'stable' | 'explore';
@@ -43,13 +50,13 @@ export interface CopyRewriteAnalysis {
   [key: string]: unknown;
 }
 
-export interface CopyRewriteVersion {
+export interface CopyRewriteVersion extends CopyOrigin {
   learningUsage?: LearningReceipt;
   version: string;
   content: string;
 }
 
-export interface CopyLibraryItem {
+export interface CopyLibraryItem extends CopyOrigin {
   id: string;
   type: 'original' | 'rewrite';
   profile: CopyProfile;
@@ -237,7 +244,7 @@ export async function generateOriginalCopies(
 
 export async function regenerateCopy(
   profile: CopyProfile,
-  target: { mode: 'stable' | 'explore'; direction: string; targetLength: number },
+  target: { taskId?: string; parentCandidateId?: string; mode: 'stable' | 'explore'; direction: string; targetLength: number },
   opts: { productType?: CopyProductType; extraInfo?: string; forbidden?: string; excludeTexts?: string[] } = {}
 ): Promise<CopyOriginalItem> {
   const productType = opts.productType || profile.productType || 'hanging';
@@ -310,7 +317,7 @@ export async function rewriteCopy(
     if (pollJson?.status === 'done') {
       return {
         analysis: (pollJson?.analysis && typeof pollJson.analysis === 'object' ? pollJson.analysis : {}) as CopyRewriteAnalysis,
-        versions: Array.isArray(pollJson?.versions) ? pollJson.versions.map((v: CopyRewriteVersion) => ({ ...v, learningUsage: pollJson.learningUsage })) : [],
+        versions: Array.isArray(pollJson?.versions) ? pollJson.versions.map((v: CopyRewriteVersion) => ({ ...v, learningUsage: v.learningUsage ?? (v.candidateId ? undefined : pollJson.learningUsage) })) : [],
       };
     }
   }
@@ -349,7 +356,7 @@ export async function fetchLearningContextPreview(profile: {
   }
 }
 
-export async function feedCopyToModelLearning(payload: {
+export async function feedCopyToModelLearning(payload: CopyOrigin & {
   text: string;
   draft?: string;
   original?: string;
@@ -361,7 +368,7 @@ export async function feedCopyToModelLearning(payload: {
     credentials: 'include',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      source: 'copywriting',
+      source: 'copywriting', markAsHit: payload.starred === true, operationId: crypto.randomUUID?.(),
       ...payload,
     }),
   });
@@ -394,7 +401,7 @@ export async function saveCopyLibraryItem(
     method: 'POST',
     credentials: 'include',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(item),
+    body: JSON.stringify({ ...item, operationId: crypto.randomUUID?.() }),
   });
 
   const json = await parseJsonSafely(response);
@@ -412,7 +419,7 @@ export async function updateCopyLibraryItem(
     method: 'PATCH',
     credentials: 'include',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(patch),
+    body: JSON.stringify({ ...patch, operationId: crypto.randomUUID?.() }),
   });
 
   const json = await parseJsonSafely(response);

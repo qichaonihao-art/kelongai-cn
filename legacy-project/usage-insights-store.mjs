@@ -33,7 +33,8 @@ export function createInsightsStore(file) {
   db.prepare("UPDATE reports SET status='queued',attempts=0,next_attempt=0,error='',truncations=1 WHERE status='error' AND error=?")
     .run('建议输出截断，已有建议已保留');
   // In-flight requests interrupted by a restart have unknown outcomes, never invented failures.
-  db.exec("UPDATE operations SET status='unknown',data=json_set(data,'$.outcomeReason','service_restarted') WHERE status IN ('running','queued'); UPDATE reports SET status='queued' WHERE status='running';");
+  // Completed HTTP 202 submission receipts (ended IS NOT NULL) already finished and must not be marked service_restarted.
+  db.exec("UPDATE operations SET status='unknown',data=json_set(data,'$.outcomeReason','service_restarted') WHERE status='running' OR (status='queued' AND ended IS NULL); UPDATE reports SET status='queued' WHERE status='running';");
   function applyEvent(e) {
     if (!e || !MODULES[e.module] || !/^[\w-]{1,100}$/.test(e.id || '')) return;
     const at = Number(e.at) || Date.now();
@@ -82,7 +83,7 @@ export function createInsightsStore(file) {
       const cohortId = 'cohort:' + row.module + ':' + (meta.browser || 'unknown') + ':' + (meta.model || 'unknown');
       const cohort = cohortMap.get(cohortId) || { id: cohortId, module: row.module, browser: meta.browser || 'unknown', model: meta.model || 'unknown', calls: 0, failed: 0, succeeded: 0 };
       cohort.calls++; if (row.status === 'failed') cohort.failed++; if (row.status === 'succeeded') cohort.succeeded++; cohortMap.set(cohortId, cohort);
-      const m = grouped.get(row.module) || { id: row.module, label: MODULES[row.module], calls: 0, succeeded: 0, failed: 0, unknown: 0, cancelled: 0, queued: 0, running: 0, durations: [], waits: [] };
+      const m = grouped.get(row.module) || { id: row.module, label: MODULES[row.module], calls: 0, succeeded: 0, failed: 0, unknown: 0, cancelled: 0, queued: 0, accepted: 0, running: 0, durations: [], waits: [] };
       m.calls++; if (['succeeded', 'failed', 'cancelled', 'queued', 'running'].includes(row.status)) m[row.status]++; else m.unknown++;
       if (row.ended && ['succeeded', 'failed'].includes(row.status)) m.durations.push(row.ended - row.started);
       m.waits.push(row.queued); grouped.set(row.module, m);
@@ -124,7 +125,6 @@ export function createInsightsStore(file) {
       if (e.kind === 'active_time') habits.estimatedActiveMs += Number(d.activeMs) || 0;
       if (e.kind === 'retry') habits.observedRetries++;
     }
-    const modules = [...grouped.values()].map(({ durations, waits, ...m }) => ({ ...m, successRate: m.succeeded + m.failed ? m.succeeded / (m.succeeded + m.failed) : null, p95Ms: p95(durations), queueP95Ms: p95(waits) }));
     const stageStats = [...stages.values()].map(({ durations, ...s }) => ({ ...s, p95Ms: p95(durations) }));
     const flows = [...workflows.values()];
     const flowStats = { observed: flows.length, completed: 0, recovered: 0, failed: 0, cancelled: 0, inProgress: 0, unknown: 0, unresolved: 0, successRate: null };
@@ -147,8 +147,27 @@ export function createInsightsStore(file) {
     flowStats.unresolved = flowStats.observed - flowStats.completed;
     flowStats.successRate = flowStats.completed + flowStats.failed ? flowStats.completed / (flowStats.completed + flowStats.failed) : null;
     const workflowByModule = [...workflowModules.values()].map(m => ({ ...m, successRate: m.completed + m.failed ? m.completed / (m.completed + m.failed) : null }));
-    const unknownBreakdown = { total: 0, linkedToFinalResult: 0, serviceRestarted: 0, responseInterrupted: 0, streamIncomplete: 0, resultNotObserved: 0, unclassified: 0, queuedOperations: rows.filter(o => o.status === 'queued').length, runningOperations: rows.filter(o => o.status === 'running').length };
     const flowMap = new Map(flows.map(f => [f.id, f]));
+    const isSettledSubmission = (row, flow) => {
+      if (row.status !== 'queued' || row.ended === null) return false;
+      if (!parse(row.data).submissionAccepted || !flow) return false;
+      if (['completed', 'failed', 'cancelled'].includes(flow.outcome)) return true;
+      return flow.operations.some(o => o.id !== row.id && !parse(o.data).submissionAccepted && ['succeeded', 'failed', 'cancelled'].includes(o.status) && o.started >= row.started - 5000);
+    };
+    let activeQueuedOperations = 0;
+    let acceptedSubmissions = 0;
+    for (const row of rows) {
+      if (row.status !== 'queued') continue;
+      if (isSettledSubmission(row, flowMap.get(row.workflow))) {
+        acceptedSubmissions++;
+        const m = grouped.get(row.module);
+        if (m) { m.queued = Math.max(0, m.queued - 1); m.accepted++; }
+      } else {
+        activeQueuedOperations++;
+      }
+    }
+    const modules = [...grouped.values()].map(({ durations, waits, ...m }) => ({ ...m, successRate: m.succeeded + m.failed ? m.succeeded / (m.succeeded + m.failed) : null, p95Ms: p95(durations), queueP95Ms: p95(waits) }));
+    const unknownBreakdown = { total: 0, linkedToFinalResult: 0, serviceRestarted: 0, responseInterrupted: 0, streamIncomplete: 0, resultNotObserved: 0, unclassified: 0, queuedOperations: activeQueuedOperations, acceptedSubmissions, runningOperations: rows.filter(o => o.status === 'running').length };
     for (const row of rows.filter(o => o.status === 'unknown')) {
       unknownBreakdown.total++;
       const reason = parse(row.data).outcomeReason;

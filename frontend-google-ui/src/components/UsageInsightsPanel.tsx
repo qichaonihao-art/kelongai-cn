@@ -48,7 +48,7 @@ type Summary = {
   phases: { id: string; module: string; stage: string; count: number; p95Ms: number }[];
   workflows: { observed: number; completed: number; recovered: number; unresolved: number; failed?: number; cancelled?: number; inProgress?: number; unknown?: number };
   workflowByModule?: { id: string; label: string; observed: number; completed: number; failed: number; cancelled: number; inProgress: number; unknown: number }[];
-  unknownBreakdown?: { total: number; linkedToFinalResult: number; serviceRestarted: number; responseInterrupted: number; streamIncomplete: number; resultNotObserved: number; unclassified: number; queuedOperations: number; runningOperations: number };
+  unknownBreakdown?: { total: number; linkedToFinalResult: number; serviceRestarted: number; responseInterrupted: number; streamIncomplete: number; resultNotObserved: number; unclassified: number; queuedOperations: number; acceptedSubmissions?: number; runningOperations: number };
   measurement?: { version: number; note: string; zeroDurationFailureRecords: number };
   habits: {
     visitsByModule: Record<string, number>;
@@ -401,7 +401,11 @@ export default function UsageInsightsPanel({
                 <details className="mt-3 text-xs leading-6 text-(--stats-muted)">
                   <summary className="cursor-pointer font-semibold text-(--stats-cyan)">未知操作的原因与关联结果</summary>
                   <p>共 {summary.unknownBreakdown.total} 条未知操作。其中已有对应流程最终结果 {summary.unknownBreakdown.linkedToFinalResult} 条，重启后待确认 {summary.unknownBreakdown.serviceRestarted} 条，连接中断 {summary.unknownBreakdown.responseInterrupted} 条，流式完成未确认 {summary.unknownBreakdown.streamIncomplete} 条，远端结果超时未观测 {summary.unknownBreakdown.resultNotObserved} 条，历史或原因未分类 {summary.unknownBreakdown.unclassified} 条。</p>
-                  <p>另有排队/已受理操作 {summary.unknownBreakdown.queuedOperations} 条、执行中操作 {summary.unknownBreakdown.runningOperations} 条，不计为未知故障。该明细是操作数，不能当作不同任务数。</p>
+                  <p>
+                    另有真实排队中操作 {summary.unknownBreakdown.queuedOperations} 条、执行中操作 {summary.unknownBreakdown.runningOperations} 条
+                    {summary.unknownBreakdown.acceptedSubmissions ? `（另有 ${summary.unknownBreakdown.acceptedSubmissions} 条异步提交受理回执已关联后续任务）` : ''}
+                    ，不计为未知故障。该明细是操作数，不能当作不同任务数。
+                  </p>
                 </details>
               )}
               {!!summary.measurement?.zeroDurationFailureRecords && <p className="mt-3 text-xs text-(--stats-amber)">存在 {summary.measurement.zeroDurationFailureRecords} 条零耗时失败操作，可能包含旧版重复记录，也可能是立即失败；应结合任务编号核查，未自动删除。</p>}

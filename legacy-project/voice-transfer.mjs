@@ -1,3 +1,4 @@
+import { deploymentWait } from './speech-coordination.mjs';
 import { createHash, randomBytes } from 'node:crypto';
 import { createReadStream, createWriteStream, existsSync } from 'node:fs';
 import { readFile, stat, unlink } from 'node:fs/promises';
@@ -164,6 +165,7 @@ export function createVoiceTransferService({
   separatePollTimeoutMs = SEPARATE_POLL_TIMEOUT_MS,
   voiceDeployPollIntervalMs = VOICE_DEPLOY_POLL_INTERVAL_MS,
   voiceDeployMaxAttempts = VOICE_DEPLOY_MAX_ATTEMPTS,
+  voiceDeployTimeoutMs = 0, deploymentContext, deployNow = Date.now,
   voiceModel = ALIYUN_VOICE_PLUS_MODEL,
   onSeparationUsage = null,
   sleepImpl = sleep,
@@ -817,37 +819,48 @@ export function createVoiceTransferService({
       let wavBuffer = null;
       let deployPolls = 0;
       let transientRetries = 0;
-      while (!wavBuffer) {
-        try {
-          wavBuffer = await aliyunVoiceService.synthesize({
-            apiKey, model: cachedVoice.engineModel, voice: cachedVoice.voiceId,
-            text, enableSsml: body?.enableSsml === true, rate: body?.rate,
-          });
-          if (!wavBuffer) throw fail('阿里云返回空音频，请重试', 502);
-        } catch (error) {
-          const status = Number(error?.statusCode) || 0;
-          const msg = String(error?.message || '');
-          if ((status === 409 || status === 400) && /准备中|尚未准备就绪|未准备就绪|DEPLOYING|not\s+ready/i.test(msg)) {
-            deployPolls += 1;
-            if (deployPolls >= voiceDeployMaxAttempts) {
-              throw Object.assign(fail('音色仍在准备中，已保留音色；稍后重试即可，无需重新分离或重复克隆。', 409), {
-                diagnostic: { code: 'voice_deploy_pending', deployPolls, transientRetries },
-              });
+      const wait = voiceDeployTimeoutMs ? deploymentWait({
+        slot: deploymentContext?.(), timeoutMs: voiceDeployTimeoutMs, now: deployNow,
+        notify: phase => body?.onVoicePreparing?.(deployPolls, phase),
+      }) : null;
+      const pendingError = () => {
+        wait?.report('timeout');
+        return Object.assign(fail('音色仍在准备中，已保留音色；稍后重试即可，无需重新分离或重复克隆。', 409), {
+          diagnostic: { code: 'voice_deploy_pending', deployPolls, transientRetries },
+        });
+      };
+      try {
+        while (!wavBuffer) {
+          if (deployPolls && wait?.expired()) throw pendingError();
+          try {
+            wavBuffer = await aliyunVoiceService.synthesize({
+              apiKey, model: cachedVoice.engineModel, voice: cachedVoice.voiceId,
+              text, enableSsml: body?.enableSsml === true, rate: body?.rate,
+              ...(wait && { beforeSpeech: wait.beforeSpeech, queryTimeout: wait.queryTimeout }),
+            });
+            if (!wavBuffer) throw fail('阿里云返回空音频，请重试', 502);
+          } catch (error) {
+            const status = Number(error?.statusCode) || 0;
+            const msg = String(error?.message || '');
+            if (!wait?.isReady() && (status === 409 || status === 400) && /准备中|尚未准备就绪|未准备就绪|DEPLOYING|not\s+ready/i.test(msg)) {
+              deployPolls += 1;
+              if (wait ? wait.expired() : deployPolls >= voiceDeployMaxAttempts) throw pendingError();
+              if (!wait || (deployPolls === 1 && !wait.isParked())) body?.onVoicePreparing?.(deployPolls);
+              await sleepImpl(wait ? wait.delay() : voiceDeployPollIntervalMs);
+              continue;
             }
-            if (typeof body?.onVoicePreparing === 'function') body.onVoicePreparing(deployPolls);
-            await sleepImpl(voiceDeployPollIntervalMs);
-            continue;
+            if (deployPolls && wait?.expired() && status === 504) throw pendingError();
+            const transient = [429, 500, 502, 503, 504].includes(status) ||
+              /stalled|no data timeout|timeout|temporarily unavailable|internal\s*error|service\s*unavailable|ECONNRESET|ETIMEDOUT|fetch failed/i.test(msg);
+            if (transient && transientRetries < 2) {
+              transientRetries += 1;
+              await sleepImpl(voiceDeployPollIntervalMs * transientRetries);
+              continue;
+            }
+            throw error;
           }
-          const transient = [429, 500, 502, 503, 504].includes(status) ||
-            /stalled|no data timeout|timeout|temporarily unavailable|internal\s*error|service\s*unavailable|ECONNRESET|ETIMEDOUT|fetch failed/i.test(msg);
-          if (transient && transientRetries < 2) {
-            transientRetries += 1;
-            await sleepImpl(voiceDeployPollIntervalMs * transientRetries);
-            continue;
-          }
-          throw error;
         }
-      }
+      } finally { wait?.close(); }
 
       const outputId = randomBytes(10).toString('hex');
       const tempWavPath = path.join(uploadTempDir, `${outputId}_vt_tts.wav`);

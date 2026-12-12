@@ -46,6 +46,7 @@ import {
   saveCopyLibraryItem,
   updateCopyLibraryItem,
   type CopyLibraryItem,
+  type CopyOrigin,
   type CopyOriginalItem,
   type CopyProductType,
   type CopyProfile,
@@ -61,6 +62,10 @@ import {
   saveUploadHistory,
   type UploadHistorySummaryItem,
 } from '@/src/lib/uploadHistory';
+
+function originOf({ taskId, candidateId, parentCandidateId, referenceUseId }: CopyOrigin) {
+  return { taskId, candidateId, parentCandidateId, referenceUseId };
+}
 
 interface CopywritingPageProps {
   onBack: () => void;
@@ -717,12 +722,12 @@ export default function CopywritingPage({
       const excludeTexts = originalResults.filter((r) => r.id !== item.id).map((r) => r.fullText);
       const next = await regenerateCopy(
         profile,
-        { mode: item.mode, direction: item.direction, targetLength: item.targetLength },
+        { taskId: item.taskId, parentCandidateId: item.candidateId, mode: item.mode, direction: item.direction, targetLength: item.targetLength },
         { productType, extraInfo, forbidden, excludeTexts }
       );
       setOriginalResults((prev) =>
         prev.map((row) =>
-          row.id === item.id
+          row.id === item.id && row.candidateId === item.candidateId
             ? { ...next, id: item.id, initialDraft: next.fullText, isLiked: false, savedId: null, learnedState: 'idle' }
             : row
         )
@@ -783,6 +788,7 @@ export default function CopywritingPage({
         setNotice('已更新文案库中的稿件');
       } else {
         const saved = await saveCopyLibraryItem({
+          ...originOf(item),
           type: 'original',
           profile,
           imageThumb,
@@ -795,7 +801,7 @@ export default function CopywritingPage({
           isLiked: item.isLiked,
           model: 'doubao',
         });
-        setOriginalResults((prev) => prev.map((r) => (r.id === item.id ? { ...r, savedId: saved.id } : r)));
+        setOriginalResults((prev) => prev.map((r) => (r.id === item.id && r.candidateId === item.candidateId ? { ...r, savedId: saved.id } : r)));
         setNotice('已存入文案库');
       }
     } catch (e) {
@@ -815,6 +821,7 @@ export default function CopywritingPage({
         setNotice('已更新文案库中的仿写稿件');
       } else {
         const saved = await saveCopyLibraryItem({
+          ...originOf(item),
           type: 'rewrite',
           profile,
           imageThumb,
@@ -828,7 +835,7 @@ export default function CopywritingPage({
           isLiked: item.isLiked,
           model: 'doubao',
         });
-        setRewriteResults((prev) => prev.map((r, i) => (i === idx ? { ...r, savedId: saved.id } : r)));
+        setRewriteResults((prev) => prev.map((r, i) => (i === idx && r.candidateId === item.candidateId ? { ...r, savedId: saved.id } : r)));
         setNotice('已存入文案库');
       }
     } catch (e) {
@@ -838,13 +845,14 @@ export default function CopywritingPage({
 
   async function handleFeedToLearning(
     key: string,
-    payload: { text: string; draft: string; original?: string; starred: boolean },
+    payload: CopyOrigin & { text: string; draft: string; original?: string; starred: boolean },
     onSuccess: (state: 'learned' | 'starred') => void
   ) {
     setFeedingKey(key);
     setError('');
     try {
       await feedCopyToModelLearning({
+        ...originOf(payload),
         text: payload.text,
         draft: payload.draft !== payload.text ? payload.draft : undefined,
         original: payload.original,
@@ -1373,10 +1381,10 @@ export default function CopywritingPage({
                     onFeedLearning={(starred) =>
                       void handleFeedToLearning(
                         `orig-${item.id}`,
-                        { text: item.fullText, draft: item.initialDraft, starred },
+                        { ...originOf(item), text: item.fullText, draft: item.initialDraft, starred },
                         (state) =>
                           setOriginalResults((prev) =>
-                            prev.map((r) => (r.id === item.id ? { ...r, learnedState: state } : r))
+                            prev.map((r) => (r.id === item.id && r.candidateId === item.candidateId ? { ...r, learnedState: state } : r))
                           )
                       )
                     }
@@ -1459,10 +1467,10 @@ export default function CopywritingPage({
                     onFeedLearning={(starred) =>
                       void handleFeedToLearning(
                         `rew-${idx}`,
-                        { text: item.content, draft: item.initialDraft, original: rewriteSource, starred },
+                        { ...originOf(item), text: item.content, draft: item.initialDraft, original: rewriteSource, starred },
                         (state) =>
                           setRewriteResults((prev) =>
-                            prev.map((r, i) => (i === idx ? { ...r, learnedState: state } : r))
+                            prev.map((r, i) => (i === idx && r.candidateId === item.candidateId ? { ...r, learnedState: state } : r))
                           )
                       )
                     }
@@ -1533,7 +1541,8 @@ export default function CopywritingPage({
                                 void feedCopyToModelLearning({
                                   text: item.fullText,
                                   product: { name: item.profile?.name },
-                                  starred: item.isLiked,
+                                  ...originOf(item),
+                                  starred: false,
                                 }).then(() => setNotice('已存入「模型学习」'))
                               }
                               className="cursor-pointer rounded-lg border border-teal-200 bg-teal-50/70 px-2.5 py-1 text-xs font-medium text-teal-800 hover:bg-teal-100"

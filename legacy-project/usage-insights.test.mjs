@@ -406,6 +406,31 @@ test('unknown operation reasons do not turn linked final results or accepted wor
   } finally { store.close(); }
 });
 
+test('settled HTTP 202 submission receipts are separated from active queued operations', () => {
+  const store = createInsightsStore(':memory:');
+  try {
+    // Completed copy_transfer workflow: HTTP 202 analyze + render receipts paired with finished background jobs.
+    emit(store, 'start', { operation: 'req-analyze', workflow: 'wf-1', stage: '/api/copy-transfer/analyze' }, base);
+    emit(store, 'finish', { operation: 'req-analyze', status: 'queued', meta: { httpStatus: 202, submissionAccepted: true } }, base + 20);
+    emit(store, 'start', { operation: 'job-analyze', workflow: 'wf-1', stage: '文案分析', queued: true }, base + 25);
+    emit(store, 'finish', { operation: 'job-analyze', status: 'succeeded' }, base + 2000);
+    emit(store, 'start', { operation: 'req-render', workflow: 'wf-1', stage: '/api/copy-transfer/render', terminal: true }, base + 3000);
+    emit(store, 'finish', { operation: 'req-render', status: 'queued', meta: { httpStatus: 202, submissionAccepted: true } }, base + 3010);
+    emit(store, 'start', { operation: 'job-render', workflow: 'wf-1', stage: '成品输出', queued: true, terminal: true }, base + 3015);
+    emit(store, 'finish', { operation: 'job-render', status: 'succeeded' }, base + 6000);
+
+    // Genuinely still-queued background job in another workflow.
+    emit(store, 'start', { operation: 'job-still-waiting', workflow: 'wf-2', stage: '文案分析', queued: true }, base + 7000);
+
+    const s = store.summary(day, day);
+    const mod = s.modules.find(m => m.id === 'copy_transfer');
+    assert.equal(mod.queued, 1);
+    assert.equal(mod.accepted, 2);
+    assert.equal(s.unknownBreakdown.queuedOperations, 1);
+    assert.equal(s.unknownBreakdown.acceptedSubmissions, 2);
+  } finally { store.close(); }
+});
+
 test('new suggestions require existing capability, specific gap and missing evidence without replacing reviewed reports', () => {
   const store = createInsightsStore(':memory:');
   try {

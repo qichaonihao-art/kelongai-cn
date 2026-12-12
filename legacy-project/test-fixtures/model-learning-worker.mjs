@@ -14,6 +14,6 @@ globalThis.fetch = async (_url, options) => new Promise((resolve, reject) => {
   const cleanup = () => { parentPort.off('message', respond); options.signal.removeEventListener('abort', abort); };
   parentPort.on('message', respond);
   options.signal.addEventListener('abort', abort, { once: true });
-  parentPort.postMessage({ type: 'test-call' });
+  parentPort.postMessage({ type: 'test-call', input: options.body });
 });
 await import('../model-learning.mjs');

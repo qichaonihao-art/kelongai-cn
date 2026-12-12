@@ -26,7 +26,8 @@ test('retrieval isolates product categories, disabled and uncertain entries; bou
   const records = [row('table', 'ready', analysis('曾国藩')), row('wall', 'ready', analysis('曾国藩', '挂画')), row('off', 'disabled', analysis('曾国藩')), row('review', 'review', analysis('曾国藩'))];
   const context = JSON.parse(buildLearningContext(records, { target: { name: '曾国藩摆台' } }));
   assert.deepEqual(context.examples.map(x => x.recordId), ['table']);
-  assert.ok(context.teamWriting.includes('短句，顺口'));
+  assert.deepEqual(context.teamWriting, []); // already present in the only matching example
+  assert.ok(context.examples[0].rules.includes('短句，顺口'));
   assert.equal(buildLearningContext(records.filter(r => r.status !== 'ready'), {}), '');
   assert.ok(buildLearningContext(Array.from({ length: 50 }, (_, i) => row(String(i), 'ready', { ...analysis('曾国藩'), expressions: ['长'.repeat(1400)] })), { target: { name: '曾国藩' } }).length <= 3200);
 });
@@ -115,7 +116,8 @@ test('copy render captures before/after only on success and isolates a broken le
   assert.equal(captured[0].original, '这款摆台放在桌上真耐看。');
   assert.equal(captured[0].draft, captured[0].text);
   await service.render({ ...body, humanConfirmed: true }, {});
-  assert.equal(captured[1].learnable, true);
+  assert.equal(captured[1].learnable, false); // unversioned legacy confirmation
+  assert.equal(captured[1].confirmation, 'unknown');
   brokenRender = true;
   await assert.rejects(service.render(body, {}), /render failed/);
   assert.equal(captured.length, 2);
@@ -142,8 +144,8 @@ test('retrieval never matches unrelated same-category products via JSON keys and
   });
 
   // Same category (挂画) but unrelated product must NOT match in examples!
-  const unrelatedCtx = JSON.parse(buildLearningContext([zengWall], { target: { name: '招财锦鲤挂画', material: '晶瓷', structure: '铝合金框', scenes: '玄关' } }));
-  assert.deepEqual(unrelatedCtx.examples, []);
+  const unrelatedCtx = buildLearningContext([zengWall], { target: { name: '招财锦鲤挂画', material: '晶瓷', structure: '铝合金框', scenes: '玄关' } });
+  assert.equal(unrelatedCtx, '');
 
   // Same theme (曾国藩) across different category (挂画 -> 摆台): not in examples, but blueprint shared via crossCategoryIdeas.
   const crossCtx = JSON.parse(buildLearningContext([zengWall, shanshuiWall], { target: { name: '曾国藩摆台', usage: '摆在书桌' } }));
@@ -351,7 +353,7 @@ test('playbook synthesis shares foreground priority and single concurrency; inva
 });
 
 
-test('starred samples get top retrieval priority, diffPreferences flow into avoidAiTone, and manual copywriting capture works', async t => {
+test('starred samples get top retrieval priority, diffPreferences remain with their own example, and manual copywriting capture works', async t => {
   const root = await mkdtemp(path.join(tmpdir(), 'model-learning-v3-'));
   const service = createModelLearning({ runtimeStateDir: root, apiKey: '', baseUrl: '' });
   t.after(async () => { await service.close(); await rm(root, { recursive: true, force: true }); });
@@ -395,7 +397,7 @@ test('starred samples get top retrieval priority, diffPreferences flow into avoi
   const ctx = JSON.parse(service.creativeContext({ target: { name: '曾国藩摆台', category: '摆件' } }));
   assert.equal(ctx.examples[0].recordId, second.id);
   assert.equal(ctx.examples[0].starred, true);
-  assert.ok(ctx.avoidAiTone.includes('少用“彰显尊贵气质”，改成家常大白话'));
+  assert.ok(ctx.examples[0].diffPreferences.includes('少用“彰显尊贵气质”，改成家常大白话'));
 
   // Toggle star off via star action.
   const toggled = await service.request('star', { id: second.id, starred: false });
@@ -416,8 +418,9 @@ test('reference provenance follows the final bounded payload and preview never r
   assert.deepEqual(selection.references.filter(r => r.referenceType === 'example').map(r => r.id), JSON.parse(raw).examples.map(r => r.recordId));
   assert.ok(selection.references.every(r => r.id !== 'disabled'));
   const large = rows.map(r => ({ ...r, analysis: { ...r.analysis, expressions: ['长'.repeat(4000)] } }));
-  const bounded = JSON.parse(buildLearningContext(large, { target: { name: '五路财神摆件' } }, { onSelection: value => { selection = value; } }));
-  assert.equal(selection.references.filter(r => r.referenceType === 'example').length, bounded.examples.length);
+  const bounded = buildLearningContext(large, { target: { name: '五路财神摆件' } }, { onSelection: value => { selection = value; } });
+  assert.equal(bounded, '');
+  assert.deepEqual(selection.references, []);
   buildLearningContext([], {}, { onSelection: value => { selection = value; } });
   assert.equal(selection.selectionStatus, 'no_enabled_reference');
 });

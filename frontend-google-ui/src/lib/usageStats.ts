@@ -202,3 +202,33 @@ export async function savePricingOverrides(overrides: Record<string, number | nu
   }
   return Array.isArray(json.items) ? json.items : [];
 }
+
+export interface ProviderAccountBalance {
+  provider: 'volcengine' | 'aliyun';
+  label: string;
+  status: 'ok' | 'unconfigured' | 'error';
+  availableBalance?: number;
+  cashBalance?: number;
+  arrearsBalance?: number;
+  creditLimit?: number;
+  currency?: string;
+  envHint?: string;
+  error?: string;
+}
+
+export interface AccountBalancesResponse {
+  ok: boolean;
+  fetchedAt: string;
+  fromCache?: boolean;
+  accounts: ProviderAccountBalance[];
+}
+
+export async function fetchAccountBalances(forceRefresh = false): Promise<AccountBalancesResponse> {
+  const url = forceRefresh ? '/api/usage-stats/balances?refresh=1' : '/api/usage-stats/balances';
+  const response = await fetch(url, { credentials: 'include' });
+  const json = await response.json().catch(() => null);
+  if (!response.ok || !json?.ok) {
+    throw new Error(json?.error || `读取账户余额失败（HTTP ${response.status}）`);
+  }
+  return json as AccountBalancesResponse;
+}

@@ -110,3 +110,26 @@ assert.equal(diarizedSubmit.audio.rate, undefined);
 assert.equal(diarizedSubmit.audio.channel, undefined);
 
 console.log('volc asr tests passed');
+
+// Both clients share one ASR endpoint. A rejected submit must reuse its request id.
+const accepted = globalThis.fetch;
+const rejectedIds = [];
+let rejectOnce = true;
+globalThis.fetch = async (url, init) => {
+  if (String(url).endsWith('/submit') && JSON.parse(init.body).request.enable_speaker_info) {
+    rejectedIds.push(init.headers['X-Api-Request-Id']);
+    if (rejectOnce) {
+      rejectOnce = false;
+      return new Response('', { status: 429 });
+    }
+  }
+  return accepted(url, init);
+};
+const concurrent = await Promise.all([true, false].map(diarizationEnabled => transcribeAudioWithVolcWordTimestamps({
+  audioUrl: 'https://example.test/mock.wav', diarizationEnabled, requireWords: false,
+  parentDeadlineAt: Date.now() + 15000,
+})));
+assert.equal(rejectedIds.length, 2);
+assert.equal(rejectedIds[0], rejectedIds[1]);
+assert.ok(concurrent.every(result => result.length === 2));
+console.log('concurrent ASR retry passed');

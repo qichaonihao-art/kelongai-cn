@@ -11,10 +11,13 @@ import { createCopyTransferService } from './copy-transfer.mjs';
 import { scheduleProtectedCleanup } from './media-lifetime.mjs';
 import { inspectCopyEditResponse } from './copy-edit-response.mjs';
 import { createUsageInsights } from './usage-insights.mjs';
+import { bindCandidate, textHash } from './learning-evidence.mjs';
 import { createModelLearning } from './model-learning.mjs';
 import { createCreativeOpeningCollector } from './creative-opening-collector.mjs';
+import { createAccountBalanceService } from './account-balances.mjs';
 import { createCreativeOpeningStore } from './creative-opening-store.mjs';
 import { createCopyTransferTemplateStore } from './copy-transfer-templates.mjs';
+import { createRenderQueue, createSpeechCoordinator, speechLog } from './speech-coordination.mjs';
 import { createUsageStatsService, estimateTokensFromText } from './usage-stats.mjs';
 import { replacementProductFromPrompt, validateReplacementPrompt, replacementStructureRule } from './product-replacement.mjs';
 import { createServer } from 'node:http';
@@ -2207,6 +2210,8 @@ function parseJsonString(value, fallback = null) {
 
 // --- Collection Module Database ---
 
+const speechEvents = speechLog(getCollectionDb);
+const speech = createSpeechCoordinator({ record: speechEvents.record });
 const usageStatsService = createUsageStatsService({ getDb: getCollectionDb });
 const videoTaskUsageMeta = new Map();
 function rememberVideoTaskUsageMeta(taskId, meta) {
@@ -5712,6 +5717,10 @@ function sanitizeCopyLibraryItem(input, previous = {}, options = {}) {
   const now = new Date().toISOString();
   const createdAt = readValue(input?.createdAt, previous?.createdAt) || now;
   return {
+    ...Object.fromEntries(['candidateId','taskId','parentCandidateId','referenceUseId'].flatMap(key => {
+      const value = previous?.[key] || input?.[key];
+      return typeof value === 'string' && /^[a-zA-Z0-9_-]{1,100}$/.test(value) ? [[key,value]] : [];
+    })),
     id: readValue(input?.id, previous?.id) || randomBytes(8).toString('hex'),
     type: readValue(input?.type, previous?.type) === 'rewrite' ? 'rewrite' : 'original',
     profile: input?.profile && typeof input.profile === 'object' ? input.profile : (previous?.profile || {}),
@@ -11347,7 +11356,23 @@ function normalizeVolcAsrSentences(payload, { requireWords = true } = {}) {
   return sentences;
 }
 
-async function transcribeAudioWithVolcWordTimestamps({
+async function transcribeAudioWithVolcWordTimestamps(options) {
+  const source = options.diarizationEnabled ? 'copy' : 'editor';
+  const started = Date.now();
+  return speech.scope('volc_asr', source, async () => {
+    let status = 'failed';
+    try {
+      const result = await recognizeVolcAudio(options);
+      status = 'ok';
+      return result;
+    } finally {
+      speechEvents.record({ source, resource: 'volc_asr', action: 'recognition', status,
+        ms: Date.now() - started, overlap: !!speech.current().overlap });
+    }
+  });
+}
+
+async function recognizeVolcAudio({
   audioUrl,
   text = '',
   contextText = '',
@@ -11380,7 +11405,10 @@ async function transcribeAudioWithVolcWordTimestamps({
     try { payload = raw ? JSON.parse(raw) : {}; } catch {}
     const statusCode = String(response.headers.get('x-api-status-code') || payload?.header?.code || '');
     const message = response.headers.get('x-api-message') || payload?.header?.message || '';
-    if (!response.ok) throw new Error(`${stage}失败：${message || `HTTP ${response.status}`}`);
+    if (!response.ok || !['20000000', '20000001', '20000002', '20000003'].includes(statusCode)) {
+      throw Object.assign(new Error(`${stage}失败：${message || statusCode || `HTTP ${response.status}`}`),
+        { statusCode: response.ok ? statusCode : response.status });
+    }
     return { statusCode, message, payload };
   };
   const context = buildVolcAsrContext(text, contextText);
@@ -11397,7 +11425,16 @@ async function transcribeAudioWithVolcWordTimestamps({
   const audioConfig = useDefaultWavParams
     ? { url: audioUrl, format: 'wav', language: 'zh-CN', rate: 16000, bits: 16, channel: 1 }
     : { url: audioUrl, format: 'wav', language: 'zh-CN' };
-  const submitted = await readResponse(await request(VOLC_ASR_SUBMIT_URL, {
+  const callAsr = async (action, url, options, stage) => {
+    const send = () => speech.request(action, async () => readResponse(await request(url, options), stage));
+    try { return await send(); }
+    catch (error) {
+      if (error.statusCode !== 429 || Date.now() + 1500 >= deadline) throw error;
+      await sleep(1000);
+      return send();
+    }
+  };
+  const submitted = await callAsr('submit', VOLC_ASR_SUBMIT_URL, {
     method: 'POST',
     headers: { ...headers, 'X-Api-Sequence': '-1' },
     body: JSON.stringify({
@@ -11405,15 +11442,15 @@ async function transcribeAudioWithVolcWordTimestamps({
       audio: audioConfig,
       request: requestConfig
     })
-  }), '提交火山字幕识别');
+  }, '提交火山字幕识别');
   if (submitted.statusCode !== '20000000') {
     throw new Error(`提交火山字幕识别失败：${submitted.message || submitted.statusCode || '未知错误'}`);
   }
   while (Date.now() < deadline) {
     await sleep(Math.min(SUBTITLE_ALIGN_POLL_INTERVAL_MS, Math.max(0, deadline - Date.now())));
-    const queried = await readResponse(await request(VOLC_ASR_QUERY_URL, {
+    const queried = await callAsr('query', VOLC_ASR_QUERY_URL, {
       method: 'POST', headers, body: '{}'
-    }), '查询火山字幕识别');
+    }, '查询火山字幕识别');
     if (queried.statusCode === '20000000') {
       const result = normalizeVolcAsrSentences(queried.payload, { requireWords });
       const lastEndMs = result.reduce((max, item) => Math.max(max, Number(item.end_time) || 0), 0);
@@ -14444,6 +14481,15 @@ function parseVolcFrame(buffer) {
 }
 
 const rawAliyunVoiceService = createAliyunVoiceService({
+  async enrollmentRequest(action, send) {
+    try { return await speech.request(action, send); }
+    catch (error) {
+      // Retry only an explicit refusal, never an ambiguous create timeout.
+      if (!speech.current() || error.statusCode !== 429) throw error;
+      await sleep(1000);
+      return speech.request(action, send);
+    }
+  },
   apiBase: process.env.ALIYUN_VOICE_API_BASE_URL || process.env.DASHSCOPE_API_BASE_URL || undefined,
   publishSample: async (sample, req) => createPublicMediaUrl({
     file: new File([sample.buffer], sample.name, { type: sample.mimeType }), req,
@@ -20443,7 +20489,10 @@ async function runCopyGenerateTask(task, { provider, apiKey, model, profile, pro
       }
     }
 
-    copies.forEach((c, index) => { c.id = `copy-${index + 1}`; });
+    copies.forEach((c, index) => {
+      Object.assign(c, bindCandidate(c, task.id), { id: `copy-${index + 1}` });
+    });
+    modelLearning.registerGenerated(copies.map(c => textHash(c.fullText)), 'original');
 
     task.copies = copies;
     task.error = '';
@@ -20587,7 +20636,7 @@ ${learningSection}
       const parsed = parseStructuredJson(answer);
       return {
         analysis: parsed?.analysis && typeof parsed.analysis === 'object' ? parsed.analysis : {},
-        versions: Array.isArray(parsed?.versions) ? parsed.versions : [],
+        versions: normalizeRewriteVersions(parsed?.versions).map(v => bindCandidate(v, task.id, null, task.learningUsage)),
         answer
       };
     };
@@ -20595,7 +20644,7 @@ ${learningSection}
     console.log('[doubao copy] rewrite request start', { requestId, originalLength: countChars(originalText) });
 
     let result = await withRetryOnce(() => build());
-    let versions = normalizeRewriteVersions(result.versions);
+    let versions = result.versions;
     if (!versions.length) {
       throw Object.assign(new Error('模型未返回有效仿写版本'), { rawText: result.answer });
     }
@@ -20604,7 +20653,7 @@ ${learningSection}
     if (tooSimilar.length) {
       console.warn('[doubao copy] rewrite similarity retry', { requestId, count: tooSimilar.length });
       const retry = await withRetryOnce(() => build());
-      const retryVersions = normalizeRewriteVersions(retry.versions);
+      const retryVersions = retry.versions;
       if (retryVersions.length) {
         versions = versions.map((v) => {
           const replacement = retryVersions.find((rv) => rv.version === v.version);
@@ -20617,7 +20666,7 @@ ${learningSection}
     const materialViolations = Array.from(new Set(versions.flatMap((version) => copyMaterialViolations(version.content, normalizedProductType))));
     if (materialViolations.length) {
       const retry = await withRetryOnce(() => build(`\n\n【材质修正】上一次版本出现了禁止材质或形态冲突词：${materialViolations.join('、')}。请重新输出全部3版，产品形态与材质只能按“${copyProductMaterial(normalizedProductType)}”表达。`));
-      const retryVersions = normalizeRewriteVersions(retry.versions);
+      const retryVersions = retry.versions;
       if (retryVersions.length) versions = retryVersions;
     }
     const remainingMaterialViolations = Array.from(new Set(versions.flatMap((version) => copyMaterialViolations(version.content, normalizedProductType))));
@@ -20626,6 +20675,7 @@ ${learningSection}
     }
 
     console.log('[doubao copy] rewrite done', { requestId, count: versions.length });
+    modelLearning.registerGenerated(versions.map(v => textHash(v.content)), 'rewrite');
     task.result = { analysis: result.analysis, versions };
     task.progress.completed = 1;
     task.error = '';
@@ -20711,7 +20761,9 @@ async function handleCopyRegenerate(req, res) {
       .filter((t) => typeof t === 'string' && t.trim());
 
     console.log('[doubao copy] regenerate request start', { requestId, productType, direction, targetLength });
-    const copy = await generateSingleCopy({
+    const taskId = /^copytask-[a-f0-9]{16}$/.test(target.taskId) ? target.taskId : `copytask-${randomBytes(8).toString('hex')}`;
+    const copy = bindCandidate(await generateSingleCopy({
+      taskId,
       provider: 'doubao',
       apiKey,
       model: DEFAULT_DOUBAO_MULTIMODAL_MODEL,
@@ -20724,7 +20776,8 @@ async function handleCopyRegenerate(req, res) {
       directionBrief: `沿用「${direction}」方向重新创作，但与现有文案明显不同。`,
       targetLength,
       excludeTexts
-    });
+    }), taskId, target.parentCandidateId);
+    modelLearning.registerGenerated([textHash(copy.fullText)], 'regenerate');
     const chars = countChars(copy.fullText);
 
     console.log('[doubao copy] regenerate done', { requestId, chars });
@@ -20766,6 +20819,9 @@ async function handleCopyLibraryCreate(req, res) {
       return;
     }
     const items = await saveCopyLibrary([item, ...library.items]);
+    modelLearning.recordSave({ candidateId:item.candidateId, parentCandidateId:item.parentCandidateId,
+      taskId:item.taskId, referenceUseId:item.referenceUseId, libraryId:item.id,
+      operationId:body.operationId || item.id, hash:textHash(item.fullText) });
     sendJson(res, 200, { ok: true, item: items.find((i) => i.id === item.id) || item });
   } catch (error) {
     console.error('[copy library] create failed', { message: error?.message || '' });
@@ -20784,6 +20840,9 @@ async function handleCopyLibraryUpdate(req, res, id) {
     }
     const item = sanitizeCopyLibraryItem({ ...body, id }, existing, { touch: true });
     const items = await saveCopyLibrary(library.items.map((i) => (i.id === id ? item : i)));
+    modelLearning.recordSave({ candidateId:item.candidateId, parentCandidateId:item.parentCandidateId,
+      taskId:item.taskId, referenceUseId:item.referenceUseId, libraryId:item.id,
+      operationId:body.operationId || item.id, hash:textHash(item.fullText) });
     sendJson(res, 200, { ok: true, item: items.find((i) => i.id === id) || item });
   } catch (error) {
     console.error('[copy library] update failed', { message: error?.message || '' });
@@ -23364,7 +23423,8 @@ const copyVoiceService = createVoiceTransferService({
   }),
   scheduleCleanup: scheduleCopyTransferCleanup,
   separatePollTimeoutMs: 8 * 60 * 1000,
-  voiceDeployMaxAttempts: 30,
+  voiceDeployTimeoutMs: 300_000,
+  deploymentContext: speech.current,
   registerMimeType: (name, mime) => { clipSourceMimeTypes.set(name, mime); markCopyTransferMedia(name); },
   unregisterMimeType: (name) => clipSourceMimeTypes.delete(name),
   sanitizeFileName,
@@ -23398,6 +23458,15 @@ usageInsights = createUsageInsights({
     return 'build-' + hash.digest('hex').slice(0, 12);
   })(),
   onUsage: usage => usageStatsService.recordUsage({ category: 'text', subType: 'usage_insights', provider: 'deepseek', model: 'deepseek-flash', status: 'succeeded', inputTokens: Number(usage.prompt_tokens) || 0, outputTokens: Number(usage.completion_tokens) || 0, unit: 'token' }),
+});
+
+const accountBalanceService = createAccountBalanceService({
+  getCredentials: () => ({
+    volcAccessKey: readValue(process.env.VOLC_BILLING_ACCESS_KEY || process.env.VOLCENGINE_BILLING_ACCESS_KEY),
+    volcSecretKey: readValue(process.env.VOLC_BILLING_SECRET_KEY || process.env.VOLCENGINE_BILLING_SECRET_KEY),
+    aliyunAccessKeyId: readValue(process.env.ALIYUN_BILLING_ACCESS_KEY_ID || process.env.ALIYUN_ACCESS_KEY_ID),
+    aliyunAccessKeySecret: readValue(process.env.ALIYUN_BILLING_ACCESS_KEY_SECRET || process.env.ALIYUN_ACCESS_KEY_SECRET),
+  }),
 });
 
 const creativeOpeningCollector = createCreativeOpeningCollector({
@@ -23509,7 +23578,7 @@ const copyTransferService = createCopyTransferService({
           model: DEFAULT_DOUBAO_LITE_MODEL,
           stream: false,
           reasoning: { effort: reasoningEffort },
-          max_output_tokens: 8192,
+          max_output_tokens: attempt > 1 ? 12288 : 8192,
           text: { format: { type: 'json_object' } },
           input,
         }),
@@ -23611,7 +23680,7 @@ function enqueueVoiceSeparation(body, req) {
   return { jobId: id, status: job.status };
 }
 const copyTransferTemplateStore = createCopyTransferTemplateStore({ runtimeStateDir: RUNTIME_STATE_DIR });
-let copyTransferQueue = Promise.resolve();
+const scheduleCopyRender = createRenderQueue();
 const copyTransferAnalysisQueue = [];
 let activeCopyTransferAnalyses = 0;
 const MAX_COPY_TRANSFER_ANALYSES = 4;
@@ -23659,6 +23728,10 @@ function enqueueCopyTransferJob(task, { analysis = false, request } = {}) {
       job.error = message.startsWith(`${job.stage}：`) ? message : `${job.stage === '排队等待' ? '处理任务' : job.stage}：${message}`;
       job.status = 'failed';
       console.warn('[copy-transfer] task failed', { jobId: id, stage: job.stage, elapsedMs: Date.now() - job.createdAt, error: job.error });
+      if (error?.errorCode) {
+        job.errorCode = error.errorCode;
+        job.sentenceIndex = error.sentenceIndex;
+      }
       usageStatsService.recordError({
         module: 'copy_transfer',
         provider: job.stage.includes('阿里云') ? 'aliyun' : 'volcengine',
@@ -23666,13 +23739,14 @@ function enqueueCopyTransferJob(task, { analysis = false, request } = {}) {
         stage: job.stage,
         httpStatus: Number(error?.statusCode) || 0,
         message: job.error,
-        diagnostic: { ...error?.diagnostic, operationId: 'job-' + id },
+        diagnostic: { ...error?.diagnostic, errorCode: job.errorCode, sentenceIndex: job.sentenceIndex, operationId: 'job-' + id },
       });
       job.diagnostic = error?.diagnostic;
     } finally {
       job.finishedAt = Date.now();
       usageInsights.jobFinished(id, job.status === 'completed' ? 'succeeded' : 'failed', job.result, job.diagnostic);
       modelLearning.foreground(-1);
+      if (!analysis) speech.current()?.record({ action: 'job', status: job.status, ms: job.finishedAt - job.createdAt, overlap: !!speech.current()?.overlap });
       setTimeout(() => copyTransferJobs.delete(id), 2 * 60 * 60 * 1000).unref?.();
     }
   };
@@ -23680,7 +23754,12 @@ function enqueueCopyTransferJob(task, { analysis = false, request } = {}) {
     copyTransferAnalysisQueue.push(run);
     drainCopyTransferAnalyses();
   } else {
-    copyTransferQueue = copyTransferQueue.then(run, run);
+    void scheduleCopyRender(slot => speech.scope('aliyun_voice', 'copy', run, {
+      job: 'job-' + id,
+      park() { slot.park(); job.background = true; },
+      async resume() { await slot.resume(); job.background = false; },
+      record(event) { speechEvents.record({ resource: 'aliyun_voice', source: 'copy', job: 'job-' + id, ...event }); },
+    }));
   }
   return { jobId: id, status: job.status };
 }
@@ -23704,6 +23783,7 @@ async function handleCopyTransferRoute(req, res, url) {
       const body = await readRequestBody(req);
       sendJson(res, 202, enqueueCopyTransferJob(async (progress) => {
         const result = await copyTransferService.analyze(body, progress);
+        modelLearning.registerGenerated([textHash(result.sentences.map(s => s.revised).join('\n'))], 'copy-transfer');
         for (const speaker of result.speakers) markCopyTransferMedia(speaker.vocalUrl);
         return result;
       }, { analysis: true, request: req }));
@@ -23745,7 +23825,7 @@ async function handleCopyTransferRoute(req, res, url) {
     } else if (req.method === 'GET' && url.pathname.startsWith('/api/copy-transfer/job/')) {
       const id = url.pathname.slice('/api/copy-transfer/job/'.length);
       const job = copyTransferJobs.get(id);
-      sendJson(res, job ? 200 : 404, job ? { status: job.status, stage: job.stage, percent: job.percent, result: job.result, error: job.error } : { error: '任务已过期' });
+      sendJson(res, job ? 200 : 404, job ? { status: job.status, stage: job.stage, percent: job.percent, background: !!job.background, result: job.result, error: job.error, errorCode: job.errorCode, sentenceIndex: job.sentenceIndex } : { error: '任务已过期' });
     } else {
       sendJson(res, 404, { error: '文案转移接口不存在' });
     }
@@ -23984,6 +24064,7 @@ const server = createServer(async (req, res) => {
           environment: { build: usageInsights.version, node: process.version, platform: process.platform, hostPressure: sampleHostPressure(), processMemory: process.memoryUsage(), disk },
           faults: errors, faultCompleteness: { total: errors.summary.totalErrors, included: errors.recentErrors.length, truncated: errors.summary.totalErrors > errors.recentErrors.length },
           insights, learningReferences, modelLearningHealth, costSummary, creativeBreakdown,
+          speechCoordination: speechEvents.read(errors.range),
           interpretation: ['故障计数不等于独立失败任务数；需结合流程编号及最终结果', '未确认结果保留为未知，不应据此判定已恢复或人为放弃', '历史未采集的信息无法补回；导出若达到上限会标明数量，缩小日期可获取更完整明细', '资源快照为导出时观测；不能当作历史故障发生时的资源状态', '本包用于人工或模型分析，不授权自动改代码或上线'],
         });
       } else if (req.method === 'GET' && url.pathname === '/api/usage-insights') {
@@ -24223,7 +24304,12 @@ function buildBackgroundTasksSummary(deviceId, batchDeviceId = deviceId) {
         const body = await readRequestBody(req);
         sendJson(res, 200, { ok: true, preview: modelLearning.creativePreview(body?.profile || {}) });
       } else if (req.method === 'POST' && postActionMap[url.pathname]) {
-        sendJson(res, 200, await modelLearning.request(postActionMap[url.pathname], await readRequestBody(req)));
+        const data = await readRequestBody(req);
+        if (postActionMap[url.pathname] === 'capture-manual') {
+          // Legacy library favorites passed starred=true without an explicit hit action.
+          data.starred = data.starred === true && data.markAsHit === true;
+        }
+        sendJson(res, 200, await modelLearning.request(postActionMap[url.pathname], data));
       } else {
         sendJson(res, 404, { error: '学习接口不存在' });
       }
@@ -24307,6 +24393,16 @@ function buildBackgroundTasksSummary(deviceId, batchDeviceId = deviceId) {
 
   if (url.pathname.startsWith('/api/copy-transfer/')) {
     await handleCopyTransferRoute(req, res, url);
+    return;
+  }
+
+  if (req.method === 'GET' && url.pathname === '/api/usage-stats/balances') {
+    try {
+      const forceRefresh = url.searchParams.get('refresh') === '1' || url.searchParams.get('refresh') === 'true';
+      sendJson(res, 200, await accountBalanceService.getBalances({ forceRefresh }));
+    } catch (error) {
+      sendJson(res, 500, { error: error?.message || '读取账户余额失败' });
+    }
     return;
   }
 
@@ -24470,12 +24566,12 @@ function buildBackgroundTasksSummary(deviceId, batchDeviceId = deviceId) {
   }
 
   if (req.method === 'POST' && url.pathname === '/api/local-editor/shot-voices/resolve') {
-    await handleResolveLocalEditorShotVoice(req, res);
+    await speech.scope('aliyun_voice', 'editor', () => handleResolveLocalEditorShotVoice(req, res));
     return;
   }
 
   if (req.method === 'POST' && url.pathname === '/api/local-editor/shot-voices/tts') {
-    await handleAliyunTts(req, res);
+    await speech.scope('aliyun_voice', 'editor', () => handleAliyunTts(req, res));
     return;
   }
 

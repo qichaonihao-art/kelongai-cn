@@ -45,7 +45,7 @@ function waitMs(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-export function createAliyunVoiceService({ apiBase, fetchImpl = (...args) => fetch(...args), publishSample, onUsage, createRetryDelaysMs = DEFAULT_CREATE_VOICE_RETRY_DELAYS_MS }) {
+export function createAliyunVoiceService({ apiBase, fetchImpl = (...args) => fetch(...args), publishSample, onUsage, enrollmentRequest = (_action, send) => send(), createRetryDelaysMs = DEFAULT_CREATE_VOICE_RETRY_DELAYS_MS }) {
   const base = () => normalizeAliyunVoiceBase(apiBase);
 
   // Local installations have no public /uploads URL. Use the same private,
@@ -73,14 +73,14 @@ export function createAliyunVoiceService({ apiBase, fetchImpl = (...args) => fet
     return `oss://${key}`;
   }
 
-  async function requestJson(endpoint, apiKey, payload, extraHeaders = {}) {
+  async function requestJson(endpoint, apiKey, payload, extraHeaders = {}, timeout = 120_000) {
     let response;
     try {
       response = await fetchImpl(`${base()}${endpoint}`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json', ...extraHeaders },
         body: JSON.stringify(payload),
-        signal: AbortSignal.timeout(120_000),
+        signal: AbortSignal.timeout(timeout),
         redirect: 'error',
       });
     } catch (error) {
@@ -116,7 +116,7 @@ export function createAliyunVoiceService({ apiBase, fetchImpl = (...args) => fet
       let json;
       for (let attempt = 0; ; attempt++) {
         try {
-          json = await requestJson('/services/audio/tts/customization', apiKey, payload, extraHeaders);
+          json = await enrollmentRequest('create', () => requestJson('/services/audio/tts/customization', apiKey, payload, extraHeaders));
           break;
         } catch (error) {
           const isTransient5xx = CREATE_VOICE_TRANSIENT_STATUSES.has(Number(error?.statusCode));
@@ -131,20 +131,21 @@ export function createAliyunVoiceService({ apiBase, fetchImpl = (...args) => fet
       return { ...json, output: { ...json.output, voice: voiceId }, engineModel: resolvedModel };
     },
 
-    async synthesize({ apiKey, model, voice, text, enableSsml = false, rate }) {
+    async synthesize({ apiKey, model, voice, text, enableSsml = false, rate, beforeSpeech, queryTimeout }) {
       if (/^qwen3-tts-vc-realtime(?:-|$)/.test(String(model || '')) || /^qwen3-tts-vc-realtime(?:-|$)/.test(String(voice || ''))) {
         throw fail(ALIYUN_VOICE_RECLONE_MESSAGE, 410);
       }
       if (!ALLOWED_ALIYUN_VOICE_MODELS.has(model)) throw fail('该阿里云音色的模型与当前版本不一致，请使用新版重新克隆后再生成。', 400);
       if (!String(voice || '').trim() || !String(text || '').trim()) throw fail('请选择音色并填写配音文字。', 400);
 
-      const details = await requestJson('/services/audio/tts/customization', apiKey, {
+      const details = await enrollmentRequest('query', () => requestJson('/services/audio/tts/customization', apiKey, {
         model: 'voice-enrollment', input: { action: 'query_voice', voice_id: voice },
-      });
+      }, {}, queryTimeout?.()));
       if (details.output?.target_model && details.output.target_model !== model) throw fail('这个音色与所选模型不匹配，请重新选择音色或重新克隆。', 400);
       if (details.output?.status === 'DEPLOYING') throw fail('音色正在准备中，请稍后再试，无需重复克隆。', 409);
       if (details.output?.status !== 'OK') throw fail('这个音色当前不可用，请在百炼后台检查音色状态或重新克隆。', 409);
 
+      await beforeSpeech?.();
       const parsedRate = Number(rate);
       const speechRate = Number.isFinite(parsedRate) && parsedRate > 0
         ? Math.round(Math.min(2.0, Math.max(0.5, parsedRate)) * 100) / 100

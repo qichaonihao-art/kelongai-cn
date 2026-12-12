@@ -1,3 +1,4 @@
+import { digest, exportEvidence } from './learning-evidence.mjs';
 import { retainMediaFiles } from './media-lifetime.mjs';
 import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
@@ -91,7 +92,7 @@ export function computeRescueSpeechRate(currentRate, length, slot, { hadSsml = f
   return nextRate;
 }
 
-export function resolveReplacementTempo(length, slot, originalText = '') {
+export function resolveReplacementTempo(length, slot, originalText = '', sentenceIndex = -1) {
   if (!Number.isFinite(length) || length <= 0.2) {
     throw fail(`「${String(originalText).slice(0, 18)}」新生成的语音异常为空，请稍后重试`, 502);
   }
@@ -103,10 +104,10 @@ export function resolveReplacementTempo(length, slot, originalText = '') {
     throw fail(`「${String(originalText).slice(0, 18)}」语音时长计算异常，请重试`, 422);
   }
   if (rawTempo > 1.35) {
-    throw fail(
+    throw Object.assign(fail(
       `「${String(originalText).slice(0, 18)}」新语音（${length.toFixed(1)}秒）比原句（${slot.toFixed(1)}秒）长太多，请精简几个字后重试`,
       422
-    );
+    ), { errorCode: 'COPY_AUDIO_OVER_WINDOW', sentenceIndex });
   }
   // When synthesized speech is noticeably shorter than the original slot, slow it
   // gently to 0.90x rather than snapping back to 1.0x so it blends with calmer delivery.
@@ -297,6 +298,7 @@ export function createCopyTransferService({ uploadTempDir, voiceService, exec, e
     const speakerMap = new Map(separated.speakers.map((sp) => [String(sp.speakerId), sp]));
     const needsReview = Boolean(painting) || separated.speakers.length > 1 || revised.some((s) => s.needsReview || (s.changes.length && (!speakerMap.has(s.speakerId) || speakerMap.get(s.speakerId).durationSeconds < 3)));
     const plan = {
+      draftHash: digest(revised.map(s => s.revised)), failedLengths: new Map(),
       sourceId, planId, learningUsage, profile, sentences: revised, speakers: separated.speakers,
       vocalId: separated.vocalId, musicId: separated.musicId,
       duration: separated.endSeconds, expiresAt: Date.now() + TTL_MS,
@@ -304,7 +306,7 @@ export function createCopyTransferService({ uploadTempDir, voiceService, exec, e
     plans.set(planId, plan);
     setTimeout(() => plans.delete(planId), TTL_MS).unref?.();
     onProgress('文案分析完成', 100);
-    return { planId, learningUsage, profile, sentences: revised, speakers: separated.speakers.map(({ speakerId, label, durationSeconds, vocalUrl }) => ({ speakerId, label, durationSeconds, vocalUrl })), needsReview, duration: plan.duration };
+    return { planId, draftHash: plan.draftHash, learningUsage, profile, sentences: revised, speakers: separated.speakers.map(({ speakerId, label, durationSeconds, vocalUrl }) => ({ speakerId, label, durationSeconds, vocalUrl })), needsReview, duration: plan.duration };
   }
 
   async function render(body, req, onProgress = () => {}) {
@@ -319,7 +321,9 @@ export function createCopyTransferService({ uploadTempDir, voiceService, exec, e
     const edited = plan.sentences.map((sentence, index) => {
       const revised = String(revisions[index] || '').trim();
       if (!revised || revised.length > 300 || revised.length > sentence.original.length * 1.35 + 5) {
-        throw fail(`第 ${index + 1} 句长度不适合原音轨，请缩短后重试`, 422);
+        if (revised) plan.failedLengths.set(index, revised.length);
+        throw Object.assign(fail(`第 ${index + 1} 句长度不适合原音轨，请缩短后重试`, 422),
+          { errorCode: revised ? 'COPY_TEXT_OVER_LIMIT' : 'COPY_TEXT_EMPTY', sentenceIndex: index });
       }
       return { ...sentence, revised, pauses: revised === sentence.revised ? sentence.pauses : [] };
     });
@@ -363,7 +367,7 @@ export function createCopyTransferService({ uploadTempDir, voiceService, exec, e
     const baseVocalDb = changedCount ? await probeActiveVolumeDb(vocalPath) : null;
     let completedCount = 0;
     onProgress(changedCount ? `阿里云音色配音 · 0/${changedCount} 句` : '保留原声并准备混音', 8);
-    for (const sentence of edited) {
+    for (const [sentenceIndex, sentence] of edited.entries()) {
       if (sentence.original === sentence.revised) continue;
       const speaker = plan.speakers.find((sp) => String(sp.speakerId) === sentence.speakerId);
       if (!speaker || speaker.durationSeconds < 3) throw fail('说话人样本不足 3 秒，请换一段清晰原声素材', 422);
@@ -371,13 +375,17 @@ export function createCopyTransferService({ uploadTempDir, voiceService, exec, e
       const speakerSentences = plan.sentences.filter((item) => item.speakerId === sentence.speakerId);
       const speechRate = estimateCopySpeechRate(sentence, speakerSentences);
       const speech = buildCopySpeech(sentence.revised, slot, sentence.pauses);
-      const generated = await voiceService.synthesizeMp3({ vocalId: speaker.vocalId, rate: speechRate, ...speech, onVoicePreparing: () => onProgress(`阿里云音色准备中 · ${completedCount}/${changedCount} 句`, 8 + Math.round(completedCount / Math.max(1, changedCount) * 68)) }, req);
+      const onVoicePreparing = (_count, phase) => {
+        const label = { background: '音色后台准备中，其他任务继续', queued: '音色已就绪，等待合成', resumed: '音色配音' }[phase] || '音色准备中';
+        onProgress(`阿里云${label} · ${completedCount}/${changedCount} 句`, 8 + Math.round(completedCount / Math.max(1, changedCount) * 68));
+      };
+      const generated = await voiceService.synthesizeMp3({ vocalId: speaker.vocalId, rate: speechRate, ...speech, onVoicePreparing }, req);
       const rawAudioPath = path.join(uploadTempDir, path.basename(new URL(generated.audioUrl, 'http://localhost').pathname));
       let audioPath = await trimSpeechSilence(rawAudioPath);
       let length = await probeDuration(audioPath);
       const rescueRate = computeRescueSpeechRate(speechRate, length, slot, { hadSsml: speech.enableSsml });
       if (rescueRate !== null) {
-        const rescued = await voiceService.synthesizeMp3({ vocalId: speaker.vocalId, rate: rescueRate, text: sentence.revised, enableSsml: false }, req);
+        const rescued = await voiceService.synthesizeMp3({ vocalId: speaker.vocalId, rate: rescueRate, text: sentence.revised, enableSsml: false, onVoicePreparing }, req);
         const rawRescuedPath = path.join(uploadTempDir, path.basename(new URL(rescued.audioUrl, 'http://localhost').pathname));
         const trimmedRescuedPath = await trimSpeechSilence(rawRescuedPath);
         const rescuedLength = await probeDuration(trimmedRescuedPath);
@@ -386,7 +394,8 @@ export function createCopyTransferService({ uploadTempDir, voiceService, exec, e
           length = rescuedLength;
         }
       }
-      const { tempo, playedDuration } = resolveReplacementTempo(length, slot, sentence.original);
+      if (slot > 0 && Number.isFinite(length) && length / slot > 1.35) plan.failedLengths.set(sentenceIndex, sentence.revised.length);
+      const { tempo, playedDuration } = resolveReplacementTempo(length, slot, sentence.original, sentenceIndex);
       const [slotVocalDb, ttsDb] = await Promise.all([
         probeActiveVolumeDb(vocalPath, { start: sentence.start, end: sentence.end }),
         probeActiveVolumeDb(audioPath),
@@ -464,13 +473,7 @@ export function createCopyTransferService({ uploadTempDir, voiceService, exec, e
     setTimeout(() => outputs.delete(outputId), TTL_MS).unref?.();
     // Preserve final submissions and their before/after pair, without learning unchecked model drafts.
     try {
-      onSubmittedCopy({
-        source: 'copy-transfer', product: plan.profile.target,
-        text: edited.map(s => s.revised).join('\n'),
-        original: plan.sentences.map(s => s.original).join('\n'),
-        draft: plan.sentences.map(s => s.revised).join('\n'),
-        learnable: body.humanConfirmed === true || edited.some((s, i) => s.revised !== plan.sentences[i].revised),
-      });
+      onSubmittedCopy(exportEvidence(plan, body, edited.map(s => s.revised)));
     } catch { /* Learning cannot affect audio delivery. */ }
     onProgress('MP3 导出完成', 100);
     return {

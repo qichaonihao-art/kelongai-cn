@@ -1,3 +1,4 @@
+import { runCopyBatch } from '../lib/copyBatch';
 import LearningReferenceReceipt, { type LearningReceipt } from '../components/LearningReferenceReceipt';
 import { usageSession } from '../lib/usageTelemetry';
 import { useEffect, useRef, useState, type DragEvent } from 'react';
@@ -73,6 +74,9 @@ interface Row {
   sourceId?: string;
   sourceUrl?: string;
   planId?: string;
+  draftHash?: string;
+  inspected?: boolean;
+  confirmation?: { mode: 'quick_confirm' | 'inspected_confirm'; snapshot: string };
   sentences?: Sentence[];
   speakers?: { speakerId: string | number; label: string; vocalUrl: string; durationSeconds: number }[];
   revisions?: string[];
@@ -140,6 +144,50 @@ function formatElapsedDuration(ms?: number): string {
   const mins = Math.floor(totalSeconds / 60);
   const secs = Math.round(totalSeconds % 60);
   return secs > 0 ? `${mins} 分 ${secs} 秒` : `${mins} 分钟`;
+}
+
+function assessSentenceLengthRisk(
+  sentence: Sentence,
+  currentText: string
+): { level: 'ok' | 'tight' | 'over'; label: string; hint: string } {
+  const revised = String(currentText || '').trim();
+  if (!revised || revised === sentence.original) {
+    return { level: 'ok', label: '', hint: '' };
+  }
+  const countSpoken = (s: string) =>
+    s.replace(/[\s，,。！？!?；;：:、“”"'‘’（）()【】[\]《》<>—\-…·]/g, '').length;
+  const origChars = countSpoken(sentence.original);
+  const revChars = countSpoken(revised);
+  const slot = Math.max(0, Number(sentence.end) - Number(sentence.start));
+  const diff = revChars - origChars;
+
+  if (revised.length > 300 || revised.length > sentence.original.length * 1.35 + 5) {
+    return {
+      level: 'over',
+      label: `超出字数上限${diff > 0 ? `（+${diff} 字）` : ''}`,
+      hint: `当前 ${revChars} 字（原句 ${origChars} 字），会触发配音拦截，请精简后再生成`,
+    };
+  }
+
+  const pauseCount = (revised.match(/[，,、；;：:。！？!?]/g) || []).length;
+  const estimatedSec = revChars / 4.3 + pauseCount * 0.12;
+  const estimatedTempo = slot >= 0.4 ? estimatedSec / slot : 0;
+  const charsPerSec = slot >= 0.4 ? revChars / slot : 0;
+
+  if (
+    (slot >= 0.4 && estimatedTempo > 1.18 && (diff >= 0 || charsPerSec > 4.4)) ||
+    (origChars > 0 && revChars > origChars * 1.22)
+  ) {
+    const safeBudget = slot >= 0.4 ? Math.min(origChars + 1, Math.floor(slot * 4.2)) : origChars;
+    const suggestCut = Math.max(1, revChars - Math.max(1, safeBudget));
+    return {
+      level: 'tight',
+      label: `配音偏紧（建议减约 ${suggestCut} 字）`,
+      hint: `原句 ${slot.toFixed(1)} 秒 / ${origChars} 字，当前 ${revChars} 字，合成后容易超时长报错`,
+    };
+  }
+
+  return { level: 'ok', label: '', hint: '' };
 }
 
 function collectOnlineVideoCandidates(result: DouyinResolveResult) {
@@ -514,10 +562,11 @@ async function parseResponse(response: Response) {
   return data;
 }
 
-async function waitForJob(jobId: string, onUpdate: (stage: string, percent: number) => void) {
+async function waitForJob(jobId: string, onUpdate: (stage: string, percent: number) => void, onPark?: () => void) {
   for (;;) {
     await new Promise((resolve) => setTimeout(resolve, 2000));
     const job = await parseResponse(await fetch(`/api/copy-transfer/job/${encodeURIComponent(jobId)}`, { credentials: 'include' }));
+    if (job.status === 'running' && job.background) onPark?.();
     onUpdate(String(job.stage || '排队等待'), Number(job.percent || 0));
     if (job.status === 'completed') return job.result;
     if (job.status === 'failed') throw new Error(job.error || '任务失败');
@@ -919,7 +968,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
   const mapStageProgress = (raw: number, min: number, max: number) =>
     Math.round(min + (Math.max(0, Math.min(100, Number(raw) || 0)) / 100) * (max - min));
 
-  async function analyzeOne(row: Row, currentProfile: Profile, shouldRequireConfirm: boolean) {
+  async function analyzeOne(row: Row, currentProfile: Profile, shouldRequireConfirm: boolean, onPark?: () => void) {
     try {
       const images = row.imageMode === 'same' ? null : row.imageMode === 'custom' ? row.images : paintingChanged ? batchImages : null;
       if (row.imageMode === 'custom' && !images?.target) throw new Error('请上传这条素材的目标画心图片');
@@ -970,17 +1019,17 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
       const stoppedAfterAnalyze = stopRequestedRef.current;
       const doneAnalyzeProgress = advanceProgress(analyzeMax);
       const reviewedRow: Row = {
-        ...row, sourceId, sourceUrl, planId: plan.planId, learningUsage: plan.learningUsage, sentences: plan.sentences, speakers: plan.speakers,
+        ...row, sourceId, sourceUrl, planId: plan.planId, draftHash: plan.draftHash, inspected: false, confirmation: undefined, learningUsage: plan.learningUsage, sentences: plan.sentences, speakers: plan.speakers,
         revisions: plan.sentences.map((s: Sentence) => s.revised), needsReview: pauseForReview,
         humanConfirmed: false, approved: !pauseForReview, stage: pauseForReview ? '待确认' : '待生成', detail: stoppedAfterAnalyze ? '已停止后续生成（文案分析已保留，可随时继续）' : pauseForReview ? '等待试听并核对文案' : '文案分析完成，自动生成 MP3', progress: doneAnalyzeProgress,
         analyzeElapsedMs,
       };
       patch(row.key, {
-        planId: plan.planId, learningUsage: plan.learningUsage, sentences: plan.sentences, speakers: plan.speakers, revisions: plan.sentences.map((s: Sentence) => s.revised), reviewImages: images?.target ? images : undefined,
+        planId: plan.planId, draftHash: plan.draftHash, inspected: false, confirmation: undefined, learningUsage: plan.learningUsage, sentences: plan.sentences, speakers: plan.speakers, revisions: plan.sentences.map((s: Sentence) => s.revised), reviewImages: images?.target ? images : undefined,
         needsReview: pauseForReview, humanConfirmed: false, stage: pauseForReview ? '待确认' : '待生成', approved: !pauseForReview, detail: stoppedAfterAnalyze ? '已停止后续生成（文案分析已保留，可随时继续）' : pauseForReview ? '等待试听并核对文案' : '文案分析完成，自动生成 MP3', progress: doneAnalyzeProgress,
         analyzeElapsedMs,
       });
-      if (!pauseForReview && !stoppedAfterAnalyze) await renderOne(reviewedRow, { progressStart: doneAnalyzeProgress });
+      if (!pauseForReview && !stoppedAfterAnalyze) await renderOne(reviewedRow, { progressStart: doneAnalyzeProgress, onPark });
     } catch (error) {
       patch(row.key, { stage: '失败', detail: '处理遇到问题', error: error instanceof Error ? error.message : '分析失败' });
     }
@@ -1013,24 +1062,13 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
         : '同时处理最多 2 条；一条等待人声分离时，另一条继续。完成后自动生成 MP3，请保持页面打开。'
     );
     try {
-      // Two bounded workers: a remote separation that waits for its result
-      // leaves the other worker free to process the next file.
-      let nextIndex = 0;
-      const processNext = async () => {
-        while (nextIndex < targetRows.length) {
-          if (stopRequestedRef.current) break;
-          const row = targetRows[nextIndex++];
-          if (row.stage === '待处理') {
-            await analyzeOne(row, profile, requireConfirm);
-          } else if (row.stage === '失败' && row.planId && row.revisions) {
-            // Analysis already succeeded; only retry MP3 synthesis without re-charging ASR/LLM.
-            await renderOne({ ...row, approved: true });
-          } else if (!requireConfirm && (row.stage === '待确认' || row.stage === '待生成') && row.planId && row.revisions) {
-            await renderOne({ ...row, approved: true });
-          }
+      await runCopyBatch(targetRows, 2, () => stopRequestedRef.current, async (row, onPark) => {
+        if (row.stage === '待处理') {
+          await analyzeOne(row, profile, requireConfirm, onPark);
+        } else if (row.planId && row.revisions && (row.stage === '失败' || !requireConfirm)) {
+          await renderOne({ ...row, approved: true }, { onPark });
         }
-      };
-      await Promise.all(Array.from({ length: Math.min(2, targetRows.length) }, () => processNext()));
+      });
       if (stopRequestedRef.current) {
         setMessage('已停止后续任务，未处理的素材仍保留在队列中，随时可继续。');
       }
@@ -1042,23 +1080,43 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
     }
   }
 
-  async function renderOne(row: Row, options: { progressStart?: number } = {}) {
+  function confirmVersion(row: Row): Row['confirmation'] {
+    return {
+      mode: row.inspected || expandedRowKey === row.key ? 'inspected_confirm' : 'quick_confirm',
+      snapshot: JSON.stringify(row.revisions?.map(v => v.trim())),
+    };
+  }
+
+  async function renderOne(row: Row, options: { progressStart?: number; onPark?: () => void } = {}) {
     if (!row.planId || !row.revisions) return;
     if (renderingRowKeysRef.current.has(row.key)) return;
     renderingRowKeysRef.current.add(row.key);
     const renderStartedAt = Date.now();
     const progressStart = Math.max(0, Math.min(95, Math.round(options.progressStart ?? 0)));
     let highestProgress = progressStart;
-    patch(row.key, { approved: true, humanConfirmed: Boolean(row.humanConfirmed), stage: '生成中', detail: '准备阿里云配音', progress: progressStart, startedAt: renderStartedAt, error: '' });
+    patch(row.key, { approved: true, confirmation: row.confirmation, humanConfirmed: Boolean(row.humanConfirmed), stage: '生成中', detail: '准备阿里云配音', progress: progressStart, startedAt: renderStartedAt, error: '' });
     try {
+      let confirmedHash: string | undefined;
+      if (row.humanConfirmed && row.confirmation && crypto.subtle) {
+        try {
+          const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(row.confirmation.snapshot));
+          confirmedHash = Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, '0')).join('');
+        } catch { /* Missing proof must not interfere with audio production. */ }
+      }
       const task = await parseResponse(await fetch('/api/copy-transfer/render', {
         method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json', 'X-Usage-Workflow': row.key },
-        body: JSON.stringify({ planId: row.planId, revisions: row.revisions, humanConfirmed: Boolean(row.humanConfirmed), outputVolume: outputVolumeRef.current }),
+        body: JSON.stringify({
+          planId: row.planId, revisions: row.revisions, humanConfirmed: Boolean(row.humanConfirmed),
+          draftHash: row.draftHash, confirmedHash,
+          confirmedSnapshot: row.humanConfirmed && row.confirmation ? row.confirmation.snapshot : undefined,
+          confirmMode: row.confirmation?.mode || 'auto',
+          operationId: row.planId, outputVolume: outputVolumeRef.current,
+        }),
       }));
       const result = await waitForJob(task.jobId, (detail, progress) => {
         highestProgress = Math.max(highestProgress, mapStageProgress(progress, progressStart, 100));
         patch(row.key, { detail, progress: highestProgress });
-      });
+      }, options.onPark);
       const renderElapsedMs = Math.max(0, Date.now() - renderStartedAt);
       const totalElapsedMs = (row.analyzeElapsedMs || 0) + renderElapsedMs;
       patch(row.key, { result, approved: true, stage: '已完成', detail: 'MP3 已就绪', progress: 100, renderElapsedMs, totalElapsedMs });
@@ -1088,14 +1146,14 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
     if (['上传中', '分析中', '生成中'].includes(row.stage) || !row.planId || !row.revisions) return;
     if (renderingRowKeysRef.current.has(row.key)) return;
     setMessage(`已确认「${row.fileName}」的文案，正在后台生成 MP3，其他任务不受影响…`);
-    await renderOne({ ...row, approved: true, humanConfirmed: true });
+    await renderOne({ ...row, approved: true, humanConfirmed: true, confirmation: confirmVersion(row) });
   }
 
   function markRowApproved(row: Row) {
     if (['上传中', '分析中', '生成中'].includes(row.stage) || !row.planId || !row.revisions) return;
     patch(row.key, {
       approved: true,
-      humanConfirmed: true,
+      humanConfirmed: true, confirmation: confirmVersion(row),
       stage: '待生成',
       detail: '已确认文案，点击“生成已确认”或“立即生成 MP3”即可生成',
       error: '',
@@ -1115,10 +1173,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
     setIsBatchRunning((prev) => prev || targetRows.length >= 2);
     setMessage('正在按顺序生成已确认的音频。请保持页面打开。');
     try {
-      for (const row of targetRows) {
-        if (stopRequestedRef.current) break;
-        await renderOne(row);
-      }
+      await runCopyBatch(targetRows, 1, () => stopRequestedRef.current, (row, onPark) => renderOne(row, { onPark }));
       if (stopRequestedRef.current) {
         setMessage('已停止后续音频生成，未生成的素材保留在队列中，随时可继续。');
       }
@@ -2317,6 +2372,12 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
                       (sentence, idx) => sentence.changes.length > 0 || row.revisions?.[idx] !== sentence.original
                     ).length
                   : 0;
+                const tightSentenceCount = row.sentences
+                  ? row.sentences.filter(
+                      (sentence, idx) =>
+                        assessSentenceLengthRisk(sentence, row.revisions?.[idx] || '').level !== 'ok'
+                    ).length
+                  : 0;
                 const hasCollapsibleDetails = Boolean(
                   previewUrl || (row.speakers && row.speakers.length > 1) || row.reviewImages || row.sentences
                 );
@@ -2584,7 +2645,10 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <button
                             type="button"
-                            onClick={() => setExpandedRowKey((prev) => (prev === row.key ? null : row.key))}
+                            onClick={() => {
+                              if (!isDetailsExpanded && row.sentences) patch(row.key, { inspected: true });
+                              setExpandedRowKey(prev => prev === row.key ? null : row.key);
+                            }}
                             className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-1.5 py-1 text-xs font-semibold text-slate-600 transition-colors hover:bg-slate-100 hover:text-indigo-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/30"
                           >
                             {isDetailsExpanded ? <ChevronUp className="size-4 text-slate-400" /> : <ChevronDown className="size-4 text-slate-400" />}
@@ -2592,6 +2656,11 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
                             {detailSummaryParts.length > 0 && (
                               <span className="font-normal text-slate-400 tabular-nums">
                                 （{detailSummaryParts.join(' · ')}）
+                              </span>
+                            )}
+                            {tightSentenceCount > 0 && row.stage !== '已完成' && (
+                              <span className="rounded-md bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 tabular-nums">
+                                {tightSentenceCount} 句配音偏紧
                               </span>
                             )}
                           </button>
@@ -2653,20 +2722,26 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
                               }));
                               const visibleSentences = onlyChanged ? indexedSentences.filter((item) => item.changed) : indexedSentences;
 
-                              return (
+                                return (
                                 <div className="space-y-2.5">
-                                  {visibleSentences.map(({ sentence, index, changed }) => (
+                                  {visibleSentences.map(({ sentence, index, changed }) => {
+                                    const lengthRisk = assessSentenceLengthRisk(sentence, row.revisions?.[index] || '');
+                                    return (
                                     <div
                                       key={index}
                                       className={cn(
                                         'rounded-xl border p-3.5 transition-colors',
-                                        changed
-                                          ? 'border-indigo-200/80 bg-indigo-50/25'
-                                          : 'border-slate-200/70 bg-slate-50/40'
+                                        lengthRisk.level === 'over'
+                                          ? 'border-rose-300 bg-rose-50/35'
+                                          : lengthRisk.level === 'tight'
+                                            ? 'border-amber-300/90 bg-amber-50/30'
+                                            : changed
+                                              ? 'border-indigo-200/80 bg-indigo-50/25'
+                                              : 'border-slate-200/70 bg-slate-50/40'
                                       )}
                                     >
                                       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 tabular-nums">
-                                        <div className="flex items-center gap-2">
+                                        <div className="flex flex-wrap items-center gap-2">
                                           <span className="font-mono font-medium text-slate-600">
                                             {sentence.start.toFixed(1)}–{sentence.end.toFixed(1)}s
                                           </span>
@@ -2677,11 +2752,19 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
                                               已改写
                                             </span>
                                           )}
-                                          {sentence.needsReview && (
+                                          {lengthRisk.level === 'over' ? (
+                                            <span className="rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-semibold text-rose-700">
+                                              {lengthRisk.label}
+                                            </span>
+                                          ) : lengthRisk.level === 'tight' ? (
+                                            <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                                              {lengthRisk.label}
+                                            </span>
+                                          ) : sentence.needsReview ? (
                                             <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
                                               需检查时长
                                             </span>
-                                          )}
+                                          ) : null}
                                         </div>
                                         <span className="text-slate-400">#{index + 1}</span>
                                       </div>
@@ -2692,16 +2775,35 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
                                       </p>
 
                                       <input
-                                        className="mt-2 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 outline-none transition-colors hover:border-slate-300 focus-visible:border-indigo-500 focus-visible:ring-2 focus-visible:ring-indigo-500/20 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:opacity-60"
+                                        className={cn(
+                                          'mt-2 w-full rounded-lg border bg-white px-3 py-2 text-sm text-slate-900 outline-none transition-colors focus-visible:ring-2 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:opacity-60',
+                                          lengthRisk.level === 'over'
+                                            ? 'border-rose-300 hover:border-rose-400 focus-visible:border-rose-500 focus-visible:ring-rose-500/20'
+                                            : lengthRisk.level === 'tight'
+                                              ? 'border-amber-300 hover:border-amber-400 focus-visible:border-amber-500 focus-visible:ring-amber-500/20'
+                                              : 'border-slate-200 hover:border-slate-300 focus-visible:border-indigo-500 focus-visible:ring-indigo-500/20'
+                                        )}
                                         aria-label={`第 ${index + 1} 句新文案`}
                                         value={row.revisions?.[index] || ''}
                                         disabled={isRowActive || row.stage === '已完成'}
                                         onChange={(e) => {
                                           const revisions = [...(row.revisions || [])];
                                           revisions[index] = e.target.value;
-                                          patch(row.key, { revisions, humanConfirmed: false, approved: false, stage: '待确认', detail: '文案已修改，请重新确认' });
+                                          patch(row.key, { revisions, confirmation: undefined, humanConfirmed: false, approved: false, stage: '待确认', detail: '文案已修改，请重新确认' });
                                         }}
                                       />
+
+                                      {lengthRisk.level !== 'ok' && (
+                                        <p
+                                          className={cn(
+                                            'mt-1.5 flex items-center gap-1 text-[11px] font-medium',
+                                            lengthRisk.level === 'over' ? 'text-rose-600' : 'text-amber-700'
+                                          )}
+                                        >
+                                          <AlertCircle className="size-3.5 shrink-0" />
+                                          <span>{lengthRisk.hint}</span>
+                                        </p>
+                                      )}
 
                                       {sentence.changes.length > 0 && (
                                         <div className="mt-2 flex flex-wrap gap-1.5">
@@ -2718,7 +2820,8 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
                                         </div>
                                       )}
                                     </div>
-                                  ))}
+                                    );
+                                  })}
                                 </div>
                               );
                             })()}

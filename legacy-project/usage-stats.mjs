@@ -55,7 +55,7 @@ export const ERROR_MODULE_LABELS = {
   video_enhance: '视频素材库（画质增强）',
   person_replace: '视频局部编辑',
   douyin_parse: '视频解析',
-  topmodel: '顶级模型',
+  topmodel: '创意创作',
   other: '其他模块',
 };
 
@@ -104,14 +104,14 @@ export function resolveUsageModule(row) {
     return { module: 'voice_clone', moduleLabel: '声音克隆' };
   }
   if (cat === 'text') {
-    if (sub === 'creative_feeding') return { module: 'creative_feeding', moduleLabel: '创意文库' };
+    if (sub === 'creative_feeding' || sub === 'creative_opening_collect') return { module: 'creative_feeding', moduleLabel: '创意文库' };
     if (sub === 'usage_insights') return { module: 'usage_insights', moduleLabel: '使用洞察' };
     if (sub === 'model_learning') return { module: 'model_learning', moduleLabel: '模型学习' };
     if (sub === 'copy_edit') return { module: 'copy_transfer', moduleLabel: '文案转移' };
     if (sub === 'qwen_copy') return { module: 'copywriting', moduleLabel: '文案创作' };
     if (sub === 'ark_text') return { module: 'creative', moduleLabel: '创意创作' };
-    if (sub === 'multimodal') return { module: 'creative_reverse', moduleLabel: '创意创作 / 顶级模型' };
-    return { module: 'topmodel', moduleLabel: '顶级模型' };
+    if (sub === 'multimodal') return { module: 'creative_reverse', moduleLabel: '创意创作' };
+    return { module: 'creative', moduleLabel: '创意创作' };
   }
   return { module: 'other', moduleLabel: '其他模块' };
 }
