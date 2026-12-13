@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import '../components/glacier-glass.css';
+import { createCopyId } from '../lib/copyBatch';
 import GlacierDialog from '../components/GlacierDialog';
 import { ModelLearningRequestError, requestModelLearning as request } from '../lib/modelLearningRequest';
 import {
@@ -68,6 +69,7 @@ type PlaybookItem = {
   dimension: string;
   content: string;
   source: 'human' | 'auto';
+  disabledReason?: '' | 'human' | 'source_invalidated' | 'similar_pending';
   enabled: boolean;
   updatedAt: string;
   referenceUsage?: ReferenceUsage;
@@ -154,6 +156,7 @@ function getStatusBadge(status: string) {
 const SYNTHESIS_URL = '/api/model-learning/playbook/synthesis';
 
 type SynthesisJob = {
+  billingState: 'not_submitted' | 'submitted_unknown' | 'completed';
   id: string;
   status: 'running' | 'completed' | 'failed' | 'interrupted';
   startedAt: string;
@@ -233,7 +236,10 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
   const [synthesisStatusError, setSynthesisStatusError] = useState('');
   const [synthesisSubmitError, setSynthesisSubmitError] = useState('');
   const unconfirmedPreviousJob = useRef<string | null>(null);
+  const [pendingCount, setPendingCount] = useState<number | null>(null);
+  const operation = useRef<string | null>(null);
   const synthesisRunning = synthesisJob?.status === 'running';
+  const unresolved = !synthesisRunning && synthesisJob?.billingState === 'submitted_unknown';
   const synthesizing = synthesisSubmitting || synthesisRunning;
 
   useEffect(() => {
@@ -243,11 +249,13 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
     const poll = async () => {
       let delay = 12_000;
       try {
-        const { job } = await request<{ job: SynthesisJob | null }>(SYNTHESIS_URL);
+        const { job, pendingCount } = await request<{ job: SynthesisJob | null; pendingCount: number }>(SYNTHESIS_URL);
         if (disposed) return;
+        setPendingCount(pendingCount);
         setSynthesisJob(job);
         if (unconfirmedPreviousJob.current !== null) {
           if ((job?.id || '') !== unconfirmedPreviousJob.current) {
+            operation.current = null;
             setSynthesisSubmitError('');
             unconfirmedPreviousJob.current = null;
           } else {
@@ -510,6 +518,7 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
   }
 
   async function deletePlaybookItem(id: string) {
+    if (!window.confirm('永久删除这条写法？若以后不想再出现，请取消并选择停用。')) return;
     setSaving(true);
     setError('');
     try {
@@ -523,16 +532,23 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
   }
 
   async function synthesizePlaybook() {
-    if (synthesizing || !synthesisConnected) return;
+    if (synthesizing || !synthesisConnected || (pendingCount ?? 0) < 3) return;
+    if (unresolved && !window.confirm('上次归纳可能已经计费。继续将发起一次新的付费请求，确定重新归纳？')) return;
     setSynthesisSubmitting(true);
     unconfirmedPreviousJob.current = null;
     setSynthesisSubmitError('');
     try {
-      const { job } = await request<{ job: SynthesisJob }>(SYNTHESIS_URL, {});
+      operation.current ??= createCopyId();
+      const { job } = await request<{ job: SynthesisJob }>(SYNTHESIS_URL, {
+        operationId: operation.current,
+        ...(unresolved ? { acknowledgeUnknown: true, previousJobId: synthesisJob?.id } : {}),
+      });
+      operation.current = null;
       setSynthesisJob(job);
     } catch (error) {
-      const message = error instanceof Error ? error.message : '自动归纳提交失败';
+      const message = error instanceof Error ? error.message : '归纳提交失败';
       if (error instanceof ModelLearningRequestError && error.responseConfirmed) {
+        operation.current = null;
         setSynthesisSubmitError(message);
       } else {
         unconfirmedPreviousJob.current = synthesisJob?.id || '';
@@ -1300,15 +1316,22 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
                 </div>
                 <button
                   type="button"
-                  disabled={synthesizing || !synthesisConnected || !data?.configured || readyCount < 3}
+                  disabled={synthesizing || !synthesisConnected || !data?.configured || (pendingCount ?? 0) < 3}
                   onClick={() => void synthesizePlaybook()}
-                  title={readyCount < 3 ? '至少需要 3 条已启用学习记录' : ''}
+                  title={(pendingCount ?? 0) < 3 ? '至少需要 3 条新增有效样本' : ''}
                   className="inline-flex h-10 shrink-0 cursor-pointer items-center gap-1.5 rounded-xl bg-(--stats-cyan) px-4 text-xs font-medium text-(--stats-on-accent) transition-colors hover:bg-(--stats-cyan-hover) disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   <Sparkles className={`size-3.5 ${synthesizing ? 'animate-spin motion-reduce:animate-none' : ''}`} />
-                  {synthesisSubmitting ? '正在提交…' : synthesisRunning ? '后台归纳中…' : '从已学样本自动归纳'}
+                  {synthesisSubmitting ? '正在提交…' : synthesisRunning ? '后台归纳中…' : unresolved ? '忽略上次未决状态并重新归纳' : '归纳新增样本'}
                 </button>
               </div>
+              {synthesisConnected && pendingCount != null && (
+                <p className="mt-2 text-xs text-(--stats-secondary)">
+                  {pendingCount === 0 ? '暂无新增有效样本，无需重复归纳。' :
+                    `新增 ${pendingCount} 条有效样本，${pendingCount < 3 ? `还差 ${3 - pendingCount} 条即可归纳。` : `本次最多归纳 ${Math.min(40, pendingCount)} 条，手动发起后才会调用模型。`}`}
+                </p>
+              )}
+              {unresolved && <p className="mt-2 text-xs text-(--stats-amber)">上次请求可能已计费，系统不会自动重试。重新归纳可能再次计费。</p>}
               {(synthesisJob || synthesisSubmitError || synthesisStatusError) && (
                 <div role="status" className="mt-3 space-y-1 rounded-xl border border-(--stats-line-subtle) bg-(--stats-tint) px-3 py-2 text-xs leading-5 text-(--stats-secondary)">
                   {synthesisJob?.status === 'running' && <p>正在后台归纳。离开页面或刷新后，回来仍可查看结果。</p>}
@@ -1368,7 +1391,7 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
                 </span>
                 <p className="mt-3 text-sm font-semibold text-(--stats-ink)">还没有团队通用写法</p>
                 <p className="mx-auto mt-1 max-w-md text-xs leading-6 text-(--stats-muted)">
-                  可以直接在上方手写几条核心思路，或积累 3 条以上已启用记录后点击「从已学样本自动归纳」。
+                  可以直接在上方手写几条核心思路，或积累至少 3 条新增有效样本后点击「归纳新增样本」。
                 </p>
               </div>
             ) : (
@@ -1433,7 +1456,10 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
                               <span className="font-medium text-(--stats-muted)">
                                 {item.source === 'human' ? '人工维护' : '模型归纳'}
                               </span>
-                              {!item.enabled && <span className="font-semibold text-(--stats-amber)">已停用</span>}
+                              {!item.enabled && <span className="font-semibold text-(--stats-amber)">
+                                {item.disabledReason === 'similar_pending' ? '与停用写法相似，待人工决定是否启用' :
+                                  item.disabledReason === 'source_invalidated' ? '来源已失效，已暂停' : '人工停用'}
+                              </span>}
                             </div>
                             <p className="mt-2 text-sm leading-6 text-(--stats-secondary)">{item.content}</p>
                             {renderReferenceDetails('playbook', item.id, item.referenceUsage)}

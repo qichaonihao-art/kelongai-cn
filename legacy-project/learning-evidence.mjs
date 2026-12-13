@@ -47,6 +47,11 @@ export function exportEvidence(plan, body, final) {
     hashMatches && ['quick_confirm','inspected_confirm'].includes(body.confirmMode);
   const confirmation = approved ? body.confirmMode : valid && !body.humanConfirmed ? 'auto' : 'unknown';
   const labels = plan.sentences.map((s,i) => classifySentence(s, final[i], plan.profile, plan.failedLengths.get(i)));
+  // Reversion takes label priority, so measure the duration overlap separately.
+  const aiChangedCount = plan.sentences.filter(s => s.original !== s.revised).length;
+  const revertedWithDurationCount = labels.filter((label, i) =>
+    label === 'reverted' && final[i].length < (plan.failedLengths.get(i) ?? 0)).length;
+  const targetName = plan.profile.target?.name;
   const edited = labels.some(l => l !== 'unchanged');
   const allowed = labels.flatMap((l,i) => l === 'style_candidate' ? [i] : []);
   const clean = labels.every(l => ['unchanged','style_candidate','punctuation','minor'].includes(l));
@@ -55,6 +60,8 @@ export function exportEvidence(plan, body, final) {
     source:'copy-transfer', product:plan.profile.target, planId:plan.planId, draftHash:plan.draftHash,
     referenceUseId:plan.learningUsage?.status === 'sent' ? plan.learningUsage.id : undefined,
     operationId:body.operationId || plan.planId, confirmation, confirmMode:edited ? 'edited' : confirmation,
+    aiChangedCount, revertedWithDurationCount,
+    productName:typeof targetName === 'string' ? targetName.trim().slice(0, 120) : '',
     labels, allowed, clean, failedIndices:[...plan.failedLengths.keys()], learnable:eligible,
     text:final.join('\n'), draft:draft.join('\n'), original:plan.sentences.map(s => s.original).join('\n'),
     pairs:allowed.map(i => ({ index:i, before:draft[i], after:final[i] })),
@@ -86,7 +93,10 @@ const identifier = value => typeof value === 'string' && /^[a-zA-Z0-9_-]{1,100}$
 export function recordAction(db, action, data, hash) {
   const info = {hash};
   for (const k of ['candidateId','taskId','parentCandidateId','referenceUseId','planId','draftHash','libraryId']) info[k] = identifier(data[k]);
-  if (action === 'export') Object.assign(info, {confirmation:data.confirmation, confirmMode:data.confirmMode, labels:data.labels, failedIndices:data.failedIndices});
+  if (action === 'export') Object.assign(info, {
+    confirmation:data.confirmation, confirmMode:data.confirmMode, labels:data.labels, failedIndices:data.failedIndices,
+    aiChangedCount:data.aiChangedCount, revertedWithDurationCount:data.revertedWithDurationCount, productName:data.productName,
+  });
   const id = digest([action, identifier(data.operationId) || randomUUID(), hash,
     info.candidateId, info.planId, info.confirmation]);
   db.prepare('INSERT OR IGNORE INTO learning_actions VALUES(?,?,?,?)').run(id,action,Date.now(),JSON.stringify(info));

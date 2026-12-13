@@ -1,4 +1,4 @@
-import { runCopyBatch } from '../lib/copyBatch';
+import { createCopyId, runCopyBatch, serializeRenderAttempt } from '../lib/copyBatch';
 import LearningReferenceReceipt, { type LearningReceipt } from '../components/LearningReferenceReceipt';
 import { usageSession } from '../lib/usageTelemetry';
 import { useEffect, useRef, useState, type DragEvent } from 'react';
@@ -932,7 +932,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
           setRows((old) => [
             ...old,
             {
-              key: crypto.randomUUID(),
+              key: createCopyId(),
               fileName: imported.fileName,
               sourceType: 'online',
               sourceId: imported.sourceId,
@@ -1105,12 +1105,12 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
       }
       const task = await parseResponse(await fetch('/api/copy-transfer/render', {
         method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json', 'X-Usage-Workflow': row.key },
-        body: JSON.stringify({
+        body: serializeRenderAttempt({
           planId: row.planId, revisions: row.revisions, humanConfirmed: Boolean(row.humanConfirmed),
           draftHash: row.draftHash, confirmedHash,
           confirmedSnapshot: row.humanConfirmed && row.confirmation ? row.confirmation.snapshot : undefined,
           confirmMode: row.confirmation?.mode || 'auto',
-          operationId: row.planId, outputVolume: outputVolumeRef.current,
+          outputVolume: outputVolumeRef.current,
         }),
       }));
       const result = await waitForJob(task.jobId, (detail, progress) => {
@@ -1235,7 +1235,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
     setRows((old) => [
       ...old,
       ...files.map((file) => ({
-        key: crypto.randomUUID(),
+        key: createCopyId(),
         file,
         fileName: file.name,
         sourceType: 'local' as const,

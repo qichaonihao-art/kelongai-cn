@@ -14,7 +14,6 @@ import { createUsageInsights } from './usage-insights.mjs';
 import { bindCandidate, textHash } from './learning-evidence.mjs';
 import { createModelLearning } from './model-learning.mjs';
 import { createCreativeOpeningCollector } from './creative-opening-collector.mjs';
-import { createAccountBalanceService } from './account-balances.mjs';
 import { createCreativeOpeningStore } from './creative-opening-store.mjs';
 import { createCopyTransferTemplateStore } from './copy-transfer-templates.mjs';
 import { createRenderQueue, createSpeechCoordinator, speechLog } from './speech-coordination.mjs';
@@ -23460,15 +23459,6 @@ usageInsights = createUsageInsights({
   onUsage: usage => usageStatsService.recordUsage({ category: 'text', subType: 'usage_insights', provider: 'deepseek', model: 'deepseek-flash', status: 'succeeded', inputTokens: Number(usage.prompt_tokens) || 0, outputTokens: Number(usage.completion_tokens) || 0, unit: 'token' }),
 });
 
-const accountBalanceService = createAccountBalanceService({
-  getCredentials: () => ({
-    volcAccessKey: readValue(process.env.VOLC_BILLING_ACCESS_KEY || process.env.VOLCENGINE_BILLING_ACCESS_KEY),
-    volcSecretKey: readValue(process.env.VOLC_BILLING_SECRET_KEY || process.env.VOLCENGINE_BILLING_SECRET_KEY),
-    aliyunAccessKeyId: readValue(process.env.ALIYUN_BILLING_ACCESS_KEY_ID || process.env.ALIYUN_ACCESS_KEY_ID),
-    aliyunAccessKeySecret: readValue(process.env.ALIYUN_BILLING_ACCESS_KEY_SECRET || process.env.ALIYUN_ACCESS_KEY_SECRET),
-  }),
-});
-
 const creativeOpeningCollector = createCreativeOpeningCollector({
   runtimeStateDir: RUNTIME_STATE_DIR,
   getApiKey: () => readValue(SERVER_CONFIG.arkApiKey),
@@ -24289,7 +24279,6 @@ function buildBackgroundTasksSummary(deviceId, batchDeviceId = deviceId) {
       '/api/model-learning/capture': 'capture-manual',
       '/api/model-learning/playbook/save': 'playbook-save',
       '/api/model-learning/playbook/delete': 'playbook-delete',
-      '/api/model-learning/playbook/synthesize': 'playbook-synthesize',
     };
     try {
       if (req.method === 'GET' && url.pathname === '/api/model-learning') {
@@ -24299,7 +24288,7 @@ function buildBackgroundTasksSummary(deviceId, batchDeviceId = deviceId) {
       } else if (req.method === 'GET' && url.pathname === '/api/model-learning/playbook/synthesis') {
         sendJson(res, 200, await modelLearning.request('playbook-synthesis-status'));
       } else if (req.method === 'POST' && url.pathname === '/api/model-learning/playbook/synthesis') {
-        sendJson(res, 202, await modelLearning.request('playbook-synthesis-start'));
+        sendJson(res, 202, await modelLearning.request('playbook-synthesis-start', await readRequestBody(req)));
       } else if (req.method === 'POST' && url.pathname === '/api/model-learning/preview-context') {
         const body = await readRequestBody(req);
         sendJson(res, 200, { ok: true, preview: modelLearning.creativePreview(body?.profile || {}) });
@@ -24393,16 +24382,6 @@ function buildBackgroundTasksSummary(deviceId, batchDeviceId = deviceId) {
 
   if (url.pathname.startsWith('/api/copy-transfer/')) {
     await handleCopyTransferRoute(req, res, url);
-    return;
-  }
-
-  if (req.method === 'GET' && url.pathname === '/api/usage-stats/balances') {
-    try {
-      const forceRefresh = url.searchParams.get('refresh') === '1' || url.searchParams.get('refresh') === 'true';
-      sendJson(res, 200, await accountBalanceService.getBalances({ forceRefresh }));
-    } catch (error) {
-      sendJson(res, 500, { error: error?.message || '读取账户余额失败' });
-    }
     return;
   }
 

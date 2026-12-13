@@ -1,3 +1,15 @@
+export function createCopyId() {
+  // randomUUID requires a secure context. getRandomValues also works on HTTP.
+  return crypto.randomUUID?.() ?? Array.from(crypto.getRandomValues(new Uint8Array(16)),
+    byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+// Serialize once per row submission. A transport replay reuses the same body.
+export function serializeRenderAttempt(payload: { planId: string; revisions: string[]; [key: string]: unknown }) {
+  const renderAttemptId = createCopyId();
+  return JSON.stringify({ ...payload, operationId: renderAttemptId });
+}
+
 // Keep polling parked jobs through completion. At most two extra jobs may wait
 // for voices, so a provider outage cannot start the entire batch at once.
 export async function runCopyBatch<T>(

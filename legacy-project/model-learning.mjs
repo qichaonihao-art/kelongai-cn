@@ -516,7 +516,7 @@ export function createModelLearning({
       }
       return new Promise((resolve, reject) => {
         const id = ++nextId;
-        const timeoutMs = action === 'playbook-synthesize' ? 160000 : 10000;
+        const timeoutMs = 10000;
         const timer = setTimeout(() => { pending.delete(id); reject(new Error('模型学习响应超时')); }, timeoutMs);
         pending.set(id, { resolve, reject, timer, action });
         if (!post({ type: 'request', id, action, data })) {
@@ -569,12 +569,60 @@ if (!isMainThread && workerData?.modelLearning) {
   }
   db.exec('CREATE INDEX IF NOT EXISTS samples_starred ON samples(starred DESC, updatedAt DESC)');
   db.prepare("UPDATE samples SET status='pending' WHERE status='processing'").run();
-  db.exec(`CREATE TABLE IF NOT EXISTS playbook_synthesis (
-    slot INTEGER PRIMARY KEY CHECK(slot=1), id TEXT NOT NULL, status TEXT NOT NULL,
-    startedAt TEXT NOT NULL, finishedAt TEXT, added INTEGER, error TEXT NOT NULL DEFAULT ''
-  );`);
-  db.prepare("UPDATE playbook_synthesis SET status='interrupted', finishedAt=?, error=? WHERE status='running'")
-    .run(new Date().toISOString(), '后台重启，本次归纳已中断。可以重新归纳。');
+
+  function transaction(fn) {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const result = fn();
+      db.exec('COMMIT');
+      return result;
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  function safeJson(str, fallback) { try { return JSON.parse(str); } catch { return fallback; } }
+
+  // Hash the material sent for synthesis, excluding star, display name and timestamps.
+  function synthesisContent(analysis) {
+    const a = normalizeLearning(analysis, '', true);
+    return { category:a.product.category, rules:a.rules, diffPreferences:a.diffPreferences,
+      blueprint:a.blueprint, expressions:a.expressions.slice(0,3) };
+  }
+  const versionOf = content => createHash('sha256').update(JSON.stringify(content)).digest('hex');
+  db.function('learning_version', { deterministic:true }, json =>
+    versionOf(synthesisContent(safeJson(json, {}))));
+
+  transaction(() => {
+    const columns = table => db.prepare(`PRAGMA table_info(${table})`).all().map(c => c.name);
+    if (!columns('team_playbook').includes('disabledReason')) {
+      db.exec(`ALTER TABLE team_playbook ADD COLUMN disabledReason TEXT NOT NULL DEFAULT '';
+        UPDATE team_playbook SET disabledReason='human' WHERE enabled=0;`);
+    }
+    if (!columns('synthesis_versions').length) {
+      db.exec(`CREATE TABLE synthesis_versions (
+          sampleId TEXT NOT NULL, version TEXT NOT NULL, state TEXT NOT NULL,
+          PRIMARY KEY(sampleId,version));
+        INSERT INTO synthesis_versions SELECT id,learning_version(analysis),'baseline'
+          FROM samples WHERE status='ready';`);
+    }
+    const legacy = columns('playbook_synthesis').includes('slot');
+    if (legacy) db.exec('ALTER TABLE playbook_synthesis RENAME TO synthesis_legacy');
+    db.exec(`CREATE TABLE IF NOT EXISTS playbook_sources (
+        ruleId TEXT NOT NULL, sampleId TEXT NOT NULL, version TEXT NOT NULL,
+        PRIMARY KEY(ruleId,sampleId));
+      CREATE TABLE IF NOT EXISTS playbook_synthesis (
+        id TEXT PRIMARY KEY, operationId TEXT NOT NULL UNIQUE, status TEXT NOT NULL,
+        billingState TEXT NOT NULL, startedAt TEXT NOT NULL, finishedAt TEXT,
+        added INTEGER, error TEXT NOT NULL DEFAULT '');`);
+    if (legacy) db.exec(`INSERT INTO playbook_synthesis
+      SELECT id,'legacy-'||id,status,CASE WHEN status='completed' THEN 'completed' ELSE 'submitted_unknown' END,
+        startedAt,finishedAt,added,error FROM synthesis_legacy;
+      DROP TABLE synthesis_legacy;`);
+    db.prepare("UPDATE playbook_synthesis SET status='interrupted',finishedAt=?,error=? WHERE status='running'")
+      .run(new Date().toISOString(), '后台重启，本次归纳已中断。');
+  });
 
   initEvidence(db);
   if (!sampleCols.includes('textHash')) db.exec('ALTER TABLE samples ADD COLUMN textHash TEXT');
@@ -647,7 +695,6 @@ if (!isMainThread && workerData?.modelLearning) {
     return new Date(lastMutationMs).toISOString();
   }
 
-  const safeJson = (str, fallback) => { try { return JSON.parse(str); } catch { return fallback; } };
   const decode = row => row ? {
     ...row,
     metadata: safeJson(row.metadata, {}),
@@ -678,6 +725,7 @@ if (!isMainThread && workerData?.modelLearning) {
   }
 
   function publish() {
+    pendingCount = undefined;
     const records = db.prepare("SELECT id,analysis,status,humanEdited,starred,updatedAt FROM samples WHERE status='ready' ORDER BY starred DESC,humanEdited DESC,updatedAt DESC LIMIT 1000").all()
       .map(r => ({ ...r, analysis: safeJson(r.analysis, {}), humanEdited: Boolean(r.humanEdited), starred: Boolean(r.starred) }));
     const playbook = listPlaybook();
@@ -768,36 +816,41 @@ if (!isMainThread && workerData?.modelLearning) {
     return id;
   }
 
+  let pendingCount;
   function synthesisSamples() {
-    const readyRows = db.prepare("SELECT analysis, starred FROM samples WHERE status='ready' ORDER BY starred DESC, humanEdited DESC, updatedAt DESC").iterate();
-    const usable = [];
-    for (const row of readyRows) {
+    const rows = db.prepare(`SELECT id,analysis,starred FROM samples s WHERE status='ready'
+      AND NOT EXISTS (SELECT 1 FROM synthesis_versions v WHERE v.sampleId=s.id AND v.version=learning_version(s.analysis))
+      ORDER BY updatedAt,id`).iterate();
+    const samples = [];
+    let count = 0;
+    for (const row of rows) {
       const analysis = safeJson(row.analysis, {});
       if (!hasLearningContent(analysis)) continue;
-      usable.push({ analysis, starred: row.starred });
-      if (usable.length === 40) break;
+      count++;
+      if (samples.length >= 40) continue;
+      const content = synthesisContent(analysis);
+      samples.push({ id:row.id, version:versionOf(content), content, starred:Boolean(row.starred) });
     }
-    if (usable.length < 3) throw new Error('至少需要 3 条已启用且有可复用内容的学习记录，才能归纳团队通用写法');
-    return usable;
+    pendingCount = count;
+    return samples;
   }
 
-  async function generatePlaybook(signal, jobId, samples = synthesisSamples()) {
-    if (!workerData.apiKey) throw new Error('服务端未配置 ARK_API_KEY');
-    const digests = samples.map(r => {
-      const a = r.analysis;
-      return {
-        category: a.product?.category || '',
-        starred: Boolean(r.starred),
-        rules: a.rules || [],
-        diffPreferences: a.diffPreferences || [],
-        blueprint: a.blueprint || {},
-        expressions: (a.expressions || []).slice(0, 3),
-      };
-    });
-    const existing = listPlaybook().map(p => ({ dimension: p.dimension, content: p.content, source: p.source }));
+  function pauseInvalidRules() {
+    db.prepare(`UPDATE team_playbook SET enabled=0,disabledReason='source_invalidated',updatedAt=?
+      WHERE source='auto' AND enabled=1
+      AND EXISTS (SELECT 1 FROM playbook_sources WHERE ruleId=team_playbook.id)
+      AND NOT EXISTS (SELECT 1 FROM playbook_sources p JOIN samples s ON s.id=p.sampleId
+        WHERE p.ruleId=team_playbook.id AND s.status='ready' AND p.version=learning_version(s.analysis))`)
+      .run(mutationTimestamp());
+  }
+
+  async function generatePlaybook(signal, jobId, samples) {
+    const digests = samples.map((r,i) => ({ index:i+1, starred:r.starred, ...r.content }));
+    const existing = listPlaybook().map(p => ({ dimension: p.dimension, content: p.content, source: p.source, enabled: p.enabled }));
     const llmBaseUrl = String(workerData.baseUrl || DEFAULT_MODEL_LEARNING_BASE_URL).replace(/\/+$/, '');
     const llmModel = String(workerData.model || DEFAULT_MODEL_LEARNING_MODEL).trim();
 
+    db.prepare("UPDATE playbook_synthesis SET billingState='submitted_unknown' WHERE id=?").run(jobId);
     const response = await fetch(`${llmBaseUrl}/responses`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${workerData.apiKey}`, 'Content-Type': 'application/json' },
@@ -813,7 +866,7 @@ if (!isMainThread && workerData?.modelLearning) {
             role: 'system',
             content: [{
               type: 'input_text',
-              text: '你为装饰画团队总结跨品类通用的“团队文案思路共识”（贴画、挂画、摆台通用）。不要包含任何具体单品的材质、尺寸或物理形态词。带 starred=true 的样本是经过市场验证的爆款/跑量有效样本，优先吸收其写法；diffPreferences 是同事手动改稿时消除 AI 味的真实偏好，请提炼成 dimension="avoid" 的去 AI 味/替换偏好条目（格式如：少说“xxx”，改用“xxx”或更家常的说法）。请从历史样本中增补最多8条高复用、简明扼要的通用写法规律，覆盖开头钩子(hook)、寓意故事展开(story)、收尾引导(closing)、语言风格(tone)、去AI味偏好(avoid)等维度。已有共识会保留；只返回有依据的新规律，不重复已有（含停用）条目。没有新规律时返回items空数组。保留团队原有的寓意表达尺度。仅输出 JSON：{"items":[{"dimension":"hook|story|closing|tone|avoid|general","content":"一句简洁可执行的写法规律"}]}。',
+              text: '你为装饰画团队总结跨品类通用的“团队文案思路共识”（贴画、挂画、摆台通用）。不要包含任何具体单品的材质、尺寸或物理形态词。带 starred=true 的样本是经过市场验证的爆款/跑量有效样本，优先吸收其写法；diffPreferences 是同事手动改稿时消除 AI 味的真实偏好，请提炼成 dimension="avoid" 的去 AI 味/替换偏好条目（格式如：少说“xxx”，改用“xxx”或更家常的说法）。请从本批样本中增补最多8条高复用、简明扼要的通用写法规律，覆盖开头钩子(hook)、寓意故事展开(story)、收尾引导(closing)、语言风格(tone)、去AI味偏好(avoid)等维度。已有共识会保留；只返回有依据的新规律，不重复已有（含停用）条目。没有新规律时返回items空数组。保留团队原有的寓意表达尺度。每条新规律必须给出本批1至3个实际来源的index，不能引用已有共识作为来源。仅输出 JSON：{"items":[{"sourceIndices":[1],"dimension":"hook|story|closing|tone|avoid|general","content":"一句简洁可执行的写法规律"}]}。',
             }],
           },
           {
@@ -824,6 +877,7 @@ if (!isMainThread && workerData?.modelLearning) {
       }),
     });
     const result = await readLearningModelResponse(response, '归纳');
+    signal.throwIfAborted();
     parentPort.postMessage({ type: 'usage', usage: result.usage || {} });
     const { text: rawText, truncated } = extractLlmResponseText(result);
     if (truncated) throw new Error('归纳回答达到长度上限被截断，已有写法已保留');
@@ -833,31 +887,42 @@ if (!isMainThread && workerData?.modelLearning) {
       if (!item || typeof item.content !== 'string' || !item.content.trim() || !PLAYBOOK_DIMENSIONS.has(item.dimension)) {
         throw new Error('归纳条目无效，已有写法已保留');
       }
-      return { content: trim(item.content, 180), dimension: item.dimension };
+      if (!Array.isArray(item.sourceIndices) || !item.sourceIndices.length || item.sourceIndices.length > 3) {
+        throw new Error('归纳来源编号无效，未推进归纳进度');
+      }
+      const sources = [...new Set(item.sourceIndices)].filter(i => Number.isInteger(i) && i >= 1 && i <= samples.length);
+      if (!sources.length) throw new Error('归纳来源编号无效，未推进归纳进度');
+      return { content: trim(item.content, 180), dimension: item.dimension, sources };
     });
     signal.throwIfAborted();
-    const now = mutationTimestamp();
-    // Append atomically; empty/invalid responses never erase prior learning.
-    // Re-read after the model returns so concurrent human edits and disabled entries win.
-    const existingTexts = new Set(listPlaybook().map(p => p.content));
-    const insert = db.prepare('INSERT INTO team_playbook(id,dimension,content,source,enabled,createdAt,updatedAt) VALUES(?,?,?,?,1,?,?)');
-    let added = 0;
-    db.exec('BEGIN IMMEDIATE');
-    try {
+    transaction(() => {
+      const now = mutationTimestamp();
+      const normalize = text => text.normalize('NFKC').replace(/[\s\p{P}]/gu,'');
+      const rules = listPlaybook();
+      const seen = new Set(rules.map(p => normalize(p.content)));
+      const disabled = rules.filter(p => !p.enabled).map(p => normalize(p.content));
+      const current = db.prepare("SELECT learning_version(analysis) version FROM samples WHERE id=? AND status='ready'");
+      const valid = samples.map(s => current.get(s.id)?.version === s.version);
+      const insert = db.prepare(`INSERT INTO team_playbook(id,dimension,content,source,enabled,disabledReason,createdAt,updatedAt)
+        VALUES(?,?,?,'auto',?,?,?,?)`);
+      const link = db.prepare('INSERT INTO playbook_sources(ruleId,sampleId,version) VALUES(?,?,?)');
+      let added = 0;
       for (const item of items) {
-        if (existingTexts.has(item.content)) continue;
-        insert.run(randomUUID().slice(0, 16), item.dimension, item.content, 'auto', now, now);
-        existingTexts.add(item.content);
-        added += 1;
+        const key = normalize(item.content);
+        const sources = item.sources.filter(i => valid[i-1]).map(i => samples[i-1]);
+        if (!key || seen.has(key) || !sources.length) continue;
+        const similar = disabled.some(text => textSimilarity(key,text) >= 0.65);
+        const id = randomUUID().slice(0,16);
+        insert.run(id,item.dimension,item.content,similar ? 0 : 1,similar ? 'similar_pending' : '',now,now);
+        for (const source of sources) link.run(id,source.id,source.version);
+        seen.add(key);
+        added++;
       }
-      if (jobId) finishSynthesis(jobId, 'completed', '', added);
-      db.exec('COMMIT');
-    } catch (error) {
-      db.exec('ROLLBACK');
-      throw error;
-    }
+      const mark = db.prepare("INSERT OR IGNORE INTO synthesis_versions VALUES(?,?,'synthesized')");
+      samples.forEach((sample,i) => { if (valid[i]) mark.run(sample.id,sample.version); });
+      finishSynthesis(jobId, 'completed', '', added);
+    });
     publish();
-    return { ok: true, added, playbook: listPlaybook() };
   }
 
   function assertSynthesisAvailable() {
@@ -869,24 +934,34 @@ if (!isMainThread && workerData?.modelLearning) {
   }
 
   function synthesisStatus() {
-    return db.prepare('SELECT id,status,startedAt,finishedAt,added,error FROM playbook_synthesis WHERE slot=1').get() || null;
+    return db.prepare('SELECT * FROM playbook_synthesis ORDER BY rowid DESC LIMIT 1').get() || null;
   }
 
   function finishSynthesis(id, status, error = '', added = null) {
-    db.prepare("UPDATE playbook_synthesis SET status=?, finishedAt=?, added=?, error=? WHERE id=? AND status='running'")
-      .run(status, new Date().toISOString(), added, trim(error, 200), id);
+    db.prepare("UPDATE playbook_synthesis SET status=?, billingState=CASE WHEN ?='completed' THEN 'completed' ELSE billingState END, finishedAt=?, added=?, error=? WHERE id=? AND status='running'")
+      .run(status, status, new Date().toISOString(), added, trim(error, 200), id);
   }
 
-  function startSynthesis() {
+  function startSynthesis({operationId, acknowledgeUnknown, previousJobId}) {
+    if (typeof operationId !== 'string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(operationId)) throw new Error('缺少有效的归纳操作编号，请刷新页面');
+    const replay = db.prepare('SELECT * FROM playbook_synthesis WHERE operationId=?').get(operationId);
+    if (replay) return { job:replay };
     const current = synthesisStatus();
-    if (current?.status === 'running') return { job: current };
+    if (current?.status === 'running') return { job:current };
+    if (current?.billingState === 'submitted_unknown' &&
+        (acknowledgeUnknown !== true || (previousJobId && previousJobId !== current.id))) {
+      throw new Error('上次归纳可能已计费，请先确认是否忽略上次未决状态并重新归纳');
+    }
+    const samples = synthesisSamples();
+    if (samples.length < 3) throw new Error(pendingCount ? `还差 ${3-pendingCount} 条有效样本才能归纳` : '暂无新增有效样本，无需重复归纳');
     if (!workerData.apiKey) throw new Error('服务端未配置归纳模型');
     assertSynthesisAvailable();
-    const samples = synthesisSamples();
     const id = randomUUID();
-    db.prepare(`INSERT OR REPLACE INTO playbook_synthesis(slot,id,status,startedAt)
-      VALUES(1,?,'running',?)`).run(id, new Date().toISOString());
-    const job = synthesisStatus();
+    transaction(() => {
+      db.prepare(`INSERT INTO playbook_synthesis(id,operationId,status,billingState,startedAt)
+        VALUES(?,?,'running','not_submitted',?)`).run(id,operationId,new Date().toISOString());
+      db.exec('DELETE FROM playbook_synthesis WHERE rowid IN (SELECT rowid FROM playbook_synthesis ORDER BY rowid DESC LIMIT -1 OFFSET 50)');
+    });
     void synthesizePlaybook(id, samples).catch(error => {
       lastError = trim(error?.message || '归纳失败', 200);
       try {
@@ -895,23 +970,21 @@ if (!isMainThread && workerData?.modelLearning) {
         lastError = trim(writeError?.message || '归纳状态写入失败', 200);
       }
     });
-    return { job };
+    return { job:synthesisStatus() };
   }
 
   async function synthesizePlaybook(jobId, samples) {
-    if (!jobId) assertSynthesisAvailable();
     busy = true;
     lastExtraction = Date.now();
     const activeController = new AbortController();
     controller = activeController;
     const timeout = setTimeout(() => activeController.abort(new Error('归纳超时')), timing.timeoutMs);
     try {
-      const result = await generatePlaybook(activeController.signal, jobId, samples);
+      await generatePlaybook(activeController.signal, jobId, samples);
       lastError = '';
-      return result;
     } catch (error) {
       if (activeController.signal.reason === 'foreground') {
-        throw Object.assign(new Error('归纳已中断，正常任务优先；空闲后可重新归纳'), { code: 'SYNTHESIS_INTERRUPTED' });
+        throw Object.assign(new Error('归纳已中断，正常任务优先。'), { code: 'SYNTHESIS_INTERRUPTED' });
       }
       if (activeController.signal.aborted) throw new Error('归纳超时，已有写法已保留');
       throw error;
@@ -1040,11 +1113,19 @@ if (!isMainThread && workerData?.modelLearning) {
           throw new Error('这条写法已被其他同事修改，请刷新后重试');
         }
         const source = existing.content !== content || existing.dimension !== dimension ? 'human' : existing.source;
-        db.prepare("UPDATE team_playbook SET dimension=?, content=?, source=?, enabled=?, updatedAt=? WHERE id=?")
-          .run(dimension, content, source, enabled, now, id);
+        transaction(() => {
+          db.prepare("UPDATE team_playbook SET dimension=?, content=?, source=?, enabled=?, disabledReason=?, updatedAt=? WHERE id=?")
+            .run(dimension, content, source, enabled, enabled ? '' : 'human', now, id);
+          if (source === 'human') db.prepare('DELETE FROM playbook_sources WHERE ruleId=?').run(id);
+          else if (enabled) {
+            pauseInvalidRules();
+            if (!db.prepare('SELECT enabled FROM team_playbook WHERE id=?').get(id).enabled)
+              throw new Error('来源已失效，请恢复来源或编辑后保存为人工写法');
+          }
+        });
       } else {
-        db.prepare("INSERT INTO team_playbook(id,dimension,content,source,enabled,createdAt,updatedAt) VALUES(?,?,?,'human',?,?,?)")
-          .run(randomUUID().slice(0, 16), dimension, content, enabled, now, now);
+        db.prepare("INSERT INTO team_playbook(id,dimension,content,source,enabled,disabledReason,createdAt,updatedAt) VALUES(?,?,?,'human',?,?,?,?)")
+          .run(randomUUID().slice(0, 16), dimension, content, enabled, enabled ? '' : 'human', now, now);
       }
       publish();
       return { ok: true, playbook: listPlaybook() };
@@ -1053,18 +1134,30 @@ if (!isMainThread && workerData?.modelLearning) {
     if (action === 'playbook-delete') {
       const id = trim(data.id, 32);
       if (!id) throw new Error('缺少写法条目 ID');
-      db.prepare('DELETE FROM team_playbook WHERE id=?').run(id);
+      transaction(() => {
+        db.prepare('DELETE FROM playbook_sources WHERE ruleId=?').run(id);
+        db.prepare('DELETE FROM team_playbook WHERE id=?').run(id);
+      });
       publish();
       return { ok: true, playbook: listPlaybook() };
     }
 
-    if (action === 'playbook-synthesis-status') return { job: synthesisStatus() };
-    if (action === 'playbook-synthesis-start') return startSynthesis();
-
-    if (action === 'playbook-synthesize') {
-      return await synthesizePlaybook();
+    if (action === 'playbook-synthesis-status') {
+      if (pendingCount === undefined) synthesisSamples();
+      return { job:synthesisStatus(), pendingCount };
     }
+    if (action === 'playbook-synthesis-start') return startSynthesis(data);
+    if (!['merge-product','delete','batch','save','retry'].includes(action)) throw new Error('不支持的操作');
+    const result = transaction(() => {
+      const changed = mutateSamples(action, data);
+      pauseInvalidRules();
+      return changed;
+    });
+    publish();
+    return result;
+  }
 
+  function mutateSamples(action, data) {
     if (action === 'merge-product') {
       const fromNames = (Array.isArray(data.fromNames) ? data.fromNames : []).map(n => trim(n, 120)).filter(Boolean);
       const toName = trim(data.toName, 120);
@@ -1082,7 +1175,6 @@ if (!isMainThread && workerData?.modelLearning) {
         updateStmt.run(JSON.stringify(a), now, r.id);
         updated += 1;
       }
-      publish();
       return { ok: true, updated };
     }
 
@@ -1091,7 +1183,6 @@ if (!isMainThread && workerData?.modelLearning) {
       if (!ids.length) throw new Error('请选择要删除的记录');
       const del = db.prepare('DELETE FROM samples WHERE id=?');
       for (const id of ids) del.run(id);
-      publish();
       return { ok: true, deleted: ids.length };
     }
 
@@ -1128,7 +1219,6 @@ if (!isMainThread && workerData?.modelLearning) {
       } else {
         throw new Error('不支持的批量操作');
       }
-      publish();
       return { ok: true, affected };
     }
 
@@ -1143,7 +1233,6 @@ if (!isMainThread && workerData?.modelLearning) {
       const status = data.disabled ? 'disabled' : analysis.uncertain || !hasLearningContent(analysis) ? 'review' : 'ready';
       db.prepare("UPDATE samples SET analysis=?, status=?, humanEdited=1, error='', updatedAt=? WHERE id=?")
         .run(JSON.stringify(analysis), status, now, row.id);
-      publish();
       return { ok: true, status };
     } else if (action === 'retry') {
       if (row.humanEdited) throw new Error('人工修订记录不会被自动覆盖，请直接编辑');
@@ -1152,7 +1241,6 @@ if (!isMainThread && workerData?.modelLearning) {
     } else {
       throw new Error('不支持的操作');
     }
-    publish();
     return { ok: true };
   }
 
@@ -1294,6 +1382,7 @@ if (!isMainThread && workerData?.modelLearning) {
   });
 
   pruneArchivedIfNeeded(true);
+  transaction(pauseInvalidRules);
   publish();
   parentPort.postMessage({ type: 'ready' });
   setInterval(() => { void tick().catch(e => { lastError = trim(e.message, 200); busy = false; }); }, timing.intervalMs).unref();

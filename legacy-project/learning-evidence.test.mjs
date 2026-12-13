@@ -174,6 +174,12 @@ test('render exposes structured 422 errors and only excludes the affected senten
   await service.render(body,{});
   assert.deepEqual(evidence.labels,['style_candidate','duration_trim']);
   assert.deepEqual(evidence.allowed,[0]);
+  assert.equal(evidence.aiChangedCount,1);
+  assert.equal(evidence.revertedWithDurationCount,0);
+  body.revisions[1]=result.sentences[1].original;
+  await service.render(body,{});
+  assert.deepEqual(evidence.labels,['style_candidate','reverted']);
+  assert.equal(evidence.revertedWithDurationCount,1);
 });
 
 test('worker downtime queues bounded evidence, replays once and reports overflow', async t=>{
@@ -229,4 +235,44 @@ test('punctuation and minor typo fixes keep full copy clean while still excludin
   assert.deepEqual(ev.allowed,[0]);
   assert.equal(ev.clean,true);
   assert.equal(ev.learnable,true);
+});
+
+test('successful A → B → A exports keep latest A and ignore replay of that attempt', async t => {
+  const {service,db} = await fixture(t);
+  const a = draft, b = ['原始句子', ...draft.slice(1)];
+  for (const [operationId, final] of [['first',a], ['second',b], ['third',a], ['third',a]]) {
+    service.capture(exportEvidence(plan, {...confirmation(final), operationId}, final));
+  }
+  await service.request('health');
+  const rows = db.prepare("SELECT data FROM learning_actions WHERE action='export' ORDER BY createdAt,rowid")
+    .all().map(row => JSON.parse(row.data));
+  assert.deepEqual(rows.map(r => r.hash), [a,b,a].map(lines => textHash(lines.join('\n'))));
+  assert.equal(rows[2].productName, '牡丹摆台');
+  assert.equal(rows[2].aiChangedCount, 3);
+  assert.equal(rows[2].revertedWithDurationCount, 0);
+  assert.equal(rows[2].text, undefined);
+});
+
+test('export counts reversion and duration overlap once, preserving label priority', async t => {
+  const {service,db} = await fixture(t);
+  const sentences = Array.from({length:10}, (_, i) => ({
+    original:'原句'+i, revised:i < 4 ? '改写的句子'+i : '原句'+i, start:0,end:5,
+  }));
+  const final = ['原句0','原句1','缩短','改写的句子3！','原句4。',...sentences.slice(5).map(s=>s.revised)];
+  const version = {...plan, sentences, profile:{...profile,target:{name:'  新款摆台  '}},
+    draftHash:digest(sentences.map(s=>s.revised)), failedLengths:new Map([[0,7],[1,3],[2,7]])};
+  const event = exportEvidence(version, {...confirmation(final),draftHash:version.draftHash}, final);
+  service.capture(event);
+  await service.request('health');
+  const row = JSON.parse(db.prepare("SELECT data FROM learning_actions WHERE action='export'").get().data);
+  assert.equal(row.productName, '新款摆台');
+  assert.equal(row.aiChangedCount, 4);
+  assert.equal(row.revertedWithDurationCount, 1);
+  assert.deepEqual(row.labels.slice(0,5), ['reverted','reverted','duration_trim','punctuation','punctuation']);
+  assert.equal(row.labels.filter(l=>l !== 'unchanged').length, 5);
+  const unchanged = exportEvidence({...version,profile:{...profile,target:{}},failedLengths:new Map(),
+    sentences:sentences.map(s=>({...s,revised:s.original}))}, {}, sentences.map(s=>s.original));
+  assert.equal(unchanged.productName,'');
+  assert.equal(unchanged.aiChangedCount,0);
+  assert.equal(unchanged.revertedWithDurationCount,0);
 });

@@ -1,3 +1,4 @@
+import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -265,91 +266,107 @@ test('playbook synthesis shares foreground priority and single concurrency; inva
     const row = (await service.request('list')).records.find(r => r.status === 'pending');
     await service.request('save', { id: row.id, analysis: analysis(name) });
   }
-  await assert.rejects(service.request('playbook-synthesize'), /正常任务优先/);
-  assert.equal(calls, 0);
+  const status = () => service.request('playbook-synthesis-status');
+  const start = (operationId, options={}) => service.request('playbook-synthesis-start',{operationId,...options});
+  const finished = () => waitFor(async () => {
+    const {job} = await status();
+    return job.status !== 'running' && job;
+  });
+  const more = async prefix => {
+    service.foreground(1);
+    for (const n of [1,2,3]) {
+      const {id} = await service.request('capture-manual',{text:prefix+n+'牡丹摆台摆在书桌上真好看'});
+      await service.request('save',{id,analysis:analysis(prefix+n)});
+    }
+    service.foreground(-1);
+  };
+  await assert.rejects(service.request('playbook-synthesize'), /不支持/);
+  await assert.rejects(start('busy'), /正常任务优先/);
+  assert.equal(calls,0);
   service.foreground(-1);
-  const interrupted = service.request('playbook-synthesize');
-  const interruptedCheck = assert.rejects(interrupted, /正常任务优先/);
-  await waitFor(() => calls === 1);
-  await assert.rejects(service.request('playbook-synthesize'), /后台正在学习/);
-  assert.equal(calls, 1);
+  const [first,replay,parallel] = await Promise.all([start('first'),start('first'),start('parallel')]);
+  assert.equal(first.job.id,replay.job.id);
+  assert.equal(first.job.id,parallel.job.id);
+  await waitFor(()=>calls===1);
   service.foreground(1);
-  await interruptedCheck;
+  const interrupted = await finished();
+  assert.equal(interrupted.billingState,'submitted_unknown');
   service.foreground(-1);
-
-  const first = service.request('playbook-synthesize');
-  await waitFor(() => calls === 2);
-  respond({ items: [{ dimension: 'tone', content: '沿用同事的口语习惯' }, { dimension: 'hook', content: '先讲生活场景' }] });
-  assert.equal((await first).added, 2);
+  await assert.rejects(start('again'), /可能已计费/);
+  await assert.rejects(start('again',{acknowledgeUnknown:true,previousJobId:'wrong'}), /可能已计费/);
+  await start('again',{acknowledgeUnknown:true,previousJobId:first.job.id});
+  respond({items:[
+    {dimension:'tone',content:'沿用同事的口语习惯',sourceIndices:[1]},
+    {dimension:'hook',content:'先讲生活场景',sourceIndices:[1,2]},
+  ]});
+  assert.equal((await finished()).added,2);
+  assert.equal((await start('first')).job.id,first.job.id);
+  assert.equal((await status()).pendingCount,0);
+  await assert.rejects(start('empty'),/无需重复/);
+  assert.equal(calls,2);
   const initial = (await service.request('list')).playbook;
-  const disabled = initial.find(p => p.dimension === 'tone');
-  await service.request('playbook-save', { ...disabled, enabled: false });
-
-  for (const invalid of [{ unexpected: 'missing items' }, { items: [{ dimension: 'tone', content: '' }] }]) {
-    const p = service.request('playbook-synthesize');
-    const check = assert.rejects(p, /无效/);
-    const expectedCalls = calls + 1;
-    await waitFor(() => calls === expectedCalls);
+  const disabled = initial.find(p=>p.dimension==='tone');
+  await service.request('playbook-save',{...disabled,enabled:false});
+  await more('第一批');
+  for (const invalid of [{ unexpected:'missing items' },{items:[{dimension:'tone',content:''}]},
+    {items:[{dimension:'hook',content:'虚构来源',sourceIndices:[41]}]}]) {
+    const prev = (await status()).job;
+    await start('bad'+calls, prev?.billingState === 'submitted_unknown' ? { acknowledgeUnknown: true, previousJobId: prev.id } : {});
     respond(invalid);
-    await check;
-    assert.equal((await service.request('list')).playbook.length, 2);
+    const failedJob = await finished();
+    assert.match(failedJob.error,/无效/);
+    assert.equal(failedJob.billingState,'submitted_unknown');
+    assert.equal((await status()).pendingCount,3);
+    assert.equal((await service.request('list')).playbook.length,2);
   }
-  const empty = service.request('playbook-synthesize');
-  const emptyCalls = calls + 1;
-  await waitFor(() => calls === emptyCalls);
-  respond({ items: [] });
-  assert.equal((await empty).added, 0);
-  assert.equal((await service.request('list')).playbook.length, 2);
-
-  const incremental = service.request('playbook-synthesize');
-  const incrementalCalls = calls + 1;
-  await waitFor(() => calls === incrementalCalls);
-  // A human edit made during the model request must survive its response.
-  const hook = initial.find(p => p.dimension === 'hook');
-  await service.request('playbook-save', { ...hook, content: '人工修订的开头要求' });
-  respond({ items: [
-    { dimension: 'tone', content: disabled.content },
-    { dimension: 'closing', content: '结尾说得自然' },
-    { dimension: 'closing', content: '结尾说得自然' },
-  ] });
-  assert.equal((await incremental).added, 1);
-  const final = (await service.request('list')).playbook;
-  assert.equal(final.length, 3);
-  assert.ok(final.some(p => p.id === disabled.id && p.enabled === false));
-  assert.ok(final.some(p => p.id === hook.id && p.content === '人工修订的开头要求' && p.source === 'human'));
-
-  const { job } = await service.request('playbook-synthesis-start');
-  assert.equal(job.status, 'running');
-  assert.equal((await service.request('playbook-synthesis-start')).job.id, job.id);
-  assert.equal((await service.request('playbook-synthesis-status')).job.id, job.id);
-  respond({ items: [{ dimension: 'avoid', content: '少用书面开场' }] });
-  const completed = await waitFor(async () => {
-    const status = (await service.request('playbook-synthesis-status')).job;
-    return status.status === 'completed' && status;
-  });
-  assert.equal(completed.added, 1);
-  assert.ok((await service.request('list')).playbook.some(p => p.content === '少用书面开场'));
-
-  const { job: badResponse } = await service.request('playbook-synthesis-start');
-  worker.postMessage({ type: 'test-response', status: 200, html: true });
-  const failed = await waitFor(async () => {
-    const status = (await service.request('playbook-synthesis-status')).job;
-    return status.status === 'failed' && status;
-  });
-  assert.equal(failed.id, badResponse.id);
-  assert.match(failed.error, /不是有效 JSON/);
-  assert.equal((await service.request('list')).playbook.length, 4);
-
-  const { job: interruptedJob } = await service.request('playbook-synthesis-start');
+  await start('none', { acknowledgeUnknown: true, previousJobId: (await status()).job.id });
+  respond({items:[]});
+  assert.equal((await finished()).added,0);
+  assert.equal((await status()).pendingCount,0);
+  await more('第二批');
+  await start('incremental');
+  const hook = initial.find(p=>p.dimension==='hook');
+  await service.request('playbook-save',{...hook,content:'人工修订的开头要求'});
+  respond({items:[
+    {dimension:'tone',content:'沿用 同事的口语习惯！',sourceIndices:[1]},
+    {dimension:'tone',content:'沿用同事的口语习惯吧',sourceIndices:[1]},
+    {dimension:'closing',content:'结尾说得自然',sourceIndices:[1,2]},
+    {dimension:'closing',content:'结尾说得自然',sourceIndices:[2]},
+  ]});
+  assert.equal((await finished()).added,2);
+  const rules = async () => (await service.request('list')).playbook;
+  const final = await rules();
+  assert.equal(final.length,4);
+  assert.ok(final.some(p=>p.id===disabled.id && !p.enabled && p.disabledReason==='human'));
+  assert.ok(final.some(p=>p.id===hook.id && p.content==='人工修订的开头要求' && p.source==='human'));
+  assert.ok(final.some(p=>!p.enabled && p.disabledReason==='similar_pending'));
+  const db = new DatabaseSync(path.join(root,'model-learning.sqlite'),{readOnly:true});
+  t.after(()=>db.close());
+  const closing = final.find(p=>p.dimension==='closing');
+  const sources = db.prepare('SELECT sampleId FROM playbook_sources WHERE ruleId=?').all(closing.id);
+  assert.equal(sources.length,2);
+  await service.request('batch',{op:'disable',ids:[sources[0].sampleId]});
+  assert.ok((await rules()).find(p=>p.id===closing.id).enabled);
+  await service.request('delete',{id:sources[1].sampleId});
+  assert.equal((await rules()).find(p=>p.id===closing.id).disabledReason,'source_invalidated');
+  await service.request('batch',{op:'approve',ids:[sources[0].sampleId]});
+  assert.equal((await rules()).find(p=>p.id===closing.id).enabled,false);
+  await more('第三批');
+  await start('html');
+  worker.postMessage({type:'test-response',status:200,html:true});
+  assert.match((await finished()).error,/不是有效 JSON/);
+  const {job} = await start('restart',{acknowledgeUnknown:true});
   await worker.terminate();
   const recovered = await waitFor(async () => {
     try {
-      const status = (await service.request('playbook-synthesis-status')).job;
-      return status.status === 'interrupted' && status;
+      const state = (await status()).job;
+      return state.status==='interrupted' && state;
     } catch { return false; }
   });
-  assert.equal(recovered.id, interruptedJob.id);
-  assert.equal((await service.request('list')).playbook.length, 4);
+  assert.equal(recovered.id,job.id);
+  assert.equal(recovered.billingState,'submitted_unknown');
+  await assert.rejects(start('blocked'),/可能已计费/);
+  assert.equal((await rules()).length,4);
 });
 
 
@@ -507,4 +524,79 @@ test('copy transfer carries a reference receipt with its real analysis plan iden
   const plan = await service.analyze({ sourceId: 'a'.repeat(24), profile: { source: { name: '摆台', usage: '摆在桌上' }, target: { name: '摆台', usage: '摆在桌上' } } });
   assert.equal(plan.learningUsage.taskId, plan.planId);
   assert.equal(plan.planId, taskId);
+});
+
+test('legacy baseline, bounded history, timeout acknowledgement and live source versions', async t => {
+  const root = await mkdtemp(path.join(tmpdir(),'synthesis-upgrade-'));
+  const db = new DatabaseSync(path.join(root,'model-learning.sqlite'));
+  db.exec(`CREATE TABLE team_playbook(id TEXT PRIMARY KEY,dimension TEXT,content TEXT,source TEXT,enabled INTEGER,createdAt TEXT,updatedAt TEXT);
+    INSERT INTO team_playbook VALUES('old','tone','旧的自动写法','auto',1,'2026','2026'),('off','tone','已停用写法','auto',0,'2026','2026');
+    CREATE TABLE playbook_synthesis(slot INTEGER PRIMARY KEY CHECK(slot=1),id TEXT,status TEXT,startedAt TEXT,finishedAt TEXT,added INTEGER,error TEXT);
+    INSERT INTO playbook_synthesis VALUES(1,'prior','completed','2026','2026',2,'');
+    CREATE TABLE samples(id TEXT PRIMARY KEY, source TEXT,text TEXT,metadata TEXT,analysis TEXT,status TEXT,humanEdited INTEGER DEFAULT 0,
+      attempts INTEGER DEFAULT 0,nextAttempt INTEGER DEFAULT 0,error TEXT DEFAULT '',createdAt TEXT,updatedAt TEXT);`);
+  const put = db.prepare("INSERT INTO samples(id,source,text,metadata,analysis,status,createdAt,updatedAt) VALUES(?,'copywriting',?,'{}',?,'ready','2026','2026')");
+  for (let i=0;i<41;i++) put.run('id'+i,'牡丹摆台'+i,JSON.stringify(analysis('牡丹'+i)));
+  let worker;
+  const calls = [];
+  const service = createModelLearning({runtimeStateDir:root,apiKey:'fake',timing:{idleMs:0,cooldownMs:0,timeoutMs:450},
+    workerFactory:(_,options)=>{
+      worker = new Worker(new URL('./test-fixtures/model-learning-worker.mjs',import.meta.url),options);
+      worker.on('message',m=>{ if (m.type==='test-call') calls.push(JSON.parse(JSON.parse(m.input).input[1].content[0].text)); });
+      return worker;
+    }});
+  t.after(async()=>{await service.close();db.close();await rm(root,{recursive:true,force:true});});
+  const state = () => service.request('playbook-synthesis-status');
+  const start = (operationId,acknowledgeUnknown=false) => service.request('playbook-synthesis-start',{operationId,acknowledgeUnknown});
+  const revise = (i,rule) => service.request('save',{id:'id'+i,analysis:{...analysis('牡丹'+i),rules:[rule]}});
+  assert.equal((await state()).job.id,'prior');
+  assert.equal(db.prepare("SELECT count(*) n FROM synthesis_versions WHERE state='baseline'").get().n,41);
+  const initial = (await service.request('list')).playbook;
+  assert.equal(initial.find(p=>p.id==='off').disabledReason,'human');
+  assert.equal(initial.find(p=>p.id==='old').enabled,true);
+  await service.request('star',{id:'id0',starred:true});
+  for (let i=0;i<41;i++) {
+    if (i<3) {
+      assert.equal((await state()).pendingCount,i);
+      await assert.rejects(start('low'+i),/无需重复|还差/);
+      assert.equal(calls.length,0);
+    }
+    await revise(i,'口语写法'+i);
+  }
+  assert.equal((await state()).pendingCount,41);
+  const add = db.prepare("INSERT INTO playbook_synthesis(id,operationId,status,billingState,startedAt) VALUES(?,?,'completed','completed','2026')");
+  for (let i=0;i<49;i++) add.run('past'+i,'op'+i);
+  await start('timeout');
+  await waitFor(async()=> (await state()).job.status==='failed');
+  assert.equal((await state()).job.billingState,'submitted_unknown');
+  assert.equal(db.prepare('SELECT count(*) n FROM playbook_synthesis').get().n,50);
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].samples.length,40);
+  await assert.rejects(start('denied'),/可能已计费/);
+  await start('confirmed',true);
+  await waitFor(()=>calls.length===2);
+  const [first,second] = calls[1].samples.map(s=>Number(s.rules[0].replace('口语写法','')));
+  await revise(first,'归纳期间新改的内容');
+  worker.postMessage({type:'test-response',status:200,analysis:{items:[
+    {dimension:'tone',content:'过时的归纳依据',sourceIndices:[1]},
+    {dimension:'tone',content:'用家常场景收尾',sourceIndices:[1,2]},
+  ]}});
+  await waitFor(async()=> (await state()).job.status==='completed');
+  assert.equal((await state()).pendingCount,2);
+  assert.equal(db.prepare('SELECT count(*) n FROM playbook_sources').get().n,1);
+  assert.match(service.creativeContext('牡丹摆台'),/用家常场景收尾/);
+  assert.doesNotMatch(service.creativeContext('牡丹摆台'),/过时的归纳依据/);
+  await revise(second,'只用口语开场');
+  assert.doesNotMatch(service.creativeContext('牡丹摆台'),/用家常场景收尾/);
+  assert.match(service.creativeContext('牡丹摆台'),/旧的自动写法/);
+  await start('consume');
+  worker.postMessage({type:'test-response',status:200,analysis:{items:[]}});
+  await waitFor(async()=> (await state()).job.status==='completed');
+  for(let i=0;i<41;i++) await revise(i,'新一轮写法'+i);
+  await start('forty');
+  worker.postMessage({type:'test-response',status:200,analysis:{items:[]}});
+  await waitFor(async()=> (await state()).job.status==='completed');
+  assert.equal((await state()).pendingCount,1);
+  await assert.rejects(start('last'),/还差 2/);
+  assert.equal(calls.length,4);
 });

@@ -25,7 +25,6 @@ import {
   SlidersHorizontal,
   Sparkles,
   Video,
-  Wallet,
   Wrench,
   X,
   XCircle,
@@ -36,12 +35,10 @@ import UsageInsightsPanel from '../components/UsageInsightsPanel';
 import HomeBackButton from '../components/HomeBackButton';
 import ModuleQuickNav, { type ModuleId } from '../components/ModuleQuickNav';
 import {
-  fetchAccountBalances,
   fetchErrorStats,
   fetchPricingConfig,
   fetchUsageStats,
   savePricingOverrides,
-  type AccountBalancesResponse,
   type ErrorStatsResponse,
   type PricingConfigItem,
   type UsageCategoryId,
@@ -211,8 +208,6 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
   const [copiedId, setCopiedId] = useState<string>('');
   const [stats, setStats] = useState<UsageStatsResponse | null>(null);
   const [errorStats, setErrorStats] = useState<ErrorStatsResponse | null>(null);
-  const [balances, setBalances] = useState<AccountBalancesResponse | null>(null);
-  const [balancesLoading, setBalancesLoading] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [lastUpdated, setLastUpdated] = useState<number | null>(null);
@@ -250,22 +245,6 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
     },
     [range, customFrom, customTo],
   );
-
-  const loadBalances = useCallback(async (forceRefresh = false) => {
-    setBalancesLoading(true);
-    try {
-      const data = await fetchAccountBalances(forceRefresh);
-      setBalances(data);
-    } catch {
-      // Keep previous balance snapshot on transient errors.
-    } finally {
-      setBalancesLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void loadBalances(false);
-  }, [loadBalances]);
 
   const exportDiagnostics = async (download = false) => {
     setExporting(true); setExportNotice('正在整理故障与使用洞察…');
@@ -448,7 +427,6 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
               type="button"
               onClick={() => {
                 void loadStats(false);
-                void loadBalances(true);
                 setInsightsRefreshNonce((n) => n + 1);
               }}
               disabled={loading}
@@ -594,76 +572,6 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
 
         {activeTab === 'insights' ? <div className="stats-insights"><UsageInsightsPanel from={resolvedRange.from} to={resolvedRange.to} refreshNonce={insightsRefreshNonce} /></div> : activeTab === 'usage' ? (
         <>
-        {/* Cloud Account Balances */}
-        {balances && balances.accounts.length > 0 && (
-          <section className="grid grid-cols-1 gap-3 sm:grid-cols-2" aria-label="云平台账户余额">
-            {balances.accounts.map((acc) => {
-              const amount = Number(acc.availableBalance ?? 0);
-              const isCritical = acc.status === 'ok' && (amount < 30 || Number(acc.arrearsBalance || 0) > 0);
-              const isLow = acc.status === 'ok' && !isCritical && amount < 100;
-              return (
-                <div
-                  key={acc.provider}
-                  className={`stats-glass-card flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 ${
-                    isCritical
-                      ? 'border-(--stats-red-line) bg-(--stats-red-tint)'
-                      : isLow
-                        ? 'border-(--stats-amber-line) bg-(--stats-amber-tint)'
-                        : 'border-(--stats-line) bg-(--stats-panel)'
-                  }`}
-                >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <Wallet className={`size-4 shrink-0 ${isCritical ? 'text-(--stats-red)' : isLow ? 'text-(--stats-amber)' : 'text-(--stats-cyan)'}`} />
-                      <span className="text-xs font-bold text-(--stats-ink)">{acc.label}账户余额</span>
-                      {acc.status === 'ok' && (
-                        <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                          isCritical
-                            ? 'bg-(--stats-red) text-white'
-                            : isLow
-                              ? 'bg-(--stats-amber) text-white'
-                              : 'bg-(--stats-green-tint) text-(--stats-green)'
-                        }`}>
-                          {Number(acc.arrearsBalance || 0) > 0 ? '已欠费' : isCritical ? '余额告急' : isLow ? '余额偏低' : '余额充足'}
-                        </span>
-                      )}
-                      {balancesLoading && <RefreshCw className="size-3 animate-spin text-(--stats-muted)" />}
-                    </div>
-                    {acc.status === 'unconfigured' && (
-                      <p className="mt-1 truncate font-mono text-[11px] text-(--stats-muted)" title={acc.envHint}>
-                        未配置只读密钥（{acc.envHint}）
-                      </p>
-                    )}
-                    {acc.status === 'error' && (
-                      <p className="mt-1 truncate text-[11px] text-(--stats-red)" title={acc.error}>
-                        查询失败：{acc.error}
-                      </p>
-                    )}
-                    {acc.status === 'ok' && (
-                      <p className="mt-1 text-[11px] text-(--stats-muted)">
-                        现金余额 {formatCny(acc.cashBalance ?? amount)}
-                        {Number(acc.arrearsBalance || 0) > 0 ? ` · 欠费 ${formatCny(acc.arrearsBalance || 0)}` : ''}
-                        {balances.fetchedAt ? ` · ${formatTimeHm(Date.parse(balances.fetchedAt))} 同步` : ''}
-                      </p>
-                    )}
-                  </div>
-                  <div className="shrink-0 text-right">
-                    {acc.status === 'ok' ? (
-                      <div className={`font-mono text-xl font-bold tabular-nums ${
-                        isCritical ? 'text-(--stats-red)' : isLow ? 'text-(--stats-amber)' : 'text-(--stats-ink)'
-                      }`}>
-                        {formatCny(amount)}
-                      </div>
-                    ) : (
-                      <span className="font-mono text-sm font-semibold text-(--stats-muted)">--</span>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </section>
-        )}
-
         {/* Top Hero KPI Cards */}
         <section className="stats-kpis grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
           <div className="stats-primary-kpi rounded-2xl border p-4.5">
