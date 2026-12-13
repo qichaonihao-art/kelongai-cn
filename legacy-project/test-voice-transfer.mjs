@@ -1,3 +1,4 @@
+import { createTaskCheckpoints } from './task-checkpoints.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -38,6 +39,7 @@ test('normalizeVoiceTransferScene defaults to Narrate and accepts Audio', () => 
 
 test('voiceTransferService retries transient separation failure before cloning and reuses voice', async () => {
   const tempDir = await mkdtemp(path.join(tmpdir(), 'vt-test-'));
+  let checkpoints = createTaskCheckpoints(tempDir);
   try {
     const fetchCalls = [];
     let pollCount = 0;
@@ -149,7 +151,8 @@ test('voiceTransferService retries transient separation failure before cloning a
     };
 
     const mimeMap = new Map();
-    const service = createVoiceTransferService({
+    const makeService = () => createVoiceTransferService({
+      checkpoints,
       uploadTempDir: tempDir,
       exec,
       fetchImpl,
@@ -168,6 +171,7 @@ test('voiceTransferService retries transient separation failure before cloning a
       sleepImpl: async () => {},
     });
 
+    const service = makeService();
     // 1. Upload source video
     const fakeSourceBytes = Buffer.from('fake-video-content');
     const req = Readable.from([fakeSourceBytes]);
@@ -212,6 +216,15 @@ test('voiceTransferService retries transient separation failure before cloning a
     assert.equal(sep2.cached, true);
     assert.equal(sep2.vocalId, sep1.vocalId);
 
+    checkpoints.close();
+    checkpoints = createTaskCheckpoints(tempDir);
+    const restored = await makeService().separateVocal({
+      sourceId:uploaded.sourceId,startSeconds:0,endSeconds:15,scene:'Narrate',
+    });
+    assert.equal(restored.cached,true);
+    assert.equal(restored.vocalId,sep1.vocalId);
+    assert.equal(submitCount,2);
+
     // 3. Synthesize MP3 (first call creates Aliyun voice + retries DEPLOYING 409)
     const out1 = await service.synthesizeMp3({ vocalId: sep1.vocalId, text: '大家好，欢迎来到今天的分享。' }, {});
     assert.equal(out1.ok, true);
@@ -234,6 +247,7 @@ test('voiceTransferService retries transient separation failure before cloning a
     assert.equal(existsSync(path.join(tempDir, `${uploaded.sourceId}_vt_source`)), false);
     assert.equal(existsSync(path.join(tempDir, `${sep1.vocalId}_vt_vocal.wav`)), false);
   } finally {
+    checkpoints.close();
     await rm(tempDir, { recursive: true, force: true });
   }
 });

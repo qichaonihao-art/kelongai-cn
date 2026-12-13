@@ -28,6 +28,7 @@ test('generation → corrected result → replace → save → reload; partial r
   await writeFile(path.join(root,'.env'),['KELONG_SKIP_LISTEN=1','ARK_API_KEY=','RUNTIME_STATE_DIR='+state].join('\n'));
   await appendFile(path.join(root,'server.mjs'),`
     export function useMock(fn){ callDoubaoArkText=fn; SERVER_CONFIG.arkApiKey='offline'; }
+    export { checkpoints, copyTransferJobs, handleCopyTransferRoute, handleVoiceTransferRoute, voiceTransferService, copyTransferService, handleCopyGenerateTaskStatus };
     export { runCopyGenerateTask, runCopyRewriteTask, handleCopyRegenerate, handleCopyLibraryCreate, loadCopyLibrary, modelLearning, usageInsights };
   `);
   const api=await import(path.join(root,'server.mjs'));
@@ -83,5 +84,53 @@ test('generation → corrected result → replace → save → reload; partial r
       assert.equal(JSON.parse(row.data).candidateId,copy.candidateId);
       assert.equal(db.prepare('SELECT taskId FROM reference_uses WHERE id=?').get(saved.referenceUseId).taskId,task.id);
     } finally { db.close(); }
-  } finally { await api.modelLearning.close(); await api.usageInsights.close(); }
+    const call = async (route, body) => {
+      const req = Readable.from(body ? [Buffer.from(JSON.stringify(body))] : []);
+      req.headers = {'content-type':'application/json',host:'platform.example'};
+      req.method = body ? 'POST' : 'GET';
+      req.url = route;
+      const reply = {};
+      const handler = route.includes('voice-transfer') ? api.handleVoiceTransferRoute : api.handleCopyTransferRoute;
+      await handler(req,{writeHead(code){reply.code=code;},end(bytes){reply.body=JSON.parse(bytes);}},new URL(route,'https://platform.example'));
+      return reply;
+    };
+    let renders=0, syntheses=0, separations=0;
+    api.copyTransferService.render = async () => {
+      renders++;
+      await new Promise(resolve=>setTimeout(resolve,20));
+      return {outputId:'ready'};
+    };
+    const request={operationId:'a'.repeat(32),planId:'plan',revisions:['一句']};
+    const render='/api/copy-transfer/render';
+    const [accepted,replayed] = await Promise.all([call(render,request),call(render,request)]);
+    assert.equal(accepted.code,202);
+    assert.equal(accepted.body.jobId,replayed.body.jobId);
+    assert.equal((await call(render,{...request,revisions:['另一个版本']})).code,409);
+    const route='/api/copy-transfer/job/'+accepted.body.jobId;
+    for(let i=0;i<100;i++){
+      if ((await call(route)).body.status==='completed')break;
+      await new Promise(resolve=>setTimeout(resolve,10));
+    }
+    api.copyTransferJobs.clear();
+    assert.equal((await call(route)).body.result.outputId,'ready');
+    assert.equal((await call(render,request)).body.status,'completed');
+    assert.equal(renders,1);
+    api.voiceTransferService.synthesizeMp3=async()=>{syntheses++;return {audioUrl:'/uploads/demo.mp3'};};
+    const voice={operationId:'b'.repeat(32),vocalId:'v',text:'测试'};
+    for(let i=0;i<2;i++) assert.equal((await call('/api/voice-transfer/synthesize',voice)).code,200);
+    assert.equal(syntheses,1);
+    assert.equal((await call('/api/voice-transfer/output-job/'+voice.operationId)).body.status,'completed');
+    api.voiceTransferService.separateVocal=async()=>{separations++;return {vocalId:'test'};};
+    const split={operationId:'c'.repeat(32),sourceId:'src'};
+    for(let i=0;i<2;i++) assert.equal((await call('/api/voice-transfer/separate',split)).body.jobId,split.operationId);
+    assert.equal(separations,1);
+    assert.equal((await call('/api/voice-transfer/separation-job/'+split.operationId)).body.result.vocalId,'test');
+    const interrupted={id:'copytask-0123456789abcdef',progress:{completed:0},status:'running',createdAt:Date.now()};
+    api.useMock(async()=>{throw new Error('offline');});
+    api.checkpoints.put('writing',interrupted.id,{...interrupted,copies:[first,null]},Date.now()+60000);
+    let partial;
+    api.handleCopyGenerateTaskStatus({}, {writeHead(){},end(bytes){partial=JSON.parse(bytes);}},interrupted.id);
+    assert.equal(partial.status,'failed');
+    assert.deepEqual(partial.copies.map(c=>c.candidateId),[first.candidateId]);
+  } finally { await api.modelLearning.close(); await api.usageInsights.close(); api.checkpoints.close(); }
 });

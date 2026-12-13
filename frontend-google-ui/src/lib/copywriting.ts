@@ -172,12 +172,13 @@ export async function analyzeCopyPainting(
   return json?.profile && typeof json.profile === 'object' ? (json.profile as CopyProfile) : {};
 }
 
+export class WritingTaskEnded extends Error {}
 const COPY_TASK_POLL_INTERVAL_MS = 2000;
 const COPY_TASK_POLL_TIMEOUT_MS = 15 * 60 * 1000;
 
 export async function generateOriginalCopies(
   profile: CopyProfile,
-  opts: {
+  opts: { onAccepted?: (id:string)=>void;
     productType?: CopyProductType;
     extraInfo?: string;
     forbidden?: string;
@@ -207,6 +208,13 @@ export async function generateOriginalCopies(
   }
 
   const taskId = String(json.taskId);
+  opts.onAccepted?.(taskId);
+  return pollOriginalTask(taskId, opts);
+}
+
+export async function pollOriginalTask(taskId: string, opts: {
+  count?: number; onProgress?: (completed:number,total:number)=>void;
+} = {}) {
   const startedAt = Date.now();
   let lastProgressReported = false;
 
@@ -219,7 +227,7 @@ export async function generateOriginalCopies(
     const pollJson = await parseJsonSafely(poll);
     if (!poll.ok) {
       if (poll.status === 404) {
-        throw new Error(buildErrorMessage(pollJson, '生成任务不存在或已过期，请重新生成。'));
+        throw new WritingTaskEnded(buildErrorMessage(pollJson, '生成任务不存在或已过期，请重新生成。'));
       }
       throw new Error(buildErrorMessage(pollJson, `查询生成进度失败（HTTP ${poll.status}）`));
     }
@@ -232,7 +240,8 @@ export async function generateOriginalCopies(
     }
 
     if (pollJson?.status === 'failed') {
-      throw new Error(buildErrorMessage(pollJson, '原创文案生成失败'));
+      if (Array.isArray(pollJson.copies) && pollJson.copies.length) return pollJson.copies as CopyOriginalItem[];
+      throw new WritingTaskEnded(buildErrorMessage(pollJson, '原创文案生成失败'));
     }
     if (pollJson?.status === 'done') {
       return Array.isArray(pollJson?.copies) ? (pollJson.copies as CopyOriginalItem[]) : [];
@@ -273,7 +282,7 @@ export async function regenerateCopy(
 export async function rewriteCopy(
   originalText: string,
   profile: CopyProfile,
-  opts: { productType?: CopyProductType; extraInfo?: string; forbidden?: string } = {}
+  opts: { onAccepted?: (id:string)=>void;  productType?: CopyProductType; extraInfo?: string; forbidden?: string } = {}
 ): Promise<{ analysis: CopyRewriteAnalysis; versions: CopyRewriteVersion[] }> {
   const productType = opts.productType || profile.productType || 'hanging';
   const response = await fetch('/api/copy/rewrite', {
@@ -295,6 +304,11 @@ export async function rewriteCopy(
   }
 
   const taskId = String(json.taskId);
+  opts.onAccepted?.(taskId);
+  return pollRewriteTask(taskId);
+}
+
+export async function pollRewriteTask(taskId: string) {
   const startedAt = Date.now();
 
   while (Date.now() - startedAt < COPY_TASK_POLL_TIMEOUT_MS) {
@@ -306,13 +320,13 @@ export async function rewriteCopy(
     const pollJson = await parseJsonSafely(poll);
     if (!poll.ok) {
       if (poll.status === 404) {
-        throw new Error(buildErrorMessage(pollJson, '仿写任务不存在或已过期，请重新仿写。'));
+        throw new WritingTaskEnded(buildErrorMessage(pollJson, '仿写任务不存在或已过期，请重新仿写。'));
       }
       throw new Error(buildErrorMessage(pollJson, `查询仿写进度失败（HTTP ${poll.status}）`));
     }
 
     if (pollJson?.status === 'failed') {
-      throw new Error(buildErrorMessage(pollJson, '爆款文案仿写失败'));
+      throw new WritingTaskEnded(buildErrorMessage(pollJson, '爆款文案仿写失败'));
     }
     if (pollJson?.status === 'done') {
       return {

@@ -5,8 +5,7 @@ export function createCopyId() {
 }
 
 // Serialize once per row submission. A transport replay reuses the same body.
-export function serializeRenderAttempt(payload: { planId: string; revisions: string[]; [key: string]: unknown }) {
-  const renderAttemptId = createCopyId();
+export function serializeRenderAttempt(payload: { planId: string; revisions: string[]; [key: string]: unknown }, renderAttemptId = createCopyId()) {
   return JSON.stringify({ ...payload, operationId: renderAttemptId });
 }
 

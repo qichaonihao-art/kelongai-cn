@@ -1,3 +1,5 @@
+import { loadSession, saveSession } from '../lib/taskRecovery';
+import { pollOriginalTask, pollRewriteTask, WritingTaskEnded } from '../lib/copywriting';
 import LearningReferenceReceipt, { type LearningReceipt } from '../components/LearningReferenceReceipt';
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import {
@@ -468,6 +470,14 @@ function ScriptCard({
   );
 }
 
+const WRITING_KEY = 'writing-work-v1';
+interface WritingSnapshot {
+  productType:CopyProductType; activeTab:'original'|'rewrite'|'library'; draft:ProfileDraft;
+  extraInfo:string; forbidden:string; copyCount:5|10; targetLength:number; rewriteSource:string;
+  originalResults:OriginalResultItem[]; rewriteResults:RewriteResultItem[]; rewriteAnalysis:CopyRewriteAnalysis|null;
+  originalId?: string; rewriteId?: string;
+}
+
 export default function CopywritingPage({
   onBack,
   onNavigate,
@@ -476,8 +486,11 @@ export default function CopywritingPage({
   onSwitchToVoiceTransfer,
   onSwitchToCopyTransfer,
 }: CopywritingPageProps) {
-  const [productType, setProductType] = useState<CopyProductType>('hanging');
-  const [activeTab, setActiveTab] = useState<'original' | 'rewrite' | 'library'>('original');
+  const [saved] = useState(()=>loadSession<WritingSnapshot>(WRITING_KEY));
+  const [originalId,setOriginalId] = useState(saved?.originalId);
+  const [rewriteId,setRewriteId] = useState(saved?.rewriteId);
+  const [productType, setProductType] = useState<CopyProductType>(saved?.productType ?? 'hanging');
+  const [activeTab, setActiveTab] = useState<'original' | 'rewrite' | 'library'>(saved?.activeTab ?? 'original');
 
   // Image & profile state
   const [imageFile, setImageFile] = useState<File | null>(null);
@@ -486,11 +499,11 @@ export default function CopywritingPage({
   const [isDragging, setIsDragging] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const [draft, setDraft] = useState<ProfileDraft>(EMPTY_DRAFT);
-  const [extraInfo, setExtraInfo] = useState('');
-  const [forbidden, setForbidden] = useState('');
-  const [copyCount, setCopyCount] = useState<5 | 10>(10);
-  const [targetLength, setTargetLength] = useState<number>(0);
+  const [draft, setDraft] = useState<ProfileDraft>(saved?.draft ?? EMPTY_DRAFT);
+  const [extraInfo, setExtraInfo] = useState(saved?.extraInfo ?? '');
+  const [forbidden, setForbidden] = useState(saved?.forbidden ?? '');
+  const [copyCount, setCopyCount] = useState<5 | 10>(saved?.copyCount ?? 10);
+  const [targetLength, setTargetLength] = useState<number>(saved?.targetLength ?? 0);
   const [profileExpanded, setProfileExpanded] = useState(false);
 
   // History picker
@@ -530,14 +543,27 @@ export default function CopywritingPage({
   const [notice, setNotice] = useState('');
 
   // Original copies
-  const [originalResults, setOriginalResults] = useState<OriginalResultItem[]>([]);
+  const [originalResults, setOriginalResults] = useState<OriginalResultItem[]>(saved?.originalResults ?? []);
   const [modeFilter, setModeFilter] = useState<'all' | 'stable' | 'explore'>('all');
 
   // Rewrite state
-  const [rewriteSource, setRewriteSource] = useState('');
+  const [rewriteSource, setRewriteSource] = useState(saved?.rewriteSource ?? '');
   const [rewriting, setRewriting] = useState(false);
-  const [rewriteAnalysis, setRewriteAnalysis] = useState<CopyRewriteAnalysis | null>(null);
-  const [rewriteResults, setRewriteResults] = useState<RewriteResultItem[]>([]);
+  const [rewriteAnalysis, setRewriteAnalysis] = useState<CopyRewriteAnalysis | null>(saved?.rewriteAnalysis ?? null);
+  const [rewriteResults, setRewriteResults] = useState<RewriteResultItem[]>(saved?.rewriteResults ?? []);
+
+  useEffect(()=>{
+    saveSession(WRITING_KEY,{productType,activeTab,draft,extraInfo,forbidden,copyCount,targetLength,rewriteSource,
+      originalResults,rewriteResults,rewriteAnalysis,originalId,rewriteId},30*60_000);
+  },[productType,activeTab,draft,extraInfo,forbidden,copyCount,targetLength,rewriteSource,
+    originalResults,rewriteResults,rewriteAnalysis,originalId,rewriteId]);
+
+  useEffect(()=>{
+    let disposed = false;
+    if (saved?.originalId) void handleGenerateOriginal(saved.originalId,()=>disposed);
+    if (saved?.rewriteId) void handleRewrite(saved.rewriteId,()=>disposed);
+    return ()=>{ disposed=true; };
+  },[]);
 
   // Library state
   const [libraryItems, setLibraryItems] = useState<CopyLibraryItem[]>([]);
@@ -676,9 +702,10 @@ export default function CopywritingPage({
     }
   }
 
-  async function handleGenerateOriginal() {
+  async function handleGenerateOriginal(resumeId?:string, disposed=()=>false) {
+    if (!resumeId && originalId && !window.confirm('上次任务结果尚未确认，建议先查原任务。确定重新生成并可能再次计费？')) return;
     const profile = draftToProfile(draft, productType);
-    if (!profile.name && !profile.visualDescription && !extraInfo.trim()) {
+    if (!resumeId && !profile.name && !profile.visualDescription && !extraInfo.trim()) {
       setError('请至少上传图片识别，或在左侧填写「产品名称」或「卖点/补充说明」。');
       return;
     }
@@ -686,9 +713,10 @@ export default function CopywritingPage({
     setGenProgress({ completed: 0, total: copyCount });
     setError('');
     setNotice('');
-    setActiveTab('original');
+    if (!resumeId) setActiveTab('original');
     try {
-      const copies = await generateOriginalCopies(profile, {
+      const copies = resumeId ? await pollOriginalTask(resumeId) : await generateOriginalCopies(profile, {
+        onAccepted:setOriginalId,
         productType,
         extraInfo,
         forbidden,
@@ -696,6 +724,8 @@ export default function CopywritingPage({
         targetLength: targetLength || null,
         onProgress: (completed, total) => setGenProgress({ completed, total }),
       });
+      if (disposed()) return;
+      setOriginalId(undefined);
       setOriginalResults(
         copies.map((item) => ({
           ...item,
@@ -705,10 +735,14 @@ export default function CopywritingPage({
           learnedState: 'idle',
         }))
       );
-      setNotice(`已生成 ${copies.length} 条${meta.shortLabel}口播文案。点击正文即可直接修改。`);
+      if (copies.length < copyCount) setError(`任务未全部完成，已保留 ${copies.length}/${copyCount} 条文案，请先查看已有成果。`);
+      else setNotice(`已生成 ${copies.length} 条${meta.shortLabel}口播文案。点击正文即可直接修改。`);
     } catch (e) {
+      if (disposed()) return;
+      if (e instanceof WritingTaskEnded) setOriginalId(undefined);
       setError(e instanceof Error ? e.message : '原创文案生成失败');
     } finally {
+      if (disposed()) return;
       setGenerating(false);
       setGenProgress(null);
     }
@@ -739,13 +773,14 @@ export default function CopywritingPage({
     }
   }
 
-  async function handleRewrite() {
-    if (!rewriteSource.trim()) {
+  async function handleRewrite(resumeId?:string, disposed=()=>false) {
+    if (!resumeId && !rewriteSource.trim()) {
       setError('请先粘贴需要仿写的爆款参考文案。');
       return;
     }
+    if (!resumeId && rewriteId && !window.confirm('上次任务结果尚未确认，建议先查原任务。确定重新生成并可能再次计费？')) return;
     const profile = draftToProfile(draft, productType);
-    if (!profile.name && !profile.visualDescription && !extraInfo.trim()) {
+    if (!resumeId && !profile.name && !profile.visualDescription && !extraInfo.trim()) {
       setError('请先在左侧填写产品名称或上传图片识别，否则模型不知道要改写成哪款产品。');
       return;
     }
@@ -753,11 +788,14 @@ export default function CopywritingPage({
     setError('');
     setNotice('');
     try {
-      const res = await rewriteCopy(rewriteSource.trim(), profile, {
+      const res = resumeId ? await pollRewriteTask(resumeId) : await rewriteCopy(rewriteSource.trim(), profile, {
+        onAccepted:setRewriteId,
         productType,
         extraInfo,
         forbidden,
       });
+      if (disposed()) return;
+      setRewriteId(undefined);
       setRewriteAnalysis(res.analysis);
       setRewriteResults(
         res.versions.map((v) => ({
@@ -770,8 +808,11 @@ export default function CopywritingPage({
       );
       setNotice(`已完成结构拆解并结合团队风格生成 ${res.versions.length} 个仿写版本。`);
     } catch (e) {
+      if (disposed()) return;
+      if (e instanceof WritingTaskEnded) setRewriteId(undefined);
       setError(e instanceof Error ? e.message : '爆款仿写失败');
     } finally {
+      if (disposed()) return;
       setRewriting(false);
     }
   }
@@ -1001,6 +1042,8 @@ export default function CopywritingPage({
             <span className="flex items-center gap-2">
               <AlertCircle className="size-4 shrink-0" />
               {error}
+              {originalId && !generating && <button type="button" className="underline" onClick={()=>void handleGenerateOriginal(originalId)}>查原创任务</button>}
+              {rewriteId && !rewriting && <button type="button" className="underline" onClick={()=>void handleRewrite(rewriteId)}>查仿写任务</button>}
             </span>
             <button type="button" onClick={() => setError('')} className="cursor-pointer text-red-500 hover:text-red-800" aria-label="关闭错误">
               <X className="size-3.5" />

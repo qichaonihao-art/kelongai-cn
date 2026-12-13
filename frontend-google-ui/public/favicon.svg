@@ -1,23 +1,84 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
-  <rect width="64" height="64" rx="18" fill="url(#bg)"/>
-  <path
-    d="M32 11L35.6 22.4L47 26L35.6 29.6L32 41L28.4 29.6L17 26L28.4 22.4L32 11Z"
-    fill="white"
-  />
-  <path
-    d="M47.5 11L49.2 16.3L54.5 18L49.2 19.7L47.5 25L45.8 19.7L40.5 18L45.8 16.3L47.5 11Z"
-    fill="white"
-    fill-opacity="0.95"
-  />
-  <path
-    d="M18 40L19.3 44.2L23.5 45.5L19.3 46.8L18 51L16.7 46.8L12.5 45.5L16.7 44.2L18 40Z"
-    fill="white"
-    fill-opacity="0.9"
-  />
   <defs>
-    <linearGradient id="bg" x1="10" y1="8" x2="56" y2="58" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#4F46E5"/>
-      <stop offset="1" stop-color="#3730A3"/>
+    <!-- Glacier Sapphire Squircle Background -->
+    <linearGradient id="glacier-bg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3898FF"/>
+      <stop offset="48%" stop-color="#2563EB"/>
+      <stop offset="100%" stop-color="#1A42C8"/>
     </linearGradient>
+
+    <!-- Soft top-left radial glow -->
+    <radialGradient id="glacier-glow" cx="18" cy="12" r="34" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#93E2FF" stop-opacity="0.52"/>
+      <stop offset="55%" stop-color="#60A5FA" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#1D4ED8" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Glass Rim Highlight -->
+    <linearGradient id="rim-stroke" x1="12" y1="2" x2="52" y2="62" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.65"/>
+      <stop offset="35%" stop-color="#BFDBFE" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#93C5FD" stop-opacity="0.18"/>
+    </linearGradient>
+
+    <!-- Crystal Prism Facet Gradients -->
+    <linearGradient id="facet-bright" x1="26" y1="12" x2="36" y2="28" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#E4F1FF"/>
+    </linearGradient>
+    <linearGradient id="facet-light" x1="14" y1="22" x2="30" y2="46" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F5FAFF"/>
+      <stop offset="100%" stop-color="#C9E1FF"/>
+    </linearGradient>
+    <linearGradient id="facet-mid" x1="32" y1="16" x2="48" y2="48" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#D7E9FF"/>
+      <stop offset="100%" stop-color="#A6C8FA"/>
+    </linearGradient>
+    <linearGradient id="facet-cool" x1="18" y1="36" x2="31" y2="50" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#CBE2FF"/>
+      <stop offset="100%" stop-color="#92BBF8"/>
+    </linearGradient>
+    <linearGradient id="facet-shine" x1="40" y1="36" x2="52" y2="50" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#DCEBFF"/>
+    </linearGradient>
+
+    <!-- Subtle Elevation Shadow under Crystal A -->
+    <filter id="prism-shadow" x="6" y="8" width="52" height="50" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="2.5" stdDeviation="2.4" flood-color="#0B226B" flood-opacity="0.32"/>
+    </filter>
   </defs>
+
+  <!-- Base Squircle -->
+  <rect x="1.5" y="1.5" width="61" height="61" rx="16.5" fill="url(#glacier-bg)"/>
+  <rect x="1.5" y="1.5" width="61" height="61" rx="16.5" fill="url(#glacier-glow)"/>
+  <rect x="2.25" y="2.25" width="59.5" height="59.5" rx="15.75" stroke="url(#rim-stroke)" stroke-width="1.5"/>
+
+  <!-- Top-left crisp specular glint -->
+  <path d="M12 3.2C16.5 2.4 23 2.4 28.5 2.6" stroke="#FFFFFF" stroke-opacity="0.72" stroke-width="1.2" stroke-linecap="round"/>
+
+  <!-- Folded Crystal Prism "A" with 4-point Star Negative Space -->
+  <g filter="url(#prism-shadow)">
+    <!-- Top Crown Facet -->
+    <polygon points="27,13 37,13 32,23.5" fill="url(#facet-bright)"/>
+
+    <!-- Left Upper Wing (outer & inner crystal fold) -->
+    <polygon points="27,13 13,42.5 23.5,35.5" fill="url(#facet-mid)"/>
+    <polygon points="27,13 32,23.5 29.2,32.5 23.5,35.5" fill="url(#facet-light)"/>
+
+    <!-- Right Upper Wing (outer & inner crystal fold) -->
+    <polygon points="37,13 32,23.5 34.8,32.5 40.5,35.5" fill="url(#facet-mid)"/>
+    <polygon points="37,13 51,42.5 40.5,35.5" fill="url(#facet-light)"/>
+
+    <!-- Left Lower Leg (outer & inner crystal fold) -->
+    <polygon points="13,42.5 23.5,35.5 18,50.5" fill="url(#facet-shine)"/>
+    <polygon points="23.5,35.5 29.2,38.5 31.2,43.5 18,50.5" fill="url(#facet-cool)"/>
+
+    <!-- Right Lower Leg (outer & inner crystal fold) -->
+    <polygon points="51,42.5 40.5,35.5 46,50.5" fill="url(#facet-shine)"/>
+    <polygon points="40.5,35.5 34.8,38.5 32.8,43.5 46,50.5" fill="url(#facet-cool)"/>
+
+    <!-- Crisp Specular Fold Lines -->
+    <path d="M27 13L32 23.5L37 13M23.5 35.5L18 50.5M40.5 35.5L46 50.5" stroke="#FFFFFF" stroke-opacity="0.55" stroke-width="0.7" stroke-linejoin="round"/>
+  </g>
 </svg>

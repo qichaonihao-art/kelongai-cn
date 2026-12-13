@@ -1,3 +1,5 @@
+import { loadSession, saveSession } from '../lib/taskRecovery';
+import { createCopyId } from '../lib/copyBatch';
 import { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
@@ -150,6 +152,15 @@ async function readApiError(response: Response, fallback: string): Promise<strin
   return fallback;
 }
 
+const VOICE_KEY = 'voice-work-v1';
+type VoiceAttempt = { id:string; speakerLabel:string; textSnapshot:string; startedAt:number };
+interface VoiceWork {
+  source: UploadedSource; startSeconds:number; endSeconds:number; scene: SeparationScene;
+  vocal:SeparatedVocal|null; selectedSpeakerVocalId:string; confirmedSpeakerVocalId:string;
+  text:string; result:GeneratedResult|null; separationId?:string;
+  output?:VoiceAttempt; expires:number;
+}
+
 export default function VoiceTransferPage({
   onBack,
   onNavigate,
@@ -160,8 +171,10 @@ export default function VoiceTransferPage({
 }: VoiceTransferPageProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const mediaPreviewRef = useRef<HTMLMediaElement | null>(null);
-  const sourceRef = useRef<UploadedSource | null>(null);
-  const vocalRef = useRef<SeparatedVocal | null>(null);
+  const [saved] = useState(()=>loadSession<VoiceWork>(VOICE_KEY));
+  const [expires,setExpires] = useState(saved?.expires || 0);
+  const [separationId,setSeparationId] = useState(saved?.separationId);
+  const [output,setOutput] = useState(saved?.output);
   const workflowIdRef = useRef<string>(crypto.randomUUID());
 
   const [sourceMode, setSourceMode] = useState<SourceInputMode>('link');
@@ -170,36 +183,33 @@ export default function VoiceTransferPage({
   const [onlineProgress, setOnlineProgress] = useState<OnlineLoadProgress | null>(null);
   const [onlineElapsedSeconds, setOnlineElapsedSeconds] = useState(0);
 
-  const [source, setSource] = useState<UploadedSource | null>(null);
+  const [source, setSource] = useState<UploadedSource | null>(saved?.source ?? null);
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [draggingFile, setDraggingFile] = useState(false);
 
-  const [startSeconds, setStartSeconds] = useState(0);
-  const [endSeconds, setEndSeconds] = useState(15);
-  const [scene, setScene] = useState<SeparationScene>('Narrate');
+  const [startSeconds, setStartSeconds] = useState(saved?.startSeconds ?? 0);
+  const [endSeconds, setEndSeconds] = useState(saved?.endSeconds ?? 15);
+  const [scene, setScene] = useState<SeparationScene>(saved?.scene ?? 'Narrate');
   const [previewingRange, setPreviewingRange] = useState(false);
 
-  const [vocal, setVocal] = useState<SeparatedVocal | null>(null);
-  const [selectedSpeakerVocalId, setSelectedSpeakerVocalId] = useState('');
-  const [confirmedSpeakerVocalId, setConfirmedSpeakerVocalId] = useState('');
+  const [vocal, setVocal] = useState<SeparatedVocal | null>(saved?.vocal ?? null);
+  const [selectedSpeakerVocalId, setSelectedSpeakerVocalId] = useState(saved?.selectedSpeakerVocalId ?? '');
+  const [confirmedSpeakerVocalId, setConfirmedSpeakerVocalId] = useState(saved?.confirmedSpeakerVocalId ?? '');
   const [pendingGenerateAfterConfirm, setPendingGenerateAfterConfirm] = useState(false);
 
-  const [text, setText] = useState('');
+  const [text, setText] = useState(saved?.text ?? '');
   const [stage, setStage] = useState<PipelineStage>('idle');
   const [stageStartedAt, setStageStartedAt] = useState(Date.now());
   const [stageNow, setStageNow] = useState(Date.now());
   const [separationProgress, setSeparationProgress] = useState({ stage: '准备音频', percent: 5 });
-  const [result, setResult] = useState<GeneratedResult | null>(null);
+  const [result, setResult] = useState<GeneratedResult | null>(saved?.result ?? null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
-  useEffect(() => {
-    sourceRef.current = source;
-  }, [source]);
-
-  useEffect(() => {
-    vocalRef.current = vocal;
-  }, [vocal]);
+  useEffect(()=>{
+    saveSession(VOICE_KEY,source ? {source,startSeconds,endSeconds,scene,vocal,selectedSpeakerVocalId,
+      confirmedSpeakerVocalId,text,result,separationId,output,expires} : null,expires-Date.now());
+  },[source,startSeconds,endSeconds,scene,vocal,selectedSpeakerVocalId,confirmedSpeakerVocalId,text,result,separationId,output,expires]);
 
   useEffect(() => {
     if (!onlineLoading) return;
@@ -220,28 +230,13 @@ export default function VoiceTransferPage({
     return () => window.clearInterval(timer);
   }, [isPipelineRunning]);
 
-  useEffect(() => {
-    return () => {
-      const currentSource = sourceRef.current;
-      const currentVocal = vocalRef.current;
-      if (currentSource || currentVocal) {
-        const vocalIds = [
-          currentVocal?.vocalId,
-          ...(currentVocal?.speakers.map((sp) => sp.vocalId) || []),
-        ].filter(Boolean);
-        void fetch('/api/voice-transfer/cleanup', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          credentials: 'include',
-          body: JSON.stringify({
-            sourceId: currentSource?.sourceId,
-            vocalIds,
-          }),
-          keepalive: true,
-        }).catch(() => {});
-      }
-    };
-  }, []);
+  // Refresh only reads prior results. Explicit removal and expiry own media cleanup.
+  useEffect(()=>{
+    const controller = new AbortController();
+    if (saved?.separationId) void runSeparateVocal(saved.separationId,controller.signal);
+    else if (saved?.output) void checkOutput(saved.output,controller.signal);
+    return ()=>controller.abort();
+  },[]);
 
   useEffect(() => {
     if (!notice) return;
@@ -293,6 +288,8 @@ export default function VoiceTransferPage({
 
   function activateSource(nextSource: UploadedSource, prevSource?: UploadedSource | null, prevVocal?: SeparatedVocal | null) {
     cleanupRemote(prevSource, prevVocal);
+    setExpires(Date.now()+30*60_000);
+    setOutput(undefined); setSeparationId(undefined);
     setSource(nextSource);
     setStartSeconds(nextSource.defaultStartSeconds);
     setEndSeconds(nextSource.defaultEndSeconds);
@@ -511,7 +508,7 @@ export default function VoiceTransferPage({
     }
   }
 
-  async function runSeparateVocal(): Promise<SeparatedVocal | null> {
+  async function runSeparateVocal(resumeId?:string,signal?:AbortSignal): Promise<SeparatedVocal | null> {
     if (!source) {
       setError('请先解析在线视频链接或上传本地视频/音频');
       return null;
@@ -522,32 +519,41 @@ export default function VoiceTransferPage({
     setSeparationProgress({ stage: '准备音频', percent: 5 });
     const separateStartedAt = Date.now();
     try {
-      const response = await fetch('/api/voice-transfer/separate', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Usage-Workflow': workflowIdRef.current,
-        },
-        credentials: 'include',
-        body: JSON.stringify({
-          sourceId: source.sourceId,
-          startSeconds: roundedStart,
-          endSeconds: roundedEnd,
-          scene,
-        }),
-      });
-      if (!response.ok) {
-        throw new Error(await readApiError(response, '人声与 BGM 分离失败，请重试'));
+      let jobId = resumeId;
+      if (!jobId) {
+        const operationId = createCopyId().replaceAll('-','');
+        setSeparationId(operationId);
+        const response = await fetch('/api/voice-transfer/separate', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Usage-Workflow': workflowIdRef.current,
+          },
+          credentials: 'include',
+          body: JSON.stringify({
+            operationId, sourceId: source.sourceId,
+            startSeconds: roundedStart,
+            endSeconds: roundedEnd,
+            scene,
+          }),
+        });
+        if (!response.ok) {
+          if (response.status < 500) setSeparationId(undefined);
+          throw new Error(await readApiError(response, '人声与 BGM 分离失败，请重试'));
+        }
+        const submitted = await response.json();
+        if (!submitted.jobId) throw new Error('未能创建分离任务，请重试');
+        jobId = String(submitted.jobId);
+        setSeparationId(jobId);
       }
-      const submitted = await response.json();
-      if (!submitted.jobId) throw new Error('未能创建分离任务，请重试');
       let data: any;
       let connectionFailures = 0;
       const deadline = Date.now() + 10 * 60 * 1000;
       while (Date.now() < deadline) {
         await new Promise((resolve) => window.setTimeout(resolve, 2000));
+        if (signal?.aborted) return null;
         try {
-          const poll = await fetch(`/api/voice-transfer/separation-job/${encodeURIComponent(submitted.jobId)}`, { credentials: 'include' });
+          const poll = await fetch(`/api/voice-transfer/separation-job/${encodeURIComponent(jobId)}`, { credentials: 'include',signal });
           if (!poll.ok) throw new Error(await readApiError(poll, '查询分离进度失败'));
           const job = await poll.json();
           connectionFailures = 0;
@@ -562,6 +568,8 @@ export default function VoiceTransferPage({
           throw pollError;
         }
       }
+      if (signal?.aborted) return null;
+      if (data && data.errorCode !== 'JOB_INTERRUPTED') setSeparationId(undefined);
       if (data?.status === 'failed') throw new Error(data.error || '人声与 BGM 分离失败');
       if (!data?.vocalId) throw new Error('分离任务等待超时，请重新提取音色');
       const speakers: DetectedSpeaker[] = Array.isArray(data.speakers) && data.speakers.length > 0
@@ -604,18 +612,57 @@ export default function VoiceTransferPage({
       if (data.retried) setNotice('分离服务短暂波动，已自动重试成功。');
       return extracted;
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : '人声与 BGM 分离失败');
+      if (!signal?.aborted) setError(caught instanceof Error ? caught.message : '人声与 BGM 分离失败');
       return null;
     } finally {
-      setStage('idle');
+      if (!signal?.aborted) setStage('idle');
     }
   }
 
+  function finishOutput(data: GeneratedResult, {speakerLabel,textSnapshot:trimmedText,startedAt}:VoiceAttempt) {
+    setOutput(undefined);
+    setResult({
+      audioUrl: String(data.audioUrl),
+      fileName: String(data.fileName || '音色转移.mp3'),
+      size: Number(data.size || 0),
+      durationSeconds: Number(data.durationSeconds || 0),
+      reusedVoice: Boolean(data.reusedVoice),
+      speakerLabel,
+      textSnapshot: trimmedText,
+      elapsedMs: Math.max(0, Date.now() - startedAt),
+    });
+  }
+
+  async function checkOutput(attempt:VoiceAttempt, signal?:AbortSignal) {
+    setStage('synthesizing');
+    try {
+      for (let i=0;i<300;i++) {
+        await new Promise(resolve=>setTimeout(resolve,2000));
+        if (signal?.aborted) return;
+        const response = await fetch('/api/voice-transfer/output-job/'+encodeURIComponent(attempt.id),{credentials:'include',signal,cache:'no-store'});
+        if (!response.ok) throw new Error('暂时无法核实合成结果，请刷新核对，避免重复计费。');
+        const job = await response.json();
+        if (signal?.aborted) return;
+        if (job.status==='completed') { finishOutput(job.result,attempt); return; }
+        if (job.status==='failed') {
+          if (job.errorCode !== 'JOB_INTERRUPTED') setOutput(undefined);
+          throw new Error(job.error);
+        }
+      }
+      throw new Error('合成结果待确认，请刷新核对。');
+    } catch (e) {
+      if (!signal?.aborted) setError(e instanceof Error ? e.message : '合成结果待确认');
+    } finally { if (!signal?.aborted) setStage('idle'); }
+  }
+
   async function runSynthesizeWithVocal(targetVocalId: string, speakerLabel: string, trimmedText: string, overallStartedAt?: number) {
+    if (output && !window.confirm('上次合成结果未确认，继续可能重复计费。确定重新合成？')) return;
     setError('');
     setNotice('');
     setStage('synthesizing');
     const startedAt = overallStartedAt ?? Date.now();
+    const attempt = {id:createCopyId().replaceAll('-',''),speakerLabel,textSnapshot:trimmedText,startedAt};
+    setOutput(attempt);
     try {
       const response = await fetch('/api/voice-transfer/synthesize', {
         method: 'POST',
@@ -625,26 +672,20 @@ export default function VoiceTransferPage({
         },
         credentials: 'include',
         body: JSON.stringify({
-          vocalId: targetVocalId,
+          operationId:attempt.id, vocalId: targetVocalId,
           text: trimmedText,
         }),
       });
+      if (response.status >= 500) { await checkOutput(attempt); return; }
       if (!response.ok) {
+        setOutput(undefined);
         throw new Error(await readApiError(response, '音色克隆或 MP3 生成失败，请稍后重试'));
       }
       const data = await response.json();
-      setResult({
-        audioUrl: String(data.audioUrl),
-        fileName: String(data.fileName || '音色转移.mp3'),
-        size: Number(data.size || 0),
-        durationSeconds: Number(data.durationSeconds || 0),
-        reusedVoice: Boolean(data.reusedVoice),
-        speakerLabel,
-        textSnapshot: trimmedText,
-        elapsedMs: Math.max(0, Date.now() - startedAt),
-      });
+      finishOutput(data,attempt);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : '音色克隆或 MP3 生成失败');
+      if (caught instanceof TypeError || caught instanceof SyntaxError) await checkOutput(attempt);
+      else setError(caught instanceof Error ? caught.message : '音色克隆或 MP3 生成失败');
     } finally {
       setStage('idle');
     }
@@ -653,6 +694,7 @@ export default function VoiceTransferPage({
   async function handleSeparateOnly() {
     if (isBusy) return;
     setPendingGenerateAfterConfirm(false);
+    if (separationId && !window.confirm('上一次分离结果待核对，继续可能重复计费。确定重新处理？')) return;
     const extracted = await runSeparateVocal();
     if (extracted?.requiresSpeakerSelection) {
       setNotice(`检测到 ${extracted.speakers.length} 种音色，请先在左侧试听并确认要使用的音色。`);
@@ -689,6 +731,7 @@ export default function VoiceTransferPage({
     stopRangePreview();
     const taskStartedAt = Date.now();
 
+    if (separationId && !window.confirm('上一次分离结果待核对，继续可能重复计费。确定重新处理？')) return;
     let activeVocal = vocalMatchesCurrentSelection ? vocal : null;
     if (!activeVocal) {
       activeVocal = await runSeparateVocal();
@@ -724,6 +767,7 @@ export default function VoiceTransferPage({
     if (isBusy) return;
     stopRangePreview();
     cleanupRemote(source, vocal);
+    setOutput(undefined); setSeparationId(undefined);
     setSource(null);
     setVocal(null);
     setSelectedSpeakerVocalId('');
@@ -854,6 +898,8 @@ export default function VoiceTransferPage({
             <div className="flex items-start gap-2">
               <AlertCircle className="mt-0.5 size-4 shrink-0 text-rose-600" />
               <span className="leading-5">{error}</span>
+              {!isBusy && output && <button type="button" className="underline" onClick={()=>void checkOutput(output)}>查询合成结果</button>}
+              {!isBusy && separationId && <button type="button" className="underline" onClick={()=>void runSeparateVocal(separationId)}>查询分离结果</button>}
             </div>
             <button
               type="button"

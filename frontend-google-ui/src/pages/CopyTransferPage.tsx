@@ -1,3 +1,4 @@
+import { loadSession, saveSession, pollCopyJob as waitForJob, UnconfirmedJob } from '../lib/taskRecovery';
 import { createCopyId, runCopyBatch, serializeRenderAttempt } from '../lib/copyBatch';
 import LearningReferenceReceipt, { type LearningReceipt } from '../components/LearningReferenceReceipt';
 import { usageSession } from '../lib/usageTelemetry';
@@ -65,6 +66,10 @@ interface Sentence {
   needsReview: boolean;
 }
 interface Row {
+  jobId?: string;
+  uncertain?: boolean;
+  expiresAt?: number;
+  requiresImage?: boolean;
   learningUsage?: LearningReceipt;
   key: string;
   file?: File;
@@ -83,7 +88,7 @@ interface Row {
   needsReview?: boolean;
   approved?: boolean;
   humanConfirmed?: boolean;
-  result?: { outputId: string; audioUrl: string; fileName: string };
+  result?: { reusedCount?: number; outputId: string; audioUrl: string; fileName: string };
   error?: string;
   detail?: string;
   progress?: number;
@@ -562,15 +567,30 @@ async function parseResponse(response: Response) {
   return data;
 }
 
-async function waitForJob(jobId: string, onUpdate: (stage: string, percent: number) => void, onPark?: () => void) {
-  for (;;) {
-    await new Promise((resolve) => setTimeout(resolve, 2000));
-    const job = await parseResponse(await fetch(`/api/copy-transfer/job/${encodeURIComponent(jobId)}`, { credentials: 'include' }));
-    if (job.status === 'running' && job.background) onPark?.();
-    onUpdate(String(job.stage || '排队等待'), Number(job.percent || 0));
-    if (job.status === 'completed') return job.result;
-    if (job.status === 'failed') throw new Error(job.error || '任务失败');
-  }
+const QUEUE_KEY = 'copy-transfer-queue-v1';
+const DAY = 86_400_000;
+function restoreQueue(): Row[] {
+  const rows = loadSession<Row[]>(QUEUE_KEY);
+  if (!Array.isArray(rows)) return [];
+  return rows.filter(row => row?.key && (row.expiresAt ?? 0) > Date.now()).map(row => {
+    if (row.requiresImage && !row.planId) row.imageMode = 'custom';
+    if (!row.sourceId && !row.planId) return { ...row, stage:'失败', error:'本地文件尚未上传完成，请重新选择文件。' };
+    if (row.jobId) return { ...row, stage:row.planId ? '生成中' : '分析中', detail:'正在核对原任务' };
+    if (['上传中','分析中','生成中'].includes(row.stage)) return { ...row, stage:'失败', error:'提交被中断，请核对后继续。', uncertain:true };
+    return row;
+  });
+}
+
+async function submitJob(kind: 'analyze' | 'render', workflow: string, body: string, id: string) {
+  let response;
+  try {
+    response = await fetch('/api/copy-transfer/'+kind, {
+      method:'POST', credentials:'include', headers:{'Content-Type':'application/json','X-Usage-Workflow':workflow}, body,
+    });
+  } catch { return id; }
+  if (response.status >= 500) return id;
+  if (!response.ok) await parseResponse(response);
+  return (await response.json().catch(()=>null))?.jobId || id;
 }
 
 function uploadFile(file: File, onProgress: (percent: number) => void, workflow?: string): Promise<{ sourceId: string; url?: string }> {
@@ -613,7 +633,9 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
   const [onlineProgress, setOnlineProgress] = useState<OnlineLoadProgress | null>(null);
   const [onlineElapsedSeconds, setOnlineElapsedSeconds] = useState(0);
 
-  const [rows, setRows] = useState<Row[]>([]);
+  const [rows, setRows] = useState<Row[]>(restoreQueue);
+  const initialRows = useRef(rows);
+  const [storageFailed, setStorageFailed] = useState(false);
   const [expandedRowKey, setExpandedRowKey] = useState<string | null>(null);
   const [onlyChangedByRow, setOnlyChangedByRow] = useState<Record<string, boolean>>({});
   const [isDragging, setIsDragging] = useState(false);
@@ -626,7 +648,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
   const renderingRowKeysRef = useRef<Set<string>>(new Set());
   const [batchStartedAt, setBatchStartedAt] = useState<number | null>(null);
   const [now, setNow] = useState(Date.now());
-  const [message, setMessage] = useState('');
+  const [message, setMessage] = useState(rows.length ? '已恢复上次队列。正在执行的任务将继续查询，未提交的步骤请核对后手动继续。' : '');
   const [archive, setArchive] = useState<{ archiveUrl: string; fileName: string } | null>(null);
   const [paintingChanged, setPaintingChanged] = useState<boolean>(false);
   const [batchImages, setBatchImages] = useState<PaintingImages>({ source: null, target: null });
@@ -680,6 +702,47 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
     };
   }, [volumeMenuOpen]);
   const patch = (key: string, update: Partial<Row>) => setRows((current) => current.map((row) => row.key === key ? { ...row, ...update } : row));
+
+  useEffect(() => {
+    const snapshot = rows.map(({file, images, reviewImages, ...row}) => ({
+      ...row, requiresImage: Boolean(images?.target || row.imageMode === 'custom' ||
+        (paintingChanged && row.imageMode !== 'same')),
+    }));
+    setStorageFailed(!saveSession(QUEUE_KEY, snapshot.length ? snapshot : null, DAY));
+  }, [rows, paintingChanged]);
+
+  function jobFailed(row: Row, error: unknown) {
+    const uncertain = error instanceof UnconfirmedJob;
+    patch(row.key, {stage:'失败', detail:uncertain ? '请核对原任务' : '处理遇到问题',
+      uncertain, ...(!uncertain ? {jobId:undefined} : {}),
+      error:error instanceof Error ? error.message : '生成失败'});
+  }
+
+  async function reconnect(row: Row, signal?: AbortSignal) {
+    if (!row.jobId) return;
+    patch(row.key,{stage:row.planId ? '生成中' : '分析中', error:'',detail:'正在核对原任务'});
+    try {
+      const data = await waitForJob(row.jobId,(detail,progress)=>{
+        if (!signal?.aborted) patch(row.key,{detail,progress});
+      },undefined,signal);
+      if (signal?.aborted) return;
+      if (row.planId) {
+        patch(row.key,{jobId:undefined,uncertain:false,result:data,stage:'已完成',detail:'MP3 已就绪',progress:100});
+      } else {
+        // A reload only observes accepted work. Do not initiate an additional paid stage.
+        patch(row.key,{jobId:undefined,uncertain:false,planId:data.planId,draftHash:data.draftHash,
+          learningUsage:data.learningUsage,sentences:data.sentences,speakers:data.speakers,
+          revisions:data.sentences.map((s:Sentence)=>s.revised),approved:false,humanConfirmed:false,
+          confirmation:undefined,inspected:false,needsReview:true,stage:'待确认',detail:'已恢复分析结果，请核对后继续',progress:100});
+      }
+    } catch (e) { if (!signal?.aborted) jobFailed(row,e); }
+  }
+
+  useEffect(() => {
+    const controller = new AbortController();
+    for (const row of initialRows.current) if (row.jobId) void reconnect(row,controller.signal);
+    return () => controller.abort();
+  }, []);
 
   useEffect(() => {
     if (!expandedRowKey) return;
@@ -932,7 +995,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
           setRows((old) => [
             ...old,
             {
-              key: createCopyId(),
+              key: createCopyId(), expiresAt: Date.now()+DAY,
               fileName: imported.fileName,
               sourceType: 'online',
               sourceId: imported.sourceId,
@@ -1005,12 +1068,12 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
         }
       }
       const analyzeMin = needsUpload ? uploadMax : 0;
-      patch(row.key, { stage: '分析中', detail: '进入分析队列', progress: advanceProgress(analyzeMin), startedAt: analyzeStartedAt, error: '' });
-      const task = await parseResponse(await fetch('/api/copy-transfer/analyze', {
-        method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json', 'X-Usage-Workflow': row.key },
-        body: JSON.stringify({ sourceId, profile: currentProfile, painting }),
-      }));
-      const plan = await waitForJob(task.jobId, (detail, progress) => patch(row.key, {
+      const operationId = createCopyId();
+      const attempt = operationId.replaceAll('-','');
+      patch(row.key, { jobId:attempt, uncertain:false, stage: '分析中', detail: '进入分析队列', progress: advanceProgress(analyzeMin), startedAt: analyzeStartedAt, error: '' });
+      const jobId = await submitJob('analyze',row.key,JSON.stringify({ sourceId,profile:currentProfile,painting,operationId }),attempt);
+      patch(row.key,{jobId});
+      const plan = await waitForJob(jobId, (detail, progress) => patch(row.key, {
         detail,
         progress: advanceProgress(mapStageProgress(progress, analyzeMin, analyzeMax)),
       }));
@@ -1025,13 +1088,13 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
         analyzeElapsedMs,
       };
       patch(row.key, {
-        planId: plan.planId, draftHash: plan.draftHash, inspected: false, confirmation: undefined, learningUsage: plan.learningUsage, sentences: plan.sentences, speakers: plan.speakers, revisions: plan.sentences.map((s: Sentence) => s.revised), reviewImages: images?.target ? images : undefined,
+        jobId:undefined, planId: plan.planId, draftHash: plan.draftHash, inspected: false, confirmation: undefined, learningUsage: plan.learningUsage, sentences: plan.sentences, speakers: plan.speakers, revisions: plan.sentences.map((s: Sentence) => s.revised), reviewImages: images?.target ? images : undefined,
         needsReview: pauseForReview, humanConfirmed: false, stage: pauseForReview ? '待确认' : '待生成', approved: !pauseForReview, detail: stoppedAfterAnalyze ? '已停止后续生成（文案分析已保留，可随时继续）' : pauseForReview ? '等待试听并核对文案' : '文案分析完成，自动生成 MP3', progress: doneAnalyzeProgress,
         analyzeElapsedMs,
       });
       if (!pauseForReview && !stoppedAfterAnalyze) await renderOne(reviewedRow, { progressStart: doneAnalyzeProgress, onPark });
     } catch (error) {
-      patch(row.key, { stage: '失败', detail: '处理遇到问题', error: error instanceof Error ? error.message : '分析失败' });
+      jobFailed(row,error);
     }
   }
 
@@ -1048,8 +1111,8 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
     const targetRows = rows.filter(
       (row) =>
         row.stage === '待处理' ||
-        (row.stage === '失败' && Boolean(row.planId && row.revisions)) ||
-        (!requireConfirm && (row.stage === '待确认' || row.stage === '待生成') && Boolean(row.planId && row.revisions))
+        (row.stage === '失败' && !row.uncertain && Boolean(row.planId && row.revisions)) ||
+        (!row.uncertain && !requireConfirm && (row.stage === '待确认' || row.stage === '待生成') && Boolean(row.planId && row.revisions))
     );
     if (targetRows.length === 0) return;
     stopRequestedRef.current = false;
@@ -1094,7 +1157,9 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
     const renderStartedAt = Date.now();
     const progressStart = Math.max(0, Math.min(95, Math.round(options.progressStart ?? 0)));
     let highestProgress = progressStart;
-    patch(row.key, { approved: true, confirmation: row.confirmation, humanConfirmed: Boolean(row.humanConfirmed), stage: '生成中', detail: '准备阿里云配音', progress: progressStart, startedAt: renderStartedAt, error: '' });
+    const operationId = createCopyId();
+    const attempt = operationId.replaceAll('-','');
+    patch(row.key, { jobId:attempt, uncertain:false, approved: true, confirmation: row.confirmation, humanConfirmed: Boolean(row.humanConfirmed), stage: '生成中', detail: '准备阿里云配音', progress: progressStart, startedAt: renderStartedAt, error: '' });
     try {
       let confirmedHash: string | undefined;
       if (row.humanConfirmed && row.confirmation && crypto.subtle) {
@@ -1103,31 +1168,30 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
           confirmedHash = Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, '0')).join('');
         } catch { /* Missing proof must not interfere with audio production. */ }
       }
-      const task = await parseResponse(await fetch('/api/copy-transfer/render', {
-        method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json', 'X-Usage-Workflow': row.key },
-        body: serializeRenderAttempt({
+      const jobId = await submitJob('render',row.key,serializeRenderAttempt({
           planId: row.planId, revisions: row.revisions, humanConfirmed: Boolean(row.humanConfirmed),
           draftHash: row.draftHash, confirmedHash,
           confirmedSnapshot: row.humanConfirmed && row.confirmation ? row.confirmation.snapshot : undefined,
           confirmMode: row.confirmation?.mode || 'auto',
           outputVolume: outputVolumeRef.current,
-        }),
-      }));
-      const result = await waitForJob(task.jobId, (detail, progress) => {
+        },operationId),attempt);
+      patch(row.key,{jobId});
+      const result = await waitForJob(jobId, (detail, progress) => {
         highestProgress = Math.max(highestProgress, mapStageProgress(progress, progressStart, 100));
         patch(row.key, { detail, progress: highestProgress });
       }, options.onPark);
       const renderElapsedMs = Math.max(0, Date.now() - renderStartedAt);
       const totalElapsedMs = (row.analyzeElapsedMs || 0) + renderElapsedMs;
-      patch(row.key, { result, approved: true, stage: '已完成', detail: 'MP3 已就绪', progress: 100, renderElapsedMs, totalElapsedMs });
+      patch(row.key, { jobId:undefined, result, approved: true, stage: '已完成', detail: 'MP3 已就绪', progress: 100, renderElapsedMs, totalElapsedMs });
     } catch (error) {
-      patch(row.key, { stage: '失败', detail: '音频生成遇到问题', error: error instanceof Error ? error.message : '生成失败' });
+      jobFailed(row,error);
     } finally {
       renderingRowKeysRef.current.delete(row.key);
     }
   }
 
   async function retryAnalyzeOne(row: Row) {
+    if (row.uncertain && !window.confirm('上次请求可能已计费，确认重新分析？')) return;
     if (busy || onlineLoading) return;
     if (!profile.source.name.trim() || !profile.source.usage.trim() || !profile.target.name.trim() || !profile.target.usage.trim()) {
       setMessage('请先填写原产品和目标产品的名称、使用方式');
@@ -1143,6 +1207,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
   }
 
   async function confirmAndRenderOne(row: Row) {
+    if (row.uncertain && !window.confirm('上次请求可能已计费。确认继续生成？已保存的有效配音会复用。')) return;
     if (['上传中', '分析中', '生成中'].includes(row.stage) || !row.planId || !row.revisions) return;
     if (renderingRowKeysRef.current.has(row.key)) return;
     setMessage(`已确认「${row.fileName}」的文案，正在后台生成 MP3，其他任务不受影响…`);
@@ -1164,7 +1229,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
   async function renderAll() {
     if (isRenderBatchRunning || onlineLoading) return;
     const targetRows = rows.filter(
-      (item) => item.planId && item.approved && item.stage !== '已完成' && item.stage !== '生成中' && !renderingRowKeysRef.current.has(item.key)
+      (item) => item.planId && item.approved && !item.uncertain && item.stage !== '已完成' && item.stage !== '生成中' && !renderingRowKeysRef.current.has(item.key)
     );
     if (targetRows.length === 0) return;
     stopRequestedRef.current = false;
@@ -1212,13 +1277,13 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
   const activeRow = activeRows[0];
   const doneCount = rows.filter((row) => row.stage === '已完成').length;
   const reviewCount = rows.filter((row) => row.stage === '待确认').length;
-  const readyToRenderCount = rows.filter((row) => row.approved && row.planId && row.stage !== '已完成').length;
+  const readyToRenderCount = rows.filter((row) => row.approved && row.planId && !row.uncertain && row.stage !== '生成中' && row.stage !== '已完成').length;
   const failedCount = rows.filter((row) => row.stage === '失败').length;
   const canStartBatch = rows.some(
     (row) =>
       row.stage === '待处理' ||
-      (row.stage === '失败' && Boolean(row.planId)) ||
-      (!requireConfirm && (row.stage === '待确认' || row.stage === '待生成') && Boolean(row.planId))
+      (row.stage === '失败' && !row.uncertain && Boolean(row.planId)) ||
+      (!row.uncertain && !requireConfirm && (row.stage === '待确认' || row.stage === '待生成') && Boolean(row.planId))
   );
   const profileReady = Boolean(
     profile.source.name.trim() && profile.source.usage.trim() && profile.target.name.trim() && profile.target.usage.trim()
@@ -1235,7 +1300,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
     setRows((old) => [
       ...old,
       ...files.map((file) => ({
-        key: createCopyId(),
+        key: createCopyId(), expiresAt: Date.now()+DAY,
         file,
         fileName: file.name,
         sourceType: 'local' as const,
@@ -2169,6 +2234,14 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
             </div>
 
             <div className="flex flex-wrap items-center gap-2.5">
+              {storageFailed && <span className="text-xs text-amber-700">浏览器无法保存进度，请保持页面打开</span>}
+              {rows.length > 0 && !busy && !activeRows.length && !onlineLoading && !isRenderBatchRunning && (
+                <button type="button" className="text-xs text-slate-500 hover:text-rose-600" onClick={()=>{
+                  if (window.confirm('清空本页队列和恢复记录？请先下载需要的成品。')) {
+                    setRows([]); setArchive(null); setMessage('');
+                  }
+                }}>清空队列</button>
+              )}
               {/* 输出音量全局调节（自动记住，批量任务统一生效） */}
               <div ref={volumeMenuRef} className="relative">
                 <button
@@ -2479,6 +2552,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
                             )}
                           </div>
                           <LearningReferenceReceipt receipt={row.learningUsage} />
+                          {!!row.result?.reusedCount && <p className="text-xs text-emerald-700">已复用 {row.result.reusedCount} 句配音</p>}
                           {row.detail && row.stage !== '已完成' && (
                             <p className={cn('mt-0.5 text-xs', row.stage === '失败' ? 'text-rose-600' : 'text-slate-500')}>
                               {row.detail}
@@ -2488,7 +2562,20 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
                       </div>
 
                       <div className="flex shrink-0 flex-wrap items-center gap-2">
-                        {row.stage === '失败' && !row.planId && (
+                        {row.uncertain && row.jobId && !isRowActive && (
+                          <button type="button" className="text-xs text-indigo-600" onClick={()=>void reconnect(row)}>查原任务</button>
+                        )}
+                        {row.stage === '失败' && !row.sourceId && !row.file && (
+                          <label className="cursor-pointer rounded-lg border px-3 py-2 text-xs text-indigo-600">
+                            重新选择文件
+                            <input type="file" accept="audio/*,video/*" className="hidden" disabled={busy || onlineLoading}
+                              onChange={e=>{
+                                const file = e.currentTarget.files?.[0];
+                                if (file) patch(row.key,{file,fileName:file.name,stage:'待处理',detail:'已重新选择素材',error:'',progress:0});
+                              }}/>
+                          </label>
+                        )}
+                        {row.stage === '失败' && !row.planId && (row.sourceId || row.file) && (
                           <button
                             type="button"
                             disabled={busy || onlineLoading}
@@ -2501,7 +2588,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
                         )}
                         {row.sentences && row.stage !== '已完成' && (
                           <>
-                            {!row.approved && row.stage === '待确认' && (
+                            {!row.uncertain && !row.approved && row.stage === '待确认' && (
                               <button
                                 type="button"
                                 disabled={isRowActive}

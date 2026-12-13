@@ -166,11 +166,12 @@ export function createVoiceTransferService({
   voiceDeployPollIntervalMs = VOICE_DEPLOY_POLL_INTERVAL_MS,
   voiceDeployMaxAttempts = VOICE_DEPLOY_MAX_ATTEMPTS,
   voiceDeployTimeoutMs = 0, deploymentContext, deployNow = Date.now,
+  checkpoints,
   voiceModel = ALIYUN_VOICE_PLUS_MODEL,
   onSeparationUsage = null,
   sleepImpl = sleep,
 }) {
-  // In-memory only: never writes to voice-archive.json.
+  // Temporary separation results are independent of the permanent voice archive.
   const separationCache = new Map();
   const tempVoiceCache = new Map();
 
@@ -467,6 +468,7 @@ export function createVoiceTransferService({
   }
 
   const service = {
+    voiceModel,
     async uploadSource(req, { maxBytes = VOICE_TRANSFER_MAX_SOURCE_BYTES } = {}) {
       const declaredSize = Number(req.headers['content-length'] || 0);
       if (!Number.isFinite(declaredSize) || declaredSize <= 0) {
@@ -562,8 +564,10 @@ export function createVoiceTransferService({
       const scene = normalizeVoiceTransferScene(body?.scene);
 
       const cacheKey = `${sourceId}:${range.start}:${range.end}:${scene}:${forCopyTransfer ? 'copy' : 'voice'}`;
-      const cached = separationCache.get(cacheKey);
-      if (cached && cached.expiresAt > Date.now() && existsSync(cached.vocalPath)) {
+      const cached = separationCache.get(cacheKey) || checkpoints?.get('separation',cacheKey);
+      if (cached && cached.expiresAt > Date.now() && existsSync(cached.vocalPath)
+          && (!cached.musicId || existsSync(path.join(uploadTempDir,`${cached.musicId}_vt_music.wav`)))
+          && cached.speakers.every(sp => existsSync(getVocalPath(sp.vocalId)))) {
         return {
           ok: true,
           vocalId: cached.vocalId,
@@ -725,6 +729,8 @@ export function createVoiceTransferService({
           requiresSpeakerSelection,
           expiresAt: Date.now() + SEPARATION_CACHE_TTL_MS,
         });
+        const entry = separationCache.get(cacheKey);
+        checkpoints?.put('separation',cacheKey,entry,entry.expiresAt);
 
         return {
           ok: true,

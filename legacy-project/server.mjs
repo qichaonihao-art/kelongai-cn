@@ -7,6 +7,7 @@ import { createClipSceneDetectionService, getClipEndBeforeDetectedCut } from './
 import { ALIYUN_VOICE_MODEL, LEGACY_ALIYUN_VOICE_MODEL, canReuseAliyunShotVoice, createAliyunVoiceService } from './aliyun-voice.mjs';
 import { createPersonReplacementService } from './person-replacement.mjs';
 import { createVoiceTransferService } from './voice-transfer.mjs';
+import { createTaskCheckpoints, readSavedJob, DAY } from './task-checkpoints.mjs';
 import { createCopyTransferService } from './copy-transfer.mjs';
 import { scheduleProtectedCleanup } from './media-lifetime.mjs';
 import { inspectCopyEditResponse } from './copy-edit-response.mjs';
@@ -158,6 +159,25 @@ function markCopyTransferMedia(fileName) {
 }
 const clipTimedTranscriptCache = new Map();
 const RUNTIME_STATE_DIR = path.resolve(process.env.RUNTIME_STATE_DIR || path.join(__dirname, '.runtime-state'));
+// Isolate a damaged checkpoint database from unrelated production modules.
+function openCheckpoints() {
+  try { return createTaskCheckpoints(RUNTIME_STATE_DIR); }
+  catch (error) {
+    console.error('[checkpoints] unavailable',error.code);
+    return { get:()=>undefined, entries:()=>[], put:()=>false, delete:()=>{} };
+  }
+}
+const checkpoints = openCheckpoints();
+function requireCheckpoint(ok) {
+  if (!ok) throw Object.assign(new Error('暂时无法保存任务进度，尚未发起生成，请检查服务存储'),{statusCode:503});
+}
+// Re-arm cleanup only for media registered by copy transfer, with the original deadline.
+for (const [name, , expires] of checkpoints.entries('copy-media')) {
+  if (path.basename(name) !== name || !/^[a-zA-Z0-9_.-]+$/.test(name) || name.startsWith('.')) continue;
+  copyTransferMediaNames.add(name);
+  scheduleProtectedCleanup(path.join(UPLOAD_TEMP_DIR,name), expires-Date.now());
+  setTimeout(() => copyTransferMediaNames.delete(name), Math.max(0,expires-Date.now())).unref();
+}
 const VIDEO_LIBRARY_DIR = path.resolve(process.env.VIDEO_LIBRARY_DIR || path.join(path.dirname(RUNTIME_STATE_DIR), 'kelongai-media', 'video-library'));
 const VIDEO_LIBRARY_MAX_FILE_BYTES = 100 * 1024 * 1024;
 const VIDEO_LIBRARY_THUMBNAIL_MAX_WIDTH = 640;
@@ -7036,9 +7056,22 @@ const IMAGE_RESULT_FETCH_TIMEOUT_MS = 5 * 60 * 1000;
 const NANO_ARTWORK_OVERLAY_DIR = path.join(RUNTIME_STATE_DIR, 'image-artwork-overlays');
 const nanoArtworkPsdJobs = new Map();
 let nanoArtworkPsdQueue = Promise.resolve();
+const PSD_TTL = 60 * 60 * 1000;
+for (const [key, name, expires] of checkpoints.entries('psd')) {
+  if (!/^nano-artwork-psd-[a-zA-Z0-9]{6}$/.test(name) || !/^\d+$/.test(key)) continue;
+  const directory = path.join(tmpdir(),name);
+  if (!existsSync(path.join(directory,'artwork.psd'))) continue;
+  const id = Number(key);
+  const job = {status:'ready',directory};
+  nanoArtworkPsdJobs.set(id,job);
+  setTimeout(()=>discardNanoArtworkPsd(id,job),Math.max(0,expires-Date.now())).unref();
+}
 
 function discardNanoArtworkPsd(id, job) {
-  if (nanoArtworkPsdJobs.get(id) === job) nanoArtworkPsdJobs.delete(id);
+  if (nanoArtworkPsdJobs.get(id) === job) {
+    nanoArtworkPsdJobs.delete(id);
+    checkpoints.delete('psd',id);
+  }
   job.discarded = true;
   if (job.directory && job.status !== 'processing') void rm(job.directory, { recursive: true, force: true }).catch(() => {});
 }
@@ -7071,6 +7104,7 @@ function enqueueNanoArtworkPsd(task) {
         worker.once('exit', code => reject(new Error(`图层打包进程退出（${code}）`)));
       });
       job.status = 'ready';
+      if (!job.discarded) checkpoints.put('psd',task.id,path.basename(job.directory),Date.now()+PSD_TTL);
     } catch (error) {
       job.status = 'failed';
       job.error = error.message;
@@ -7078,7 +7112,7 @@ function enqueueNanoArtworkPsd(task) {
       if (job.directory && (job.status !== 'ready' || job.discarded)) {
         await rm(job.directory, { recursive: true, force: true }).catch(() => {});
       }
-      setTimeout(() => discardNanoArtworkPsd(task.id, job), 60 * 60 * 1000).unref();
+      setTimeout(() => discardNanoArtworkPsd(task.id, job), PSD_TTL).unref();
     }
   });
 }
@@ -7091,7 +7125,7 @@ async function handleNanoArtworkPsd(req, res, id, url) {
   }
   if (req.method === 'POST') {
     const existing = nanoArtworkPsdJobs.get(id);
-    if (existing?.status === 'ready') discardNanoArtworkPsd(id, existing);
+    if (existing?.status === 'ready' && !existsSync(path.join(existing.directory,'artwork.psd'))) discardNanoArtworkPsd(id,existing);
     enqueueNanoArtworkPsd(task);
   }
   const job = nanoArtworkPsdJobs.get(id);
@@ -20436,6 +20470,13 @@ const COPY_GENERATE_TASKS = new Map(); // taskId -> task
 const COPY_GENERATE_TASK_TTL_MS = 30 * 60 * 1000;
 const COPY_GENERATE_TASK_MAX = 100;
 
+function persistWritingTask(task) {
+  // Only delivery data, never the model credentials, prompt or debug output.
+  const {id,kind,provider,model,productType,status,progress,copies,result,error,createdAt,doneAt} = task;
+  checkpoints.put('writing',id,{id,kind,provider,model,productType,status,progress,copies,result,error,createdAt,doneAt},
+    (doneAt || Date.now())+COPY_GENERATE_TASK_TTL_MS);
+}
+
 function pruneCopyGenerateTasks() {
   const now = Date.now();
   for (const [id, task] of COPY_GENERATE_TASKS) {
@@ -20459,20 +20500,34 @@ async function runCopyGenerateTask(task, { provider, apiKey, model, profile, pro
     console.log('[copy] generate request start', { requestId, provider, model, count, uniform: uniform || 'mixed', directions: specs.map((item) => item.direction) });
 
     // 拆成单条小请求（并发），避免一次性生成 10 条导致方舟 504 超时。每完成一条更新任务进度。
-    const firstCopies = await mapWithConcurrency(firstSpecs, 3, async (spec) => {
-      const copy = await generateSingleCopy({ taskId: task.id, provider, apiKey, model, profile, productType, extraInfo, forbidden, mode: spec.mode, direction: spec.direction, directionBrief: spec.brief, targetLength: spec.targetLength, excludeTexts: [] });
-      task.progress.completed += 1;
-      return copy;
-    });
-
-    const firstTexts = firstCopies.map((c) => c.fullText).filter(Boolean);
-    const remainingCopies = await mapWithConcurrency(remainingSpecs, 3, async (spec) => {
-      const copy = await generateSingleCopy({ taskId: task.id, provider, apiKey, model, profile, productType, extraInfo, forbidden, mode: spec.mode, direction: spec.direction, directionBrief: spec.brief, targetLength: spec.targetLength, excludeTexts: firstTexts });
-      task.progress.completed += 1;
-      return copy;
-    });
-
-    const copies = [...firstCopies, ...remainingCopies];
+    task.copies = [];
+    let firstFailure;
+    const generate = async (spec,index,excludeTexts) => {
+      try {
+        const copy = await generateSingleCopy({ taskId:task.id, provider,apiKey,model,profile,productType,extraInfo,forbidden,
+          mode:spec.mode,direction:spec.direction,directionBrief:spec.brief,targetLength:spec.targetLength,excludeTexts });
+        const item = {...bindCandidate(copy,task.id),id:`copy-${index+1}`};
+        task.copies[index] = item;
+        task.progress.completed++;
+        persistWritingTask(task);
+        return item;
+      } catch (error) {
+        firstFailure ??= error;
+        return null;
+      }
+    };
+    const firstCopies = await mapWithConcurrency(firstSpecs,3,(spec,i)=>generate(spec,i,[]));
+    const firstTexts = firstCopies.filter(Boolean).map(c=>c.fullText);
+    // Do not fan out more paid calls after a whole group fails.
+    if (firstTexts.length) {
+      await mapWithConcurrency(remainingSpecs,3,(spec,i)=>generate(spec,firstSpecs.length+i,firstTexts));
+    }
+    const copies = task.copies.filter(Boolean);
+    if (firstFailure) {
+      task.copies = copies;
+      modelLearning.registerGenerated(copies.map(c=>textHash(c.fullText)), 'original');
+      throw firstFailure;
+    }
 
     // 去重兜底：若仍有两条高度重复，重写靠后那条一次。
     const duplicatePair = findDuplicatePair(copies);
@@ -20489,7 +20544,7 @@ async function runCopyGenerateTask(task, { provider, apiKey, model, profile, pro
     }
 
     copies.forEach((c, index) => {
-      Object.assign(c, bindCandidate(c, task.id), { id: `copy-${index + 1}` });
+      if (!c.candidateId) Object.assign(c, bindCandidate(c, task.id), { id: `copy-${index + 1}` });
     });
     modelLearning.registerGenerated(copies.map(c => textHash(c.fullText)), 'original');
 
@@ -20497,12 +20552,14 @@ async function runCopyGenerateTask(task, { provider, apiKey, model, profile, pro
     task.error = '';
     task.status = 'done';
     task.doneAt = Date.now();
+    persistWritingTask(task);
     console.log('[copy] generate done', { requestId, provider, count: copies.length });
   } catch (error) {
     task.status = 'failed';
     task.error = error?.message || '原创文案生成失败';
     task.debug = { stage: 'generate', rawText: error?.rawText };
     task.doneAt = Date.now();
+    persistWritingTask(task);
     console.error('[copy] generate failed', { requestId, provider, message: error?.message || '' });
   }
 }
@@ -20543,6 +20600,7 @@ async function handleCopyGenerate(req, res) {
     task.provider = providerConfig.provider;
     task.model = providerConfig.model;
     task.productType = productType;
+    persistWritingTask(task);
     COPY_GENERATE_TASKS.set(task.id, task);
 
     // 后台执行，不被 await；所有异常都在 runCopyGenerateTask 内部消化，不会产生未处理 Promise。
@@ -20555,7 +20613,7 @@ async function handleCopyGenerate(req, res) {
 }
 
 function handleCopyGenerateTaskStatus(req, res, taskId) {
-  const task = COPY_GENERATE_TASKS.get(readValue(taskId));
+  const task = COPY_GENERATE_TASKS.get(readValue(taskId)) || readSavedJob(checkpoints,'writing',readValue(taskId));
   if (!task || (task.doneAt && Date.now() - task.doneAt > COPY_GENERATE_TASK_TTL_MS)) {
     sendJson(res, 404, { error: '任务不存在或已过期' });
     return;
@@ -20568,7 +20626,7 @@ function handleCopyGenerateTaskStatus(req, res, taskId) {
     productType: task.productType || 'hanging',
     status: task.status,
     progress: task.progress,
-    ...(task.status === 'done' ? { copies: task.copies } : {}),
+    ...(task.status !== 'running' ? { copies: task.copies?.filter(Boolean) } : {}),
     ...(task.status === 'done' && task.result ? { analysis: task.result.analysis, versions: task.result.versions, learningUsage: task.learningUsage } : {}),
     ...(task.status === 'failed' ? { error: task.error, debug: task.debug } : {})
   });
@@ -20680,11 +20738,13 @@ ${learningSection}
     task.error = '';
     task.status = 'done';
     task.doneAt = Date.now();
+    persistWritingTask(task);
   } catch (error) {
     task.status = 'failed';
     task.error = error?.message || '爆款文案仿写失败';
     task.debug = { stage: 'rewrite', rawText: error?.rawText };
     task.doneAt = Date.now();
+    persistWritingTask(task);
     console.error('[doubao copy] rewrite failed', { requestId, message: error?.message || '' });
   }
 }
@@ -20723,6 +20783,7 @@ async function handleCopyRewrite(req, res) {
       createdAt: Date.now(),
       doneAt: 0
     };
+    persistWritingTask(task);
     COPY_GENERATE_TASKS.set(task.id, task);
 
     // 后台执行，不被 await；所有异常都在 runCopyRewriteTask 内部消化，不会产生未处理 Promise。
@@ -23360,6 +23421,7 @@ const personReplacement = createPersonReplacementService({
 });
 
 const voiceTransferService = createVoiceTransferService({
+  checkpoints,
   uploadTempDir: UPLOAD_TEMP_DIR,
   exec: execFileAsync,
   getConfig: () => ({
@@ -23392,10 +23454,14 @@ const voiceTransferService = createVoiceTransferService({
 });
 
 function scheduleCopyTransferCleanup(filePath) {
+  const name = path.basename(filePath);
+  markCopyTransferMedia(name);
+  checkpoints.put('copy-media',name,true,Date.now()+COPY_TRANSFER_TTL_MS);
   scheduleProtectedCleanup(filePath, COPY_TRANSFER_TTL_MS);
 }
 
 const copyVoiceService = createVoiceTransferService({
+  checkpoints,
   uploadTempDir: UPLOAD_TEMP_DIR,
   exec: execFileAsync,
   getConfig: () => ({
@@ -23505,6 +23571,7 @@ function observeCloneCopy(req, res, body) {
 }
 
 const copyTransferService = createCopyTransferService({
+  checkpoints,
   uploadTempDir: UPLOAD_TEMP_DIR,
   voiceService: copyVoiceService,
   exec: execFileAsync,
@@ -23628,14 +23695,22 @@ const copyTransferService = createCopyTransferService({
 
 const copyTransferJobs = new Map();
 const voiceSeparationJobs = new Map();
+const voiceOutputJobs = new Map();
 const activeVoiceSeparations = new Map();
 
 function enqueueVoiceSeparation(body, req) {
   const key = JSON.stringify([body?.sourceId, body?.startSeconds, body?.endSeconds, body?.scene]);
+  const id = /^[a-f0-9]{32}$/.test(body?.operationId) ? body.operationId : randomBytes(12).toString('hex');
+  const prior = voiceSeparationJobs.get(id) || readSavedJob(checkpoints,'voice-job',id);
+  const fingerprint = createHash('sha256').update(key).digest('hex');
+  if (prior) {
+    if (prior.fingerprint !== fingerprint) throw Object.assign(new Error('任务编号已用于其他素材'),{statusCode:409});
+    return {jobId:id,status:prior.status};
+  }
   const activeId = activeVoiceSeparations.get(key);
   if (activeId && voiceSeparationJobs.has(activeId)) return { jobId: activeId, status: 'running' };
-  const id = randomBytes(12).toString('hex');
-  const job = { id, deviceId: readPaintingDeviceId(req, body), status: 'running', stage: '准备音频', percent: 5, createdAt: Date.now(), finishedAt: 0 };
+  const job = { id, fingerprint, deviceId: readPaintingDeviceId(req, body), status: 'running', stage: '准备音频', percent: 5, createdAt: Date.now(), finishedAt: 0 };
+  requireCheckpoint(checkpoints.put('voice-job',id,job,job.createdAt+2*3600000));
   usageInsights.jobQueued(id, req, 'voice_transfer', '人声分离');
   usageInsights.jobRunning(id);
   voiceSeparationJobs.set(id, job);
@@ -23665,7 +23740,14 @@ function enqueueVoiceSeparation(body, req) {
       message: job.error,
       diagnostic: job.diagnostic,
     });
-  }).finally(() => { job.finishedAt = Date.now(); usageInsights.jobFinished(id, job.status === 'completed' ? 'succeeded' : 'failed', job.result, job.diagnostic); activeVoiceSeparations.delete(key); modelLearning.foreground(-1); });
+  }).finally(() => {
+    job.finishedAt = Date.now();
+    const {diagnostic, ...snapshot} = job;
+    checkpoints.put('voice-job',id,snapshot,job.createdAt+2*3600000);
+    usageInsights.jobFinished(id, job.status === 'completed' ? 'succeeded' : 'failed', job.result, job.diagnostic);
+    activeVoiceSeparations.delete(key);
+    modelLearning.foreground(-1);
+  });
   setTimeout(() => voiceSeparationJobs.delete(id), 2 * 60 * 60 * 1000).unref?.();
   return { jobId: id, status: job.status };
 }
@@ -23686,10 +23768,18 @@ function drainCopyTransferAnalyses() {
   }
 }
 
-function enqueueCopyTransferJob(task, { analysis = false, request } = {}) {
-  const id = randomBytes(12).toString('hex');
+function enqueueCopyTransferJob(task, { analysis = false, request, body } = {}) {
+  // The browser knows this high-entropy key before POST, even if the reply is lost.
+  const attempt = String(body?.operationId || '').replaceAll('-','');
+  const id = /^[a-f0-9]{32}$/.test(attempt) ? attempt : randomBytes(12).toString('hex');
+  const fingerprint = createHash('sha256').update(JSON.stringify([analysis,body,readPaintingDeviceId(request)])).digest('hex');
+  const prior = copyTransferJobs.get(id) || readSavedJob(checkpoints,'copy-job',id);
+  if (prior) {
+    if (prior.fingerprint !== fingerprint) throw Object.assign(new Error('任务编号已用于其他内容'),{statusCode:409});
+    return {jobId:id,status:prior.status};
+  }
   const job = {
-    id,
+    id, fingerprint,
     deviceId: readPaintingDeviceId(request),
     kind: analysis ? 'analysis' : 'render',
     status: 'queued',
@@ -23698,10 +23788,16 @@ function enqueueCopyTransferJob(task, { analysis = false, request } = {}) {
     createdAt: Date.now(),
     finishedAt: 0,
   };
+  const persist = () => {
+    const {diagnostic, ...snapshot} = job;
+    return checkpoints.put('copy-job',id,snapshot,(job.finishedAt || job.createdAt)+DAY);
+  };
+  requireCheckpoint(persist());
   copyTransferJobs.set(id, job);
   usageInsights.jobQueued(id, request, 'copy_transfer', analysis ? '文案分析' : '成品输出', !analysis);
   const run = async () => {
     job.status = 'running';
+    persist();
     usageInsights.jobRunning(id);
     modelLearning.foreground(1);
     try {
@@ -23734,6 +23830,7 @@ function enqueueCopyTransferJob(task, { analysis = false, request } = {}) {
       job.diagnostic = error?.diagnostic;
     } finally {
       job.finishedAt = Date.now();
+      persist();
       usageInsights.jobFinished(id, job.status === 'completed' ? 'succeeded' : 'failed', job.result, job.diagnostic);
       modelLearning.foreground(-1);
       if (!analysis) speech.current()?.record({ action: 'job', status: job.status, ms: job.finishedAt - job.createdAt, overlap: !!speech.current()?.overlap });
@@ -23776,14 +23873,14 @@ async function handleCopyTransferRoute(req, res, url) {
         modelLearning.registerGenerated([textHash(result.sentences.map(s => s.revised).join('\n'))], 'copy-transfer');
         for (const speaker of result.speakers) markCopyTransferMedia(speaker.vocalUrl);
         return result;
-      }, { analysis: true, request: req }));
+      }, { analysis: true, request: req, body }));
     } else if (req.method === 'POST' && url.pathname === '/api/copy-transfer/render') {
       const body = await readRequestBody(req);
       sendJson(res, 202, enqueueCopyTransferJob(async (progress) => {
         const result = await copyTransferService.render(body, req, progress);
         markCopyTransferMedia(result.audioUrl);
         return result;
-      }, { request: req }));
+      }, { request: req, body }));
     } else if (req.method === 'POST' && url.pathname === '/api/copy-transfer/bundle') {
       const body = await readRequestBody(req);
       sendJson(res, 202, enqueueCopyTransferJob(async () => {
@@ -23814,7 +23911,12 @@ async function handleCopyTransferRoute(req, res, url) {
       }
     } else if (req.method === 'GET' && url.pathname.startsWith('/api/copy-transfer/job/')) {
       const id = url.pathname.slice('/api/copy-transfer/job/'.length);
-      const job = copyTransferJobs.get(id);
+      const job = copyTransferJobs.get(id) || readSavedJob(checkpoints,'copy-job',id);
+      if (job?.status === 'completed' && job.result?.audioUrl &&
+          !existsSync(path.join(UPLOAD_TEMP_DIR,path.basename(job.result.audioUrl)))) {
+        sendJson(res,200,{status:'failed',error:'成品文件已过期，请重新生成'});
+        return;
+      }
       sendJson(res, job ? 200 : 404, job ? { status: job.status, stage: job.stage, percent: job.percent, background: !!job.background, result: job.result, error: job.error, errorCode: job.errorCode, sentenceIndex: job.sentenceIndex } : { error: '任务已过期' });
     } else {
       sendJson(res, 404, { error: '文案转移接口不存在' });
@@ -23839,16 +23941,48 @@ async function handleVoiceTransferRoute(req, res, url) {
     }
     if (req.method === 'GET' && url.pathname.startsWith('/api/voice-transfer/separation-job/')) {
       const id = url.pathname.slice('/api/voice-transfer/separation-job/'.length);
-      const job = voiceSeparationJobs.get(id);
+      const job = voiceSeparationJobs.get(id) || readSavedJob(checkpoints,'voice-job',id);
       sendJson(res, job ? 200 : 404, job || { error: '分离任务已过期，请重新提取音色' });
+      return;
+    }
+    if (req.method === 'GET' && url.pathname.startsWith('/api/voice-transfer/output-job/')) {
+      const id = url.pathname.split('/').pop();
+      const job = voiceOutputJobs.get(id) || readSavedJob(checkpoints,'voice-output',id);
+      sendJson(res,job ? 200 : 404, job ? {status:job.status,result:job.result,error:job.error,errorCode:job.errorCode} : {error:'未找到合成任务'});
       return;
     }
     if (req.method === 'POST' && url.pathname === '/api/voice-transfer/synthesize') {
       const body = await readRequestBody(req);
-      const result = await voiceTransferService.synthesizeMp3(body, req);
-      modelLearning.capture({ source: 'voice-transfer', text: body.text });
-      captureCreativeOpening({ text: body.text, sourceModule: 'voice_transfer' });
-      sendJson(res, 200, result);
+      const id = String(body?.operationId || '');
+      const tracked = /^[a-f0-9]{32}$/.test(id);
+      const fingerprint = createHash('sha256').update(JSON.stringify(body)).digest('hex');
+      const prior = tracked && (voiceOutputJobs.get(id) || readSavedJob(checkpoints,'voice-output',id));
+      if (prior) {
+        if (prior.fingerprint !== fingerprint) return sendJson(res,409,{error:'该操作编号已使用'});
+        return prior.status === 'completed' ? sendJson(res,200,prior.result) :
+          sendJson(res,409,{error:prior.error || '正在生成，请查询原任务'});
+      }
+      const job = {status:'running',fingerprint};
+      if (tracked) {
+        requireCheckpoint(checkpoints.put('voice-output',id,job,Date.now()+MEDIA_TTL_MS));
+        voiceOutputJobs.set(id,job);
+      }
+      try {
+        const result = await voiceTransferService.synthesizeMp3(body, req);
+        job.status = 'completed';
+        job.result = result;
+        modelLearning.capture({ source: 'voice-transfer', text: body.text });
+        captureCreativeOpening({ text: body.text, sourceModule: 'voice_transfer' });
+        sendJson(res, 200, result);
+      } catch (error) {
+        if (!job.result) { job.status = 'failed'; job.error = error.message; }
+        throw error;
+      } finally {
+        if (tracked) {
+          if (checkpoints.put('voice-output',id,job,Date.now()+MEDIA_TTL_MS)) voiceOutputJobs.delete(id);
+          else setTimeout(()=>voiceOutputJobs.delete(id),MEDIA_TTL_MS).unref();
+        }
+      }
       return;
     }
     if (req.method === 'POST' && url.pathname === '/api/voice-transfer/cleanup') {

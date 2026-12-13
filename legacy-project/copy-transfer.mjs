@@ -260,9 +260,36 @@ export function normalizeCopySentences(raw, duration) {
   return result;
 }
 
-export function createCopyTransferService({ uploadTempDir, voiceService, exec, editText, probeDuration, scheduleCleanup, onSubmittedCopy = () => {} }) {
+export function createCopyTransferService({ uploadTempDir, checkpoints, voiceService, exec, editText, probeDuration, scheduleCleanup, onSubmittedCopy = () => {} }) {
   const plans = new Map();
   const outputs = new Map();
+  const rendering = new Set();
+  function savePlan(plan) {
+    checkpoints?.put('plan', plan.planId, { ...plan, failedLengths: [...plan.failedLengths] }, plan.expiresAt);
+  }
+  function getPlan(id) {
+    if (plans.has(id)) return plans.get(id);
+    const saved = checkpoints?.get('plan',id);
+    if (!saved) return;
+    saved.failedLengths = new Map(saved.failedLengths);
+    plans.set(id,saved);
+    setTimeout(() => plans.delete(id), Math.max(0,saved.expiresAt-Date.now())).unref?.();
+    return saved;
+  }
+  function audioLocation(saved) {
+    return path.join(uploadTempDir,path.basename(saved.name));
+  }
+  async function reusableAudio(key) {
+    const saved = checkpoints?.get('sentence',key);
+    if (!saved) return;
+    const file = audioLocation(saved);
+    const info = await stat(file).catch(()=>null);
+    if (!info?.isFile() || !info.size || info.size !== saved.size || info.mtimeMs !== saved.mtime) {
+      checkpoints.delete('sentence',key);
+      return;
+    }
+    return {audioPath:file,length:saved.length};
+  }
 
   async function analyze(body, onProgress = () => {}) {
     const sourceId = String(body?.sourceId || '');
@@ -303,6 +330,7 @@ export function createCopyTransferService({ uploadTempDir, voiceService, exec, e
       vocalId: separated.vocalId, musicId: separated.musicId,
       duration: separated.endSeconds, expiresAt: Date.now() + TTL_MS,
     };
+    savePlan(plan);
     plans.set(planId, plan);
     setTimeout(() => plans.delete(planId), TTL_MS).unref?.();
     onProgress('文案分析完成', 100);
@@ -311,7 +339,7 @@ export function createCopyTransferService({ uploadTempDir, voiceService, exec, e
 
   async function render(body, req, onProgress = () => {}) {
     const planId = String(body?.planId || '');
-    const plan = plans.get(planId);
+    const plan = getPlan(planId);
     if (!plan || plan.expiresAt < Date.now()) throw fail('预览已过期，请重新分析素材', 410);
     const vocalPath = path.join(uploadTempDir, `${plan.vocalId}_vt_vocal.wav`);
     const musicPath = plan.musicId ? path.join(uploadTempDir, `${plan.musicId}_vt_music.wav`) : '';
@@ -321,7 +349,7 @@ export function createCopyTransferService({ uploadTempDir, voiceService, exec, e
     const edited = plan.sentences.map((sentence, index) => {
       const revised = String(revisions[index] || '').trim();
       if (!revised || revised.length > 300 || revised.length > sentence.original.length * 1.35 + 5) {
-        if (revised) plan.failedLengths.set(index, revised.length);
+        if (revised) { plan.failedLengths.set(index, revised.length); savePlan(plan); }
         throw Object.assign(fail(`第 ${index + 1} 句长度不适合原音轨，请缩短后重试`, 422),
           { errorCode: revised ? 'COPY_TEXT_OVER_LIMIT' : 'COPY_TEXT_EMPTY', sentenceIndex: index });
       }
@@ -365,6 +393,7 @@ export function createCopyTransferService({ uploadTempDir, voiceService, exec, e
     const replacements = [];
     const changedCount = edited.filter((sentence) => sentence.original !== sentence.revised).length;
     const baseVocalDb = changedCount ? await probeActiveVolumeDb(vocalPath) : null;
+    let reusedCount = 0;
     let completedCount = 0;
     onProgress(changedCount ? `阿里云音色配音 · 0/${changedCount} 句` : '保留原声并准备混音', 8);
     for (const [sentenceIndex, sentence] of edited.entries()) {
@@ -379,23 +408,42 @@ export function createCopyTransferService({ uploadTempDir, voiceService, exec, e
         const label = { background: '音色后台准备中，其他任务继续', queued: '音色已就绪，等待合成', resumed: '音色配音' }[phase] || '音色准备中';
         onProgress(`阿里云${label} · ${completedCount}/${changedCount} 句`, 8 + Math.round(completedCount / Math.max(1, changedCount) * 68));
       };
-      const generated = await voiceService.synthesizeMp3({ vocalId: speaker.vocalId, rate: speechRate, ...speech, onVoicePreparing }, req);
-      const rawAudioPath = path.join(uploadTempDir, path.basename(new URL(generated.audioUrl, 'http://localhost').pathname));
-      let audioPath = await trimSpeechSilence(rawAudioPath);
-      let length = await probeDuration(audioPath);
-      const rescueRate = computeRescueSpeechRate(speechRate, length, slot, { hadSsml: speech.enableSsml });
-      if (rescueRate !== null) {
-        const rescued = await voiceService.synthesizeMp3({ vocalId: speaker.vocalId, rate: rescueRate, text: sentence.revised, enableSsml: false, onVoicePreparing }, req);
-        const rawRescuedPath = path.join(uploadTempDir, path.basename(new URL(rescued.audioUrl, 'http://localhost').pathname));
-        const trimmedRescuedPath = await trimSpeechSilence(rawRescuedPath);
-        const rescuedLength = await probeDuration(trimmedRescuedPath);
-        if (Number.isFinite(rescuedLength) && rescuedLength > 0.2 && rescuedLength < length) {
-          audioPath = trimmedRescuedPath;
-          length = rescuedLength;
+      // Scope reuse to one immutable plan, speaker, sentence window and exact synthesis inputs.
+      const key = digest(['copy-speech-v1',planId,sentenceIndex,speaker.vocalId,voiceService.voiceModel,
+        sentence.start,sentence.end,sentence.revised,speechRate,speech]);
+      const cached = await reusableAudio(key);
+      let audioPath, length;
+      if (cached) {
+        ({audioPath,length} = cached);
+        reusedCount++;
+      } else {
+        const generated = await voiceService.synthesizeMp3({ vocalId: speaker.vocalId, rate: speechRate, ...speech, onVoicePreparing }, req);
+        const rawAudioPath = path.join(uploadTempDir, path.basename(new URL(generated.audioUrl, 'http://localhost').pathname));
+        audioPath = await trimSpeechSilence(rawAudioPath);
+        length = await probeDuration(audioPath);
+        const rescueRate = computeRescueSpeechRate(speechRate, length, slot, { hadSsml: speech.enableSsml });
+        if (rescueRate !== null) {
+          const rescued = await voiceService.synthesizeMp3({ vocalId: speaker.vocalId, rate: rescueRate, text: sentence.revised, enableSsml: false, onVoicePreparing }, req);
+          const rawRescuedPath = path.join(uploadTempDir, path.basename(new URL(rescued.audioUrl, 'http://localhost').pathname));
+          const trimmedRescuedPath = await trimSpeechSilence(rawRescuedPath);
+          const rescuedLength = await probeDuration(trimmedRescuedPath);
+          if (Number.isFinite(rescuedLength) && rescuedLength > 0.2 && rescuedLength < length) {
+            audioPath = trimmedRescuedPath;
+            length = rescuedLength;
+          }
         }
       }
-      if (slot > 0 && Number.isFinite(length) && length / slot > 1.35) plan.failedLengths.set(sentenceIndex, sentence.revised.length);
+      if (slot > 0 && Number.isFinite(length) && length / slot > 1.35) {
+        plan.failedLengths.set(sentenceIndex, sentence.revised.length);
+        savePlan(plan);
+      }
       const { tempo, playedDuration } = resolveReplacementTempo(length, slot, sentence.original, sentenceIndex);
+      if (!cached && checkpoints) {
+        const info = await stat(audioPath);
+        if (info.size) checkpoints.put('sentence', key, {
+          name:path.basename(audioPath),size:info.size,mtime:info.mtimeMs,length,
+        },plan.expiresAt);
+      }
       const [slotVocalDb, ttsDb] = await Promise.all([
         probeActiveVolumeDb(vocalPath, { start: sentence.start, end: sentence.end }),
         probeActiveVolumeDb(audioPath),
@@ -406,7 +454,7 @@ export function createCopyTransferService({ uploadTempDir, voiceService, exec, e
       const gainDb = computeLoudnessGainDb(targetDb, ttsDb);
       replacements.push({ ...sentence, audioPath, tempo, playedDuration, gainDb });
       completedCount += 1;
-      onProgress(`阿里云音色配音 · ${completedCount}/${changedCount} 句`, 8 + Math.round(completedCount / changedCount * 68));
+      onProgress(`阿里云音色配音 · ${completedCount}/${changedCount} 句${reusedCount ? `（复用 ${reusedCount} 句）` : ''}`, 8 + Math.round(completedCount / changedCount * 68));
     }
     const outputId = randomBytes(12).toString('hex');
     const outputPath = path.join(uploadTempDir, `${outputId}_copy_transfer.mp3`);
@@ -469,7 +517,9 @@ export function createCopyTransferService({ uploadTempDir, voiceService, exec, e
     ], { timeout: 3 * 60 * 1000, killSignal: 'SIGKILL', maxBuffer: 4 * 1024 * 1024 });
     scheduleCleanup(outputPath);
     const fileName = `${plan.profile.target.name.replace(/[^\w\u4e00-\u9fa5-]/g, '_').slice(0, 36)}_${plan.sourceId.slice(0, 6)}.mp3`;
-    outputs.set(outputId, { outputPath, fileName, expiresAt: Date.now() + TTL_MS });
+    const output = { outputPath, fileName, expiresAt: Date.now() + TTL_MS };
+    outputs.set(outputId, output);
+    checkpoints?.put('output',outputId,output,output.expiresAt);
     setTimeout(() => outputs.delete(outputId), TTL_MS).unref?.();
     // Preserve final submissions and their before/after pair, without learning unchecked model drafts.
     try {
@@ -477,7 +527,7 @@ export function createCopyTransferService({ uploadTempDir, voiceService, exec, e
     } catch { /* Learning cannot affect audio delivery. */ }
     onProgress('MP3 导出完成', 100);
     return {
-      outputId,
+      outputId, reusedCount, changedCount,
       audioUrl: `/uploads/${path.basename(outputPath)}`,
       fileName,
       outputVolume,
@@ -488,7 +538,7 @@ export function createCopyTransferService({ uploadTempDir, voiceService, exec, e
   async function bundle(body) {
     const ids = body?.outputIds;
     if (!Array.isArray(ids) || !ids.length || ids.length > 500) throw fail('请选择已生成的 MP3');
-    const items = ids.map((id) => outputs.get(String(id)));
+    const items = ids.map((id) => outputs.get(String(id)) || checkpoints?.get('output',String(id)));
     if (items.some((item) => !item || item.expiresAt < Date.now() || !existsSync(item.outputPath))) {
       throw fail('部分音频已过期，请重新生成后下载', 410);
     }
@@ -516,10 +566,13 @@ export function createCopyTransferService({ uploadTempDir, voiceService, exec, e
       try { return await analyze(...args); } finally { release(); }
     },
     render: async (...args) => {
-      const plan = plans.get(String(args[0]?.planId || ''));
+      const id = String(args[0]?.planId || '');
+      if (rendering.has(id)) throw fail('本条文案正在生成，请等待完成',409);
+      const plan = getPlan(id);
+      rendering.add(id);
       const ids = plan ? [plan.vocalId, plan.musicId, ...plan.speakers.map(s => s.vocalId)].filter(Boolean) : [];
       const release = retainMediaFiles(ids.flatMap(id => [path.join(uploadTempDir, `${id}_vt_vocal.wav`), path.join(uploadTempDir, `${id}_vt_music.wav`)]));
-      try { return await render(...args); } finally { release(); }
+      try { return await render(...args); } finally { rendering.delete(id); release(); }
     },
     bundle,
   };
