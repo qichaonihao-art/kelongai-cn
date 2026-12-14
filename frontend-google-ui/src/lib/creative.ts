@@ -752,8 +752,10 @@ export async function sendCreativeMessage(options: {
     return /network|fetch|failed|timeout|timed out|abort|terminated|connection|econn|socket|网络|连接|中断|超时|408|429|500|502|503|504|SSE 流无内容|answer 为空/i.test(message);
   };
 
-  const runRequest = async (stream: boolean) => {
+  let serverHandlesRetry = false;
+  const runRequest = async (stream: boolean, retry = false) => {
     const { headers, body } = buildRequest(stream);
+    if (retry) headers['X-Usage-Retry'] = 'automatic';
     const provider = options.provider || 'doubao';
     const providerLabel = provider === 'qwen' ? '千问' : '豆包';
     const response = await fetch(provider === 'qwen' ? '/api/qwen/multimodal' : '/api/doubao/multimodal', {
@@ -763,6 +765,7 @@ export async function sendCreativeMessage(options: {
       body,
     });
 
+    serverHandlesRetry = response.headers.get('X-Video-Retry-Owner') === 'server';
     if (!response.ok) {
       let message = `${providerLabel}回答失败（HTTP ${response.status}）`;
       let hadErrorDetails = false;
@@ -818,13 +821,13 @@ export async function sendCreativeMessage(options: {
   try {
     return await runRequest(true);
   } catch (error) {
-    if (!isRetriableNetworkError(error)) {
+    if (serverHandlesRetry || !isRetriableNetworkError(error)) {
       throw error;
     }
     console.warn('[creative] stream request failed, retrying once in stream mode after backoff:', error);
     await new Promise((resolve) => setTimeout(resolve, 1500));
     try {
-      return await runRequest(true);
+      return await runRequest(true, true);
     } catch (retryError) {
       if (isRetriableNetworkError(retryError)) {
         const providerLabel = options.provider === 'qwen' ? '千问' : '豆包';

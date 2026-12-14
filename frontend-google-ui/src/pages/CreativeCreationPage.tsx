@@ -1,3 +1,4 @@
+import { noteUsageAction } from '../lib/usageTelemetry';
 import type { CreativeTaskDestination } from '../lib/taskCapsuleNavigation';
 import { startReverseActivity } from '../lib/creativeTaskActivity';
 import { ORNAMENT_MARKER, ORNAMENT_STRUCTURE_VERSION, ornamentVideoReferenceGuide } from '../../../legacy-project/ornament-creative.mjs';
@@ -3959,6 +3960,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
               ? '；原片已保存，但服务器尚未配置公网地址，画质增强未启动'
               : '；原片已保存，画质增强暂未启动';
       setVideoLibrarySaveNotice(`${result.message}：${result.item.originalName}${enhancementSuffix}`);
+      noteUsageAction('creative', 'manual_save');
       target.onSaved?.(result.item.folderName);
       setSeedanceLibrarySaveTarget(null);
     } catch (error) {
@@ -7573,7 +7575,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
               <div className="mt-3 space-y-1.5">
                 <label className="text-[11px] font-bold text-slate-600">额外调整（可选）</label>
                 <textarea
-                  ref={additionalChangeRef}
+                  ref={additionalChangeRef} data-usage-field="extra_changes"
                   value={additionalChange}
                   onChange={(e) => setAdditionalChange(e.target.value)}
                   placeholder="如：把模特衣服换成红色；台词：“欢迎光临”"
@@ -7893,7 +7895,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
                       </button>
                     </div>
                     <textarea
-                      ref={textareaRef}
+                      ref={textareaRef} data-usage-field="creative_input"
                       aria-labelledby="creative-manual-input-label"
                       value={input}
                       onChange={(event) => setInput(event.target.value)}
@@ -8134,7 +8136,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
                       <label className="block">
                         <span className="mb-1.5 block text-[11px] font-black text-slate-600">额外调整（选填）</span>
                         <textarea
-                          ref={videoEditAdjustmentsRef}
+                          ref={videoEditAdjustmentsRef} data-usage-field="video_adjustment"
                           rows={1}
                           value={videoEditAdjustments}
                           onChange={(event) => {
@@ -8200,7 +8202,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
                     </div>
                   ) : (
                     <textarea
-                      ref={seedancePromptRef}
+                      ref={seedancePromptRef} data-usage-field="video_prompt"
                       value={seedancePrompt}
                       onChange={handleSeedancePromptChange}
                       onKeyDown={handleSeedanceKeyDown}

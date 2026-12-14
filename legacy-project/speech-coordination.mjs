@@ -125,8 +125,12 @@ export function speechLog(getDb) {
     },
     read({ from, to }) {
       try {
-        const rows = db().prepare('SELECT data FROM speech_events WHERE day BETWEEN ? AND ? ORDER BY id DESC LIMIT 2001').all(from, to);
-        return { truncated: rows.length > 2000, events: rows.slice(0, 2000).map(row => JSON.parse(row.data)) };
+        // Keep whole-operation outcomes even if high-frequency status checks fill the detail budget.
+        const rows = db().prepare(`SELECT data FROM speech_events WHERE day BETWEEN ? AND ?
+          ORDER BY (json_extract(data,'$.action') = 'query' AND json_extract(data,'$.status') IN ('ok','deploying')
+            AND NOT json_extract(data,'$.paced') AND NOT json_extract(data,'$.avoidance')), id DESC LIMIT 2001`).all(from, to);
+        const events = rows.slice(0, 2000).map(row => JSON.parse(row.data)).sort((a, b) => b.at - a.at);
+        return { truncated: rows.length > 2000, events };
       } catch { return { unavailable: true }; }
     },
   };

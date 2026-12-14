@@ -21,6 +21,10 @@ const pageModules: Record<string, string> = {
 };
 type Event = { module: string; kind: string; session: string; at: number; [key: string]: string | number };
 let installed = false;
+let enqueueAction: ((module: string, kind: string) => void) | undefined;
+export function noteUsageAction(module: 'creative' | 'clips', kind: 'clip_handoff' | 'manual_save') {
+  try { enqueueAction?.(module, kind); } catch { /* Never block editing. */ }
+}
 export function usageSession() {
   try {
     const key = 'usage-insights-session';
@@ -38,9 +42,10 @@ export function installUsageTelemetry() {
   let queue: Event[] = [], sending = false;
   let module = '', lastInteraction = Date.now(), lastTick = Date.now(), activeMs = 0;
   const readModule = () => pageModules[location.hash.replace(/^#\/?/, '')] || '';
-  const add = (kind: string, data: Record<string, number> = {}) => {
-    if (module) queue = [...queue.slice(-199), { module, kind, session, at: Date.now(), ...data }];
+  const add = (kind: string, data: Record<string, number | string> = {}, source = module) => {
+    if (source) queue = [...queue.slice(-199), { module: source, kind, session, at: Date.now(), ...data }];
   };
+  enqueueAction = (source, kind) => add(kind, {}, source);
   const flush = async () => {
     if (sending || !queue.length) return;
     sending = true;
@@ -95,17 +100,20 @@ export function installUsageTelemetry() {
     }
     return false;
   };
+  const edited = new WeakSet<Element>();
+  document.addEventListener('input', e => { if (isTrackableTextInput(e.target)) edited.add(e.target); }, true);
   const before = new WeakMap<Element, string>();
   document.addEventListener('focusin', e => { if (isTrackableTextInput(e.target)) before.set(e.target, e.target.value); });
   document.addEventListener('focusout', e => {
     if (!isTrackableTextInput(e.target)) return;
     const old = before.get(e.target), next = e.target.value; before.delete(e.target);
+    if (!edited.delete(e.target)) return;
     if (old === undefined || old === next || !old.length) return;
     // Only aggregate lengths leave the page; no text, keystrokes or screenshots.
     let prefix = 0, suffix = 0;
     while (prefix < Math.min(old.length, next.length) && old[prefix] === next[prefix]) prefix++;
     while (suffix < Math.min(old.length, next.length) - prefix && old[old.length - suffix - 1] === next[next.length - suffix - 1]) suffix++;
-    add('text_revision', { beforeChars: old.length, afterChars: next.length, changedChars: Math.max(old.length, next.length) - prefix - suffix });
+    add('text_revision', { field: e.target.dataset.usageField || 'other', beforeChars: old.length, afterChars: next.length, changedChars: Math.max(old.length, next.length) - prefix - suffix });
   });
   window.setInterval(() => {
     const now = Date.now(), elapsed = Math.min(15000, now - lastTick); lastTick = now;

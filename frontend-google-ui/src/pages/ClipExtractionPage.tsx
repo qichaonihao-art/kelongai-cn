@@ -1,3 +1,4 @@
+import { noteUsageAction } from '../lib/usageTelemetry';
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { Check, ChevronDown, Copy, Download, Film, KeyRound, Link2, LoaderCircle, Pause, Play, Scissors, Settings, ShieldCheck, Sparkles, Upload, WandSparkles, X } from 'lucide-react';
 import HomeBackButton from '@/src/components/HomeBackButton';
@@ -1152,6 +1153,7 @@ export default function ClipExtractionPage({
       sourceRef.current = null;
       resultRef.current = null;
       onUseInCreative({ file, previewUrl: result.url, serverMediaToken: result.outputId, ...(mode === 'replace' && selectedProductType ? { productType: selectedProductType } : {}), audioMode, audioFile, requiredImageFile, audioDurationSeconds }, mode);
+      noteUsageAction('clips', 'clip_handoff');
       void cleanupTemporaryFiles(sourceId);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : '载入视频创作失败。');

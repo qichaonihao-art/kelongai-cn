@@ -108,8 +108,11 @@ export function createInsightsStore(file) {
         phase.count++; phase.durations.push(end - event.at); phaseMap.set(id, phase);
       }
     }
-    const clientRows = db.prepare("SELECT kind,module,data,at FROM events WHERE at>=? AND at<? AND kind IN ('module_enter','active_time','download','play','text_revision','retry','stage') ORDER BY at").all(r.start, r.end);
+    const clientRows = db.prepare("SELECT kind,module,data,at FROM events WHERE at>=? AND at<? AND kind IN ('module_enter','active_time','download','play','text_revision','retry','stage','manual_save','clip_handoff') ORDER BY at").all(r.start, r.end);
     const habits = { visitsByModule: {}, reloads: 0, visits: 0, downloads: 0, plays: 0, revisions: 0, estimatedChangedChars: 0, estimatedActiveMs: 0, observedRetries: 0, transitions: {} };
+    const outcomes = { clipHandoffs: 0, manualSaves: 0, fields: {}, manualRetries: 0, automaticRetries: 0, unclassifiedRetries: 0,
+      confirmedOriginal: 0, confirmedEdited: 0, editedSentences: 0, automaticOutputs: 0, unverifiedOutputs: 0 };
+    habits.outcomes = outcomes;
     const sessions = new Map();
     for (const e of clientRows) {
       const d = parse(e.data);
@@ -123,7 +126,18 @@ export function createInsightsStore(file) {
       if (e.kind === 'play') habits.plays++;
       if (e.kind === 'text_revision') { habits.revisions++; habits.estimatedChangedChars += Number(d.changedChars) || 0; }
       if (e.kind === 'active_time') habits.estimatedActiveMs += Number(d.activeMs) || 0;
-      if (e.kind === 'retry') habits.observedRetries++;
+      if (e.kind === 'retry') {
+        habits.observedRetries++;
+        if (d.automatic === true) outcomes.automaticRetries++;
+        else if (d.source === 'manual') outcomes.manualRetries++;
+        else outcomes.unclassifiedRetries++;
+      }
+      if (e.kind === 'clip_handoff') outcomes.clipHandoffs++;
+      if (e.kind === 'manual_save') outcomes.manualSaves++;
+      if (e.kind === 'text_revision') {
+        const field = d.field || 'other';
+        outcomes.fields[field] = (outcomes.fields[field] || 0) + 1;
+      }
     }
     const stageStats = [...stages.values()].map(({ durations, ...s }) => ({ ...s, p95Ms: p95(durations) }));
     const flows = [...workflows.values()];
@@ -133,6 +147,16 @@ export function createInsightsStore(file) {
       // Use the latest product-producing attempt, never an HTTP receipt as a final result.
       const terminal = flow.operations.filter(o => o.terminal).at(-1);
       const latest = terminal || flow.operations.at(-1);
+      if (flow.module === 'copy_transfer' && terminal?.stage === '成品输出' && terminal.status === 'succeeded') {
+        const review = parse(terminal.data).copyReview;
+        if (review?.confirmation === 'auto') outcomes.automaticOutputs++;
+        else if (['quick_confirm','inspected_confirm'].includes(review?.confirmation)) {
+          if (review.editedSentences > 0) {
+            outcomes.confirmedEdited++;
+            outcomes.editedSentences += review.editedSentences;
+          } else outcomes.confirmedOriginal++;
+        } else outcomes.unverifiedOutputs++;
+      }
       const status = terminal?.status === 'succeeded' ? 'completed'
         : terminal?.status === 'failed' ? 'failed'
         : terminal?.status === 'cancelled' ? 'cancelled'
@@ -177,7 +201,7 @@ export function createInsightsStore(file) {
       unknownBreakdown[bucket]++;
     }
     const measurement = { id: 'measurement', version: 2, zeroDurationFailureRecords: rows.filter(o => o.status === 'failed' && o.ended === o.started).length,
-      note: '操作次数包含提交、处理步骤和重试，不能当作不同视频数。历史记录可能含重复失败，不改写历史。零耗时失败仅为待核查线索，不能自动认定全是重复。最终完成不代表成片满意。刷新与重试只是行为总量，未建立与等待原因的因果关系。阶段耗时由状态事件间隔估计，不是纯模型耗时或预计剩余时间。' };
+      note: '操作次数包含提交、处理步骤和重试，不能当作不同视频数。历史记录可能含重复失败，不改写历史。零耗时失败仅为待核查线索，不能自动认定全是重复。最终完成不代表成片满意。手动入库和片段转用不代表最终发布。修订为输入框变动次数，改稿只统计人工确认并成功输出的文案与初稿的差异。刷新与重试只是行为总量，未建立与等待原因的因果关系。阶段耗时由状态事件间隔估计，不是纯模型耗时或预计剩余时间。' };
 
     const phases = [...phaseMap.values()].map(({ durations, ...p }) => ({ ...p, p95Ms: p95(durations) }));
     const facts = [
@@ -237,10 +261,10 @@ export function createInsightsStore(file) {
     const r = insightRange(from, to);
     const operations = db.prepare('SELECT * FROM operations WHERE started>=? AND started<? ORDER BY started DESC LIMIT 5000').all(r.start, r.end).reverse().map(o => ({ ...o, data: parse(o.data) }));
     const timeline = db.prepare("SELECT * FROM events WHERE at>=? AND at<? AND kind IN ('stage','retry','start','finish','link') ORDER BY at DESC LIMIT 10000").all(r.start, r.end).reverse().map(e => ({ ...e, data: parse(e.data) }));
-    const activity = db.prepare("SELECT * FROM events WHERE at>=? AND at<? AND kind IN ('module_enter','text_revision','download','play') ORDER BY at DESC LIMIT 5000").all(r.start, r.end).reverse().map(e => ({ ...e, data: parse(e.data) }));
+    const activity = db.prepare("SELECT * FROM events WHERE at>=? AND at<? AND kind IN ('module_enter','text_revision','download','play','manual_save','clip_handoff') ORDER BY at DESC LIMIT 5000").all(r.start, r.end).reverse().map(e => ({ ...e, data: parse(e.data) }));
     const operationTotal = db.prepare('SELECT count(*) n FROM operations WHERE started>=? AND started<?').get(r.start, r.end).n;
     const timelineTotal = db.prepare("SELECT count(*) n FROM events WHERE at>=? AND at<? AND kind IN ('stage','retry','start','finish','link')").get(r.start, r.end).n;
-    const activityTotal = db.prepare("SELECT count(*) n FROM events WHERE at>=? AND at<? AND kind IN ('module_enter','text_revision','download','play')").get(r.start, r.end).n;
+    const activityTotal = db.prepare("SELECT count(*) n FROM events WHERE at>=? AND at<? AND kind IN ('module_enter','text_revision','download','play','manual_save','clip_handoff')").get(r.start, r.end).n;
     const reports = reportList(100, from, to);
     const reportTotal = db.prepare('SELECT count(*) n FROM reports WHERE from_day<=? AND to_day>=?').get(to, from).n;
     const reviewedTotal = db.prepare("SELECT count(*) n FROM suggestions WHERE decision<>'pending'").get().n;

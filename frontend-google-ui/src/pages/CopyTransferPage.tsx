@@ -581,11 +581,11 @@ function restoreQueue(): Row[] {
   });
 }
 
-async function submitJob(kind: 'analyze' | 'render', workflow: string, body: string, id: string) {
+async function submitJob(kind: 'analyze' | 'render', workflow: string, body: string, id: string, retry = false) {
   let response;
   try {
     response = await fetch('/api/copy-transfer/'+kind, {
-      method:'POST', credentials:'include', headers:{'Content-Type':'application/json','X-Usage-Workflow':workflow}, body,
+      method:'POST', credentials:'include', headers:{'Content-Type':'application/json','X-Usage-Workflow':workflow, ...(retry ? {'X-Usage-Retry':'manual'} : {})}, body,
     });
   } catch { return id; }
   if (response.status >= 500) return id;
@@ -1071,7 +1071,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
       const operationId = createCopyId();
       const attempt = operationId.replaceAll('-','');
       patch(row.key, { jobId:attempt, uncertain:false, stage: '分析中', detail: '进入分析队列', progress: advanceProgress(analyzeMin), startedAt: analyzeStartedAt, error: '' });
-      const jobId = await submitJob('analyze',row.key,JSON.stringify({ sourceId,profile:currentProfile,painting,operationId }),attempt);
+      const jobId = await submitJob('analyze',row.key,JSON.stringify({ sourceId,profile:currentProfile,painting,operationId }),attempt, row.stage === '失败');
       patch(row.key,{jobId});
       const plan = await waitForJob(jobId, (detail, progress) => patch(row.key, {
         detail,
@@ -1174,7 +1174,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
           confirmedSnapshot: row.humanConfirmed && row.confirmation ? row.confirmation.snapshot : undefined,
           confirmMode: row.confirmation?.mode || 'auto',
           outputVolume: outputVolumeRef.current,
-        },operationId),attempt);
+        },operationId),attempt, row.stage === '失败');
       patch(row.key,{jobId});
       const result = await waitForJob(jobId, (detail, progress) => {
         highestProgress = Math.max(highestProgress, mapStageProgress(progress, progressStart, 100));
@@ -2871,6 +2871,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
                                               : 'border-slate-200 hover:border-slate-300 focus-visible:border-indigo-500 focus-visible:ring-indigo-500/20'
                                         )}
                                         aria-label={`第 ${index + 1} 句新文案`}
+                                        data-usage-field="copy_sentence"
                                         value={row.revisions?.[index] || ''}
                                         disabled={isRowActive || row.stage === '已完成'}
                                         onChange={(e) => {

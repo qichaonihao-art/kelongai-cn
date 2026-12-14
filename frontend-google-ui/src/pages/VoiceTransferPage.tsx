@@ -508,6 +508,7 @@ export default function VoiceTransferPage({
     }
   }
 
+  const failedSeparation = useRef('');
   async function runSeparateVocal(resumeId?:string,signal?:AbortSignal): Promise<SeparatedVocal | null> {
     if (!source) {
       setError('请先解析在线视频链接或上传本地视频/音频');
@@ -517,6 +518,7 @@ export default function VoiceTransferPage({
     setNotice('');
     setStage('separating');
     setSeparationProgress({ stage: '准备音频', percent: 5 });
+    const separationKey = JSON.stringify([source.sourceId, roundedStart, roundedEnd, scene]);
     const separateStartedAt = Date.now();
     try {
       let jobId = resumeId;
@@ -528,6 +530,7 @@ export default function VoiceTransferPage({
           headers: {
             'Content-Type': 'application/json',
             'X-Usage-Workflow': workflowIdRef.current,
+            ...(failedSeparation.current === separationKey ? { 'X-Usage-Retry': 'manual' } : {}),
           },
           credentials: 'include',
           body: JSON.stringify({
@@ -570,7 +573,11 @@ export default function VoiceTransferPage({
       }
       if (signal?.aborted) return null;
       if (data && data.errorCode !== 'JOB_INTERRUPTED') setSeparationId(undefined);
-      if (data?.status === 'failed') throw new Error(data.error || '人声与 BGM 分离失败');
+      if (data?.status === 'failed') {
+        failedSeparation.current = separationKey;
+        throw new Error(data.error || '人声与 BGM 分离失败');
+      }
+      if (data?.vocalId) failedSeparation.current = '';
       if (!data?.vocalId) throw new Error('分离任务等待超时，请重新提取音色');
       const speakers: DetectedSpeaker[] = Array.isArray(data.speakers) && data.speakers.length > 0
         ? data.speakers.map((sp: any, idx: number) => ({

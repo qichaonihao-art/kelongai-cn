@@ -594,9 +594,9 @@ export function createVoiceTransferService({
       let musicId = '';
       let sentences = [];
       let currentStage = '校验原素材';
-      const reportProgress = (stage, percent) => {
+      const reportProgress = (stage, percent, details) => {
         currentStage = stage;
-        onProgress(stage, percent);
+        onProgress(stage, percent, details);
       };
 
       try {
@@ -610,7 +610,7 @@ export function createVoiceTransferService({
         ], { timeout: 2 * 60 * 1000, killSignal: 'SIGKILL', maxBuffer: 4 * 1024 * 1024 });
 
         reportProgress('分离人声与 BGM', 25);
-        const { voiceUrl, musicUrl, retried } = await separateVoiceWithMediaKit(sliceAudioPath, scene, mediaKey, mediaBase, () => reportProgress('分离服务请求波动，自动重试一次', 30));
+        const { voiceUrl, musicUrl, retried } = await separateVoiceWithMediaKit(sliceAudioPath, scene, mediaKey, mediaBase, () => reportProgress('分离服务请求波动，自动重试一次', 30, { retry: true }));
         try { onSeparationUsage?.({ durationSeconds: range.duration, scene, forCopyTransfer }); } catch {}
         if (forCopyTransfer) {
           if (!musicUrl) {

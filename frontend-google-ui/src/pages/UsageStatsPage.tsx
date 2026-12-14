@@ -30,6 +30,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import '../components/glacier-glass.css';
+import './usage-stats.css';
 import GlacierDialog from '../components/GlacierDialog';
 import UsageInsightsPanel from '../components/UsageInsightsPanel';
 import HomeBackButton from '../components/HomeBackButton';
@@ -384,7 +385,7 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
   const summary = stats?.summary;
 
   return (
-    <div className="stats-console min-h-dvh">
+    <div className="stats-console usage-stats min-h-dvh">
       {/* Top Header */}
       <header className="stats-toolbar sticky top-0 z-30 flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-(--stats-line) bg-(--stats-panel) px-4 py-2 backdrop-blur-md md:px-6">
         <div className="flex min-w-0 flex-wrap items-center gap-2.5">
@@ -573,7 +574,7 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
         {activeTab === 'insights' ? <div className="stats-insights"><UsageInsightsPanel from={resolvedRange.from} to={resolvedRange.to} refreshNonce={insightsRefreshNonce} /></div> : activeTab === 'usage' ? (
         <>
         {/* Top Hero KPI Cards */}
-        <section className="stats-kpis grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
+        <section className="stats-kpis usage-overview grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
           <div className="stats-primary-kpi rounded-2xl border p-4.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="inline-flex items-center gap-2 text-xs font-semibold text-white">
@@ -623,7 +624,7 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
                 图片 / 语音 / 文本产出
               </span>
             </div>
-            <div className="mt-3 grid grid-cols-3 gap-2 pt-0.5">
+            <div className="usage-output mt-3 grid grid-cols-3 gap-2 pt-0.5">
               <div>
                 <div className="font-mono text-xl font-bold text-(--stats-ink) tabular-nums">{summary?.totalImages || 0}</div>
                 <div className="text-[11px] text-(--stats-muted)">生图(张)</div>
@@ -648,7 +649,7 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
                 调用成功率监控
               </span>
             </div>
-            <div className="mt-3 flex items-baseline gap-3">
+            <div className="usage-success mt-3 flex flex-wrap items-baseline gap-3">
               <span className="font-mono text-3xl font-bold text-(--stats-ink) tabular-nums">
                 {summary?.totalSuccessCount || 0}
               </span>
@@ -667,7 +668,7 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
         </section>
 
         {/* 5 Category Cards (Interactive Filter) */}
-        <section>
+        <section className="usage-group">
           <div className="mb-2.5 flex items-center justify-between">
             <h2 className="inline-flex items-center gap-2 text-sm font-bold text-(--stats-ink)"><Coins className="size-4 text-(--stats-cyan)" aria-hidden="true" />业务消费分布</h2>
             {selectedCategory !== 'all' && (
@@ -699,6 +700,7 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
               return (
                 <button
                   key={cat.id}
+                  data-category={cat.id}
                   type="button"
                   aria-pressed={isSelected}
                   onClick={() => setSelectedCategory(isSelected ? 'all' : cat.id)}
@@ -717,10 +719,10 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
                       {cat.sharePct.toFixed(1)}%
                     </span>
                   </div>
-                  <div className="mt-2.5 font-mono text-xl font-bold text-(--stats-ink) tabular-nums">
+                  <div className="usage-amount mt-2.5 font-mono text-xl font-bold text-(--stats-ink) tabular-nums">
                     {formatCny(cat.totalCostCny)}
                   </div>
-                  <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-(--stats-raised)">
+                  <div className="usage-track mt-2 h-1.5 w-full overflow-hidden rounded-full bg-(--stats-raised)">
                     <div
                       className={`h-full rounded-full ${meta.barColor} transition-all duration-300`}
                       style={{ width: `${Math.min(100, Math.max(cat.totalCostCny > 0 ? 4 : 0, cat.sharePct))}%` }}
@@ -740,7 +742,7 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
           </div>
         </section>
 
-        <section aria-labelledby="stats-provider-heading">
+        <section className="usage-group" aria-labelledby="stats-provider-heading">
           <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
             <h2 id="stats-provider-heading" className="inline-flex items-center gap-2 text-sm font-bold text-(--stats-ink)">
               <Cloud className="size-4 text-(--stats-cyan)" aria-hidden="true" /> 平台消耗汇总
@@ -844,7 +846,7 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
               <table className="w-full min-w-max border-collapse text-left text-xs">
                 <thead>
                   <tr className="border-b border-(--stats-line-subtle) bg-(--stats-inset) text-(--stats-secondary)">
-                    <th className="sticky left-0 z-20 bg-[#f0f7ff] px-4 py-2.5 font-semibold shadow-[2px_0_6px_-2px_rgba(37,99,235,0.12)]">模型名称</th>
+                    <th className="sticky left-0 z-20 bg-[#eef6ff] px-4 py-2.5 font-semibold shadow-[2px_0_6px_-2px_rgba(37,99,235,0.12)]">模型名称</th>
                     <th className="px-3 py-2.5 font-semibold">所属模块</th>
                     <th className="px-3 py-2.5 font-semibold">所属平台</th>
                     <th className="px-3 py-2.5 font-semibold">分类</th>
@@ -991,7 +993,7 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
         ) : (
         <>
         {/* Error Monitoring View */}
-        <section className="stats-kpis grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <section className="stats-kpis usage-errors grid grid-cols-1 gap-4 sm:grid-cols-3">
           <div className="rounded-xl border border-(--stats-red-line) bg-(--stats-panel) p-4 shadow-xs">
             <div className="flex items-center justify-between">
               <span className="text-xs font-semibold text-(--stats-muted)">区间总报错次数</span>
@@ -1058,7 +1060,7 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
                       <span className="font-semibold text-(--stats-ink)">{mod.moduleLabel}</span>
                       <span className="font-mono font-bold text-(--stats-red) tabular-nums">{mod.count} 次</span>
                     </div>
-                    <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-(--stats-raised)">
+                    <div className="usage-track mt-2 h-1.5 w-full overflow-hidden rounded-full bg-(--stats-raised)">
                       <div className="h-full rounded-full bg-(--stats-red)" style={{ width: `${Math.max(6, mod.sharePct)}%` }} />
                     </div>
                     <div className="mt-1.5 flex items-center justify-between font-mono text-[10px] text-(--stats-muted)">

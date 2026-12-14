@@ -60,6 +60,12 @@ type Summary = {
     estimatedChangedChars: number;
     estimatedActiveMs: number;
     observedRetries: number;
+    outcomes?: {
+      manualRetries: number; automaticRetries: number; unclassifiedRetries: number;
+      clipHandoffs: number; manualSaves: number; fields: Record<string, number>;
+      confirmedOriginal: number; confirmedEdited: number; editedSentences: number;
+      automaticOutputs: number; unverifiedOutputs: number;
+    };
     transitions: Record<string, number>;
   };
   recent: {
@@ -510,6 +516,35 @@ export default function UsageInsightsPanel({
                 );
               })}
             </div>
+
+            {summary.habits.outcomes && (() => {
+              const o = summary.habits.outcomes;
+              const labels: Record<string, string> = {
+                video_prompt: '视频生成提示词', creative_input: '创作要求', extra_changes: '补充要求',
+                video_adjustment: '视频调整', copy_sentence: '转移后的文案', other: '其他或未标记',
+              };
+              return (
+                <section className="mt-4 space-y-3 border-t border-(--stats-line-subtle) pt-4 text-xs leading-5 text-(--stats-secondary)">
+                  <h4 className="font-semibold text-(--stats-ink)">返工、重试与采用</h4>
+                  <div className="grid gap-3 md:grid-cols-3">
+                    <div><strong>文案转移 · 成功输出</strong>
+                      <p>人工确认沿用初稿 {o.confirmedOriginal} 条，改稿后确认 {o.confirmedEdited} 条，共改 {o.editedSentences} 句</p>
+                      <p>自动输出 {o.automaticOutputs} 条，确认方式未知 {o.unverifiedOutputs} 条</p>
+                    </div>
+                    <div><strong>重试来源</strong>
+                      <p>手动 {o.manualRetries} 次，自动 {o.automaticRetries} 次，来源未知 {o.unclassifiedRetries} 次</p>
+                      <p>仅统计明确记录的重试，刷新和查询进度不计入。</p>
+                    </div>
+                    <div><strong>素材使用</strong>
+                      <p>截取后转入创作 {o.clipHandoffs} 次，手动入库成功 {o.manualSaves} 次</p>
+                      <p>入库不代表发布，播放和下载不计为采用。</p>
+                    </div>
+                  </div>
+                  <p>输入框修订　{Object.entries(o.fields).sort((a,b) => b[1]-a[1]).map(([k,n]) => (labels[k] || '其他') + ' ' + n + ' 次').join(' · ') || '暂无记录'}</p>
+                  <p className="text-(--stats-muted)">改稿按同一流程最终成功输出与 AI 初稿的差异统计。输入框修订不等于返工，历史未采集的动作无法补记。</p>
+                </section>
+              );
+            })()}
 
             {(sortedVisits.length > 0 || sortedTransitions.length > 0) && (
               <div className="mt-4 grid gap-4 border-t border-(--stats-line-subtle) pt-4 md:grid-cols-2">

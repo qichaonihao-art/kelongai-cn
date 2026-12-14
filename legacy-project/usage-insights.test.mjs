@@ -452,3 +452,49 @@ test('new suggestions require existing capability, specific gap and missing evid
     assert.equal(saved.snapshot.measurement.version, 2);
   } finally { store.close(); }
 });
+
+test('only verified completed edits, manual saves and clip handoffs count, excluding downloads and raw text', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'insight-outcome-'));
+  const service = createUsageInsights({ runtimeStateDir: dir, apiKey: '', baseUrl: '' });
+  t.after(async () => { await service.close(); await rm(dir, { recursive: true, force: true }); });
+  await until(async () => { try { return await service.request('get'); } catch { return false; } });
+  const clip = fakeRequest('/api/clips/trim');
+  clip.req.headers['x-usage-workflow'] = 'clip';
+  service.observe(clip.req, clip.res, clip.route);
+  clip.res.emit('finish');
+  service.clientEvents([
+    { module: 'clips', kind: 'clip_handoff' },
+    { module: 'creative', kind: 'manual_save' },
+    { module: 'clips', kind: 'manual_save' },
+    { module: 'creative', kind: 'download' },
+    { module: 'creative', kind: 'play' },
+    { module: 'creative', kind: 'text_revision', field: 'video_prompt', text: 'PRIVATE' },
+    { module: 'creative', kind: 'text_revision', field: 'PRIVATE' },
+  ]);
+  for (const [id, workflow, confirmation, editedSentences, status] of [
+    ['one', 'copy1', 'quick_confirm', 1, 'failed'],
+    ['two', 'copy1', 'inspected_confirm', 2, 'succeeded'],
+    ['three', 'copy2', 'auto', 0, 'succeeded'],
+    ['four', 'copy3', 'quick_confirm', 0, 'succeeded'],
+    ['five', 'copy4', 'unknown', 2, 'succeeded'],
+  ]) {
+    const {req,res,route} = fakeRequest('/api/copy-transfer/render');
+    req.headers['x-usage-workflow'] = workflow;
+    if (id === 'two') req.headers['x-usage-retry'] = 'manual';
+    service.observe(req,res,route);
+    service.jobQueued(id,req,'copy_transfer','成品输出',true);
+    res.statusCode = 202; res.emit('finish');
+    if (id === 'one') service.jobProgress(id,'自动重试',{retry:true});
+    service.jobProgress(id, 'MP3 导出完成', {copyReview:{ confirmation, editedSentences, totalSentences: 3, text:'PRIVATE' }});
+    service.jobFinished(id, status, {});
+  }
+  const result = await service.request('export');
+  assert.equal(result.summary.workflowByModule.find(m => m.id === 'clips').completed, 1);
+  assert.equal(result.summary.habits.observedRetries, 2);
+  assert.deepEqual(result.summary.habits.outcomes, {
+    clipHandoffs:1, manualSaves:1, fields:{video_prompt:1,other:1}, manualRetries:1, automaticRetries:1, unclassifiedRetries:0,
+    confirmedOriginal:1, confirmedEdited:1, editedSentences:2, automaticOutputs:1, unverifiedOutputs:1,
+  });
+  assert.equal(result.activity.length,6);
+  assert.ok(!JSON.stringify(result).includes('PRIVATE'));
+});

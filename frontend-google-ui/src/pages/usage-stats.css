@@ -1,0 +1,145 @@
+/* Only the monitoring page opts in. Model learning keeps the shared glacier theme. */
+.usage-stats {
+  --stats-ink: #102945;
+  --stats-secondary: #324f70;
+  --stats-muted: #506985;
+  --stats-panel: #f9fdfff0;
+  --stats-inset: #eff7ff;
+  --stats-raised: #e3f0fc;
+  --stats-line: #c7dff3;
+  --stats-line-subtle: #deecf8;
+  --stats-cyan: #105ec6;
+  --glacier-surface: linear-gradient(145deg, #fffffffa, #f6fcffda);
+  --glacier-shadow: 0 9px 22px -14px #225da348, 0 2px 5px #1d5c9b09, inset 0 1px white;
+  --glacier-primary: linear-gradient(120deg, #104ac1, #0965ce 65%, #097ead);
+  --usage-accent: linear-gradient(118deg, #174ecb, #0874d2);
+  --usage-track: linear-gradient(90deg, #1762ea, #25b6ed);
+  background:
+    linear-gradient(132deg, transparent 64%, #ffffff38 64.1%, transparent 78%) top / 100% 38rem no-repeat,
+    radial-gradient(ellipse 65% 36rem at 98% 4rem, #bceaff, transparent),
+    radial-gradient(ellipse 68% 41rem at 3% 8rem, #d3e6ff, transparent),
+    linear-gradient(#effaff, #e6f2ff 64rem, #f3f9ff);
+}
+
+.usage-stats .stats-toolbar {
+  background: linear-gradient(100deg, #ffffffed, #f2faffeb);
+  border-color: #fff;
+  box-shadow: 0 3px 16px #1d55920c;
+}
+.usage-stats .stats-heading h1 {
+  font-size: clamp(1.65rem, 2.6vw, 2rem);
+  letter-spacing: .015em;
+}
+.usage-stats .stats-heading-icon,
+.usage-stats .stats-tabs .stats-tab-active {
+  background: var(--usage-accent);
+  box-shadow: 0 5px 13px -6px #105fbda8, inset 0 1px 1px #ffffff50;
+}
+.usage-stats .stats-tabs {
+  background: #ecf5fe;
+  border-color: var(--stats-line-subtle);
+}
+.usage-stats main h2 { font-size: .9375rem; letter-spacing: .01em; }
+.usage-stats :is(.stats-kpis, .stats-glass-card, .stats-chart, table, .glacier-dialog) .tabular-nums,
+.usage-stats .glacier-dialog input {
+  font-family: Inter, "Helvetica Neue", system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.usage-stats :is(main > section.border, .stats-insights section.border, .stats-insights details.border),
+.usage-stats .stats-kpis > div:not(.stats-primary-kpi) {
+  border-color: #ffffffdc;
+  border-radius: 18px;
+}
+.usage-stats .stats-kpis .stats-primary-kpi {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border-radius: 18px;
+  box-shadow: 0 12px 24px -12px #125ac58c, inset 0 1px #ffffff5c;
+}
+.usage-stats .stats-primary-kpi::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    repeating-radial-gradient(ellipse 72% 80% at 110% 119%, transparent 0 6px, #bcfaff4a 7px, transparent 8px),
+    radial-gradient(ellipse at 106% 84%, #3bcfff88, transparent 58%);
+  mask-image: linear-gradient(110deg, transparent 35%, #000);
+}
+.usage-stats .usage-overview > div > div:first-child > span:first-child { font-size: .8125rem; }
+.usage-stats .usage-output > div { min-width: 0; }
+.usage-stats .usage-output > div + div {
+  border-left: 1px solid var(--stats-line);
+  padding-left: .5rem;
+}
+.usage-stats .usage-output .tabular-nums { font-size: clamp(1.25rem, 1.8vw, 1.5rem); }
+.usage-stats .usage-success > .tabular-nums { color: var(--stats-green); }
+.usage-stats .usage-errors > div:first-child {
+  background: linear-gradient(125deg, white 42%, #fff2f5);
+  border-color: #f7d7e1;
+}
+.usage-stats .stats-insights details[open] > summary { color: var(--stats-cyan); }
+.usage-stats .stats-insights summary:hover { background-color: var(--stats-inset); }
+
+.usage-stats .usage-group {
+  padding: clamp(.75rem, 1.25vw, 1rem);
+  border: 1px solid #ffffffea;
+  border-radius: 20px;
+  background: linear-gradient(125deg, #ffffff9c, #ecfaff70);
+  box-shadow: var(--glacier-shadow);
+}
+.usage-stats .stats-glass-card {
+  border-color: #ffffffdf;
+  border-radius: 14px;
+}
+.usage-stats button.stats-glass-card {
+  min-width: 0;
+  background: linear-gradient(150deg, #fff, #f8fcffea);
+}
+.usage-stats button.stats-glass-card > div:first-child { flex-wrap: wrap; gap: .25rem; }
+.usage-stats .usage-amount { font-size: 1.375rem; letter-spacing: -.025em; }
+.usage-stats [data-category="image"] { --usage-track: linear-gradient(90deg, #048bbf, #26c8de); }
+.usage-stats [data-category="audio"] { --usage-track: linear-gradient(90deg, #d67813, #ffba50); }
+.usage-stats [data-category="text"] { --usage-track: linear-gradient(90deg, #6654db, #a08af8); }
+.usage-stats [data-category="media"] { --usage-track: linear-gradient(90deg, #537596, #8cadc9); }
+.usage-stats [data-category] .usage-track > div,
+.usage-stats .stats-provider-track > span { background: var(--usage-track); }
+.usage-stats .stats-provider-grid { gap: .75rem; }
+.usage-stats .stats-provider-card { padding: .875rem; }
+.usage-stats .stats-provider-card .stats-provider-icon {
+  width: 2.5rem;
+  height: 2.5rem;
+  box-shadow: 0 3px 7px #1235670c, inset 0 1px #fff;
+}
+.usage-stats .stats-provider-card .stats-provider-icon > :is(img, svg) { width: 1.55rem; height: 1.55rem; }
+.usage-stats .usage-group strong { color: var(--stats-cyan); font-size: .875rem; }
+
+/* Share spare width across short ranges; keep daily labels scrollable for long ranges. */
+.usage-stats .stats-chart {
+  gap: 0;
+  background: repeating-linear-gradient(to top, transparent 0 31px, #d9eaf8aa 31px 32px);
+}
+.usage-stats .stats-chart > .group { flex: 1 0 4.75rem; min-width: max-content; }
+.usage-stats .stats-chart-bar {
+  width: min(48%, 3.5rem);
+  border-radius: 8px 8px 2px 2px;
+  background: linear-gradient(#1673ec, #36a6fc 56%, #8bdbff);
+  box-shadow: inset 0 1px 2px #ffffff75, 0 4px 12px -6px #087ae084;
+}
+.usage-stats table th { background-color: #eef6ff; }
+.usage-stats table tbody tr:nth-child(even):not(:hover) td { background-color: #f7fbff; }
+.usage-stats table tbody tr:hover td { background-color: #eaf5ff; }
+.usage-stats table td:last-child { color: var(--stats-cyan); font-size: .8125rem; }
+.usage-stats .glacier-dialog {
+  background: linear-gradient(160deg, #ebf7ff, #fff 32%);
+  border-color: white;
+}
+.usage-stats .glacier-dialog input {
+  background: #f5faff;
+  padding-block: .45rem;
+}
+.usage-stats .glacier-dialog input:focus { background: white; box-shadow: 0 0 0 3px #1763db1a; }

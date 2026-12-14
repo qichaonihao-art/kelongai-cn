@@ -1258,6 +1258,7 @@ async function resolveClipMediaUrl(token, req) {
       originalSize: fileInfo.size,
       optimized: prepared.optimized,
       source: 'server_url',
+      localClip: activePath.endsWith('.mp4') ? activePath : null,
     };
   }
   const bytes = await readFile(activePath);
@@ -11335,6 +11336,20 @@ const VOLC_ASR_SUBMIT_URL = 'https://openspeech.bytedance.com/api/v3/auc/bigmode
 const VOLC_ASR_QUERY_URL = 'https://openspeech.bytedance.com/api/v3/auc/bigmodel/query';
 const VOLC_ASR_RESOURCE_ID = 'volc.seedasr.auc';
 const VOLC_ASR_ATTEMPT_TIMEOUT_MS = 2 * 60 * 1000;
+// Distinct services. Count overlapping requests only for transport selection and diagnostics.
+let editorRecognitions = 0;
+let videoReversals = 0;
+let lastEditorRequest = 0;
+function editorRecentlyActive() {
+  return editorRecognitions > 0 || Date.now() - lastEditorRequest < 15000;
+}
+function recognitionCode(error) {
+  if (error?.volcCode || error?.statusCode) return String(error.volcCode || error.statusCode).slice(0, 32);
+  if (error?.name === 'TimeoutError' || /超时/.test(error?.message)) return 'timeout';
+  if (/时间戳/.test(error?.message)) return 'timestamps';
+  if (/结果为空/.test(error?.message)) return 'empty';
+  return 'other';
+}
 
 function buildVolcAsrContext(text, contextText = '') {
   const glossary = String(contextText || '').normalize('NFKC').trim().slice(0, 240);
@@ -11393,13 +11408,22 @@ async function transcribeAudioWithVolcWordTimestamps(options) {
   const source = options.diarizationEnabled ? 'copy' : 'editor';
   const started = Date.now();
   return speech.scope('volc_asr', source, async () => {
-    let status = 'failed';
+    let status = 'failed', code = '';
+    const editor = source === 'editor';
+    if (editor) editorRecognitions++;
+    const reverseActiveAtStart = videoReversals > 0;
     try {
       const result = await recognizeVolcAudio(options);
       status = 'ok';
       return result;
+    } catch (error) {
+      code = recognitionCode(error);
+      if (code === '20000003') status = 'silence';
+      throw error;
     } finally {
-      speechEvents.record({ source, resource: 'volc_asr', action: 'recognition', status,
+      if (editor) { editorRecognitions--; lastEditorRequest = Date.now(); }
+      speechEvents.record({ source, resource: 'volc_asr', action: 'recognition', status, code,
+        job: options.requestId, reverseActiveAtStart,
         ms: Date.now() - started, overlap: !!speech.current().overlap });
     }
   });
@@ -11440,7 +11464,7 @@ async function recognizeVolcAudio({
     const message = response.headers.get('x-api-message') || payload?.header?.message || '';
     if (!response.ok || !['20000000', '20000001', '20000002', '20000003'].includes(statusCode)) {
       throw Object.assign(new Error(`${stage}失败：${message || statusCode || `HTTP ${response.status}`}`),
-        { statusCode: response.ok ? statusCode : response.status });
+        { statusCode: response.ok ? statusCode : response.status, volcCode: statusCode });
     }
     return { statusCode, message, payload };
   };
@@ -11498,7 +11522,7 @@ async function recognizeVolcAudio({
       });
       return result;
     }
-    if (queried.statusCode === '20000003') throw new Error('火山字幕识别未检测到人声');
+    if (queried.statusCode === '20000003') throw Object.assign(new Error('火山字幕识别未检测到人声'), { volcCode: '20000003' });
     if (!['20000001', '20000002'].includes(queried.statusCode)) {
       throw new Error(`火山字幕识别失败：${queried.message || queried.statusCode || '未知错误'}`);
     }
@@ -11656,6 +11680,8 @@ async function transcribeAudioWithAliyunWordTimestamps({ audioPath, contextText 
 
 async function handleLocalEditorSubtitleAlign(req, res) {
   const requestId = createRequestId('subtitle_align');
+  const started = Date.now();
+  let asrEngine = 'aliyun', fallbackCode = '';
   try {
     const form = await readMultipartFormBody(req);
     const file = form.file;
@@ -11674,18 +11700,18 @@ async function handleLocalEditorSubtitleAlign(req, res) {
       const publicBaseUrl = resolvePublicBaseUrl(req);
       const audioUrl = publicBaseUrl ? `${publicBaseUrl}/uploads/${encodeURIComponent(path.basename(audioPath))}` : '';
       let sentences;
-      let asrEngine = 'aliyun';
       let volcFallbackReason = '';
       if (readValue(SERVER_CONFIG.volcAsrApiKey) && audioUrl) {
         try {
           sentences = await transcribeAudioWithVolcWordTimestamps({
-            audioUrl,
+            requestId, audioUrl,
             text: knownText,
             contextText,
             parentDeadlineAt: Math.min(deadline, Date.now() + VOLC_ASR_ATTEMPT_TIMEOUT_MS)
           });
           asrEngine = 'volc';
         } catch (error) {
+          fallbackCode = recognitionCode(error);
           volcFallbackReason = error?.message || '火山字幕识别失败';
           console.warn('[subtitle align] volc_failed_falling_back', { requestId, reason: volcFallbackReason });
         }
@@ -11703,11 +11729,15 @@ async function handleLocalEditorSubtitleAlign(req, res) {
         sendJson(res, 502, { ok: false, error: '字幕对齐没有识别到有效文本' });
         return;
       }
+      speechEvents.record({ resource: 'subtitle', source: 'editor', job: requestId, action: 'alignment',
+        status: 'ok', asrEngine, fallbackCode, ms: Date.now() - started });
       sendJson(res, 200, { ok: true, transcript, sentences, asrEngine, volcFallbackReason });
     } finally {
       await unlink(audioPath).catch(() => {});
     }
   } catch (error) {
+    speechEvents.record({ resource: 'subtitle', source: 'editor', job: requestId, action: 'alignment',
+      status: 'failed', asrEngine, fallbackCode, code: recognitionCode(error), ms: Date.now() - started });
     sendJson(res, 502, { ok: false, error: error?.message || '字幕对齐失败' });
   }
 }
@@ -14160,7 +14190,7 @@ async function proxySseStreamToClient(upstreamRes, req, res, options = {}) {
     } catch {}
   };
 
-  req.once('close', abortStream);
+  res.once?.('close', abortStream);
 
   try {
     while (!closedByClient) {
@@ -14266,7 +14296,7 @@ async function proxySseStreamToClient(upstreamRes, req, res, options = {}) {
       res.end();
     }
   } finally {
-    req.off('close', abortStream);
+    res.off?.('close', abortStream);
   }
 }
 
@@ -15960,6 +15990,11 @@ async function handleSiliconFlowTts(req, res) {
 async function handleDoubaoMultimodal(req, res) {
   const upstreamUrl = 'https://ark.cn-beijing.volces.com/api/v3/responses';
   let stage = 'init';
+  let localClip, clipItem, cleanupAttempt;
+  let hasVideo = false;
+  let attempts = 0;
+  const disconnected = () => res.destroyed || res.writableEnded || req.aborted || req.socket?.destroyed;
+  const clientAbort = () => Object.assign(new Error('客户端已断开连接'), { name: 'ClientAbortError' });
   let shouldStream = false;
   let waitingHeartbeat = null;
   const requestId = randomBytes(6).toString('hex');
@@ -16056,7 +16091,9 @@ async function handleDoubaoMultimodal(req, res) {
       stage = 'resolve_server_clip';
       try {
         const clipMedia = await resolveClipMediaUrl(clipMediaToken, req);
-        content.push({ type: 'input_video', video_url: clipMedia.url });
+        clipItem = { type: 'input_video', video_url: clipMedia.url };
+        content.push(clipItem);
+        if (clipMedia.localClip && clipMedia.size <= 8 * 1024 * 1024) localClip = clipMedia;
         console.log('[doubao multimodal] using server clip directly', {
           requestId,
           stage,
@@ -16262,7 +16299,22 @@ async function handleDoubaoMultimodal(req, res) {
     if (!enableThinking) {
       requestPayload.thinking = { type: 'disabled' };
     }
-    const requestBodyJson = JSON.stringify(requestPayload);
+    hasVideo = content.some(item => item.type === 'input_video');
+    if (hasVideo) videoReversals++;
+    let requestBodyJson = JSON.stringify(requestPayload);
+    // Keep the original frames, audio and image order. Only inline an existing local MP4.
+    async function inlineClip() {
+      if (!localClip || clipItem.video_url.startsWith('data:')) return;
+      const estimated = Buffer.byteLength(requestBodyJson) + Math.ceil(localClip.size / 3) * 4 + 32;
+      if (estimated > 60_000_000) return;
+      try {
+        const bytes = await readFile(localClip.localClip);
+        if (!bytes.length || bytes.length !== localClip.size) return;
+        clipItem.video_url = 'data:video/mp4;base64,' + bytes.toString('base64');
+        requestBodyJson = JSON.stringify(requestPayload);
+      } catch { /* Retain the original URL if the local copy became unavailable. */ }
+    }
+    if (editorRecentlyActive()) await inlineClip();
     const requestHeaders = {
       Authorization: `Bearer ${resolvedApiKey}`,
       'Content-Type': 'application/json'
@@ -16280,6 +16332,7 @@ async function handleDoubaoMultimodal(req, res) {
 
     if (shouldStream) {
       stage = 'open_stream_to_client';
+      if (hasVideo) res.setHeader?.('X-Video-Retry-Owner', 'server');
       startSseResponse(res);
       console.log('[doubao multimodal] sse opened', {
         requestId,
@@ -16295,17 +16348,35 @@ async function handleDoubaoMultimodal(req, res) {
     }
 
     const fetchUpstreamOnce = async () => {
+      cleanupAttempt?.();
+      if (disconnected()) throw clientAbort();
+      attempts++;
+      const sentAt = Date.now();
+      const concurrentEditor = editorRecognitions > 0;
+      const reportAttempt = code => {
+        if (hasVideo) speechEvents.record({
+          resource: 'ark_video', source: 'creative', job: requestId, action: 'headers',
+          attempt: attempts, code, ms: Date.now() - sentAt, concurrentEditor,
+          bytes: Buffer.byteLength(requestBodyJson),
+          transport: content.filter(item => item.type === 'input_video').map(item => item.video_url.startsWith('data:') ? 'inline' : 'url'),
+        });
+      };
       const controller = new AbortController();
       const headerTimer = setTimeout(() => {
         controller.abort(Object.assign(new Error('豆包上游首包响应超时'), { name: 'TimeoutError' }));
-      }, DOUBAO_MULTIMODAL_HEADER_TIMEOUT_MS);
+      }, hasVideo ? 150_000 : DOUBAO_MULTIMODAL_HEADER_TIMEOUT_MS);
       const totalTimer = setTimeout(() => {
         controller.abort(Object.assign(new Error('豆包上游请求总耗时超时'), { name: 'TimeoutError' }));
       }, DOUBAO_MULTIMODAL_TIMEOUT_MS);
       const onClientClose = () => {
         if (!res.writableEnded) controller.abort(Object.assign(new Error('客户端已断开连接'), { name: 'ClientAbortError' }));
       };
-      req.once('close', onClientClose);
+      res.once?.('close', onClientClose);
+      const cleanup = () => {
+        clearTimeout(headerTimer);
+        clearTimeout(totalTimer);
+        res.off?.('close', onClientClose);
+      };
       try {
         const upstream = await fetch(upstreamUrl, {
           method: 'POST',
@@ -16314,23 +16385,19 @@ async function handleDoubaoMultimodal(req, res) {
           signal: controller.signal
         });
         clearTimeout(headerTimer);
-        // Release totalTimer & client listener once the response finishes or errors downstream
-        res.once('close', () => {
-          clearTimeout(totalTimer);
-          req.off('close', onClientClose);
-        });
+        reportAttempt(upstream.status);
+        cleanupAttempt = cleanup;
         return upstream;
       } catch (err) {
-        clearTimeout(headerTimer);
-        clearTimeout(totalTimer);
-        req.off('close', onClientClose);
+        cleanup();
+        reportAttempt(err?.name || 'error');
         throw err;
       }
     };
 
     const isRetriableFetchError = (err) => {
       if (err?.name === 'ClientAbortError') return false;
-      if (req.destroyed || res.writableEnded || res.destroyed) return false;
+      if (disconnected()) return false;
       return err?.name === 'TimeoutError'
         || err?.name === 'AbortError'
         || /network|fetch failed|terminated|socket|connection|econn|etimedout|timeout|timed out|aborted|und_err/i.test(String(err?.message || err?.cause?.message || ''));
@@ -16339,12 +16406,12 @@ async function handleDoubaoMultimodal(req, res) {
     stage = 'request_upstream';
     let upstreamRes = null;
     let preReadResponseText = null;
-    const maxAttempts = 1 + DOUBAO_MULTIMODAL_RETRY_DELAYS_MS.length;
+    const maxAttempts = hasVideo ? 2 : 1 + DOUBAO_MULTIMODAL_RETRY_DELAYS_MS.length;
     for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
       preReadResponseText = null;
       try {
         upstreamRes = await fetchUpstreamOnce();
-        const canRetry = attempt < maxAttempts - 1 && !req.destroyed && !res.writableEnded;
+        const canRetry = attempt < maxAttempts - 1 && !disconnected();
         let shouldRetryTransient = DOUBAO_MULTIMODAL_RETRIABLE_STATUSES.has(upstreamRes.status);
         if (!shouldRetryTransient && upstreamRes.status === 400 && canRetry) {
           preReadResponseText = await upstreamRes.text();
@@ -16353,6 +16420,7 @@ async function handleDoubaoMultimodal(req, res) {
           }
         }
         if (shouldRetryTransient && canRetry) {
+          if (upstreamRes.status === 400 && /video_url/i.test(preReadResponseText)) await inlineClip();
           const retryDelayMs = DOUBAO_MULTIMODAL_RETRY_DELAYS_MS[attempt];
           console.warn('[doubao multimodal] upstream transient status, retrying', {
             requestId,
@@ -16374,6 +16442,7 @@ async function handleDoubaoMultimodal(req, res) {
         break;
       } catch (err) {
         if (attempt < maxAttempts - 1 && isRetriableFetchError(err)) {
+          if (err?.name === 'TimeoutError') await inlineClip();
           const retryDelayMs = DOUBAO_MULTIMODAL_RETRY_DELAYS_MS[attempt];
           console.warn('[doubao multimodal] upstream fetch error, retrying', {
             requestId,
@@ -16539,9 +16608,6 @@ async function handleDoubaoMultimodal(req, res) {
       } : undefined
     });
   } catch (error) {
-    if (typeof waitingHeartbeat !== 'undefined' && waitingHeartbeat) {
-      clearInterval(waitingHeartbeat);
-    }
     console.error('[doubao multimodal] request failed', {
       requestId,
       stage,
@@ -16553,6 +16619,7 @@ async function handleDoubaoMultimodal(req, res) {
       url: req.url || '',
       elapsedMs: Date.now() - requestStartedAt
     });
+    if (disconnected()) return;
     const isBodyParseOrSizeError =
       error.message === '请求体不是合法 JSON' ||
       error.message === '请求体过大' ||
@@ -16594,6 +16661,10 @@ async function handleDoubaoMultimodal(req, res) {
       diagnostic,
       debug: { originalMessage: error?.message || '', stage }
     });
+  } finally {
+    cleanupAttempt?.();
+    if (hasVideo) videoReversals--;
+    clearInterval(waitingHeartbeat);
   }
 }
 
@@ -23717,8 +23788,8 @@ function enqueueVoiceSeparation(body, req) {
   activeVoiceSeparations.set(key, id);
   modelLearning.foreground(1);
   void voiceTransferService.separateVocal(body, {
-    onProgress: (stage, percent) => {
-      usageInsights.jobProgress(id, stage);
+    onProgress: (stage, percent, details) => {
+      usageInsights.jobProgress(id, stage, details);
       job.stage = stage;
       job.percent = Math.max(0, Math.min(99, Number(percent) || 0));
     },

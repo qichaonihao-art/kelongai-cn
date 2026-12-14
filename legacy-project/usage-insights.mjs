@@ -15,7 +15,7 @@ export function classifyInsightRoute(route) {
   if (route.startsWith('/api/voice-transfer/')) return { module: 'voice_transfer', terminal: /synthesize/.test(route) };
   if (/^\/api\/(?:doubao\/multimodal|qwen\/multimodal|painting\/|seedance\/|video\/|person-replacement)/.test(route)) return { module: 'creative', terminal: /generate|video\/tasks/.test(route) };
   if (route.startsWith('/api/copy/')) return { module: 'copywriting', terminal: /generate|rewrite|regenerate/.test(route) };
-  if (route.startsWith('/api/clips/')) return { module: 'clips', terminal: /export|extract/.test(route) };
+  if (route.startsWith('/api/clips/')) return { module: 'clips', terminal: route === '/api/clips/trim' || /export|extract/.test(route) };
   if (/^\/api\/(?:image\/|images\/)/.test(route)) return { module: 'image', terminal: false };
   if (/^\/api\/(?:douyin\/|extract\/)/.test(route)) return { module: 'douyin', terminal: /download|transcript|extract/.test(route) };
   if (/video-library.*enhance/.test(route)) return { module: 'library', terminal: false };
@@ -125,6 +125,11 @@ export function createUsageInsights({ runtimeStateDir, apiKey, baseUrl, version 
       const ctx = { ...config, operation: randomUUID(), workflow, explicit: Boolean(workflow), aliases: [], route, meta: { browser, browserMajor: new RegExp((browser === 'Edge' ? 'Edg' : browser === 'Safari' ? 'Version' : browser) + '/([0-9]+)').exec(ua)?.[1] || 'unknown', version, requestBytes: Math.max(0, Number(req.headers['content-length']) || 0), mimeType: short(String(req.headers['content-type'] || '').split(';')[0]), session: safeId(req.headers['x-usage-session']) } };
       requests.set(req, ctx); responses.set(res, ctx); busy(1);
       event(ctx.module, 'start', { operation: ctx.operation, workflow, stage: route.replace(/[a-f0-9]{8}-[a-f0-9-]{27,}|[a-f0-9]{16,}/gi, ':id'), terminal: ctx.terminal, meta: ctx.meta });
+      const retry = req.headers['x-usage-retry'];
+      if ((retry === 'manual' && ['copy_transfer','voice_transfer'].includes(ctx.module)) ||
+          (retry === 'automatic' && /^\/api\/(doubao|qwen)\/multimodal$/.test(route))) {
+        event(ctx.module, 'retry', { operation: ctx.operation, stage: route, automatic: retry === 'automatic', source: retry });
+      }
       let finished = false;
       const finish = closed => {
         if (finished) return; finished = true; busy(-1);
@@ -188,17 +193,25 @@ export function createUsageInsights({ runtimeStateDir, apiKey, baseUrl, version 
     jobRunning(id) { const ctx = jobs.get(id); if (ctx) event(ctx.module, 'running', { operation: ctx.operation }); },
     jobProgress(id, stage, details) {
       const ctx = jobs.get(id); if (!ctx || ctx.lastStage === stage && !details?.retry) return;
+      const review = details?.copyReview;
+      if (ctx.module === 'copy_transfer' && review && ['quick_confirm','inspected_confirm','auto','unknown'].includes(review.confirmation)
+          && Number.isInteger(review.totalSentences) && Number.isInteger(review.editedSentences)
+          && review.editedSentences >= 0 && review.editedSentences <= review.totalSentences) {
+        ctx.review = { confirmation: review.confirmation, editedSentences: review.editedSentences, totalSentences: review.totalSentences };
+      }
       ctx.lastStage = stage;
       event(ctx.module, details?.retry ? 'retry' : 'stage', { operation: ctx.operation, stage: short(stage), automatic: Boolean(details?.retry) });
     },
     jobFinished(id, status, result, diagnostic) {
       const ctx = jobs.get(id); if (!ctx) return;
-      link(ctx, result); event(ctx.module, 'finish', { operation: ctx.operation, status, meta: metadata({ diagnostic }) }); jobs.delete(id); busy(-1);
+      link(ctx, result); event(ctx.module, 'finish', { operation: ctx.operation, status, meta: { ...metadata({ diagnostic }), ...(status === 'succeeded' && ctx.review ? { copyReview: ctx.review } : {}) } }); jobs.delete(id); busy(-1);
     },
     clientEvents(events) {
       for (const e of (Array.isArray(events) ? events : []).slice(0, 50)) {
-        if (!e || !MODULES[e.module] || !['module_enter', 'active_time', 'download', 'play', 'text_revision'].includes(e.kind)) continue;
+        if (!e || !MODULES[e.module] || !['module_enter', 'active_time', 'download', 'play', 'text_revision', 'manual_save', 'clip_handoff'].includes(e.kind)) continue;
+        if ((e.kind === 'manual_save' && e.module !== 'creative') || (e.kind === 'clip_handoff' && e.module !== 'clips')) continue;
         const data = { session: safeId(e.session) };
+        if (e.kind === 'text_revision') data.field = ['copy_sentence','creative_input','video_prompt','extra_changes','video_adjustment'].includes(e.field) ? e.field : 'other';
         for (const k of ['activeMs', 'changedChars', 'beforeChars', 'afterChars', 'reload']) if (Number.isFinite(e[k])) data[k] = Math.max(0, Math.min(k === 'activeMs' ? 60000 : 20000, e[k]));
         const at = Number.isFinite(e.at) && e.at <= Date.now() + 60000 && e.at >= Date.now() - 86400000 ? e.at : Date.now();
         event(e.module, e.kind, data, at);

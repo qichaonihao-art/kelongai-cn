@@ -99,3 +99,15 @@ test('diagnostics use the requested Beijing date range', () => {
   assert.equal(log.read({ from: '2000-01-01', to: '2100-01-01' }).events[0].source, 'copy');
   db.close();
 });
+
+test('high volume polling cannot evict a subtitle outcome from the export', () => {
+  const db = new DatabaseSync(':memory:');
+  const log = speechLog(() => db);
+  log.record({ action: 'alignment', status: 'ok', fallbackCode: '45000006' });
+  for (let i = 0; i < 2001; i++) log.record({ action: 'query', status: 'ok', paced: false, avoidance: false });
+  const result = log.read({ from: '2000-01-01', to: '2100-01-01' });
+  assert.ok(result.truncated);
+  assert.equal(result.events.length, 2000);
+  assert.ok(result.events.some(e => e.action === 'alignment' && e.fallbackCode === '45000006'));
+  db.close();
+});

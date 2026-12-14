@@ -522,10 +522,17 @@ export function createCopyTransferService({ uploadTempDir, checkpoints, voiceSer
     checkpoints?.put('output',outputId,output,output.expiresAt);
     setTimeout(() => outputs.delete(outputId), TTL_MS).unref?.();
     // Preserve final submissions and their before/after pair, without learning unchecked model drafts.
+    let copyReview;
     try {
-      onSubmittedCopy(exportEvidence(plan, body, edited.map(s => s.revised)));
+      const evidence = exportEvidence(plan, body, edited.map(s => s.revised));
+      copyReview = {
+        confirmation: evidence.confirmation,
+        editedSentences: evidence.labels.filter(label => label !== 'unchanged').length,
+        totalSentences: evidence.labels.length,
+      };
+      onSubmittedCopy(evidence);
     } catch { /* Learning cannot affect audio delivery. */ }
-    onProgress('MP3 导出完成', 100);
+    onProgress('MP3 导出完成', 100, { copyReview });
     return {
       outputId, reusedCount, changedCount,
       audioUrl: `/uploads/${path.basename(outputPath)}`,
