@@ -32,6 +32,8 @@ import {
 } from 'lucide-react';
 import { type ModuleId } from '@/src/components/ModuleQuickNav';
 import ModuleTopBar from '@/src/components/ModuleTopBar';
+import GlacierFluidTabs from '@/src/components/GlacierFluidTabs';
+import './copywriting.css';
 import CreativeSubNav from '@/src/components/CreativeSubNav';
 import { cn } from '@/src/lib/utils';
 import {
@@ -937,7 +939,7 @@ export default function CopywritingPage({
   );
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#F6F7F9] text-slate-900">
+    <div className="copywriting-v2 flex min-h-screen flex-col bg-[#F6F7F9] text-slate-900">
       {/* Sticky Minimal Top Bar */}
       <ModuleTopBar
         current="creative"
@@ -968,15 +970,15 @@ export default function CopywritingPage({
 
       <main className="mx-auto w-full max-w-[1380px] flex-1 px-4 py-6 md:px-6">
         {/* Editorial Header + Product Type Switcher */}
-        <section className="mb-5 flex flex-col gap-4 rounded-2xl border border-slate-200/85 bg-white p-5 lg:flex-row lg:items-center lg:justify-between">
+        <section className="cw-card mb-5 flex flex-col gap-4 rounded-2xl border border-slate-200/85 bg-white p-5 lg:flex-row lg:items-center lg:justify-between">
           <div>
-            <h1 className="text-xl font-semibold tracking-tight text-slate-950">文案创作</h1>
-            <p className="mt-1 text-sm text-slate-500">
+            <h1 className="text-xl font-semibold tracking-tight text-(--g2-ink)">文案创作</h1>
+            <p className="mt-1 text-sm text-(--g2-muted)">
               接入「模型学习」团队记忆与去 AI 味偏好，按产品形态自动锁定物理事实，写出自然活人感口播。
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label="选择产品形态">
+          <GlacierFluidTabs activeKey={productType} className="cw-tabs inline-flex flex-wrap items-center gap-1" role="tablist" aria-label="选择产品形态">
             {PRODUCT_TYPES.map(({ id, icon: Icon }) => {
               const info = COPY_PRODUCT_TYPE_META[id];
               const active = productType === id;
@@ -986,15 +988,16 @@ export default function CopywritingPage({
                   type="button"
                   role="tab"
                   aria-selected={active}
+                  data-fluid-active={active ? 'true' : undefined}
                   onClick={() => {
                     setProductType(id);
                     setError('');
                   }}
                   className={cn(
-                    'inline-flex cursor-pointer items-center gap-2 rounded-xl border px-3.5 py-2 text-sm font-medium transition-colors',
+                    'inline-flex cursor-pointer items-center gap-2 rounded-lg border border-transparent px-3.5 py-2 text-sm font-medium transition-colors',
                     active
-                      ? 'border-zinc-900 bg-zinc-900 text-white'
-                      : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50'
+                      ? 'bg-zinc-900 text-white'
+                      : 'text-(--g2-secondary) hover:text-(--g2-ink)'
                   )}
                 >
                   <Icon className="size-4" />
@@ -1002,11 +1005,11 @@ export default function CopywritingPage({
                 </button>
               );
             })}
-          </div>
+          </GlacierFluidTabs>
         </section>
 
         {/* Live Team Brain Status Strip */}
-        <section className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-teal-200/75 bg-teal-50/45 px-4 py-3 text-xs text-teal-950">
+        <section className="cw-brain-strip mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-teal-200/75 bg-teal-50/45 px-4 py-3 text-xs text-teal-950">
           <div className="flex flex-wrap items-center gap-2">
             <span className="inline-flex items-center gap-1.5 font-semibold text-teal-900">
               <Brain className="size-4 text-teal-700" />
@@ -1068,8 +1071,8 @@ export default function CopywritingPage({
         {/* 12-Col Asymmetric Studio Workspace */}
         <div className="grid gap-6 lg:grid-cols-12 lg:items-start">
           {/* LEFT RAIL: Product Setup & Optional Image Analysis */}
-          <aside className="space-y-4 lg:sticky lg:top-20 lg:col-span-4">
-            <section className="rounded-2xl border border-slate-200/85 bg-white p-4 sm:p-5">
+          <aside className="space-y-4 lg:sticky lg:top-28 lg:col-span-4">
+            <section className="cw-card rounded-2xl border border-slate-200/85 bg-white p-4 sm:p-5">
               <div className="flex items-center justify-between">
                 <h2 className="text-sm font-semibold text-slate-900">产品资料（{meta.shortLabel}）</h2>
                 <button
@@ -1091,8 +1094,8 @@ export default function CopywritingPage({
                 onDragLeave={() => setIsDragging(false)}
                 onDrop={handleDrop}
                 className={cn(
-                  'mt-3 rounded-xl border border-dashed p-3 transition-colors',
-                  isDragging ? 'border-zinc-900 bg-slate-50' : 'border-slate-300 bg-[#FAFAFA]'
+                  'cw-dropzone mt-3 rounded-xl border border-dashed p-3 transition-colors',
+                  isDragging ? 'border-[#105ec6] bg-[#e9f4ff]' : 'border-slate-300 bg-[#FAFAFA]'
                 )}
               >
                 <input
@@ -1120,7 +1123,7 @@ export default function CopywritingPage({
                           type="button"
                           disabled={analyzing}
                           onClick={() => void handleAnalyze()}
-                          className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-zinc-900 px-2.5 py-1 text-xs font-medium text-white hover:bg-zinc-800 disabled:opacity-50"
+                          className="cw-primary-btn inline-flex cursor-pointer items-center gap-1 rounded-lg bg-zinc-900 px-2.5 py-1 text-xs font-medium text-white hover:bg-zinc-800 disabled:opacity-50"
                         >
                           {analyzing ? <Loader2 className="size-3 animate-spin" /> : <Sparkles className="size-3" />}
                           {analyzing ? '识别中…' : '识别画面档案'}
@@ -1283,7 +1286,7 @@ export default function CopywritingPage({
                 type="button"
                 disabled={generating || analyzing}
                 onClick={() => void handleGenerateOriginal()}
-                className="mt-5 flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-zinc-900 px-4 py-3 text-sm font-medium text-white transition-colors hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-50"
+                className="cw-primary-btn mt-5 flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-zinc-900 px-4 py-3 text-sm font-medium text-white transition-colors hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {generating ? <Loader2 className="size-4 animate-spin" /> : <Wand2 className="size-4" />}
                 <span>
@@ -1298,16 +1301,17 @@ export default function CopywritingPage({
           {/* RIGHT CANVAS: Script Generation, Rewrite & Library */}
           <section className="space-y-4 lg:col-span-8">
             {/* Mode Tabs */}
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/85 bg-white px-4 py-3">
-              <div className="flex flex-wrap items-center gap-1.5" role="tablist">
+            <div className="cw-card flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/85 bg-white px-4 py-3">
+              <GlacierFluidTabs activeKey={activeTab} className="cw-tabs inline-flex flex-wrap items-center gap-1" role="tablist" aria-label="文案创作模式">
                 <button
                   type="button"
                   role="tab"
                   aria-selected={activeTab === 'original'}
+                  data-fluid-active={activeTab === 'original' ? 'true' : undefined}
                   onClick={() => setActiveTab('original')}
                   className={cn(
                     'inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm font-medium transition-colors',
-                    activeTab === 'original' ? 'bg-zinc-900 text-white' : 'text-slate-600 hover:bg-slate-100'
+                    activeTab === 'original' ? 'bg-zinc-900 text-white' : 'text-(--g2-secondary) hover:text-(--g2-ink)'
                   )}
                 >
                   <FileText className="size-4" />
@@ -1318,10 +1322,11 @@ export default function CopywritingPage({
                   type="button"
                   role="tab"
                   aria-selected={activeTab === 'rewrite'}
+                  data-fluid-active={activeTab === 'rewrite' ? 'true' : undefined}
                   onClick={() => setActiveTab('rewrite')}
                   className={cn(
                     'inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm font-medium transition-colors',
-                    activeTab === 'rewrite' ? 'bg-zinc-900 text-white' : 'text-slate-600 hover:bg-slate-100'
+                    activeTab === 'rewrite' ? 'bg-zinc-900 text-white' : 'text-(--g2-secondary) hover:text-(--g2-ink)'
                   )}
                 >
                   <Sparkles className="size-4" />
@@ -1331,16 +1336,17 @@ export default function CopywritingPage({
                   type="button"
                   role="tab"
                   aria-selected={activeTab === 'library'}
+                  data-fluid-active={activeTab === 'library' ? 'true' : undefined}
                   onClick={() => setActiveTab('library')}
                   className={cn(
                     'inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm font-medium transition-colors',
-                    activeTab === 'library' ? 'bg-zinc-900 text-white' : 'text-slate-600 hover:bg-slate-100'
+                    activeTab === 'library' ? 'bg-zinc-900 text-white' : 'text-(--g2-secondary) hover:text-(--g2-ink)'
                   )}
                 >
                   <BookOpenText className="size-4" />
                   文案库
                 </button>
-              </div>
+              </GlacierFluidTabs>
 
               {activeTab === 'original' && originalResults.length > 0 && (
                 <div className="flex items-center gap-1 text-xs">
@@ -1385,7 +1391,7 @@ export default function CopywritingPage({
                 )}
 
                 {!generating && filteredOriginals.length === 0 && (
-                  <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-16 text-center">
+                  <div className="cw-card rounded-2xl border border-dashed border-[#b6d3ee] bg-white px-6 py-16 text-center">
                     <div className="mx-auto flex size-11 items-center justify-center rounded-xl bg-slate-100 text-slate-600">
                       <FileText className="size-5" />
                     </div>
@@ -1442,7 +1448,7 @@ export default function CopywritingPage({
             {/* TAB 2: REWRITE */}
             {activeTab === 'rewrite' && (
               <div className="space-y-4">
-                <div className="rounded-2xl border border-slate-200/85 bg-white p-5">
+                <div className="cw-card rounded-2xl border border-slate-200/85 bg-white p-5">
                   <label className="block text-sm font-semibold text-slate-900">
                     粘贴参考爆款文案
                     <textarea
@@ -1468,7 +1474,7 @@ export default function CopywritingPage({
                 </div>
 
                 {rewriteAnalysis && (
-                  <div className="rounded-2xl border border-slate-200/85 bg-white p-5">
+                  <div className="cw-card rounded-2xl border border-slate-200/85 bg-white p-5">
                     <h3 className="text-sm font-semibold text-slate-900">原爆款结构拆解</h3>
                     <div className="mt-3 grid gap-2.5 sm:grid-cols-2">
                       {REWRITE_ANALYSIS_LABELS.map(({ key, label }) => {

@@ -1,0 +1,87 @@
+/* Glacier Blue 2.0 scoped strictly to CopywritingPage. */
+.copywriting-v2 {
+  --g2-ink: #102945;
+  --g2-secondary: #324f70;
+  --g2-muted: #506985;
+  --g2-action: #105ec6;
+  --g2-inset: #eff7ff;
+  --g2-line: #c7dff3;
+  --g2-subtle: #deecf8;
+  --g2-surface: linear-gradient(145deg, #fffffffa, #f6fcffda);
+  --g2-group: linear-gradient(125deg, #ffffffb8, #ecfaff88);
+  --g2-shadow: 0 9px 22px -14px #225da348, 0 2px 5px #1d5c9b09, inset 0 1px #fff;
+  --g2-accent: linear-gradient(118deg, #174ecb, #0874d2);
+  color: var(--g2-ink);
+  color-scheme: light;
+  background:
+    linear-gradient(132deg, transparent 64%, #ffffff38 64.1%, transparent 78%) top / 100% 38rem no-repeat,
+    radial-gradient(ellipse 65% 36rem at 98% 4rem, #bceaff, transparent),
+    radial-gradient(ellipse 68% 41rem at 3% 8rem, #d3e6ff, transparent),
+    linear-gradient(#effaff, #e6f2ff 64rem, #f3f9ff);
+}
+
+/* Primary frosted glass panels */
+.copywriting-v2 .cw-card {
+  border-color: #ffffffea;
+  background: var(--g2-surface);
+  box-shadow: var(--g2-shadow);
+}
+
+/* Live team brain status strip */
+.copywriting-v2 .cw-brain-strip {
+  border-color: #cde6f6;
+  background: linear-gradient(120deg, rgba(232, 247, 255, 0.88), rgba(228, 246, 240, 0.72));
+  color: #103b57;
+  box-shadow: 0 6px 18px -12px rgba(20, 94, 184, 0.25), inset 0 1px #ffffff;
+}
+
+/* Segmented tracks with Glacier Liquid pill */
+.copywriting-v2 .cw-tabs {
+  --g2-fluid-radius: 10px;
+  padding: 3px;
+  border-radius: 13px;
+  border: 1px solid rgba(255, 255, 255, 0.94);
+  background: linear-gradient(180deg, rgba(227, 241, 254, 0.86), rgba(239, 248, 255, 0.94));
+  box-shadow: inset 0 1px 2px rgba(24, 82, 148, 0.08), 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+/* Upload dropzone */
+.copywriting-v2 .cw-dropzone {
+  border-color: #9dc6ea;
+  background: linear-gradient(180deg, rgba(239, 247, 255, 0.72), rgba(247, 252, 255, 0.92));
+}
+
+/* Primary Glacier 2.0 buttons */
+.copywriting-v2 .cw-primary-btn,
+.copywriting-v2 button.bg-zinc-900:not([data-fluid-active="true"]) {
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: var(--g2-accent);
+  color: #ffffff;
+  box-shadow: 0 8px 18px -8px rgba(16, 95, 189, 0.62), inset 0 1px 1px rgba(255, 255, 255, 0.45);
+}
+
+.copywriting-v2 .cw-primary-btn:hover:not(:disabled),
+.copywriting-v2 button.bg-zinc-900:not([data-fluid-active="true"]):hover:not(:disabled) {
+  filter: brightness(1.05);
+  box-shadow: 0 10px 22px -8px rgba(16, 95, 189, 0.74), inset 0 1px 1px rgba(255, 255, 255, 0.55);
+}
+
+/* Inputs, selects & textareas */
+.copywriting-v2 :is(input:not([type="checkbox"]):not([type="file"]), select, textarea) {
+  border-color: var(--g2-line);
+  background-color: #f5faff;
+  color: var(--g2-ink);
+}
+
+.copywriting-v2 :is(input:not([type="checkbox"]):not([type="file"]), select, textarea):focus {
+  border-color: var(--g2-action);
+  background-color: #ffffff;
+  box-shadow: 0 0 0 3px #1763db1a;
+}
+
+/* Generated script cards */
+.copywriting-v2 article {
+  border-color: #ffffffea;
+  background: var(--g2-surface);
+  box-shadow: var(--g2-shadow);
+}
