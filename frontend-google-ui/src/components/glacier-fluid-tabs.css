@@ -1,0 +1,93 @@
+.glacier-fluid-track {
+  position: relative;
+  isolation: isolate;
+}
+
+.glacier-fluid-glow {
+  position: absolute;
+  top: 5px;
+  left: 0;
+  width: 0;
+  height: 0;
+  border-radius: 999px;
+  background: radial-gradient(ellipse at center, rgba(35, 146, 245, 0.42), rgba(24, 114, 224, 0.04) 72%);
+  filter: blur(8px);
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0;
+  will-change: transform, width, opacity;
+}
+
+.glacier-fluid-pill {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  border-radius: var(--g2-fluid-radius, 10px);
+  background: linear-gradient(125deg, #2166df 0%, #1682e6 58%, #22a3eb 100%);
+  box-shadow:
+    0 6px 16px -6px rgba(18, 108, 212, 0.52),
+    0 2px 6px -2px rgba(18, 108, 212, 0.24),
+    inset 0 1px 1px rgba(255, 255, 255, 0.56),
+    inset 0 -1px 2px rgba(9, 58, 138, 0.22);
+  pointer-events: none;
+  z-index: 1;
+  overflow: hidden;
+  opacity: 0;
+  will-change: transform, width;
+  transform-origin: center center;
+}
+
+.glacier-fluid-pill::before {
+  content: "";
+  position: absolute;
+  inset: 1px 6px auto 6px;
+  height: 44%;
+  border-radius: 999px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.34), rgba(255, 255, 255, 0));
+  pointer-events: none;
+}
+
+.glacier-fluid-sheen {
+  position: absolute;
+  inset: -2px;
+  background: radial-gradient(circle 42px at 50% 50%, rgba(255, 255, 255, 0.48), transparent 72%);
+  opacity: 0;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+
+.glacier-fluid-track > button {
+  position: relative;
+  z-index: 2;
+  transition: color 260ms cubic-bezier(0.22, 1, 0.36, 1), transform 180ms ease;
+}
+
+.glacier-fluid-track > button:active {
+  transform: scale(0.98);
+}
+
+/* When fluid pill is ready, strip solid background from the active button so the sliding pill shines through */
+.glacier-fluid-track[data-fluid-ready="true"] > button[data-fluid-active="true"] {
+  background: transparent !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+  color: #ffffff !important;
+  text-shadow: 0 1px 2px rgba(10, 52, 118, 0.2);
+}
+
+.glacier-fluid-track[data-fluid-ready="true"] > button[data-fluid-active="true"]:hover {
+  background: transparent !important;
+  color: #ffffff !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .glacier-fluid-track > button:active {
+    transform: none;
+  }
+  .glacier-fluid-glow,
+  .glacier-fluid-sheen {
+    display: none;
+  }
+}

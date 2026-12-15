@@ -1,0 +1,186 @@
+/* Glacier Blue 2.0 scoped to CreativeFeedingPage only. */
+.creative-feeding {
+  --g2-ink: #102945;
+  --g2-secondary: #324f70;
+  --g2-muted: #506985;
+  --g2-action: #105ec6;
+  --g2-panel: #f9fdfff0;
+  --g2-inset: #eff7ff;
+  --g2-raised: #e3f0fc;
+  --g2-line: #c7dff3;
+  --g2-subtle: #deecf8;
+  --g2-tint: #e9f4ff;
+  --g2-green: #08745c;
+  --g2-green-tint: #e4f6f0;
+  --g2-green-line: #abdccf;
+  --g2-surface: linear-gradient(145deg, #fffffffa, #f6fcffda);
+  --g2-shadow: 0 9px 22px -14px #225da348, 0 2px 5px #1d5c9b09, inset 0 1px #fff;
+  --g2-primary: linear-gradient(120deg, #104ac1, #0965ce 65%, #097ead);
+  --g2-accent: linear-gradient(118deg, #174ecb, #0874d2);
+  --g2-group: linear-gradient(125deg, #ffffff9c, #ecfaff70);
+  color: var(--g2-ink);
+  color-scheme: light;
+  background:
+    linear-gradient(132deg, transparent 64%, #ffffff38 64.1%, transparent 78%) top / 100% 38rem no-repeat,
+    radial-gradient(ellipse 65% 36rem at 98% 4rem, #bceaff, transparent),
+    radial-gradient(ellipse 68% 41rem at 3% 8rem, #d3e6ff, transparent),
+    linear-gradient(#effaff, #e6f2ff 64rem, #f3f9ff);
+}
+
+/* Sticky top bar */
+.creative-feeding .cf-toolbar {
+  background: linear-gradient(100deg, #ffffffed, #f2faffeb);
+  border-color: #ffffff;
+  box-shadow: 0 3px 16px #1d55920c;
+}
+
+.creative-feeding .cf-toolbar .glacier-nav {
+  border-color: var(--g2-line);
+  background: #eaf5ffb6;
+}
+
+.creative-feeding .cf-toolbar .glacier-nav [aria-current="page"] {
+  color: var(--g2-ink);
+}
+
+.creative-feeding .cf-toolbar .glacier-nav [aria-current="page"] > span:first-child {
+  background: var(--g2-primary);
+}
+
+.creative-feeding .cf-title h1 {
+  color: var(--g2-ink);
+}
+
+.creative-feeding .cf-title p {
+  color: var(--g2-muted);
+}
+
+/* Outer frosted glass container */
+.creative-feeding .cf-shell {
+  border: 1px solid #ffffffea;
+  background: var(--g2-group);
+  box-shadow: var(--g2-shadow);
+}
+
+.creative-feeding .cf-shell-body {
+  border-top-color: var(--g2-subtle);
+}
+
+/* Inner panel */
+.creative-feeding .cf-panel {
+  border-color: #ffffffdc;
+  background: var(--g2-surface);
+  box-shadow: var(--g2-shadow);
+}
+
+/* Segmented tabs (top & source filter) */
+.creative-feeding .cf-tabs {
+  --g2-fluid-radius: 12px;
+  border-color: rgba(255, 255, 255, 0.92);
+  background: linear-gradient(180deg, rgba(227, 241, 254, 0.85), rgba(239, 248, 255, 0.92));
+  box-shadow: inset 0 1.5px 3px rgba(24, 82, 148, 0.08), 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+.creative-feeding .cf-tabs > button:not([data-fluid-active="true"]) {
+  color: var(--g2-secondary);
+}
+
+.creative-feeding .cf-tabs > button:not([data-fluid-active="true"]):hover {
+  color: var(--g2-ink);
+}
+
+/* Count & right hints */
+.creative-feeding .cf-count {
+  color: var(--g2-green);
+}
+
+.creative-feeding .cf-hint-pill {
+  border-color: var(--g2-subtle);
+  background: var(--g2-inset);
+  color: var(--g2-action);
+}
+
+/* Primary action buttons */
+.creative-feeding .cf-primary-btn {
+  background: var(--g2-accent);
+  color: #ffffff;
+  box-shadow: 0 8px 18px -8px #105fbda8, inset 0 1px 1px #ffffff48;
+}
+
+.creative-feeding .cf-primary-btn:hover:not(:disabled) {
+  filter: brightness(1.04);
+  box-shadow: 0 10px 22px -8px #105fbdc2, inset 0 1px 1px #ffffff5c;
+}
+
+/* Inputs & selects */
+.creative-feeding :is(input, select, textarea) {
+  border-color: var(--g2-line);
+  background-color: #f5faff;
+  color: var(--g2-ink);
+}
+
+.creative-feeding :is(input, select, textarea)::placeholder {
+  color: #7c97b3;
+}
+
+.creative-feeding :is(input, select, textarea):focus {
+  border-color: var(--g2-action);
+  background-color: #ffffff;
+  box-shadow: 0 0 0 3px #1763db1a;
+}
+
+/* Opening reading cards */
+.creative-feeding .cf-opening-card {
+  border-width: 1px;
+  border-color: #d5e7f6;
+  background: var(--g2-surface);
+  box-shadow: var(--g2-shadow);
+}
+
+.creative-feeding .cf-opening-card:hover {
+  border-color: #9dc6ea;
+  box-shadow: 0 12px 26px -14px #1d5ca85c, 0 2px 6px #1d5c9b0d, inset 0 1px #fff;
+}
+
+.creative-feeding .cf-opening-card[data-selected="true"] {
+  border-color: var(--g2-green-line);
+  background: linear-gradient(145deg, #f5fdf9, #e8f8f1);
+  box-shadow: 0 9px 22px -14px #08745c44, inset 0 1px #fff;
+}
+
+/* Soft glacier rank number badge (preserves original footprint) */
+.creative-feeding .cf-rank-num {
+  border-radius: 12px;
+  border: 1px solid #ffffff;
+  background: linear-gradient(145deg, #edf6ff, #dcecfb);
+  color: #1754b0;
+  text-shadow: none;
+  filter: none;
+  box-shadow: inset 0 1px #fff, 0 2px 6px #1d5c9b14;
+}
+
+.creative-feeding .cf-opening-card[data-selected="true"] .cf-rank-num {
+  background: linear-gradient(145deg, #e4f6f0, #cef0e4);
+  color: var(--g2-green);
+}
+
+/* Reading typography contrast: deep glacier ink for body, muted slate-blue for metadata */
+.creative-feeding .cf-opening-text {
+  color: var(--g2-ink);
+}
+
+.creative-feeding .cf-opening-meta {
+  color: var(--g2-muted);
+}
+
+/* Modals */
+.creative-feeding .cf-modal {
+  border: 1px solid #ffffff;
+  background: linear-gradient(160deg, #ebf7ff, #ffffff 32%);
+  box-shadow: 0 26px 80px -30px #123b6dbb, inset 0 1px #fff;
+}
+
+.creative-feeding :is(button, input, select, textarea, summary, a):focus-visible {
+  outline: 2px solid #1565be;
+  outline-offset: 2px;
+}

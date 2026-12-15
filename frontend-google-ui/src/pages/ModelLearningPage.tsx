@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import '../components/glacier-glass.css';
+import './model-learning.css';
+import GlacierFluidTabs from '../components/GlacierFluidTabs';
 import { createCopyId } from '../lib/copyBatch';
 import GlacierDialog from '../components/GlacierDialog';
 import { ModelLearningRequestError, requestModelLearning as request } from '../lib/modelLearningRequest';
@@ -582,7 +584,7 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
     'stats-glass-card rounded-xl border border-(--stats-line) bg-(--stats-panel)';
 
   return (
-    <div className="stats-console flex min-h-dvh flex-col">
+    <div className="stats-console model-learning flex min-h-dvh flex-col">
       {/* Sticky Minimal Glass Top Bar */}
       <header className="stats-toolbar sticky top-0 z-30 flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-(--stats-line-subtle) bg-(--stats-panel) px-4 py-2 backdrop-blur-md md:px-6">
         <div className="flex min-w-0 flex-wrap items-center gap-3">
@@ -625,10 +627,11 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
           </div>
 
           {/* Segmented View Tabs */}
-          <div className="stats-tabs inline-flex flex-wrap items-center gap-1" role="group" aria-label="模型学习视图">
+          <GlacierFluidTabs activeKey={tab} className="stats-tabs inline-flex flex-wrap items-center gap-1" role="group" aria-label="模型学习视图">
             <button
               type="button"
               aria-pressed={tab === 'records'}
+              data-fluid-active={tab === 'records' ? 'true' : undefined}
               onClick={() => setTab('records')}
               className={`inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg px-3.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--stats-cyan)/30 ${
                 tab === 'records'
@@ -643,6 +646,7 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
             <button
               type="button"
               aria-pressed={tab === 'products'}
+              data-fluid-active={tab === 'products' ? 'true' : undefined}
               onClick={() => setTab('products')}
               className={`inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg px-3.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--stats-cyan)/30 ${
                 tab === 'products'
@@ -657,6 +661,7 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
             <button
               type="button"
               aria-pressed={tab === 'playbook'}
+              data-fluid-active={tab === 'playbook' ? 'true' : undefined}
               onClick={() => setTab('playbook')}
               className={`inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg px-3.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--stats-cyan)/30 ${
                 tab === 'playbook'
@@ -668,7 +673,7 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
               团队通用写法
               <span className="font-mono text-[11px] opacity-75 tabular-nums">{enabledPlaybookCount}</span>
             </button>
-          </div>
+          </GlacierFluidTabs>
         </div>
 
         <section aria-labelledby="learning-usage-title" className="learning-usage-hero rounded-xl border px-5 py-5 sm:px-6">
@@ -721,7 +726,7 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
               setStatus('');
               setOffset(0);
             }}
-            className={`${cardClass} cursor-pointer p-4 text-left transition-colors hover:border-(--stats-line) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--stats-cyan)/30`}
+            className={`${cardClass} stats-primary-kpi cursor-pointer p-4 text-left transition-colors hover:border-(--stats-line) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--stats-cyan)/30`}
           >
             <div className="flex items-center justify-between text-xs font-medium text-(--stats-muted)">
               <span>累计学习样本</span>

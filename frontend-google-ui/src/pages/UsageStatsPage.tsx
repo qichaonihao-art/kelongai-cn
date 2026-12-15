@@ -31,6 +31,7 @@ import {
 } from 'lucide-react';
 import '../components/glacier-glass.css';
 import './usage-stats.css';
+import GlacierFluidTabs from '../components/GlacierFluidTabs';
 import GlacierDialog from '../components/GlacierDialog';
 import UsageInsightsPanel from '../components/UsageInsightsPanel';
 import HomeBackButton from '../components/HomeBackButton';
@@ -457,10 +458,11 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
         {/* Primary View Tabs + Range Filter Bar */}
         <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-(--stats-line) bg-(--stats-panel) px-4 py-3 shadow-xs">
           <div className="flex flex-wrap items-center gap-2">
-            <div className="stats-tabs inline-flex flex-wrap gap-1" role="group" aria-label="统计视图">
+            <GlacierFluidTabs activeKey={activeTab} className="stats-tabs inline-flex flex-wrap gap-1" role="group" aria-label="统计视图">
               <button
                 type="button"
                 aria-pressed={activeTab === 'usage'}
+                data-fluid-active={activeTab === 'usage' ? 'true' : undefined}
                 onClick={() => setActiveTab('usage')}
                 className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
                   activeTab === 'usage' ? 'stats-tab-active text-(--stats-cyan)' : 'text-(--stats-secondary) hover:text-(--stats-ink)'
@@ -472,6 +474,7 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
               <button
                 type="button"
                 aria-pressed={activeTab === 'errors'}
+                data-fluid-active={activeTab === 'errors' ? 'true' : undefined}
                 onClick={() => setActiveTab('errors')}
                 className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
                   activeTab === 'errors' ? 'stats-tab-active text-(--stats-red)' : 'text-(--stats-secondary) hover:text-(--stats-ink)'
@@ -488,6 +491,7 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
               <button
                 type="button"
                 aria-pressed={activeTab === 'insights'}
+                data-fluid-active={activeTab === 'insights' ? 'true' : undefined}
                 onClick={() => setActiveTab('insights')}
                 className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
                   activeTab === 'insights' ? 'stats-tab-active text-(--stats-cyan)' : 'text-(--stats-secondary) hover:text-(--stats-ink)'
@@ -496,7 +500,7 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
                 <Sparkles className="h-3.5 w-3.5" />
                 使用洞察
               </button>
-            </div>
+            </GlacierFluidTabs>
             <span className="hidden h-4 w-px bg-(--stats-raised) sm:inline-block" />
             <div className="flex min-w-0 flex-wrap items-center gap-1.5" role="group" aria-label="统计日期范围">
               <CalendarDays className="mr-0.5 size-4 text-(--stats-sky)" aria-hidden="true" />

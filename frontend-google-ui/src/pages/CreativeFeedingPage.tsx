@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import "./creative-feeding.css";
+import GlacierFluidTabs from "@/src/components/GlacierFluidTabs";
 import {
   BookOpenText,
   CheckSquare,
@@ -489,23 +491,23 @@ export default function CreativeFeedingPage({ onBack, onNavigate }: CreativeFeed
   }
 
   return (
-    <div className="min-h-screen bg-background text-slate-900">
-      <header className="sticky top-0 z-30 flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-white/90 px-4 py-2 backdrop-blur-md md:px-6">
+    <div className="creative-feeding min-h-screen bg-background text-slate-900">
+      <header className="cf-toolbar sticky top-0 z-30 flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-white/90 px-4 py-2 backdrop-blur-md md:px-6">
         <div className="flex min-w-0 flex-wrap items-center gap-2.5">
           <HomeBackButton onClick={onBack} />
-          <ModuleQuickNav current="feeding" onNavigate={onNavigate} />
+          <ModuleQuickNav current="feeding" onNavigate={onNavigate} className="glacier-nav" />
         </div>
-        <div className="text-right">
+        <div className="cf-title text-right">
           <h1 className="text-sm font-black text-slate-800">创意喂养</h1>
           <p className="text-[11px] font-semibold text-slate-400">装饰画爆款开头库</p>
         </div>
       </header>
 
       <main className="mx-auto w-full max-w-[1280px] px-6 py-6 pb-24">
-        <section className="glass-card overflow-hidden rounded-3xl border-white/80 shadow-glass">
+        <section className="glass-card cf-shell overflow-hidden rounded-3xl border-white/80 shadow-glass">
           <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
             <div className="flex flex-wrap items-center gap-3">
-              <div className="flex w-fit rounded-2xl border border-slate-200 bg-white/60 p-1 shadow-sm backdrop-blur">
+              <GlacierFluidTabs activeKey={activeTab} className="cf-tabs flex w-fit rounded-2xl border border-slate-200 bg-white/60 p-1 shadow-sm backdrop-blur" role="group" aria-label="创意文库视图">
                 {[
                   { id: 'library', label: '爆款开头文案库', icon: BookOpenText },
                   { id: 'generate', label: '文案仿写', icon: Sparkles },
@@ -515,9 +517,12 @@ export default function CreativeFeedingPage({ onBack, onNavigate }: CreativeFeed
                   return (
                     <button
                       key={tab.id}
+                      type="button"
+                      aria-pressed={active}
+                      data-fluid-active={active ? 'true' : undefined}
                       onClick={() => setActiveTab(tab.id as 'library' | 'generate')}
                       className={cn(
-                        "flex h-10 items-center gap-2 rounded-xl px-4 text-sm font-black transition",
+                        "flex h-10 cursor-pointer items-center gap-2 rounded-xl px-4 text-sm font-black transition",
                         active ? "bg-slate-900 text-white shadow-sm" : "text-slate-500 hover:bg-white/70 hover:text-slate-900"
                       )}
                     >
@@ -527,6 +532,7 @@ export default function CreativeFeedingPage({ onBack, onNavigate }: CreativeFeed
                   );
                 })}
                 <button
+                  type="button"
                   onClick={() => {
                     setActiveTab('library');
                     setOpeningDraft(emptyOpeningDraft);
@@ -534,7 +540,7 @@ export default function CreativeFeedingPage({ onBack, onNavigate }: CreativeFeed
                     setIsOpeningFormCollapsed(false);
                   }}
                   className={cn(
-                    "flex h-10 w-10 items-center justify-center rounded-xl text-sm font-black transition",
+                    "flex h-10 w-10 cursor-pointer items-center justify-center rounded-xl text-sm font-black transition",
                     activeTab === 'library' && !isOpeningFormCollapsed
                       ? "bg-emerald-500 text-white shadow-sm"
                       : "text-slate-500 hover:bg-white/70 hover:text-slate-900"
@@ -544,8 +550,8 @@ export default function CreativeFeedingPage({ onBack, onNavigate }: CreativeFeed
                 >
                   <Plus className="size-4" />
                 </button>
-              </div>
-              <span className="text-base font-black text-emerald-600">
+              </GlacierFluidTabs>
+              <span className="cf-count text-base font-black text-emerald-600">
                 {openings.length}条爆款记录
               </span>
             </div>
@@ -560,7 +566,7 @@ export default function CreativeFeedingPage({ onBack, onNavigate }: CreativeFeed
                 <Settings2 className="size-3.5" />
                 调整设定
               </button>
-              <span className="rounded-full border border-indigo-100 bg-indigo-50 px-3 py-1 text-indigo-700">智能参考 8–12 条 · 7+3 创作</span>
+              <span className="cf-hint-pill rounded-full border border-indigo-100 bg-indigo-50 px-3 py-1 text-indigo-700">智能参考 8–12 条 · 7+3 创作</span>
             </div>
           </div>
 
@@ -570,14 +576,14 @@ export default function CreativeFeedingPage({ onBack, onNavigate }: CreativeFeed
             </div>
           )}
 
-          <div className="border-t border-slate-100/70 p-5">
+          <div className="cf-shell-body border-t border-slate-100/70 p-5">
             {activeTab === 'library' ? (
               <div className={cn(
                 "grid gap-5",
                 isOpeningFormCollapsed && !editingId ? "xl:grid-cols-1" : "xl:grid-cols-[420px_minmax(0,1fr)]"
               )}>
                 {(!isOpeningFormCollapsed || editingId) && (
-                <section className="rounded-2xl border border-slate-200/90 bg-white/75 p-5 shadow-sm shadow-slate-200/70 ring-1 ring-white/70">
+                <section className="cf-panel rounded-2xl border border-slate-200/90 bg-white/75 p-5 shadow-sm shadow-slate-200/70 ring-1 ring-white/70">
                   <div className="mb-4 flex items-center justify-between">
                     <h2 className="text-base font-black text-slate-900">{editingId ? '编辑爆款开头' : '新增爆款开头'}</h2>
                     <div className="flex items-center gap-2">
@@ -604,7 +610,7 @@ export default function CreativeFeedingPage({ onBack, onNavigate }: CreativeFeed
                     <input className="h-11 w-full rounded-2xl border border-slate-200 bg-white/60 px-4 text-sm font-semibold outline-none transition focus:border-indigo-300 focus:bg-white focus:ring-2 focus:ring-indigo-500/20" placeholder="标签，用逗号分隔" value={openingDraft.tags} onChange={(event) => setOpeningDraft((draft) => ({ ...draft, tags: event.target.value }))} />
                     <button
                       onClick={() => void saveOpening()}
-                      className="flex h-11 w-full items-center justify-center gap-2 rounded-2xl bg-slate-900 text-sm font-black text-white shadow-md transition hover:bg-slate-800"
+                      className="cf-primary-btn flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-2xl bg-slate-900 text-sm font-black text-white shadow-md transition hover:bg-slate-800"
                     >
                       <Plus className="size-4" />
                       {editingId ? '保存修改' : '新增爆款开头'}
@@ -613,7 +619,7 @@ export default function CreativeFeedingPage({ onBack, onNavigate }: CreativeFeed
                 </section>
                 )}
 
-                <section className="rounded-2xl border border-slate-200/90 bg-white/75 p-5 shadow-sm shadow-slate-200/70 ring-1 ring-white/70">
+                <section className="cf-panel rounded-2xl border border-slate-200/90 bg-white/75 p-5 shadow-sm shadow-slate-200/70 ring-1 ring-white/70">
               <div className="mb-4 flex flex-wrap items-center gap-2">
                 <div className="relative min-w-[260px] flex-1">
                   <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
@@ -628,7 +634,7 @@ export default function CreativeFeedingPage({ onBack, onNavigate }: CreativeFeed
                   <option value="">全部标签</option>
                   {tags.map((tag) => <option key={tag} value={tag}>{tag}</option>)}
                 </select>
-                <div className="inline-flex h-11 items-center rounded-2xl border border-slate-200 bg-white/60 p-1 text-xs font-black">
+                <GlacierFluidTabs activeKey={sourceFilter || 'all'} className="cf-tabs inline-flex h-11 items-center rounded-2xl border border-slate-200 bg-white/60 p-1 text-xs font-black" role="group" aria-label="来源筛选">
                   {([
                     ['', '全部'],
                     ['manual', '人工精选'],
@@ -637,9 +643,11 @@ export default function CreativeFeedingPage({ onBack, onNavigate }: CreativeFeed
                     <button
                       key={val || 'all'}
                       type="button"
+                      aria-pressed={sourceFilter === val}
+                      data-fluid-active={sourceFilter === val ? 'true' : undefined}
                       onClick={() => setSourceFilter(val)}
                       className={cn(
-                        "h-full rounded-xl px-3 transition",
+                        "h-full cursor-pointer rounded-xl px-3 transition",
                         sourceFilter === val
                           ? "bg-indigo-600 text-white shadow-sm"
                           : "text-slate-600 hover:bg-white hover:text-slate-900"
@@ -648,7 +656,7 @@ export default function CreativeFeedingPage({ onBack, onNavigate }: CreativeFeed
                       {label}
                     </button>
                   ))}
-                </div>
+                </GlacierFluidTabs>
                 <button
                   onClick={() => setSortByLikes((value) => !value)}
                   className={cn(
@@ -703,10 +711,11 @@ export default function CreativeFeedingPage({ onBack, onNavigate }: CreativeFeed
                     return (
                       <article
                         key={opening.id}
+                        data-selected={selected ? 'true' : undefined}
                         onDoubleClick={() => setDetailOpening(opening)}
                         title="双击查看完整内容"
                         className={cn(
-                          "rounded-3xl border-2 p-4 shadow-[0_5px_16px_rgba(15,23,42,0.08)] transition hover:-translate-y-0.5 hover:shadow-lg",
+                          "cf-opening-card rounded-3xl border-2 p-4 shadow-[0_5px_16px_rgba(15,23,42,0.08)] transition hover:-translate-y-0.5 hover:shadow-lg",
                           selected
                             ? "border-emerald-400 bg-emerald-50/55 shadow-emerald-100/90 ring-1 ring-emerald-100"
                             : "border-slate-300 bg-white/95 hover:border-slate-400"
@@ -714,7 +723,7 @@ export default function CreativeFeedingPage({ onBack, onNavigate }: CreativeFeed
                       >
                         <div className="flex items-start gap-3">
                           <div className={cn(
-                            "mt-0.5 flex h-11 min-w-11 shrink-0 items-center justify-center px-2 text-2xl font-black text-white drop-shadow-[0_3px_8px_rgba(15,23,42,0.45)]",
+                            "cf-rank-num mt-0.5 flex h-11 min-w-11 shrink-0 items-center justify-center px-2 text-2xl font-black text-white drop-shadow-[0_3px_8px_rgba(15,23,42,0.45)]",
                             "[text-shadow:0_1px_0_rgba(15,23,42,0.25),0_0_10px_rgba(15,23,42,0.35)]"
                           )}>
                             {index + 1}
@@ -746,7 +755,7 @@ export default function CreativeFeedingPage({ onBack, onNavigate }: CreativeFeed
                                   )}
                                 </div>
                                 <p
-                                  className="overflow-hidden text-sm font-bold leading-6 text-slate-800"
+                                  className="cf-opening-text overflow-hidden text-sm font-bold leading-6 text-slate-800"
                                   style={{
                                     display: '-webkit-box',
                                     WebkitLineClamp: 2,
@@ -755,7 +764,7 @@ export default function CreativeFeedingPage({ onBack, onNavigate }: CreativeFeed
                                 >
                                   {renderSearchHighlight(opening.openingText, query)}
                                 </p>
-                                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] font-bold text-slate-400">
+                                <div className="cf-opening-meta mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] font-bold text-slate-400">
                                   <div className="flex items-center gap-2">
                                     <span>{formatDate(opening.createdAt)}</span>
                                     <span>·</span>
@@ -791,7 +800,7 @@ export default function CreativeFeedingPage({ onBack, onNavigate }: CreativeFeed
                                   )}
                                 </div>
                                 <p
-                                  className="overflow-hidden text-sm font-bold leading-6 text-slate-700"
+                                  className="cf-opening-text overflow-hidden text-sm font-bold leading-6 text-slate-700"
                                   style={{
                                     display: '-webkit-box',
                                     WebkitLineClamp: 2,
@@ -845,7 +854,7 @@ export default function CreativeFeedingPage({ onBack, onNavigate }: CreativeFeed
               </div>
             ) : (
               <div className="grid gap-5 xl:grid-cols-[430px_minmax(0,1fr)]">
-                <section className="rounded-2xl border border-slate-200/90 bg-white/75 p-5 shadow-sm shadow-slate-200/70 ring-1 ring-white/70">
+                <section className="cf-panel rounded-2xl border border-slate-200/90 bg-white/75 p-5 shadow-sm shadow-slate-200/70 ring-1 ring-white/70">
               <h2 className="mb-4 text-base font-black text-slate-900">本次仿写需求</h2>
               <div className="space-y-3">
                 <input
@@ -940,7 +949,7 @@ export default function CreativeFeedingPage({ onBack, onNavigate }: CreativeFeed
                   ref={generateButtonRef}
                   onClick={() => void handleGenerate()}
                   disabled={isGenerating || isAnalyzingImage || Boolean(paintingImage && !imageAnalysis.trim())}
-                  className="flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-slate-900 text-sm font-black text-white shadow-md transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
+                  className="cf-primary-btn flex h-12 w-full cursor-pointer items-center justify-center gap-2 rounded-2xl bg-slate-900 text-sm font-black text-white shadow-md transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   {isGenerating || isAnalyzingImage ? <Loader2 className="size-4 animate-spin" /> : <Sparkles className="size-4" />}
                   {isAnalyzingImage ? '等待图片分析完成' : isGenerating ? '正在仿写' : paintingImage && !imageAnalysis.trim() ? '请先完成图片分析' : '生成爆款开头'}
@@ -956,7 +965,7 @@ export default function CreativeFeedingPage({ onBack, onNavigate }: CreativeFeed
               </div>
                 </section>
 
-                <section ref={generateResultSectionRef} className="rounded-2xl border border-slate-200/90 bg-white/75 p-5 shadow-sm shadow-slate-200/70 ring-1 ring-white/70">
+                <section ref={generateResultSectionRef} className="cf-panel rounded-2xl border border-slate-200/90 bg-white/75 p-5 shadow-sm shadow-slate-200/70 ring-1 ring-white/70">
               <div className="mb-4 flex items-center justify-between">
                 <div>
                   <h2 className="text-base font-black">仿写结果</h2>
@@ -1062,7 +1071,7 @@ export default function CreativeFeedingPage({ onBack, onNavigate }: CreativeFeed
 
       {detailOpening && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4 backdrop-blur-sm">
-          <div className="max-h-[88vh] w-full max-w-3xl overflow-hidden rounded-3xl bg-white shadow-2xl">
+          <div className="cf-modal max-h-[88vh] w-full max-w-3xl overflow-hidden rounded-3xl bg-white shadow-2xl">
             <div className="flex items-start justify-between gap-4 border-b border-slate-100 px-5 py-4">
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
@@ -1179,7 +1188,7 @@ export default function CreativeFeedingPage({ onBack, onNavigate }: CreativeFeed
                     ? "bg-emerald-500 shadow-lg shadow-emerald-200"
                     : detailCopyStatus === 'error'
                       ? "bg-red-500 shadow-lg shadow-red-200"
-                      : "bg-slate-900 hover:bg-slate-800"
+                      : "cf-primary-btn bg-slate-900 hover:bg-slate-800"
                 )}
               >
                 {detailCopyStatus === 'done' ? <CheckSquare className="size-4" /> : <Copy className="size-4" />}
@@ -1196,7 +1205,7 @@ export default function CreativeFeedingPage({ onBack, onNavigate }: CreativeFeed
 
       {isSettingsOpen && settingsDraft && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4 backdrop-blur-sm">
-          <div className="max-h-[88vh] w-full max-w-4xl overflow-hidden rounded-3xl bg-white shadow-2xl">
+          <div className="cf-modal max-h-[88vh] w-full max-w-4xl overflow-hidden rounded-3xl bg-white shadow-2xl">
             <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
               <div>
                 <h2 className="text-lg font-black">业务设定</h2>
@@ -1225,7 +1234,7 @@ export default function CreativeFeedingPage({ onBack, onNavigate }: CreativeFeed
               <button onClick={() => { setSettingsDraft(settings); setIsSettingsOpen(false); }} className="h-10 rounded-full px-5 text-sm font-black text-slate-500 hover:bg-slate-100">
                 取消
               </button>
-              <button onClick={() => void saveSettings()} disabled={isSavingSettings} className="flex h-10 items-center gap-2 rounded-full bg-slate-900 px-5 text-sm font-black text-white disabled:opacity-60">
+              <button onClick={() => void saveSettings()} disabled={isSavingSettings} className="cf-primary-btn flex h-10 cursor-pointer items-center gap-2 rounded-full bg-slate-900 px-5 text-sm font-black text-white disabled:opacity-60">
                 {isSavingSettings && <Loader2 className="size-4 animate-spin" />}
                 保存设定
               </button>

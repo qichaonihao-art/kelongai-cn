@@ -3,6 +3,7 @@ import { motion } from 'motion/react';
 import ModuleQuickNav, { type ModuleId } from '@/src/components/ModuleQuickNav';
 import HomeBackButton from '@/src/components/HomeBackButton';
 import { BorderBeam } from '@/src/components/LightBeamEffects';
+import './glacier-entry.css';
 
 interface CreativeSelectPageProps {
   onBack: () => void;
@@ -15,11 +16,11 @@ interface CreativeSelectPageProps {
 }
 
 const tools = [
-  { id: 'video' as const, title: '视频创作', icon: Video, surface: 'border-[#b6d2be] bg-[#dcecdf] hover:bg-[#d3e7d8]', iconColor: 'bg-[#add2b8] text-[#1d5033]', titleColor: 'text-[#214a32]', beamFrom: '#2d7a4f', beamTo: '#7cc49b' },
-  { id: 'clip' as const, title: '镜头截取', icon: Scissors, surface: 'border-[#b8d3e2] bg-[#dfedf5] hover:bg-[#d5e7f1]', iconColor: 'bg-[#b4d5e6] text-[#275872]', titleColor: 'text-[#2c5267]', beamFrom: '#2c6d8e', beamTo: '#7ab6d6' },
-  { id: 'copy' as const, title: '文案创作', icon: FileText, surface: 'border-[#ddcbb1] bg-[#f2e8d8] hover:bg-[#ecdfcc]', iconColor: 'bg-[#dfc69f] text-[#674624]', titleColor: 'text-[#62472d]', beamFrom: '#a97437', beamTo: '#e0b882' },
-  { id: 'voice-transfer' as const, title: '音色转移', icon: AudioLines, surface: 'border-[#cfc1df] bg-[#ece5f4] hover:bg-[#e5daef]', iconColor: 'bg-[#cdb9df] text-[#50396d]', titleColor: 'text-[#55436a]', beamFrom: '#6d4c93', beamTo: '#b596d6' },
-  { id: 'copy-transfer' as const, title: '文案转移', icon: FileAudio, surface: 'border-[#b1d3ca] bg-[#dceee9] hover:bg-[#d1e7e0]', iconColor: 'bg-[#afd8cb] text-[#235d4e]', titleColor: 'text-[#25594d]', beamFrom: '#247a63', beamTo: '#6ec4ad' },
+  { id: 'video' as const, tone: 'green' as const, title: '视频创作', icon: Video, surface: 'border-[#b6d2be] bg-[#dcecdf] hover:bg-[#d3e7d8]', iconColor: 'bg-[#add2b8] text-[#1d5033]', titleColor: 'text-[#214a32]', beamFrom: '#10946d', beamTo: '#62d9b4' },
+  { id: 'clip' as const, tone: 'blue' as const, title: '镜头截取', icon: Scissors, surface: 'border-[#b8d3e2] bg-[#dfedf5] hover:bg-[#d5e7f1]', iconColor: 'bg-[#b4d5e6] text-[#275872]', titleColor: 'text-[#2c5267]', beamFrom: '#165cd4', beamTo: '#62b8ff' },
+  { id: 'copy' as const, tone: 'amber' as const, title: '文案创作', icon: FileText, surface: 'border-[#ddcbb1] bg-[#f2e8d8] hover:bg-[#ecdfcc]', iconColor: 'bg-[#dfc69f] text-[#674624]', titleColor: 'text-[#62472d]', beamFrom: '#cf7a12', beamTo: '#f7c46c' },
+  { id: 'voice-transfer' as const, tone: 'purple' as const, title: '音色转移', icon: AudioLines, surface: 'border-[#cfc1df] bg-[#ece5f4] hover:bg-[#e5daef]', iconColor: 'bg-[#cdb9df] text-[#50396d]', titleColor: 'text-[#55436a]', beamFrom: '#6b46c1', beamTo: '#b694f8' },
+  { id: 'copy-transfer' as const, tone: 'teal' as const, title: '文案转移', icon: FileAudio, surface: 'border-[#b1d3ca] bg-[#dceee9] hover:bg-[#d1e7e0]', iconColor: 'bg-[#afd8cb] text-[#235d4e]', titleColor: 'text-[#25594d]', beamFrom: '#0b838a', beamTo: '#5ed6d8' },
 ];
 
 export default function CreativeSelectPage({
@@ -34,11 +35,11 @@ export default function CreativeSelectPage({
   };
 
   return (
-    <div className="min-h-screen bg-[#f7f8f6] text-[#253630]">
-      <header className="sticky top-0 z-30 flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-white/90 px-4 py-2 backdrop-blur-md md:px-6">
+    <div className="glacier-entry-page min-h-screen bg-[#f7f8f6] text-[#253630]">
+      <header className="glacier-entry-toolbar sticky top-0 z-30 flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-white/90 px-4 py-2 backdrop-blur-md md:px-6">
         <div className="flex min-w-0 flex-wrap items-center gap-2.5">
           <HomeBackButton onClick={onBack} />
-          <ModuleQuickNav current="creative" onNavigate={onNavigate} />
+          <ModuleQuickNav current="creative" onNavigate={onNavigate} className="glacier-nav" />
         </div>
       </header>
 
@@ -47,7 +48,7 @@ export default function CreativeSelectPage({
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.35, ease: 'easeOut' }}
-          className="mb-8 border-b border-[#dbe4df] pb-5 text-[29px] font-semibold tracking-[-0.025em] text-[#213d34] sm:mb-9 sm:text-[32px]"
+          className="glacier-entry-heading mb-8 border-b border-[#dbe4df] pb-5 text-[29px] font-semibold tracking-[-0.025em] text-[#213d34] sm:mb-9 sm:text-[32px]"
         >
           创意创作
         </motion.h1>
@@ -69,6 +70,7 @@ export default function CreativeSelectPage({
               <motion.button
                 key={tool.id}
                 type="button"
+                data-tone={tool.tone}
                 onClick={actions[tool.id]}
                 variants={{
                   hidden: { opacity: 0, y: 44, scale: 0.92, filter: 'blur(10px)' },
@@ -86,7 +88,7 @@ export default function CreativeSelectPage({
                   transition: { type: 'spring', stiffness: 300, damping: 20 },
                 }}
                 whileTap={{ scale: 0.985 }}
-                className={`group relative overflow-hidden flex min-h-[152px] flex-col items-start justify-between rounded-[14px] border p-5 text-left shadow-[0_8px_18px_-14px_rgba(29,57,48,0.35)] transition-[background-color,box-shadow] duration-200 hover:shadow-[0_16px_28px_-18px_rgba(29,57,48,0.35)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3d8660] focus-visible:ring-offset-2 sm:min-h-[164px] sm:p-6 ${index < 3 ? 'sm:col-span-2' : 'sm:col-span-3'} ${tool.surface}`}
+                className={`glacier-entry-card group relative overflow-hidden flex min-h-[152px] cursor-pointer flex-col items-start justify-between rounded-[14px] border p-5 text-left shadow-[0_8px_18px_-14px_rgba(29,57,48,0.35)] transition-[background-color,border-color,box-shadow] duration-200 hover:shadow-[0_16px_28px_-18px_rgba(29,57,48,0.35)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1565be] focus-visible:ring-offset-2 sm:min-h-[164px] sm:p-6 ${index < 3 ? 'sm:col-span-2' : 'sm:col-span-3'} ${tool.surface}`}
               >
                 <BorderBeam
                   trigger="hover"
@@ -95,8 +97,8 @@ export default function CreativeSelectPage({
                   borderWidth={1.75}
                   duration={3}
                 />
-                <span className={`flex size-11 items-center justify-center rounded-[11px] ${tool.iconColor}`}><Icon className="size-[21px]" strokeWidth={1.75} /></span>
-                <span className={`text-[18px] font-semibold tracking-[-0.018em] ${tool.titleColor}`}>{tool.title}</span>
+                <span className={`glacier-entry-icon flex size-11 items-center justify-center rounded-[11px] ${tool.iconColor}`}><Icon className="size-[21px]" strokeWidth={1.75} /></span>
+                <span className={`glacier-entry-title text-[18px] font-semibold tracking-[-0.018em] ${tool.titleColor}`}>{tool.title}</span>
               </motion.button>
             );
           })}

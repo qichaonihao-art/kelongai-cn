@@ -1,0 +1,164 @@
+/* Glacier Blue 2.0 scoped to ModelLearningPage only. */
+.model-learning {
+  --stats-ink: #102945;
+  --stats-secondary: #324f70;
+  --stats-muted: #506985;
+  --stats-panel: #f9fdfff0;
+  --stats-inset: #eff7ff;
+  --stats-raised: #e3f0fc;
+  --stats-line: #c7dff3;
+  --stats-line-subtle: #deecf8;
+  --stats-cyan: #105ec6;
+  --stats-cyan-hover: #0d4ea8;
+  --stats-tint: #e9f4ff;
+  --glacier-surface: linear-gradient(145deg, #fffffffa, #f6fcffda);
+  --glacier-shadow: 0 9px 22px -14px #225da348, 0 2px 5px #1d5c9b09, inset 0 1px #fff;
+  --glacier-primary: linear-gradient(120deg, #104ac1, #0965ce 65%, #097ead);
+  --learning-accent: linear-gradient(118deg, #174ecb, #0874d2);
+  --learning-group: linear-gradient(125deg, #ffffffa8, #ecfaff7a);
+  background:
+    linear-gradient(132deg, transparent 64%, #ffffff38 64.1%, transparent 78%) top / 100% 38rem no-repeat,
+    radial-gradient(ellipse 65% 36rem at 98% 4rem, #bceaff, transparent),
+    radial-gradient(ellipse 68% 41rem at 3% 8rem, #d3e6ff, transparent),
+    linear-gradient(#effaff, #e6f2ff 64rem, #f3f9ff);
+}
+
+/* Sticky top bar */
+.model-learning .stats-toolbar {
+  background: linear-gradient(100deg, #ffffffed, #f2faffeb);
+  border-color: #fff;
+  box-shadow: 0 3px 16px #1d55920c;
+}
+
+.model-learning .stats-heading-icon {
+  background: var(--learning-accent);
+  box-shadow: 0 5px 13px -6px #105fbda8, inset 0 1px 1px #ffffff50;
+}
+
+/* Segmented tabs with fluid pill */
+.model-learning .stats-tabs {
+  --g2-fluid-radius: 9px;
+  background: linear-gradient(180deg, rgba(227, 241, 254, 0.85), rgba(239, 248, 255, 0.92));
+  border-color: rgba(255, 255, 255, 0.92);
+  box-shadow: inset 0 1.5px 3px rgba(24, 82, 148, 0.08), 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+.model-learning .stats-tabs .stats-tab-active {
+  background: var(--learning-accent);
+  box-shadow: 0 5px 13px -6px #105fbda8, inset 0 1px 1px #ffffff50;
+}
+
+/* Learning reference usage banner: light frosted glacier group so primary KPI card below stands out */
+.model-learning .learning-usage-hero {
+  --stats-ink: #102945;
+  --stats-secondary: #324f70;
+  --stats-muted: #506985;
+  --stats-cyan: #105ec6;
+  --stats-panel: #ffffffd8;
+  --stats-line: #c7dff3;
+  --stats-line-subtle: #deecf8;
+  border-color: #ffffffea;
+  border-radius: 20px;
+  background: var(--learning-group);
+  color: var(--stats-ink);
+  box-shadow: var(--glacier-shadow);
+}
+
+.model-learning .learning-usage-hero summary:focus-visible {
+  outline-color: #1565be !important;
+}
+
+/* Overview 4 KPI cards */
+.model-learning .stats-kpis > button:not(.stats-primary-kpi) {
+  border-color: #ffffffdc;
+  border-radius: 18px;
+  background: var(--glacier-surface);
+  box-shadow: var(--glacier-shadow);
+}
+
+.model-learning .stats-kpis > button:not(.stats-primary-kpi):hover {
+  border-color: #9dc6ea;
+  box-shadow: 0 11px 24px -15px #1e5ea866, 0 2px 6px #1d5c9b0d, inset 0 1px #fff;
+}
+
+.model-learning .stats-kpis > button:not(.stats-primary-kpi)[aria-pressed="true"] {
+  border-color: #5b9ad6;
+  background: linear-gradient(150deg, #f8fcff, #e8f4ff);
+  box-shadow: 0 0 0 1px #5b9ad6, 0 9px 22px -14px #225da348, inset 0 1px #fff;
+}
+
+/* Primary KPI card: 累计学习样本 */
+.model-learning .stats-kpis .stats-primary-kpi {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border-color: #ffffff80;
+  border-radius: 18px;
+  background: var(--glacier-primary);
+  color: #fff;
+  box-shadow: 0 12px 24px -12px #125ac58c, inset 0 1px #ffffff5c;
+}
+
+.model-learning .stats-kpis .stats-primary-kpi::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    repeating-radial-gradient(ellipse 72% 80% at 110% 119%, transparent 0 6px, #bcfaff4a 7px, transparent 8px),
+    radial-gradient(ellipse at 106% 84%, #3bcfff88, transparent 58%);
+  mask-image: linear-gradient(110deg, transparent 35%, #000);
+}
+
+.model-learning .stats-kpis .stats-primary-kpi:hover {
+  border-color: #ffffffb3;
+  box-shadow: 0 15px 28px -12px #125ac5a6, inset 0 1px #ffffff75;
+}
+
+.model-learning .stats-kpis .stats-primary-kpi[aria-pressed="true"] {
+  border-color: #ffffffcc;
+  background: var(--glacier-primary);
+  box-shadow: 0 14px 28px -12px #104fc0b0, 0 0 0 1px #ffffff88, inset 0 1px #ffffff70;
+}
+
+/* Glass cards & record list */
+.model-learning .stats-glass-card {
+  border-color: #ffffffdf;
+  background: var(--glacier-surface);
+  box-shadow: var(--glacier-shadow);
+}
+
+.model-learning article {
+  background: var(--glacier-surface);
+  border-color: #ffffffdf;
+  box-shadow: var(--glacier-shadow);
+}
+
+.model-learning article:hover {
+  border-color: #b5d5f0;
+}
+
+/* Filter pills */
+.model-learning section button[aria-pressed="true"].rounded-full:not([class*="amber"]) {
+  border-color: transparent;
+  background: var(--learning-accent);
+  color: #fff;
+  box-shadow: 0 4px 10px -5px #105fbda8, inset 0 1px #ffffff40;
+}
+
+/* Inputs & selects */
+.model-learning :is(input, select, textarea) {
+  background-color: #f5faff;
+}
+
+.model-learning :is(input, select, textarea):focus {
+  background-color: #ffffff;
+  box-shadow: 0 0 0 3px #1763db1a;
+}
+
+/* Dialog / Drawer */
+.model-learning .glacier-dialog {
+  background: linear-gradient(160deg, #ebf7ff, #fff 32%);
+  border-color: #ffffff;
+}

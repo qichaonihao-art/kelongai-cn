@@ -36,6 +36,7 @@
   box-shadow: 0 5px 13px -6px #105fbda8, inset 0 1px 1px #ffffff50;
 }
 .usage-stats .stats-tabs {
+  --g2-fluid-radius: 9px;
   background: #ecf5fe;
   border-color: var(--stats-line-subtle);
 }
