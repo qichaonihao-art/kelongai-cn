@@ -19,6 +19,7 @@ import {
 import { Button } from "@/src/components/ui/button";
 import { type ModuleId } from "@/src/components/ModuleQuickNav";
 import ModuleTopBar from "@/src/components/ModuleTopBar";
+import "./voice-cloning.css";
 import SiteFooter from "@/src/components/SiteFooter";
 import { Input } from "@/src/components/ui/input";
 import { Label } from "@/src/components/ui/label";
@@ -1276,7 +1277,7 @@ export default function VoiceCloningPage({ onBack, onNavigate }: VoiceCloningPag
   }
 
   return (
-    <div className="min-h-screen bg-background flex flex-col">
+    <div className="voice-cloning-v2 min-h-screen bg-background flex flex-col">
       <input
         ref={fileInputRef}
         type="file"
@@ -1418,8 +1419,9 @@ export default function VoiceCloningPage({ onBack, onNavigate }: VoiceCloningPag
             <div className="p-6 space-y-4"
             >
               <div
+                data-done={uploadStatus === 'done' ? 'true' : undefined}
                 className={cn(
-                  "border-2 border-dashed rounded-2xl p-10 flex flex-col items-center justify-center transition-all duration-300",
+                  "vc-dropzone border-2 border-dashed rounded-2xl p-10 flex flex-col items-center justify-center transition-all duration-300",
                   uploadStatus === 'done'
                     ? "border-emerald-200 bg-emerald-50/30"
                     : "border-indigo-300 bg-indigo-50/20",
@@ -1438,7 +1440,7 @@ export default function VoiceCloningPage({ onBack, onNavigate }: VoiceCloningPag
                     <p className="text-[11px] text-slate-400 mt-2 text-center max-w-sm leading-5"
                     >{platformAudioGuide}</p>
                     <button
-                      className="mt-5 h-9 rounded-full px-6 text-xs font-bold bg-slate-900 text-white hover:bg-slate-800 shadow-md transition-all"
+                      className="vc-primary-btn mt-5 h-9 cursor-pointer rounded-full px-6 text-xs font-bold bg-slate-900 text-white hover:bg-slate-800 shadow-md transition-all"
                       onClick={() =>
                         fileInputRef.current?.click()}
                     >
@@ -1470,7 +1472,7 @@ export default function VoiceCloningPage({ onBack, onNavigate }: VoiceCloningPag
                     </p>
                     {uploadedAudioUrl && (
                       <button
-                        className="mt-3 h-9 rounded-full px-5 text-xs font-bold bg-slate-900 text-white hover:bg-slate-800 shadow-md transition-all flex items-center justify-center gap-2"
+                        className="vc-primary-btn mt-3 h-9 cursor-pointer rounded-full px-5 text-xs font-bold bg-slate-900 text-white hover:bg-slate-800 shadow-md transition-all flex items-center justify-center gap-2"
                         onClick={handleTogglePreview}
                       >
                         {isPreviewPlaying ? (
@@ -1536,7 +1538,7 @@ export default function VoiceCloningPage({ onBack, onNavigate }: VoiceCloningPag
                 />
               </div>
               <button
-                className="w-full h-11 rounded-full text-sm font-bold bg-slate-900 hover:bg-slate-800 text-white shadow-lg shadow-slate-900/15 transition-all active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+                className="vc-primary-btn w-full h-11 cursor-pointer rounded-full text-sm font-bold bg-slate-900 hover:bg-slate-800 text-white shadow-lg shadow-slate-900/15 transition-all active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
                 disabled={uploadStatus !== 'done' || cloneStatus === 'processing' || isVolcSlotFull}
                 onClick={handleCloneVoice}
               >
@@ -1783,7 +1785,7 @@ export default function VoiceCloningPage({ onBack, onNavigate }: VoiceCloningPag
 
               {/* Generate button */}
               <button
-                className="w-full h-11 rounded-full text-sm font-bold bg-indigo-600 hover:bg-indigo-700 text-white shadow-lg shadow-indigo-500/20 transition-all active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+                className="vc-primary-btn w-full h-11 cursor-pointer rounded-full text-sm font-bold bg-indigo-600 hover:bg-indigo-700 text-white shadow-lg shadow-indigo-500/20 transition-all active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
                 disabled={!isVoiceReady || generateStatus === 'generating' || !inputText.trim()}
                 onClick={handleGenerateAudio}
               >
@@ -1938,12 +1940,12 @@ export default function VoiceCloningPage({ onBack, onNavigate }: VoiceCloningPag
               animate={{ x: 0 }}
               exit={{ x: '100%' }}
               transition={{ type: 'tween', ease: 'easeInOut', duration: 0.38 }}
-              className="fixed inset-y-0 right-0 z-50 flex w-full max-w-[480px] flex-col border-l border-white/40 bg-white/20 backdrop-blur-2xl shadow-[0_0_60px_rgba(0,0,0,0.3)]"
+              className="vc-drawer fixed inset-y-0 right-0 z-50 flex w-full max-w-[480px] flex-col border-l border-white/40 bg-white/20 backdrop-blur-2xl shadow-[0_0_60px_rgba(0,0,0,0.3)]"
             >
               {/* Header */}
-              <div className="flex items-center justify-between gap-4 px-5 py-3 bg-white/40 backdrop-blur-xl border-b border-white/30">
+              <div className="vc-drawer-head flex items-center justify-between gap-4 px-5 py-3 bg-white/40 backdrop-blur-xl border-b border-white/30">
                 <div className="flex items-center gap-3">
-                  <div className="flex size-8 items-center justify-center rounded-lg bg-slate-900 text-white shadow-md">
+                  <div className="vc-drawer-icon flex size-8 items-center justify-center rounded-lg bg-slate-900 text-white shadow-md">
                     <History className="size-4" />
                   </div>
                   <div>

@@ -4,6 +4,7 @@ import { ArrowLeft, Check, CheckCheck, CheckCircle2, ChevronLeft, ChevronRight, 
 import { cn } from '@/src/lib/utils';
 import { type ModuleId } from '@/src/components/ModuleQuickNav';
 import ModuleTopBar from '@/src/components/ModuleTopBar';
+import './video-library.css';
 import {
   createVideoLibraryCategory,
   deleteVideoLibraryCategory,
@@ -555,7 +556,7 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
     if (categoryId === 'ornament') return 'border-transparent bg-gradient-to-r from-amber-500 to-orange-500 text-white shadow-md shadow-amber-500/25';
     if (categoryId === 'sticker') return 'border-transparent bg-gradient-to-r from-emerald-500 to-teal-500 text-white shadow-md shadow-emerald-500/25';
     if (categoryId === 'hanging') return 'border-transparent bg-gradient-to-r from-sky-500 to-blue-600 text-white shadow-md shadow-sky-500/25';
-    if (categoryId === ALL_CATEGORY_ID) return 'border-transparent bg-slate-900 text-white shadow-md shadow-slate-900/20';
+    if (categoryId === ALL_CATEGORY_ID) return 'vl-cat-all-active border-transparent bg-slate-900 text-white shadow-md shadow-slate-900/20';
     if (categoryId === OTHER_CATEGORY_ID) return 'border-transparent bg-slate-700 text-white shadow-md shadow-slate-700/20';
     return 'border-transparent bg-gradient-to-r from-violet-500 to-purple-600 text-white shadow-md shadow-violet-500/25';
   }
@@ -626,7 +627,7 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
         <button type="button" onClick={() => setSelectedCategoryId(ALL_CATEGORY_ID)} className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-black text-slate-600 hover:bg-slate-50">
           查看全部
         </button>
-        <button type="button" onClick={() => { setError(''); setNewFolderDraft(selectedCategoryId !== ALL_CATEGORY_ID && selectedCategoryId !== OTHER_CATEGORY_ID ? activeCategoryLabel : ''); setIsFolderOpen(true); }} className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2 text-xs font-black text-white hover:bg-slate-800">
+        <button type="button" onClick={() => { setError(''); setNewFolderDraft(selectedCategoryId !== ALL_CATEGORY_ID && selectedCategoryId !== OTHER_CATEGORY_ID ? activeCategoryLabel : ''); setIsFolderOpen(true); }} className="vl-primary-btn inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2 text-xs font-black text-white hover:bg-slate-800">
           <Plus className="size-3.5" />新建文件夹
         </button>
       </div>
@@ -634,7 +635,7 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
   ) : (
     <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
       {visibleFolders.map((folder) => (
-        <div key={folder} className="group relative flex aspect-[1.35] flex-col items-center justify-center rounded-2xl border border-slate-200 bg-white p-4 text-center shadow-sm transition-all hover:-translate-y-0.5 hover:border-sky-300 hover:shadow-md">
+        <div key={folder} data-recent={recentFolders.has(folder) ? 'true' : undefined} className="vl-folder-card group relative flex aspect-[1.35] flex-col items-center justify-center rounded-2xl border border-slate-200 bg-white p-4 text-center shadow-sm transition-all hover:-translate-y-0.5 hover:border-sky-300 hover:shadow-md">
           {(folderUnreadCounts.get(folder) || 0) > 0 && (
             <span className="absolute right-3 top-3 flex min-w-6 h-6 items-center justify-center rounded-full bg-red-500 px-1.5 text-[10px] font-black text-white shadow-sm">
               {(folderUnreadCounts.get(folder) || 0) > 99 ? '99+' : folderUnreadCounts.get(folder)}
@@ -1431,7 +1432,7 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
   }
 
   return (
-    <div className="min-h-screen bg-slate-100 text-slate-900">
+    <div className="video-library-v2 min-h-screen bg-slate-100 text-slate-900">
       {notice && (
         <div
           role="status"
@@ -1481,7 +1482,7 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
         }
       />
       <main className="px-3 py-4 md:px-6">
-      <section className="mx-auto max-w-7xl rounded-2xl border border-white/80 bg-white/90 p-3 shadow-sm md:p-4">
+      <section className="vl-bar mx-auto max-w-7xl rounded-2xl border border-white/80 bg-white/90 p-3 shadow-sm md:p-4">
         {error && (
           <div className={cn('flex items-center justify-between gap-3 rounded-2xl bg-red-50 px-4 py-2.5 text-xs font-bold text-red-600', (selectedFolder || isFolderHome) && 'mb-3')}>
             <span>{error}</span>
@@ -1576,10 +1577,10 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
         )}
         {selectedFolder && (
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-            <button type="button" onClick={() => setSelectedFolder('')} className="inline-flex h-11 shrink-0 whitespace-nowrap items-center justify-center gap-2 rounded-xl border-2 border-slate-800 bg-slate-900 px-4 text-sm font-black text-white shadow-sm transition-all hover:-translate-y-0.5 hover:bg-slate-800 hover:shadow-md">
+            <button type="button" onClick={() => setSelectedFolder('')} className="vl-primary-btn inline-flex h-11 shrink-0 cursor-pointer whitespace-nowrap items-center justify-center gap-2 rounded-xl border-2 border-slate-800 bg-slate-900 px-4 text-sm font-black text-white shadow-sm transition-all hover:-translate-y-0.5 hover:bg-slate-800 hover:shadow-md">
               <ArrowLeft className="size-4" />返回文件夹
             </button>
-            <div role="group" aria-label="素材类型" className="grid flex-1 grid-cols-2 gap-2 rounded-2xl bg-slate-100 p-1.5">
+            <div role="group" aria-label="素材类型" className="vl-role-track grid flex-1 grid-cols-2 gap-2 rounded-2xl bg-slate-100 p-1.5">
               {([
                 { id: 'regular', label: '普通素材', description: '轻剪均分到镜头2～6', icon: Film },
                 { id: 'shot-one', label: '镜头一', description: '轻剪全部放入镜头1', icon: Video },
@@ -1725,7 +1726,7 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
 
       {isUploadOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4" onMouseDown={() => !isUploading && setIsUploadOpen(false)}>
-          <div className="w-full max-w-lg rounded-3xl border border-white/80 bg-white p-6 shadow-2xl" onMouseDown={(event) => event.stopPropagation()}>
+          <div className="vl-modal w-full max-w-lg rounded-3xl border border-white/80 bg-white p-6 shadow-2xl" onMouseDown={(event) => event.stopPropagation()}>
             <div className="flex items-center justify-between">
               <div>
                 <h2 className="text-xl font-black">批量上传共享视频</h2>
@@ -1762,11 +1763,11 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
         </div>
       )}
 
-      {isFolderOpen && <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4" onMouseDown={() => setIsFolderOpen(false)}><div className="w-full max-w-sm rounded-3xl border border-white/80 bg-white p-6 shadow-2xl" onMouseDown={(event) => event.stopPropagation()}><div className="flex items-center justify-between"><h2 className="text-xl font-black">新建文件夹</h2><button type="button" onClick={() => setIsFolderOpen(false)} className="rounded-xl p-2 text-slate-400 hover:bg-slate-100"><X className="size-5" /></button></div><input autoFocus value={newFolderDraft} onChange={(event) => setNewFolderDraft(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') void handleCreateFolder(); }} placeholder="例如：富贵牡丹挂画" className="mt-5 h-11 w-full rounded-2xl border border-slate-200 bg-slate-50 px-3 text-sm font-bold outline-none focus:border-sky-300 focus:bg-white" /><button type="button" onClick={() => void handleCreateFolder()} className="mt-4 w-full rounded-2xl bg-slate-900 py-3 text-sm font-black text-white hover:bg-slate-800">创建文件夹</button></div></div>}
+      {isFolderOpen && <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4" onMouseDown={() => setIsFolderOpen(false)}><div className="vl-modal w-full max-w-sm rounded-3xl border border-white/80 bg-white p-6 shadow-2xl" onMouseDown={(event) => event.stopPropagation()}><div className="flex items-center justify-between"><h2 className="text-xl font-black">新建文件夹</h2><button type="button" onClick={() => setIsFolderOpen(false)} className="rounded-xl p-2 text-slate-400 hover:bg-slate-100"><X className="size-5" /></button></div><input autoFocus value={newFolderDraft} onChange={(event) => setNewFolderDraft(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') void handleCreateFolder(); }} placeholder="例如：富贵牡丹挂画" className="mt-5 h-11 w-full rounded-2xl border border-slate-200 bg-slate-50 px-3 text-sm font-bold outline-none focus:border-sky-300 focus:bg-white" /><button type="button" onClick={() => void handleCreateFolder()} className="vl-primary-btn mt-4 w-full cursor-pointer rounded-2xl bg-slate-900 py-3 text-sm font-black text-white hover:bg-slate-800">创建文件夹</button></div></div>}
 
       {isCategoryModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4" onMouseDown={() => setIsCategoryModalOpen(false)}>
-          <div className="w-full max-w-md rounded-3xl border border-white/80 bg-white p-6 shadow-2xl" onMouseDown={(event) => event.stopPropagation()}>
+          <div className="vl-modal w-full max-w-md rounded-3xl border border-white/80 bg-white p-6 shadow-2xl" onMouseDown={(event) => event.stopPropagation()}>
             <div className="flex items-center justify-between">
               <div>
                 <h2 className="text-lg font-black text-slate-900">管理款式类别</h2>
@@ -1804,7 +1805,7 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
                 type="button"
                 disabled={isSavingCategory}
                 onClick={() => void handleAddCategory()}
-                className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-slate-900 py-2.5 text-xs font-black text-white hover:bg-slate-800 disabled:opacity-50"
+                className="vl-primary-btn inline-flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-slate-900 py-2.5 text-xs font-black text-white hover:bg-slate-800 disabled:opacity-50"
               >
                 {isSavingCategory ? <Loader2 className="size-4 animate-spin" /> : <Plus className="size-4" />}
                 {isSavingCategory ? '正在保存' : '添加类别（全设备同步）'}

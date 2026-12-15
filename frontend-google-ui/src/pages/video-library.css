@@ -1,0 +1,92 @@
+/* Glacier Blue 2.0 scoped strictly to VideoLibraryPage. */
+.video-library-v2 {
+  --g2-ink: #102945;
+  --g2-secondary: #324f70;
+  --g2-muted: #506985;
+  --g2-action: #105ec6;
+  --g2-inset: #eff7ff;
+  --g2-line: #c7dff3;
+  --g2-subtle: #deecf8;
+  --g2-green: #08745c;
+  --g2-green-tint: #e4f6f0;
+  --g2-green-line: #abdccf;
+  --g2-surface: linear-gradient(145deg, #fffffffa, #f6fcffda);
+  --g2-group: linear-gradient(125deg, #ffffffb8, #ecfaff88);
+  --g2-shadow: 0 9px 22px -14px #225da348, 0 2px 5px #1d5c9b09, inset 0 1px #fff;
+  --g2-accent: linear-gradient(118deg, #174ecb, #0874d2);
+  color: var(--g2-ink);
+  color-scheme: light;
+  background:
+    linear-gradient(132deg, transparent 64%, #ffffff38 64.1%, transparent 78%) top / 100% 38rem no-repeat,
+    radial-gradient(ellipse 65% 36rem at 98% 4rem, #bceaff, transparent),
+    radial-gradient(ellipse 68% 41rem at 3% 8rem, #d3e6ff, transparent),
+    linear-gradient(#effaff, #e6f2ff 64rem, #f3f9ff);
+}
+
+/* Top category filter / folder toolbar bar */
+.video-library-v2 .vl-bar {
+  border-color: #ffffffea;
+  background: var(--g2-group);
+  box-shadow: var(--g2-shadow);
+}
+
+/* Primary Glacier 2.0 buttons & active "全部" category pill */
+.video-library-v2 .vl-primary-btn,
+.video-library-v2 .vl-cat-all-active {
+  border-color: transparent !important;
+  background: var(--g2-accent) !important;
+  color: #ffffff !important;
+  box-shadow: 0 7px 16px -7px rgba(16, 95, 189, 0.62), inset 0 1px 1px rgba(255, 255, 255, 0.42) !important;
+}
+
+.video-library-v2 .vl-primary-btn:hover:not(:disabled) {
+  filter: brightness(1.05);
+}
+
+/* Folder cards */
+.video-library-v2 .vl-folder-card {
+  border-color: #ffffffea;
+  background: var(--g2-surface);
+  box-shadow: var(--g2-shadow);
+}
+
+.video-library-v2 .vl-folder-card:hover {
+  border-color: #9dc6ea;
+  box-shadow: 0 14px 28px -14px rgba(24, 98, 186, 0.4), 0 2px 6px rgba(29, 92, 155, 0.08), inset 0 1px #fff;
+}
+
+.video-library-v2 .vl-folder-card[data-recent="true"] {
+  border-color: #d0efe4;
+  background: linear-gradient(148deg, #fffffffa 22%, #eefbf6eb 100%);
+}
+
+.video-library-v2 .vl-folder-card[data-recent="true"]:hover {
+  border-color: #9ddbc5;
+}
+
+/* Folder view shot-role segment track */
+.video-library-v2 .vl-role-track {
+  border: 1px solid #d2e6f7;
+  background: linear-gradient(180deg, rgba(227, 241, 254, 0.85), rgba(239, 248, 255, 0.92));
+  box-shadow: inset 0 1px 2px rgba(24, 82, 148, 0.08);
+}
+
+/* Modals */
+.video-library-v2 .vl-modal {
+  border-color: #ffffff;
+  background: linear-gradient(160deg, #ebf7ff, #ffffff 34%);
+  box-shadow: 0 26px 80px -30px #123b6dbb, inset 0 1px #fff;
+}
+
+/* Inputs inside modals */
+.video-library-v2 :is(input:not([type="checkbox"]):not([type="file"]), textarea) {
+  border-color: var(--g2-line);
+  background-color: #f5faff;
+  color: var(--g2-ink);
+}
+
+.video-library-v2 :is(input:not([type="checkbox"]):not([type="file"]), textarea):focus {
+  border-color: var(--g2-action);
+  background-color: #ffffff;
+  box-shadow: 0 0 0 3px #1763db1a;
+}
