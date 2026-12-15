@@ -23,6 +23,8 @@ import {
 import { motion, AnimatePresence } from "motion/react";
 import { type ModuleId } from "@/src/components/ModuleQuickNav";
 import ModuleTopBar from "@/src/components/ModuleTopBar";
+import GlacierFluidTabs from "@/src/components/GlacierFluidTabs";
+import "./image-generation.css";
 import NanoArtworkEditor from "@/src/components/NanoArtworkEditor";
 import NanoLayerResult from "@/src/components/NanoLayerResult";
 import { artworkResultUrl, downloadArtwork, getArtworkText, NANO_MODEL_ID, NANO_PRICES, NANO_UPSCALE_TIERS, nanoUpscaleOptions, nanoUpscaleQuote, nanoYuan, renderArtworkPng, type NanoTier, type NanoUpscaleTier } from "@/src/lib/nanoArtwork";
@@ -1126,10 +1128,10 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
 
   const welcomeScreen = (
     <div className="flex min-h-[60vh] flex-col items-center justify-center px-4 py-10">
-      <div className="mb-5 flex size-14 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-600 to-violet-600 text-white shadow-[0_10px_28px_-6px_rgba(99,102,241,0.5)]">
+      <div className="ig-welcome-icon mb-5 flex size-14 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-600 to-violet-600 text-white shadow-[0_10px_28px_-6px_rgba(99,102,241,0.5)]">
         <Sparkles className="size-7" strokeWidth={1.8} />
       </div>
-      <h1 className="mb-6 text-xl font-semibold tracking-tight text-slate-900">图片生成</h1>
+      <h1 className="mb-6 text-xl font-semibold tracking-tight text-(--g2-ink)">图片生成</h1>
 
       <div className="grid w-full max-w-2xl gap-2.5 sm:grid-cols-2">
         {EXAMPLE_PROMPTS.map((p, i) => (
@@ -1140,7 +1142,7 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
               setPrompt(p);
               textareaRef.current?.focus();
             }}
-            className="group cursor-pointer rounded-xl border border-slate-200/80 bg-white/90 px-4 py-3.5 text-left text-xs leading-5 text-slate-600 shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition-all hover:border-indigo-300 hover:bg-white hover:text-slate-900 hover:shadow-[0_6px_18px_-8px_rgba(79,70,229,0.2)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/30"
+            className="ig-example-card group cursor-pointer rounded-xl border border-slate-200/80 bg-white/90 px-4 py-3.5 text-left text-xs leading-5 text-slate-600 shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition-all hover:border-indigo-300 hover:bg-white hover:text-slate-900 hover:shadow-[0_6px_18px_-8px_rgba(79,70,229,0.2)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1565be]/30"
           >
             <span className="line-clamp-2">{p}</span>
           </button>
@@ -1441,7 +1443,7 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
   });
 
   const inputArea = (
-    <div className="shrink-0 border-t border-slate-200/80 bg-white/90 px-4 py-3.5 backdrop-blur-md">
+    <div className="ig-input-bar shrink-0 border-t border-slate-200/80 bg-white/90 px-4 py-3.5 backdrop-blur-md">
       <div className="mx-auto max-w-4xl">
         {error && (
           <div
@@ -1464,7 +1466,7 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
         {/* 紧凑参数条：模型切换 + 比例弹出选择器 + 分段出图模式/分辨率 + 已选参考图 */}
         <div className="mb-2.5 flex flex-wrap items-center gap-2.5">
           {/* 模型切换 */}
-          <div className="inline-flex rounded-xl bg-slate-100/90 p-0.5 ring-1 ring-slate-200/60" role="tablist" aria-label="选择生图模型">
+          <GlacierFluidTabs activeKey={modelFamily} className="ig-model-tabs inline-flex rounded-xl bg-slate-100/90 p-0.5 ring-1 ring-slate-200/60" role="tablist" aria-label="选择生图模型">
             {IMAGE_MODELS.map((opt) => {
               const isSelected = modelFamily === opt.value;
               return (
@@ -1473,6 +1475,7 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
                   type="button"
                   role="tab"
                   aria-selected={isSelected}
+                  data-fluid-active={isSelected ? 'true' : undefined}
                   onClick={() => handleSwitchModelFamily(opt.value)}
                   title={opt.description}
                   className={cn(
@@ -1483,11 +1486,11 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
                   )}
                 >
                   <span>{opt.label}</span>
-                  <span className="text-[10px] font-medium opacity-65">{opt.badge}</span>
+                  <span className="text-[10px] font-medium opacity-75">{opt.badge}</span>
                 </button>
               );
             })}
-          </div>
+          </GlacierFluidTabs>
 
           {/* 比例弹出选择器 */}
           <div ref={ratioMenuRef} className="relative">
@@ -1836,7 +1839,7 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
                 'flex size-9 cursor-pointer items-center justify-center rounded-xl transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40',
                 isSubmitting || isProcessingImages || !prompt.trim()
                   ? 'cursor-not-allowed bg-slate-200/80 text-slate-400'
-                  : 'bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-[0_4px_12px_-4px_rgba(79,70,229,0.55)] hover:from-indigo-500 hover:to-violet-500'
+                  : 'ig-send-btn bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-[0_4px_12px_-4px_rgba(79,70,229,0.55)] hover:from-indigo-500 hover:to-violet-500'
               )}
               title="发送生成（Enter）"
             >
@@ -1858,7 +1861,7 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
   );
 
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-[#f7f8fc] text-slate-900">
+    <div className="image-gen-v2 flex h-screen flex-col overflow-hidden bg-[#f7f8fc] text-slate-900">
       {/* 下载进度悬浮条 */}
       {downloadProgress && (
         <div
@@ -1978,7 +1981,7 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
               animate={{ width: 260, opacity: 1 }}
               exit={{ width: 0, opacity: 0 }}
               transition={{ duration: 0.2 }}
-              className="shrink-0 overflow-hidden border-r border-slate-200/80 bg-slate-50/70"
+              className="ig-sidebar shrink-0 overflow-hidden border-r border-slate-200/80 bg-slate-50/70"
             >
               <div className="h-full w-[260px]">{sidebarContent}</div>
             </motion.aside>
@@ -1986,7 +1989,7 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
         </AnimatePresence>
 
         {/* Main Content */}
-        <main className="flex flex-1 flex-col overflow-hidden bg-[#f7f8fc] bg-[radial-gradient(ellipse_75%_40%_at_50%_-10%,rgba(99,102,241,0.08),transparent)]">
+        <main className="ig-main flex flex-1 flex-col overflow-hidden bg-[#f7f8fc] bg-[radial-gradient(ellipse_75%_40%_at_50%_-10%,rgba(99,102,241,0.08),transparent)]">
           {/* Scrollable Area */}
           <div ref={scrollRef} className="flex-1 overflow-y-auto">
             <div className="mx-auto max-w-4xl px-4 pb-6">
