@@ -64,6 +64,34 @@
   border-color: #9ddbc5;
 }
 
+/* Overlimit (>= 100 videos) soft amber warning state */
+.video-library-v2 .vl-folder-card[data-overlimit="true"] {
+  border-color: #f0d39d;
+  background: linear-gradient(148deg, #fffffffa 24%, #fff8eaeb 100%);
+  box-shadow: 0 10px 24px -14px rgba(176, 108, 22, 0.3), 0 2px 5px rgba(176, 108, 22, 0.06), inset 0 1px #fff;
+}
+
+.video-library-v2 .vl-folder-card[data-overlimit="true"]:hover {
+  border-color: #e4b868;
+  box-shadow: 0 14px 28px -14px rgba(176, 108, 22, 0.42), 0 2px 6px rgba(176, 108, 22, 0.08), inset 0 1px #fff;
+}
+
+.video-library-v2 .vl-overlimit-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: calc(100% - 46px);
+  border-radius: 999px;
+  border: 1px solid #eed29d;
+  background: linear-gradient(180deg, rgba(255, 251, 240, 0.96), rgba(255, 243, 219, 0.96));
+  padding: 2px 8px;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.4;
+  color: #9a580c;
+  box-shadow: 0 3px 10px -5px rgba(176, 108, 22, 0.45), inset 0 1px #ffffff;
+}
+
 /* Folder view shot-role segment track */
 .video-library-v2 .vl-role-track {
   border: 1px solid #d2e6f7;
