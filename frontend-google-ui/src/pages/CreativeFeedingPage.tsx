@@ -18,8 +18,8 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import ModuleQuickNav, { type ModuleId } from "@/src/components/ModuleQuickNav";
-import HomeBackButton from "@/src/components/HomeBackButton";
+import { type ModuleId } from "@/src/components/ModuleQuickNav";
+import ModuleTopBar from "@/src/components/ModuleTopBar";
 import { cn } from "@/src/lib/utils";
 import {
   analyzeCreativePainting,
@@ -492,16 +492,19 @@ export default function CreativeFeedingPage({ onBack, onNavigate }: CreativeFeed
 
   return (
     <div className="creative-feeding min-h-screen bg-background text-slate-900">
-      <header className="cf-toolbar sticky top-0 z-30 flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-white/90 px-4 py-2 backdrop-blur-md md:px-6">
-        <div className="flex min-w-0 flex-wrap items-center gap-2.5">
-          <HomeBackButton onClick={onBack} />
-          <ModuleQuickNav current="feeding" onNavigate={onNavigate} className="glacier-nav" />
-        </div>
-        <div className="cf-title text-right">
-          <h1 className="text-sm font-black text-slate-800">创意喂养</h1>
-          <p className="text-[11px] font-semibold text-slate-400">装饰画爆款开头库</p>
-        </div>
-      </header>
+      <ModuleTopBar
+        current="feeding"
+        onBack={onBack}
+        onNavigate={onNavigate}
+        className="cf-toolbar"
+        subLeft={
+          <div className="cf-title flex items-center gap-2">
+            <h1 className="text-sm font-black text-slate-800">创意喂养</h1>
+            <span className="text-xs text-[#9cb8d4]">·</span>
+            <p className="text-xs font-semibold text-slate-400">装饰画爆款开头库</p>
+          </div>
+        }
+      />
 
       <main className="mx-auto w-full max-w-[1280px] px-6 py-6 pb-24">
         <section className="glass-card cf-shell overflow-hidden rounded-3xl border-white/80 shadow-glass">

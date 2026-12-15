@@ -42,7 +42,8 @@ import {
   RotateCcw,
 } from "lucide-react";
 import { Button } from "@/src/components/ui/button";
-import ModuleQuickNav, { type ModuleId } from "@/src/components/ModuleQuickNav";
+import { type ModuleId } from "@/src/components/ModuleQuickNav";
+import ModuleTopBar from "@/src/components/ModuleTopBar";
 import HomeBackButton from "@/src/components/HomeBackButton";
 import CreativeSubNav from "@/src/components/CreativeSubNav";
 import SiteFooter from "@/src/components/SiteFooter";
@@ -6125,10 +6126,11 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
         onChange={(event) => handleImageToVideoPaintingChange(event.target.files?.[0] || null)}
       />
 
-      <header className="sticky top-0 z-30 flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-white/90 px-4 py-2 backdrop-blur-md md:px-6">
-        <div className="flex min-w-0 flex-wrap items-center gap-2.5">
-          <HomeBackButton onClick={onBack} />
-          <ModuleQuickNav current="creative" onNavigate={onNavigate} />
+      <ModuleTopBar
+        current="creative"
+        onBack={onBack}
+        onNavigate={onNavigate}
+        subLeft={
           <CreativeSubNav
             current="video"
             onSwitchVideo={() => {}}
@@ -6137,33 +6139,33 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
             onSwitchVoiceTransfer={onSwitchToVoiceTransfer ?? (() => {})}
             onSwitchCopyTransfer={onSwitchToCopyTransfer ?? (() => {})}
           />
-        </div>
-        <div className="flex items-center gap-4">
-          <div className="flex items-center">
+        }
+        subRight={
+          <>
             <button
               type="button"
               onClick={handleCreateNewSession}
               disabled={isLoading}
-              className="inline-flex h-9 items-center gap-1.5 rounded-full border border-slate-200 bg-white px-4 text-xs font-bold text-slate-600 transition-colors hover:border-slate-300 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60"
+              className="glacier-bar-btn"
             >
               <Plus className="size-3.5" />
               新建对话
             </button>
-          </div>
-          <div className="flex items-center gap-2">
-            <div className={cn(
-              "size-2 rounded-full shadow-[0_0_8px_rgba(16,185,129,0.6)]",
-              configReachable && reverseApiConfigured ? "bg-emerald-500 animate-pulse" : "bg-amber-400"
-            )} />
-            <span className={cn(
-              "text-[10px] font-bold uppercase tracking-wider",
-              configReachable && reverseApiConfigured ? "text-emerald-600" : "text-amber-600"
-            )}>
-              {configReachable && reverseApiConfigured ? 'AI 在线' : '待配置'}
-            </span>
-          </div>
-        </div>
-      </header>
+            <div className="glacier-bar-pill">
+              <div className={cn(
+                "size-2 rounded-full shadow-[0_0_8px_rgba(16,185,129,0.6)]",
+                configReachable && reverseApiConfigured ? "bg-emerald-500 animate-pulse" : "bg-amber-400"
+              )} />
+              <span className={cn(
+                "text-[11px] font-bold tracking-wider",
+                configReachable && reverseApiConfigured ? "text-emerald-700" : "text-amber-700"
+              )}>
+                {configReachable && reverseApiConfigured ? 'AI 在线' : '待配置'}
+              </span>
+            </div>
+          </>
+        }
+      />
 
       <div
         ref={scrollRef}

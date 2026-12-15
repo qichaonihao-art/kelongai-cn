@@ -29,7 +29,8 @@ import {
   X,
 } from 'lucide-react';
 import HomeBackButton from '@/src/components/HomeBackButton';
-import ModuleQuickNav, { type ModuleId } from '@/src/components/ModuleQuickNav';
+import { type ModuleId } from '@/src/components/ModuleQuickNav';
+import ModuleTopBar from '@/src/components/ModuleTopBar';
 import CreativeSubNav from '@/src/components/CreativeSubNav';
 import { BorderBeam } from '@/src/components/LightBeamEffects';
 import { resolveCpExtract, type DouyinDownloadCandidate, type DouyinResolveResult } from '@/src/lib/douyin';
@@ -1446,10 +1447,11 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
   return (
     <div className="flex min-h-screen flex-col bg-[#f7f8fc] bg-[radial-gradient(ellipse_75%_40%_at_50%_-10%,rgba(99,102,241,0.09),transparent)] text-slate-900">
       {/* 顶部导航栏 */}
-      <header className="sticky top-0 z-30 flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-white/90 px-4 py-2 backdrop-blur-md md:px-6">
-        <div className="flex min-w-0 flex-wrap items-center gap-3">
-          <HomeBackButton onClick={onBack} />
-          <ModuleQuickNav current="creative" onNavigate={onNavigate} />
+      <ModuleTopBar
+        current="creative"
+        onBack={onBack}
+        onNavigate={onNavigate}
+        subLeft={
           <CreativeSubNav
             current="copy-transfer"
             onSwitchVideo={onSwitchToVideo}
@@ -1458,23 +1460,23 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
             onSwitchVoiceTransfer={onSwitchToVoiceTransfer}
             onSwitchCopyTransfer={() => {}}
           />
-        </div>
-
-        {/* 右侧精简状态胶囊 */}
-        <div className="hidden items-center gap-2 rounded-full border border-indigo-200/70 bg-indigo-50/60 px-3 py-1 text-xs font-medium text-indigo-900/80 sm:flex">
-          {activeRow ? (
-            <span className="flex items-center gap-1.5 font-semibold text-indigo-600">
-              <span className="size-1.5 animate-pulse rounded-full bg-indigo-500 motion-reduce:animate-none" />
-              {activeRow.stage}
-            </span>
-          ) : (
-            <span className="size-1.5 rounded-full bg-indigo-400" />
-          )}
-          <span className="tabular-nums">已完成 {doneCount}/{rows.length}</span>
-          {reviewCount > 0 && <span className="font-semibold text-amber-600 tabular-nums">· 待确认 {reviewCount}</span>}
-          {failedCount > 0 && <span className="font-semibold text-rose-600 tabular-nums">· 失败 {failedCount}</span>}
-        </div>
-      </header>
+        }
+        subRight={
+          <div className="glacier-bar-pill hidden sm:inline-flex">
+            {activeRow ? (
+              <span className="flex items-center gap-1.5 font-semibold text-[#105ec6]">
+                <span className="size-1.5 animate-pulse rounded-full bg-[#105ec6] motion-reduce:animate-none" />
+                {activeRow.stage}
+              </span>
+            ) : (
+              <span className="size-1.5 rounded-full bg-sky-400" />
+            )}
+            <span className="tabular-nums">已完成 {doneCount}/{rows.length}</span>
+            {reviewCount > 0 && <span className="font-semibold text-amber-700 tabular-nums">· 待确认 {reviewCount}</span>}
+            {failedCount > 0 && <span className="font-semibold text-rose-700 tabular-nums">· 失败 {failedCount}</span>}
+          </div>
+        }
+      />
 
       <main className="mx-auto w-full max-w-5xl flex-1 space-y-5 px-4 pb-20 pt-6 md:px-6">
         {/* 极简页头 */}

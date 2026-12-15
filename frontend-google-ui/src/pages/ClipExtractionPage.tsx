@@ -1,8 +1,8 @@
 import { noteUsageAction } from '../lib/usageTelemetry';
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { Check, ChevronDown, Copy, Download, Film, KeyRound, Link2, LoaderCircle, Pause, Play, Scissors, Settings, ShieldCheck, Sparkles, Upload, WandSparkles, X } from 'lucide-react';
-import HomeBackButton from '@/src/components/HomeBackButton';
-import ModuleQuickNav, { type ModuleId } from '@/src/components/ModuleQuickNav';
+import { type ModuleId } from '@/src/components/ModuleQuickNav';
+import ModuleTopBar from '@/src/components/ModuleTopBar';
 import CreativeSubNav from '@/src/components/CreativeSubNav';
 import { extractCpTranscript, extractCpTranscriptStream, resolveCpExtract, type DouyinDownloadCandidate, type DouyinResolveResult } from '@/src/lib/douyin';
 import { cn } from '@/src/lib/utils';
@@ -1181,14 +1181,17 @@ export default function ClipExtractionPage({
         const file = event.target.files?.[0];
         if (file) uploadFile(file);
       }} />
-      <header className="sticky top-0 z-30 flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-white/90 px-4 py-2 backdrop-blur-md md:px-6">
-        <div className="flex min-w-0 flex-wrap items-center gap-2.5">
-          <HomeBackButton onClick={onBack} />
-          <ModuleQuickNav current="creative" onNavigate={onNavigate} />
+      <ModuleTopBar
+        current="creative"
+        onBack={onBack}
+        onNavigate={onNavigate}
+        subLeft={
           <CreativeSubNav current="clip" onSwitchVideo={onSwitchToVideo} onSwitchClip={() => {}} onSwitchCopy={onSwitchToCopy} onSwitchVoiceTransfer={onSwitchToVoiceTransfer ?? (() => {})} onSwitchCopyTransfer={onSwitchToCopyTransfer ?? (() => {})} />
-        </div>
-        <div className="hidden text-xs font-bold text-slate-500 sm:block">最大 1GB · 临时使用</div>
-      </header>
+        }
+        subRight={
+          <div className="glacier-bar-pill hidden sm:inline-flex">最大 1GB · 临时使用</div>
+        }
+      />
 
       <main className="relative mx-auto w-full max-w-6xl flex-1 p-4 md:p-6">
         <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">

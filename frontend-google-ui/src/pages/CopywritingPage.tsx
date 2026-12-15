@@ -30,8 +30,8 @@ import {
   Wand2,
   X,
 } from 'lucide-react';
-import ModuleQuickNav, { type ModuleId } from '@/src/components/ModuleQuickNav';
-import HomeBackButton from '@/src/components/HomeBackButton';
+import { type ModuleId } from '@/src/components/ModuleQuickNav';
+import ModuleTopBar from '@/src/components/ModuleTopBar';
 import CreativeSubNav from '@/src/components/CreativeSubNav';
 import { cn } from '@/src/lib/utils';
 import {
@@ -939,10 +939,11 @@ export default function CopywritingPage({
   return (
     <div className="flex min-h-screen flex-col bg-[#F6F7F9] text-slate-900">
       {/* Sticky Minimal Top Bar */}
-      <header className="sticky top-0 z-30 flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-white/90 px-4 py-2 backdrop-blur-md md:px-6">
-        <div className="flex min-w-0 flex-wrap items-center gap-2.5">
-          <HomeBackButton onClick={onBack} />
-          <ModuleQuickNav current="creative" onNavigate={onNavigate} />
+      <ModuleTopBar
+        current="creative"
+        onBack={onBack}
+        onNavigate={onNavigate}
+        subLeft={
           <CreativeSubNav
             current="copy"
             onSwitchVideo={onSwitchToVideo}
@@ -951,17 +952,19 @@ export default function CopywritingPage({
             onSwitchVoiceTransfer={onSwitchToVoiceTransfer}
             onSwitchCopyTransfer={onSwitchToCopyTransfer}
           />
-        </div>
-        <button
-          type="button"
-          onClick={() => onNavigate('learning')}
-          className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-teal-200 bg-teal-50/80 px-3 py-1 text-xs font-medium text-teal-800 transition-colors hover:bg-teal-100"
-        >
-          <Brain className="size-3.5" />
-          <span>团队大脑：{learningPreview?.totalReady || 0} 条记忆</span>
-          <ArrowUpRight className="size-3.5 opacity-70" />
-        </button>
-      </header>
+        }
+        subRight={
+          <button
+            type="button"
+            onClick={() => onNavigate('learning')}
+            className="glacier-bar-btn glacier-bar-btn-tint"
+          >
+            <Brain className="size-3.5" />
+            <span>团队大脑：{learningPreview?.totalReady || 0} 条记忆</span>
+            <ArrowUpRight className="size-3.5 opacity-70" />
+          </button>
+        }
+      />
 
       <main className="mx-auto w-full max-w-[1380px] flex-1 px-4 py-6 md:px-6">
         {/* Editorial Header + Product Type Switcher */}

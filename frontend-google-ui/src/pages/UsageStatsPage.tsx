@@ -35,7 +35,8 @@ import GlacierFluidTabs from '../components/GlacierFluidTabs';
 import GlacierDialog from '../components/GlacierDialog';
 import UsageInsightsPanel from '../components/UsageInsightsPanel';
 import HomeBackButton from '../components/HomeBackButton';
-import ModuleQuickNav, { type ModuleId } from '../components/ModuleQuickNav';
+import { type ModuleId } from '../components/ModuleQuickNav';
+import ModuleTopBar from '../components/ModuleTopBar';
 import {
   fetchErrorStats,
   fetchPricingConfig,
@@ -388,39 +389,37 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
   return (
     <div className="stats-console usage-stats min-h-dvh">
       {/* Top Header */}
-      <header className="stats-toolbar sticky top-0 z-30 flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-(--stats-line) bg-(--stats-panel) px-4 py-2 backdrop-blur-md md:px-6">
-        <div className="flex min-w-0 flex-wrap items-center gap-2.5">
-          <HomeBackButton onClick={onBack} />
-          {onNavigate && <ModuleQuickNav current="collection" onNavigate={onNavigate} className="glacier-nav" />}
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex overflow-hidden rounded-lg border border-(--stats-cyan) shadow-2xs">
-              <button
-                type="button"
-                disabled={exporting}
-                onClick={() => void exportDiagnostics()}
-                className="inline-flex cursor-pointer items-center gap-1.5 bg-(--stats-cyan) px-3 py-1.5 text-xs font-semibold text-(--stats-on-accent) transition-colors hover:bg-(--stats-cyan-hover) disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                <Copy className="size-3.5" />
-                {exporting ? '整理中…' : '一键复制诊断包'}
-              </button>
-              <button
-                type="button"
-                disabled={exporting}
-                onClick={() => void exportDiagnostics(true)}
-                title="直接下载 JSON 诊断包"
-                aria-label="下载诊断包"
-                className="inline-flex cursor-pointer items-center gap-1 border-l border-(--stats-line) bg-(--stats-tint) px-2.5 py-1.5 text-xs font-semibold text-(--stats-cyan) transition-colors hover:bg-(--stats-raised) disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                <Download className="size-3.5" />
-                <span className="hidden md:inline">下载</span>
-              </button>
-            </div>
+      <ModuleTopBar
+        current="collection"
+        onBack={onBack}
+        onNavigate={onNavigate}
+        className="stats-toolbar"
+        subLeft={
+          <>
+            <button
+              type="button"
+              disabled={exporting}
+              onClick={() => void exportDiagnostics()}
+              className="glacier-bar-btn-primary"
+            >
+              <Copy className="size-3.5" />
+              {exporting ? '整理中…' : '一键复制诊断包'}
+            </button>
+            <button
+              type="button"
+              disabled={exporting}
+              onClick={() => void exportDiagnostics(true)}
+              title="直接下载 JSON 诊断包"
+              aria-label="下载诊断包"
+              className="glacier-bar-btn glacier-bar-btn-tint"
+            >
+              <Download className="size-3.5" />
+              <span>下载诊断包</span>
+            </button>
             <button
               type="button"
               onClick={openPricingModal}
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-(--stats-line) bg-(--stats-tint) px-3 py-1.5 text-xs font-semibold text-(--stats-cyan) transition-colors duration-150 hover:bg-(--stats-raised) focus:outline-none focus:ring-2 focus:ring-(--stats-cyan)/30"
+              className="glacier-bar-btn glacier-bar-btn-tint"
             >
               <SlidersHorizontal className="h-3.5 w-3.5" />
               单价配置
@@ -432,13 +431,14 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
                 setInsightsRefreshNonce((n) => n + 1);
               }}
               disabled={loading}
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-(--stats-line) bg-(--stats-panel) px-3 py-1.5 text-xs font-semibold text-(--stats-secondary) transition-colors duration-150 hover:border-(--stats-sky) hover:text-(--stats-cyan) disabled:opacity-50"
+              className="glacier-bar-btn"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
               刷新
             </button>
-        </div>
-      </header>
+          </>
+        }
+      />
       {exportNotice && (
         <div role="status" className="mx-auto max-w-[74rem] px-4 pt-3 sm:px-6">
           <div className="flex items-center justify-between gap-2 rounded-xl border border-(--stats-line) bg-(--stats-tint) px-3.5 py-2 text-xs font-medium text-(--stats-cyan)">

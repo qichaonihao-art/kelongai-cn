@@ -2,8 +2,8 @@ import VideoLibraryThumbnail from '../components/VideoLibraryThumbnail';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Check, CheckCheck, CheckCircle2, ChevronLeft, ChevronRight, Download, Film, Folder, FolderCog, FolderInput, FolderOpen, FolderPlus, Loader2, Pause, Pencil, Play, Plus, RefreshCw, RotateCw, Square, Tag, Trash2, Upload, Video, X } from 'lucide-react';
 import { cn } from '@/src/lib/utils';
-import ModuleQuickNav, { type ModuleId } from '@/src/components/ModuleQuickNav';
-import HomeBackButton from '@/src/components/HomeBackButton';
+import { type ModuleId } from '@/src/components/ModuleQuickNav';
+import ModuleTopBar from '@/src/components/ModuleTopBar';
 import {
   createVideoLibraryCategory,
   deleteVideoLibraryCategory,
@@ -1444,41 +1444,42 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
           </div>
         </div>
       )}
-      <header className="sticky top-0 z-30 flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-white/90 px-4 py-2 backdrop-blur-md md:px-6">
-        <div className="flex min-w-0 flex-wrap items-center gap-2.5">
-          <HomeBackButton onClick={onBack} />
-          <ModuleQuickNav current="video-library" onNavigate={onNavigate} />
-        </div>
-        <div className="flex shrink-0 items-center gap-2">
-          <button
-            type="button"
-            onClick={() => void refresh()}
-            className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border border-sky-200 bg-sky-50 px-3 text-xs font-semibold text-sky-700 shadow-2xs transition-all hover:border-sky-300 hover:bg-sky-100"
-            title="刷新素材库"
-          >
-            <RotateCw className={cn('size-3.5', isRefreshing && 'animate-spin')} strokeWidth={2.2} />
-            <span>刷新</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => void handleMarkAllRead()}
-            disabled={isMarkingAllRead || unreadVideoIds.size === 0}
-            className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 shadow-2xs transition-all hover:border-slate-300 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-45"
-            title="将视频素材库中所有未读视频标为已读"
-          >
-            {isMarkingAllRead ? <Loader2 className="size-3.5 animate-spin" /> : <CheckCheck className="size-3.5 text-emerald-600" strokeWidth={2.2} />}
-            <span className="hidden sm:inline">全部标为已读</span><span className="sm:hidden">全部已读</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => { setError(''); setNewFolderDraft(''); setIsFolderOpen(true); }}
-            className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 text-xs font-semibold text-white shadow-2xs transition-all hover:bg-slate-800"
-          >
-            <FolderPlus className="size-3.5" strokeWidth={2.2} />
-            <span>新建文件夹</span>
-          </button>
-        </div>
-      </header>
+      <ModuleTopBar
+        current="video-library"
+        onBack={onBack}
+        onNavigate={onNavigate}
+        subLeft={
+          <>
+            <button
+              type="button"
+              onClick={() => void refresh()}
+              className="glacier-bar-btn glacier-bar-btn-tint"
+              title="刷新素材库"
+            >
+              <RotateCw className={cn('size-3.5', isRefreshing && 'animate-spin')} strokeWidth={2.2} />
+              <span>刷新</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleMarkAllRead()}
+              disabled={isMarkingAllRead || unreadVideoIds.size === 0}
+              className="glacier-bar-btn"
+              title="将视频素材库中所有未读视频标为已读"
+            >
+              {isMarkingAllRead ? <Loader2 className="size-3.5 animate-spin" /> : <CheckCheck className="size-3.5 text-emerald-600" strokeWidth={2.2} />}
+              <span className="hidden sm:inline">全部标为已读</span><span className="sm:hidden">全部已读</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => { setError(''); setNewFolderDraft(''); setIsFolderOpen(true); }}
+              className="glacier-bar-btn-primary"
+            >
+              <FolderPlus className="size-3.5" strokeWidth={2.2} />
+              <span>新建文件夹</span>
+            </button>
+          </>
+        }
+      />
       <main className="px-3 py-4 md:px-6">
       <section className="mx-auto max-w-7xl rounded-2xl border border-white/80 bg-white/90 p-3 shadow-sm md:p-4">
         {error && (

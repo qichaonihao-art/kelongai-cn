@@ -30,7 +30,8 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import ModuleQuickNav, { type ModuleId } from '@/src/components/ModuleQuickNav';
+import { type ModuleId } from '@/src/components/ModuleQuickNav';
+import ModuleTopBar from '@/src/components/ModuleTopBar';
 import LearningReferenceReceipt, { type LearningReceipt } from '../components/LearningReferenceReceipt';
 import HomeBackButton from '@/src/components/HomeBackButton';
 
@@ -586,30 +587,32 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
   return (
     <div className="stats-console model-learning flex min-h-dvh flex-col">
       {/* Sticky Minimal Glass Top Bar */}
-      <header className="stats-toolbar sticky top-0 z-30 flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-(--stats-line-subtle) bg-(--stats-panel) px-4 py-2 backdrop-blur-md md:px-6">
-        <div className="flex min-w-0 flex-wrap items-center gap-3">
-          <HomeBackButton onClick={onBack} />
-          <ModuleQuickNav current="learning" onNavigate={onNavigate} className="glacier-nav" />
-        </div>
-        <div className="flex items-center gap-2.5">
-          <div className="flex min-h-7 items-center gap-1.5 rounded-full border border-(--stats-line-subtle) bg-(--stats-tint) px-2.5 text-xs font-medium text-(--stats-secondary)" role="status">
-            {data?.running ? <RefreshCw className="size-3 animate-spin text-(--stats-cyan)" aria-hidden="true" />
-              : data?.configured ? <span className="size-1.5 rounded-full bg-(--stats-green)" aria-hidden="true" />
-              : <Clock className="size-3" aria-hidden="true" />}
-            <span>{data?.running ? '后台提炼中' : data?.configured ? '空闲时自动学习' : loading ? '读取学习状态…' : data ? '自动学习待配置' : '学习状态暂不可用'}</span>
-          </div>
-          <button
-            type="button"
-            disabled={loading}
-            onClick={() => setRefresh((x) => x + 1)}
-            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-xl border border-(--stats-line) bg-(--stats-panel) px-3 text-xs font-medium text-(--stats-secondary) transition-colors hover:border-(--stats-line) hover:bg-(--stats-tint) hover:text-(--stats-cyan) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--stats-cyan)/30 disabled:cursor-not-allowed disabled:opacity-40"
-            aria-label="刷新学习记录"
-          >
-            <RefreshCw className={`size-3.5 ${loading ? 'animate-spin motion-reduce:animate-none' : ''}`} />
-            <span className="hidden sm:inline">刷新</span>
-          </button>
-        </div>
-      </header>
+      <ModuleTopBar
+        current="learning"
+        onBack={onBack}
+        onNavigate={onNavigate}
+        className="stats-toolbar"
+        subLeft={
+          <>
+            <div className="glacier-bar-pill" role="status">
+              {data?.running ? <RefreshCw className="size-3 animate-spin text-(--stats-cyan)" aria-hidden="true" />
+                : data?.configured ? <span className="size-1.5 rounded-full bg-(--stats-green)" aria-hidden="true" />
+                : <Clock className="size-3" aria-hidden="true" />}
+              <span>{data?.running ? '后台提炼中' : data?.configured ? '空闲时自动学习' : loading ? '读取学习状态…' : data ? '自动学习待配置' : '学习状态暂不可用'}</span>
+            </div>
+            <button
+              type="button"
+              disabled={loading}
+              onClick={() => setRefresh((x) => x + 1)}
+              className="glacier-bar-btn"
+              aria-label="刷新学习记录"
+            >
+              <RefreshCw className={`size-3.5 ${loading ? 'animate-spin motion-reduce:animate-none' : ''}`} />
+              <span>刷新</span>
+            </button>
+          </>
+        }
+      />
 
       <main className="mx-auto w-full max-w-[74rem] flex-1 space-y-5 px-4 pb-24 pt-6 md:px-6">
         {/* Page Header */}

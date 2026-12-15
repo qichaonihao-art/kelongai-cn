@@ -1,7 +1,7 @@
 import { AudioLines, FileAudio, FileText, Scissors, Video } from 'lucide-react';
 import { motion } from 'motion/react';
-import ModuleQuickNav, { type ModuleId } from '@/src/components/ModuleQuickNav';
-import HomeBackButton from '@/src/components/HomeBackButton';
+import { type ModuleId } from '@/src/components/ModuleQuickNav';
+import ModuleTopBar from '@/src/components/ModuleTopBar';
 import { BorderBeam } from '@/src/components/LightBeamEffects';
 import './glacier-entry.css';
 
@@ -36,12 +36,7 @@ export default function CreativeSelectPage({
 
   return (
     <div className="glacier-entry-page min-h-screen bg-[#f7f8f6] text-[#253630]">
-      <header className="glacier-entry-toolbar sticky top-0 z-30 flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-white/90 px-4 py-2 backdrop-blur-md md:px-6">
-        <div className="flex min-w-0 flex-wrap items-center gap-2.5">
-          <HomeBackButton onClick={onBack} />
-          <ModuleQuickNav current="creative" onNavigate={onNavigate} className="glacier-nav" />
-        </div>
-      </header>
+      <ModuleTopBar current="creative" onBack={onBack} onNavigate={onNavigate} className="glacier-entry-toolbar" />
 
       <main className="mx-auto w-full max-w-[58rem] px-4 pb-20 pt-14 sm:px-6 sm:pt-20 lg:pt-24">
         <motion.h1

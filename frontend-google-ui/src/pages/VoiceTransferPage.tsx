@@ -23,7 +23,8 @@ import {
   X,
 } from 'lucide-react';
 import HomeBackButton from '@/src/components/HomeBackButton';
-import ModuleQuickNav, { type ModuleId } from '@/src/components/ModuleQuickNav';
+import { type ModuleId } from '@/src/components/ModuleQuickNav';
+import ModuleTopBar from '@/src/components/ModuleTopBar';
 import CreativeSubNav from '@/src/components/CreativeSubNav';
 import { BorderBeam } from '@/src/components/LightBeamEffects';
 import './copy-transfer.css';
@@ -806,10 +807,11 @@ export default function VoiceTransferPage({
       />
 
       {/* 顶部导航栏 */}
-      <header className="sticky top-0 z-30 flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-white/90 px-4 py-2 backdrop-blur-md md:px-6">
-        <div className="flex min-w-0 flex-wrap items-center gap-3">
-          <HomeBackButton onClick={onBack} />
-          <ModuleQuickNav current="creative" onNavigate={onNavigate} />
+      <ModuleTopBar
+        current="creative"
+        onBack={onBack}
+        onNavigate={onNavigate}
+        subLeft={
           <CreativeSubNav
             current="voice-transfer"
             onSwitchVideo={onSwitchToVideo}
@@ -818,39 +820,39 @@ export default function VoiceTransferPage({
             onSwitchVoiceTransfer={() => {}}
             onSwitchCopyTransfer={onSwitchToCopyTransfer}
           />
-        </div>
-
-        {/* 右侧精简状态胶囊 */}
-        <div className="hidden items-center gap-2 rounded-full border border-violet-200/70 bg-violet-50/60 px-3 py-1 text-xs font-medium text-violet-900/80 sm:flex">
-          <span
-            className={cn(
-              'size-1.5 rounded-full',
-              isBusy
-                ? 'animate-pulse bg-violet-500 motion-reduce:animate-none'
-                : result
-                  ? 'bg-emerald-500'
-                  : source
-                    ? 'bg-violet-500'
-                    : 'bg-violet-300'
-            )}
-          />
-          <span className="tabular-nums">
-            {onlineLoading
-              ? '正在载入素材'
-              : uploadProgress !== null
-                ? `上传中 ${uploadProgress}%`
-                : stage === 'separating'
-                  ? '正在提取音色'
-                  : stage === 'synthesizing'
-                    ? '正在生成 MP3'
-                    : result
-                      ? 'MP3 已就绪'
-                      : source
-                        ? '原声已就绪'
-                        : '等待素材'}
-          </span>
-        </div>
-      </header>
+        }
+        subRight={
+          <div className="glacier-bar-pill hidden sm:inline-flex">
+            <span
+              className={cn(
+                'size-1.5 rounded-full',
+                isBusy
+                  ? 'animate-pulse bg-sky-500 motion-reduce:animate-none'
+                  : result
+                    ? 'bg-emerald-500'
+                    : source
+                      ? 'bg-sky-500'
+                      : 'bg-sky-300'
+              )}
+            />
+            <span className="tabular-nums">
+              {onlineLoading
+                ? '正在载入素材'
+                : uploadProgress !== null
+                  ? `上传中 ${uploadProgress}%`
+                  : stage === 'separating'
+                    ? '正在提取音色'
+                    : stage === 'synthesizing'
+                      ? '正在生成 MP3'
+                      : result
+                        ? 'MP3 已就绪'
+                        : source
+                          ? '原声已就绪'
+                          : '等待素材'}
+            </span>
+          </div>
+        }
+      />
 
       <main className="mx-auto w-full max-w-5xl flex-1 space-y-5 px-4 pb-20 pt-6 md:px-6">
         {/* 极简页头 */}

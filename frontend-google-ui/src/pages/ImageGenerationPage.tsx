@@ -21,11 +21,11 @@ import {
   ZoomIn,
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
-import ModuleQuickNav, { type ModuleId } from "@/src/components/ModuleQuickNav";
+import { type ModuleId } from "@/src/components/ModuleQuickNav";
+import ModuleTopBar from "@/src/components/ModuleTopBar";
 import NanoArtworkEditor from "@/src/components/NanoArtworkEditor";
 import NanoLayerResult from "@/src/components/NanoLayerResult";
 import { artworkResultUrl, downloadArtwork, getArtworkText, NANO_MODEL_ID, NANO_PRICES, NANO_UPSCALE_TIERS, nanoUpscaleOptions, nanoUpscaleQuote, nanoYuan, renderArtworkPng, type NanoTier, type NanoUpscaleTier } from "@/src/lib/nanoArtwork";
-import HomeBackButton from "@/src/components/HomeBackButton";
 import { cn } from "@/src/lib/utils";
 import "./copy-transfer.css";
 import {
@@ -1902,64 +1902,61 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
       )}
 
       {/* Top Header */}
-      <header className="sticky top-0 z-30 flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-white/90 px-4 py-2 backdrop-blur-md md:px-6">
-        <div className="flex min-w-0 flex-wrap items-center gap-2.5">
-          <HomeBackButton onClick={onBack} />
-          <ModuleQuickNav current="image" onNavigate={onNavigate} />
-        </div>
+      <ModuleTopBar
+        current="image"
+        onBack={onBack}
+        onNavigate={onNavigate}
+        subLeft={
+          <>
+            <button
+              type="button"
+              onClick={() => setShowSidebar((v) => !v)}
+              title={showSidebar ? '收起历史侧栏' : '展开历史侧栏'}
+              className={cn(
+                'glacier-bar-btn',
+                showSidebar && 'glacier-bar-btn-tint'
+              )}
+            >
+              <PanelLeft className="size-3.5" />
+              <span>{showSidebar ? '收起历史侧栏' : '展开历史侧栏'}</span>
+            </button>
 
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setShowSidebar((v) => !v)}
-            title={showSidebar ? '收起历史侧栏' : '展开历史侧栏'}
-            className={cn(
-              'flex size-8 cursor-pointer items-center justify-center rounded-lg border transition-colors',
-              showSidebar
-                ? 'border-indigo-200 bg-indigo-50/70 text-indigo-700'
-                : 'border-slate-200 bg-white text-slate-500 hover:bg-slate-50'
-            )}
-          >
-            <PanelLeft className="size-4" />
-          </button>
-
-          {supportsLocalDirectorySave() && (
-            <div className="group flex items-center">
-              <button
-                type="button"
-                onClick={() => void handlePickSaveDirectory()}
-                title={saveDirHandle ? `下载时自动按分辨率归类到 ${saveDirHandle.name}/1K、2K、4K、8K（点击更换目录）` : '选择本地目录，下载时自动按分辨率创建 1K/2K/4K/8K 文件夹'}
-                className={cn(
-                  'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors',
-                  saveDirHandle
-                    ? 'border-emerald-200/90 bg-emerald-50/70 text-emerald-800 hover:bg-emerald-100/70'
-                    : 'border-slate-200 bg-white text-slate-600 hover:border-indigo-200 hover:bg-indigo-50/50 hover:text-indigo-700'
-                )}
-              >
-                {saveDirHandle ? (
-                  <span className="ai-lamp-glow size-1.5 shrink-0 rounded-full bg-emerald-500" />
-                ) : (
-                  <FolderOpen className="size-3.5 text-slate-400" />
-                )}
-                <span className="max-w-[140px] truncate">
-                  {saveDirHandle ? `目录：${saveDirHandle.name}` : '设置保存目录'}
-                </span>
-              </button>
-              {saveDirHandle && (
+            {supportsLocalDirectorySave() && (
+              <div className="group flex items-center">
                 <button
                   type="button"
-                  aria-label="取消固定保存目录"
-                  title="取消固定保存目录"
-                  onClick={handleClearSaveDirectory}
-                  className="ml-1 flex size-6 cursor-pointer items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-rose-50 hover:text-rose-600"
+                  onClick={() => void handlePickSaveDirectory()}
+                  title={saveDirHandle ? `下载时自动按分辨率归类到 ${saveDirHandle.name}/1K、2K、4K、8K（点击更换目录）` : '选择本地目录，下载时自动按分辨率创建 1K/2K/4K/8K 文件夹'}
+                  className={cn(
+                    'glacier-bar-btn',
+                    saveDirHandle && '!border-emerald-200/90 !bg-emerald-50/80 !text-emerald-800 hover:!bg-emerald-100/70'
+                  )}
                 >
-                  <X className="size-3" />
+                  {saveDirHandle ? (
+                    <span className="ai-lamp-glow size-1.5 shrink-0 rounded-full bg-emerald-500" />
+                  ) : (
+                    <FolderOpen className="size-3.5 text-[#506985]" />
+                  )}
+                  <span className="max-w-[160px] truncate">
+                    {saveDirHandle ? `目录：${saveDirHandle.name}` : '设置保存目录'}
+                  </span>
                 </button>
-              )}
-            </div>
-          )}
-        </div>
-      </header>
+                {saveDirHandle && (
+                  <button
+                    type="button"
+                    aria-label="取消固定保存目录"
+                    title="取消固定保存目录"
+                    onClick={handleClearSaveDirectory}
+                    className="ml-1 flex size-6 cursor-pointer items-center justify-center rounded-full text-slate-400 transition-colors hover:bg-rose-50 hover:text-rose-600"
+                  >
+                    <X className="size-3" />
+                  </button>
+                )}
+              </div>
+            )}
+          </>
+        }
+      />
 
       {/* Config Warning */}
       {configStatus && (isSeedreamModel ? !configStatus.arkApiKey : !configStatus.gptImageApiKey) && (

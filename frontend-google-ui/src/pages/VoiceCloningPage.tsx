@@ -17,8 +17,8 @@ import {
   Pencil,
 } from "lucide-react";
 import { Button } from "@/src/components/ui/button";
-import ModuleQuickNav, { type ModuleId } from "@/src/components/ModuleQuickNav";
-import HomeBackButton from "@/src/components/HomeBackButton";
+import { type ModuleId } from "@/src/components/ModuleQuickNav";
+import ModuleTopBar from "@/src/components/ModuleTopBar";
 import SiteFooter from "@/src/components/SiteFooter";
 import { Input } from "@/src/components/ui/input";
 import { Label } from "@/src/components/ui/label";
@@ -1285,19 +1285,21 @@ export default function VoiceCloningPage({ onBack, onNavigate }: VoiceCloningPag
         onChange={(event) => handleFileSelect(event.target.files?.[0] || null)}
       />
 
-      <header className="sticky top-0 z-30 flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-white/90 px-4 py-2 backdrop-blur-md md:px-6">
-        <div className="flex min-w-0 flex-wrap items-center gap-2.5">
-          <HomeBackButton onClick={onBack} />
-          <ModuleQuickNav current="voice" onNavigate={onNavigate} />
-        </div>
-        <button
-          onClick={() => setIsMyVoicesOpen(true)}
-          className="flex items-center gap-2 h-9 rounded-full px-4 text-xs font-bold text-slate-600 bg-white/60 hover:bg-white border border-slate-200/80 shadow-sm hover:shadow-md transition-all duration-300"
-        >
-          <History className="size-3.5" />
-          我的音色
-        </button>
-      </header>
+      <ModuleTopBar
+        current="voice"
+        onBack={onBack}
+        onNavigate={onNavigate}
+        subLeft={
+          <button
+            type="button"
+            onClick={() => setIsMyVoicesOpen(true)}
+            className="glacier-bar-btn"
+          >
+            <History className="size-3.5" />
+            我的音色
+          </button>
+        }
+      />
 
       <main className="flex-1 max-w-3xl mx-auto w-full p-6 space-y-6 pb-24">
         {/* Config Panel */}

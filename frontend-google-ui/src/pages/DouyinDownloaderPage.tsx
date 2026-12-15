@@ -21,8 +21,9 @@ import {
   Tag,
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
-import ModuleQuickNav, { type ModuleId } from "@/src/components/ModuleQuickNav";
-import HomeBackButton from "@/src/components/HomeBackButton";
+import { type ModuleId } from "@/src/components/ModuleQuickNav";
+import ModuleTopBar from "@/src/components/ModuleTopBar";
+import GlacierFluidTabs from "@/src/components/GlacierFluidTabs";
 import { BorderBeam } from "@/src/components/LightBeamEffects";
 import SiteFooter from "@/src/components/SiteFooter";
 import { cn } from "@/src/lib/utils";
@@ -1254,12 +1255,7 @@ export default function DouyinDownloaderPage({ onBack, onNavigate }: DouyinDownl
   if (activeMode === 'menu') {
     return (
       <div className="glacier-entry-page min-h-screen bg-[#f7f8f6] text-[#253630]">
-        <header className="glacier-entry-toolbar sticky top-0 z-30 flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-white/90 px-4 py-2 backdrop-blur-md md:px-6">
-          <div className="flex min-w-0 flex-wrap items-center gap-2.5">
-            <HomeBackButton onClick={onBack} />
-            <ModuleQuickNav current="douyin" onNavigate={onNavigate} className="glacier-nav" />
-          </div>
-        </header>
+        <ModuleTopBar current="douyin" onBack={onBack} onNavigate={onNavigate} className="glacier-entry-toolbar" />
 
         <main className="mx-auto w-full max-w-[62rem] px-4 pb-20 pt-14 sm:px-6 sm:pt-20 lg:pt-24">
           <motion.h1
@@ -1333,45 +1329,41 @@ export default function DouyinDownloaderPage({ onBack, onNavigate }: DouyinDownl
 
   return (
     <div className="flex min-h-screen flex-col bg-[#f7f8fc] bg-[radial-gradient(ellipse_75%_40%_at_50%_-10%,rgba(99,102,241,0.09),transparent)] text-slate-900">
-      {/* Header（对齐创意创作子页面顶栏 + 胶囊子导航） */}
-      <header className="sticky top-0 z-30 flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-white/90 px-4 py-2 backdrop-blur-md md:px-6">
-        <div className="flex min-w-0 flex-wrap items-center gap-3">
-          <HomeBackButton onClick={() => setActiveMode('menu')} />
-          <ModuleQuickNav current="douyin" onNavigate={onNavigate} />
-          <div className="flex max-w-full shrink-0 items-center gap-0.5 overflow-x-auto rounded-full border border-slate-200 bg-slate-100/80 p-0.5">
+      {/* Header（统一冰川双层顶栏 + 冰川白玉流动子导航） */}
+      <ModuleTopBar
+        current="douyin"
+        onBack={() => setActiveMode('menu')}
+        onNavigate={onNavigate}
+        subLeft={
+          <GlacierFluidTabs activeKey={activeMode} className="glacier-sub-nav" role="navigation" aria-label="视频解析子功能">
             <button
               type="button"
               onClick={() => window.open('https://copy.aiqichao.xyz', '_blank', 'noopener,noreferrer')}
-              className="flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-3 text-xs font-bold text-slate-500 transition-all hover:text-slate-700"
             >
               <Download className="size-3.5" />
               在线视频下载
             </button>
             <button
               type="button"
+              aria-current={activeMode === 'link' ? 'page' : undefined}
+              data-fluid-active={activeMode === 'link' ? 'true' : undefined}
               onClick={() => setActiveMode('link')}
-              className={cn(
-                'flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-3 text-xs font-bold transition-all',
-                activeMode === 'link' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'
-              )}
             >
               <Link2 className="size-3.5" />
               在线文案提取
             </button>
             <button
               type="button"
+              aria-current={activeMode === 'local' ? 'page' : undefined}
+              data-fluid-active={activeMode === 'local' ? 'true' : undefined}
               onClick={() => setActiveMode('local')}
-              className={cn(
-                'flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-3 text-xs font-bold transition-all',
-                activeMode === 'local' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'
-              )}
             >
               <Upload className="size-3.5" />
               本地文案提取
             </button>
-          </div>
-        </div>
-      </header>
+          </GlacierFluidTabs>
+        }
+      />
 
       <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col space-y-5 px-4 pb-20 pt-6 md:px-6">
         {/* 错误提示 */}

@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { motion, useReducedMotion, useScroll } from 'motion/react';
 import { AlertCircle, ArrowDownUp, CalendarDays, Check, Clock3, Lightbulb, Pause, Pencil, Play, Plus, RefreshCw, Save, Trash2, X } from 'lucide-react';
-import ModuleQuickNav, { type ModuleId } from '@/src/components/ModuleQuickNav';
-import HomeBackButton from '@/src/components/HomeBackButton';
+import { type ModuleId } from '@/src/components/ModuleQuickNav';
+import ModuleTopBar from '@/src/components/ModuleTopBar';
 import GlacierDialog from '@/src/components/GlacierDialog';
 import '@/src/components/glacier-glass.css';
 import './team-timeline.css';
@@ -308,15 +308,16 @@ export default function TeamTimelinePage({ onBack, onNavigate }: TeamTimelinePag
 
   return (
     <div className="timeline-page">
-      <header className="timeline-topbar">
-        <div className="timeline-topnav">
-          <HomeBackButton onClick={onBack} />
-          <ModuleQuickNav current="timeline" onNavigate={onNavigate} />
-        </div>
-        <button type="button" className="timeline-button timeline-button-primary" onClick={() => openEditor()}>
-          <Plus size={16} aria-hidden="true" /> 新增轨迹
-        </button>
-      </header>
+      <ModuleTopBar
+        current="timeline"
+        onBack={onBack}
+        onNavigate={onNavigate}
+        subLeft={
+          <button type="button" className="glacier-bar-btn-primary" onClick={() => openEditor()}>
+            <Plus size={15} aria-hidden="true" /> 新增轨迹
+          </button>
+        }
+      />
 
       <main className="timeline-main">
         <section className="timeline-hero" aria-labelledby="timeline-title">
