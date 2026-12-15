@@ -16,9 +16,8 @@ interface ModuleTopBarProps {
 
 /**
  * Unified Glacier Blue 2.0 two-tier header for all 9 modules:
- * - Tier 1 is ALWAYS a single clean row: HomeBackButton + ModuleQuickNav.
- * - Tier 2 is rendered only when a module has sub-module navigation or module-level actions,
- *   eliminating random 1-row/2-row wrapping across different screen widths and modules.
+ * - Uses a 2-column grid (HomeBackButton | Navigation) so Tier 2 aligns pixel-perfectly
+ *   with the left edge of ModuleQuickNav on desktop, never wrapping Tier 1.
  */
 export default function ModuleTopBar({
   current,
@@ -32,16 +31,20 @@ export default function ModuleTopBar({
 
   return (
     <header className={`glacier-topbar ${className}`.trim()}>
-      <div className="glacier-topbar-primary">
-        <HomeBackButton onClick={onBack} />
-        {onNavigate && <ModuleQuickNav current={current} onNavigate={onNavigate} className="glacier-nav" />}
-      </div>
-      {hasSubBar && (
-        <div className="glacier-topbar-sub">
-          <div className="glacier-topbar-sub-left">{subLeft}</div>
-          {subRight && <div className="glacier-topbar-sub-right">{subRight}</div>}
+      <div className="glacier-topbar-grid">
+        <div className="glacier-topbar-home">
+          <HomeBackButton onClick={onBack} />
         </div>
-      )}
+        <div className="glacier-topbar-nav">
+          {onNavigate && <ModuleQuickNav current={current} onNavigate={onNavigate} className="glacier-nav" />}
+        </div>
+        {hasSubBar && (
+          <div className="glacier-topbar-sub-row">
+            <div className="glacier-topbar-sub-left">{subLeft}</div>
+            {subRight && <div className="glacier-topbar-sub-right">{subRight}</div>}
+          </div>
+        )}
+      </div>
     </header>
   );
 }

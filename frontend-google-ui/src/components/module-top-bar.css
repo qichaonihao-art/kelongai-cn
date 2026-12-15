@@ -10,37 +10,56 @@
   backdrop-filter: blur(14px);
 }
 
-/* Tier 1: Always single-row global module navigation (zero wrapping / zero height jump) */
-.glacier-topbar-primary {
-  display: flex;
+/* 2-column grid: col 1 = HomeBackButton, col 2 = ModuleQuickNav (row 1) & Tier 2 Sub-bar (row 2) */
+.glacier-topbar-grid {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
-  gap: 10px;
-  min-height: 52px;
+  column-gap: 10px;
+  row-gap: 8px;
   padding: 8px 16px;
 }
 
 @media (min-width: 768px) {
-  .glacier-topbar-primary {
+  .glacier-topbar-grid {
     padding: 8px 24px;
   }
 }
 
-/* Tier 2: Dedicated sub-module / module action bar, always cleanly separated */
-.glacier-topbar-sub {
+.glacier-topbar-home {
+  grid-column: 1;
+  grid-row: 1;
+  display: flex;
+  align-items: center;
+}
+
+.glacier-topbar-nav {
+  grid-column: 2;
+  grid-row: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+
+/* Tier 2: Aligns pixel-perfectly with the left edge of ModuleQuickNav on sm+ screens */
+.glacier-topbar-sub-row {
+  grid-column: 1 / -1;
+  grid-row: 2;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px 12px;
-  min-height: 44px;
-  padding: 6px 16px 8px;
-  border-top: 1px solid rgba(199, 223, 243, 0.55);
-  background: linear-gradient(180deg, rgba(242, 249, 255, 0.72), rgba(249, 253, 255, 0.86));
+  min-width: 0;
+  padding-top: 6px;
+  border-top: 1px solid rgba(199, 223, 243, 0.45);
 }
 
-@media (min-width: 768px) {
-  .glacier-topbar-sub {
-    padding: 6px 24px 8px;
+@media (min-width: 640px) {
+  .glacier-topbar-sub-row {
+    grid-column: 2;
+    padding-top: 2px;
+    border-top: none;
   }
 }
 
@@ -146,7 +165,7 @@
   color: #324f70;
 }
 
-/* Tier 2 Sub-module Fluid Navigation (Jade-White pill so it pairs cleanly under Tier 1 Glacier Blue pill) */
+/* Tier 2 Sub-module Fluid Navigation (Jade-White pill with crisp Glacier Blue active text) */
 .glacier-sub-nav {
   --g2-fluid-radius: 999px;
   display: inline-flex;
@@ -167,7 +186,7 @@
   display: none;
 }
 
-.glacier-sub-nav .glacier-fluid-pill {
+.glacier-fluid-track.glacier-sub-nav .glacier-fluid-pill {
   background: linear-gradient(180deg, #ffffff 0%, #f3faff 100%);
   border: 1px solid rgba(255, 255, 255, 0.96);
   box-shadow:
@@ -176,11 +195,11 @@
     inset 0 1px 1px #ffffff;
 }
 
-.glacier-sub-nav .glacier-fluid-glow {
+.glacier-fluid-track.glacier-sub-nav .glacier-fluid-glow {
   background: radial-gradient(ellipse at center, rgba(35, 146, 245, 0.34), rgba(35, 146, 245, 0.02) 72%);
 }
 
-.glacier-sub-nav > button {
+.glacier-fluid-track.glacier-sub-nav > button {
   display: inline-flex;
   height: 26px;
   flex-shrink: 0;
@@ -195,16 +214,14 @@
   white-space: nowrap;
 }
 
-.glacier-sub-nav > button:hover:not([data-fluid-active="true"]) {
+.glacier-fluid-track.glacier-sub-nav > button:hover:not([data-fluid-active="true"]) {
   color: #102945;
 }
 
-.glacier-sub-nav[data-fluid-ready="true"] > button[data-fluid-active="true"] {
+/* Higher specificity than .glacier-fluid-track so jade-white pill always renders deep glacier blue text */
+.glacier-fluid-track.glacier-sub-nav[data-fluid-ready="true"] > button[data-fluid-active="true"],
+.glacier-fluid-track.glacier-sub-nav[data-fluid-ready="true"] > button[data-fluid-active="true"]:hover {
   color: #105ec6 !important;
   font-weight: 600;
   text-shadow: none !important;
-}
-
-.glacier-sub-nav[data-fluid-ready="true"] > button[data-fluid-active="true"]:hover {
-  color: #105ec6 !important;
 }
