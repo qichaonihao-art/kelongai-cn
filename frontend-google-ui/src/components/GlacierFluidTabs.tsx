@@ -204,18 +204,38 @@ export default function GlacierFluidTabs({
     const track = trackRef.current;
     if (!track) return;
 
-    const ro = new ResizeObserver(() => {
+    let firstObserve = true;
+    const onGeometryChange = () => {
+      const s = stateRef.current;
+      if (s.raf) {
+        // Keep current glide alive and just refresh target coordinates
+        const target = findActiveButton();
+        if (target && target.offsetWidth > 0 && target.offsetHeight > 0) {
+          s.tx = target.offsetLeft;
+          s.ty = target.offsetTop;
+          s.tw = target.offsetWidth;
+          s.th = target.offsetHeight;
+        }
+        return;
+      }
       syncToTarget(false);
+    };
+
+    const ro = new ResizeObserver(() => {
+      if (firstObserve) {
+        firstObserve = false;
+        return;
+      }
+      onGeometryChange();
     });
     ro.observe(track);
     track.querySelectorAll(':scope > button').forEach((btn) => ro.observe(btn));
 
-    const onResize = () => syncToTarget(false);
-    window.addEventListener('resize', onResize);
+    window.addEventListener('resize', onGeometryChange);
 
     return () => {
       ro.disconnect();
-      window.removeEventListener('resize', onResize);
+      window.removeEventListener('resize', onGeometryChange);
       if (stateRef.current.raf) {
         cancelAnimationFrame(stateRef.current.raf);
         stateRef.current.raf = 0;

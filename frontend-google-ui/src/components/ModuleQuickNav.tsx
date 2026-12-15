@@ -58,11 +58,15 @@ export default function ModuleQuickNav({ current, onNavigate, className }: Modul
 
   const stateRef = useRef({
     x: 0,
+    y: 0,
     w: 0,
+    h: 0,
     vx: 0,
     vw: 0,
     tx: 0,
+    ty: 0,
     tw: 0,
+    th: 0,
     glowX: 0,
     raf: 0,
     lastTime: 0,
@@ -80,12 +84,16 @@ export default function ModuleQuickNav({ current, onNavigate, className }: Modul
     const sy = 1 - speed * (STRETCH * 0.42);
 
     pill.style.opacity = '1';
+    pill.style.top = '0px';
     pill.style.width = `${s.w.toFixed(2)}px`;
-    pill.style.transform = `translate3d(${s.x.toFixed(2)}px, 0, 0) scale(${sx.toFixed(4)}, ${sy.toFixed(4)})`;
+    pill.style.height = `${s.h.toFixed(2)}px`;
+    pill.style.transform = `translate3d(${s.x.toFixed(2)}px, ${s.y.toFixed(2)}px, 0) scale(${sx.toFixed(4)}, ${sy.toFixed(4)})`;
 
     if (glow) {
+      glow.style.top = '0px';
       glow.style.width = `${(s.w + speed * 0.025).toFixed(2)}px`;
-      glow.style.transform = `translate3d(${s.glowX.toFixed(2)}px, 0, 0)`;
+      glow.style.height = `${Math.max(0, s.h - 2).toFixed(2)}px`;
+      glow.style.transform = `translate3d(${s.glowX.toFixed(2)}px, ${(s.y + 1).toFixed(2)}px, 0)`;
       glow.style.opacity = (0.34 + (speed / 900) * GLOW_BOOST).toFixed(3);
     }
 
@@ -104,11 +112,13 @@ export default function ModuleQuickNav({ current, onNavigate, className }: Modul
     }
   };
 
-  const startGlide = (fromX: number, fromW: number, toX: number, toW: number) => {
+  const startGlide = (fromX: number, fromW: number, toX: number, toY: number, toW: number, toH: number) => {
     const s = stateRef.current;
     stopAnim();
     s.x = s.glowX = fromX;
+    s.y = s.ty = toY;
     s.w = fromW;
+    s.h = s.th = toH;
     s.tx = toX;
     s.tw = toW;
     s.vx = 0;
@@ -146,6 +156,7 @@ export default function ModuleQuickNav({ current, onNavigate, className }: Modul
         s.vw = 0;
         renderPill(0);
         s.raf = 0;
+        lastNavSnapshot = null;
       } else {
         s.raf = requestAnimationFrame(step);
       }
@@ -161,8 +172,10 @@ export default function ModuleQuickNav({ current, onNavigate, className }: Modul
     if (!activeBtn) return;
 
     const targetX = activeBtn.offsetLeft;
+    const targetY = activeBtn.offsetTop;
     const targetW = activeBtn.offsetWidth;
-    if (targetW <= 0) return;
+    const targetH = activeBtn.offsetHeight;
+    if (targetW <= 0 || targetH <= 0) return;
 
     nav.setAttribute('data-fluid-ready', 'true');
 
@@ -175,22 +188,22 @@ export default function ModuleQuickNav({ current, onNavigate, className }: Modul
     const isFreshCrossNav =
       snap !== null &&
       snap.id !== current &&
-      Date.now() - snap.ts < 1500 &&
+      Date.now() - snap.ts < 2000 &&
       !prefersReduced;
 
     if (isFreshCrossNav && snap) {
       nav.scrollLeft = snap.scrollLeft;
-      startGlide(snap.x, snap.w, targetX, targetW);
+      startGlide(snap.x, snap.w, targetX, targetY, targetW, targetH);
     } else {
       stopAnim();
       const s = stateRef.current;
       s.x = s.tx = s.glowX = targetX;
+      s.y = s.ty = targetY;
       s.w = s.tw = targetW;
+      s.h = s.th = targetH;
       s.vx = s.vw = 0;
       renderPill(0);
     }
-
-    lastNavSnapshot = { id: current, x: targetX, w: targetW, scrollLeft: nav.scrollLeft, ts: Date.now() };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [current]);
 
@@ -198,19 +211,42 @@ export default function ModuleQuickNav({ current, onNavigate, className }: Modul
     const nav = navRef.current;
     if (!nav) return;
 
+    let firstObserve = true;
     const resnap = () => {
       const activeBtn = nav.querySelector<HTMLElement>(':scope > button[aria-current="page"]');
       if (!activeBtn || activeBtn.offsetWidth <= 0) return;
-      stopAnim();
       const s = stateRef.current;
-      s.x = s.tx = s.glowX = activeBtn.offsetLeft;
-      s.w = s.tw = activeBtn.offsetWidth;
+      const nx = activeBtn.offsetLeft;
+      const ny = activeBtn.offsetTop;
+      const nw = activeBtn.offsetWidth;
+      const nh = activeBtn.offsetHeight;
+
+      // Never cancel an active cross-page glide; just update its target coordinates
+      if (s.raf) {
+        s.tx = nx;
+        s.ty = s.y = ny;
+        s.tw = nw;
+        s.th = s.h = nh;
+        lastNavSnapshot = { id: current, x: nx, w: nw, scrollLeft: nav.scrollLeft, ts: Date.now() };
+        return;
+      }
+
+      s.x = s.tx = s.glowX = nx;
+      s.y = s.ty = ny;
+      s.w = s.tw = nw;
+      s.h = s.th = nh;
       s.vx = s.vw = 0;
       renderPill(0);
       lastNavSnapshot = { id: current, x: s.x, w: s.w, scrollLeft: nav.scrollLeft, ts: Date.now() };
     };
 
-    const ro = new ResizeObserver(resnap);
+    const ro = new ResizeObserver(() => {
+      if (firstObserve) {
+        firstObserve = false;
+        return;
+      }
+      resnap();
+    });
     ro.observe(nav);
     window.addEventListener('resize', resnap);
 
