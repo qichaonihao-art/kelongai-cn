@@ -631,17 +631,18 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
-            {(data?.running || data?.configured) && (
-              <ConnectingStatusCard
-                title={data?.running ? '后台提炼中' : '空闲时自动学习'}
-                subtitle={data?.running ? 'AI LEARNING · RUNNING' : 'AUTO LEARNING · LIVE'}
-                active
-              />
-            )}
+          {(data?.running || data?.configured) && (
+            <ConnectingStatusCard
+              title={data?.running ? '后台提炼中' : '空闲时自动学习'}
+              subtitle={data?.running ? 'AI LEARNING · RUNNING' : 'AUTO LEARNING · LIVE'}
+              active
+            />
+          )}
+        </div>
 
-            {/* Segmented View Tabs */}
-            <GlacierFluidTabs activeKey={tab} className="stats-tabs inline-flex flex-wrap items-center gap-1" role="group" aria-label="模型学习视图">
+        {/* Segmented View Tabs */}
+        <div className="px-1">
+          <GlacierFluidTabs activeKey={tab} className="stats-tabs inline-flex flex-wrap items-center gap-1" role="group" aria-label="模型学习视图">
             <button
               type="button"
               aria-pressed={tab === 'records'}
@@ -688,7 +689,6 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
               <span className="font-mono text-[11px] opacity-75 tabular-nums">{enabledPlaybookCount}</span>
             </button>
           </GlacierFluidTabs>
-          </div>
         </div>
 
         <section aria-labelledby="learning-usage-title" className="learning-usage-hero rounded-xl border px-5 py-5 sm:px-6">
