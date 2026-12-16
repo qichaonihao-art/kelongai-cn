@@ -465,7 +465,9 @@ export function createCopyTransferService({ uploadTempDir, checkpoints, voiceSer
     const inputs = ['-i', vocalPath];
     if (musicPath) inputs.push('-i', musicPath);
     for (const replacement of replacements) inputs.push('-i', replacement.audioPath);
-    const filters = [musicPath ? '[1:a]aresample=24000,volume=0.9[bed]' : `anullsrc=r=24000:cl=mono,atrim=duration=${plan.duration.toFixed(3)}[bed]`];
+    // Keep the music at unity gain and let its rate drive amix. Only the vocal bus
+    // stays at 24 kHz before mixing. MPEG-1 rates allow a true 320 kbps export.
+    const filters = [musicPath ? '[1:a]aformat=sample_rates=44100|48000[bed]' : `anullsrc=r=44100:cl=mono,atrim=duration=${plan.duration.toFixed(3)}[bed]`];
     const vocalParts = [];
     const keptWindows = computeKeptOriginalWindows(edited, plan.duration);
     const origToneFilter = 'aresample=24000,highpass=f=85,equalizer=f=3000:t=q:w=1.2:g=1.4,highshelf=f=6000:g=1.5';
@@ -506,14 +508,14 @@ export function createCopyTransferService({ uploadTempDir, checkpoints, voiceSer
       } else {
         filters.push(`${vocalParts.join('')}amix=inputs=${vocalParts.length}:duration=longest:normalize=0,${vocalGlue}[vocals]`);
       }
-      filters.push(`[bed][vocals]amix=inputs=2:duration=longest:normalize=0,apad,atrim=duration=${plan.duration.toFixed(3)}${outputVolumeFilter},alimiter=limit=0.95:attack=5:release=50[out]`);
+      filters.push(`[bed][vocals]amix=inputs=2:duration=longest:normalize=0,aformat=sample_rates=44100|48000,apad,atrim=duration=${plan.duration.toFixed(3)}${outputVolumeFilter},alimiter=limit=0.95:attack=5:release=50[out]`);
     } else {
       filters.push(`[bed]apad,atrim=duration=${plan.duration.toFixed(3)}${outputVolumeFilter},alimiter=limit=0.95:attack=5:release=50[out]`);
     }
     onProgress('按原时间轴混合人声与 BGM', 85);
     await exec('ffmpeg', [
       '-y', ...inputs, '-filter_complex', filters.join(';'), '-map', '[out]',
-      '-c:a', 'libmp3lame', '-b:a', '192k', outputPath,
+      '-c:a', 'libmp3lame', '-b:a', '320k', outputPath,
     ], { timeout: 3 * 60 * 1000, killSignal: 'SIGKILL', maxBuffer: 4 * 1024 * 1024 });
     scheduleCleanup(outputPath);
     const fileName = `${plan.profile.target.name.replace(/[^\w\u4e00-\u9fa5-]/g, '_').slice(0, 36)}_${plan.sourceId.slice(0, 6)}.mp3`;

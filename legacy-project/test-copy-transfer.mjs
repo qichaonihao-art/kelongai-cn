@@ -95,7 +95,7 @@ test('computeKeptOriginalWindows skips gaps between adjacent replaced sentences 
   assert.ok(windows[0].end >= 8.8 && windows[0].end <= 8.96);
 });
 
-test('render executes real ffmpeg vocal-glue + tone-match filter graph without errors', async () => {
+test('render preserves stereo music and high frequencies with real vocals at 320 kbps', async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'ct-ffmpeg-'));
   try {
     const vocalId = 'aaaaaaaaaaaaaaaaaaaaaaaa';
@@ -105,7 +105,6 @@ test('render executes real ffmpeg vocal-glue + tone-match filter graph without e
     const ttsPath = path.join(dir, 'tts_rep.mp3');
 
     await execFileAsync('ffmpeg', ['-y', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=8', '-ac', '1', '-ar', '24000', vocalPath]);
-    await execFileAsync('ffmpeg', ['-y', '-f', 'lavfi', '-i', 'sine=frequency=220:duration=8', '-ac', '2', '-ar', '24000', musicPath]);
     await execFileAsync('ffmpeg', ['-y', '-f', 'lavfi', '-i', 'sine=frequency=520:duration=2.4', '-ac', '1', '-ar', '24000', '-c:a', 'libmp3lame', ttsPath]);
 
     const service = createCopyTransferService({
@@ -140,19 +139,45 @@ test('render executes real ffmpeg vocal-glue + tone-match filter graph without e
       },
     });
 
-    const analyzed = await service.analyze({
-      sourceId: 'cccccccccccccccccccccccc',
-      profile: {
-        source: { name: '挂画', usage: '挂墙' },
-        target: { name: '摆台', usage: '摆桌' },
-      },
-    });
-    const rendered = await service.render({
-      planId: analyzed.planId,
-      revisions: analyzed.sentences.map((s) => s.revised),
-    }, {});
-    assert.ok(rendered.audioUrl.endsWith('.mp3'));
-    assert.ok(rendered.size > 1000);
+    for (const rate of [24000, 44100, 48000]) {
+      const tone = rate === 24000 ? 220 : 14000;
+      await execFileAsync('ffmpeg', ['-y', '-f', 'lavfi', '-i',
+        `sine=frequency=${tone}:sample_rate=${rate}:duration=8`, '-ac', '2', musicPath]);
+      const analyzed = await service.analyze({
+        sourceId: 'cccccccccccccccccccccccc',
+        profile: {
+          source: { name: '挂画', usage: '挂墙' },
+          target: { name: '摆台', usage: '摆桌' },
+        },
+      });
+      const rendered = await service.render({
+        planId: analyzed.planId,
+        revisions: analyzed.sentences.map((s) => s.revised),
+      }, {});
+      assert.ok(rendered.audioUrl.endsWith('.mp3'));
+      assert.ok(rendered.size > 1000);
+      const output = path.join(dir, path.basename(rendered.audioUrl));
+      const { stdout } = await execFileAsync('ffprobe', ['-v', 'error', '-show_entries',
+        'stream=sample_rate,channels,bit_rate,duration', '-of', 'json', output]);
+      const [stream] = JSON.parse(stdout).streams;
+      assert.equal(Number(stream.sample_rate), Math.max(rate, 44100));
+      assert.equal(Number(stream.bit_rate), 320000);
+      assert.equal(stream.channels, 2);
+      assert.ok(Math.abs(Number(stream.duration) - 8) < 0.06);
+      // Measure the music tone during speech, including frequencies above the old 12 kHz cutoff.
+      const { stdout: pcm } = await execFileAsync('ffmpeg', ['-v', 'error', '-i', output,
+        '-ss', '1', '-t', '1', '-af', 'pan=mono|c0=c0', '-f', 'f32le', '-'], { encoding: 'buffer' });
+      let re = 0, im = 0;
+      const count = pcm.length / 4;
+      for (let i = 0; i < count; i++) {
+        const phase = 2 * Math.PI * tone * i / Number(stream.sample_rate);
+        const sample = pcm.readFloatLE(4 * i);
+        re += sample * Math.cos(phase);
+        im += sample * Math.sin(phase);
+      }
+      const amplitude = 2 * Math.hypot(re, im) / count;
+      assert.ok(amplitude > 0.08 && amplitude < 0.11, `BGM amplitude: ${amplitude}`);
+    }
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

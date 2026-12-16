@@ -19,6 +19,7 @@ import {
   Brush,
   Layers,
   ZoomIn,
+  MessageSquarePlus,
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { type ModuleId } from "@/src/components/ModuleQuickNav";
@@ -310,6 +311,18 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
   const [reusingHistoryId, setReusingHistoryId] = useState<number | null>(null);
   const [pushingImageKey, setPushingImageKey] = useState<string | null>(null);
   const [pushedImageKeys, setPushedImageKeys] = useState<Set<string>>(() => new Set());
+  const [continueTarget, setContinueTarget] = useState<{
+    taskId: number;
+    resultIndex: number;
+    previewUrl: string;
+    promptSnippet: string;
+    dataUrl: string;
+  } | null>(null);
+  const [autoFollowContinue, setAutoFollowContinue] = useState(true);
+  const [loadingContinueKey, setLoadingContinueKey] = useState<string | null>(null);
+  const pendingFollowTaskIdRef = useRef<number | null>(null);
+  const autoFollowRef = useRef(true);
+  autoFollowRef.current = autoFollowContinue;
   const pollingRefs = useRef<Map<number, number>>(new Map());
   const fileInputRef = useRef<HTMLInputElement>(null);
   const ratioMenuRef = useRef<HTMLDivElement>(null);
@@ -427,7 +440,7 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
   useEffect(() => {
     tasks.forEach((task) => {
       if (task.status !== 'completed' && task.status !== 'failed') {
-        startPolling(task.id);
+          startPolling(task.id);
       }
     });
 
@@ -478,6 +491,12 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
           if (tid) {
             clearInterval(tid);
             pollingRefs.current.delete(taskId);
+          }
+          if (pendingFollowTaskIdRef.current === taskId) {
+            pendingFollowTaskIdRef.current = null;
+            if (task.status === 'completed' && task.result_urls.length > 0 && autoFollowRef.current) {
+              void handleSelectContinueTarget(task, 0, true);
+            }
           }
         }
       } catch {
@@ -689,7 +708,10 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
 
     const isSeedream = modelFamily === 'seedream';
     const isNano = modelFamily === 'nano';
-    const currentRefImages = [...referenceImages];
+    const activeContinue = continueTarget;
+    const currentRefImages = activeContinue
+      ? [activeContinue.dataUrl, ...referenceImages.filter((url) => url !== activeContinue.dataUrl)]
+      : [...referenceImages];
     if (isNano && (currentRefImages.length > NANO_MAX_REFERENCES || currentRefImages.reduce((sum, url) => sum + url.length, 0) > 32 * 1024 * 1024)) {
       setError('Nano Banana 3 最多支持 14 张参考图，本平台单次参考图合计请控制在 24MB 以内');
       return;
@@ -766,6 +788,9 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
           return { ...task, reference_images: mergedRefImages };
         })
       );
+      if (activeContinue && autoFollowContinue) {
+        pendingFollowTaskIdRef.current = task.id;
+      }
       startPolling(task.id);
     } catch (e) {
       const message = e instanceof Error ? e.message : '创建任务失败';
@@ -1018,6 +1043,44 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
       setPushingImageKey(null);
     }
   }
+
+  async function handleSelectContinueTarget(task: ImageTask, resultIndex: number, silent = false) {
+    const imageKey = `${task.id}-${resultIndex}`;
+    if (loadingContinueKey === imageKey) return;
+    setError('');
+    setLoadingContinueKey(imageKey);
+    try {
+      const blob = await getImageTaskResultBlob(task.id, resultIndex);
+      const mimeType = blob.type.startsWith('image/') ? blob.type : 'image/png';
+      const extension = mimeType === 'image/jpeg' ? 'jpg' : mimeType === 'image/webp' ? 'webp' : 'png';
+      const file = new File([blob], `continue-${task.id}-${resultIndex + 1}.${extension}`, {
+        type: mimeType,
+        lastModified: Date.now(),
+      });
+      const dataUrl = await compressReferenceImage(file);
+      const rawUrl = task.result_urls[resultIndex] || '';
+      const previewUrl = task.model === NANO_MODEL_ID ? artworkResultUrl(task.id, resultIndex) : rawUrl;
+      setContinueTarget({
+        taskId: task.id,
+        resultIndex,
+        previewUrl,
+        promptSnippet: truncate(task.prompt || '已生成图片', 36),
+        dataUrl,
+      });
+      if (!silent) {
+        setToastMessage('已锁定此图，直接输入修改要求即可连续改图');
+        textareaRef.current?.focus();
+      }
+    } catch (err) {
+      if (!silent) {
+        setError(err instanceof Error ? err.message : '载入参考图失败，请重试');
+      }
+    } finally {
+      setLoadingContinueKey((curr) => (curr === imageKey ? null : curr));
+    }
+  }
+
+  const latestCompletedTask = tasks.find((t) => t.status === 'completed' && t.result_urls.length > 0 && t.nano?.action !== 'layers') || null;
 
   function formatTime(timestamp: number | null) {
     if (!timestamp) return '-';
@@ -1288,6 +1351,35 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
                         </button>
                         <div className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-slate-950/60 via-slate-950/20 to-transparent opacity-0 transition-opacity duration-200 group-hover:opacity-100" />
                         <div className="absolute bottom-2.5 right-2.5 z-10 flex flex-wrap justify-end items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={loadingContinueKey === `${task.id}-${idx}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (continueTarget?.taskId === task.id && continueTarget?.resultIndex === idx) {
+                                setContinueTarget(null);
+                                pendingFollowTaskIdRef.current = null;
+                              } else {
+                                void handleSelectContinueTarget(task, idx);
+                              }
+                            }}
+                            className={cn(
+                              'inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg px-2.5 text-[11px] font-semibold shadow-md backdrop-blur-sm transition-all disabled:cursor-wait',
+                              continueTarget?.taskId === task.id && continueTarget?.resultIndex === idx
+                                ? 'bg-[#105ec6] text-white'
+                                : 'bg-white/95 text-[#105ec6] hover:bg-white'
+                            )}
+                            title="基于此图继续对话修改（自动带入为参考图）"
+                          >
+                            {loadingContinueKey === `${task.id}-${idx}` ? (
+                              <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" />
+                            ) : continueTarget?.taskId === task.id && continueTarget?.resultIndex === idx ? (
+                              <CheckCircle2 className="size-3.5" />
+                            ) : (
+                              <MessageSquarePlus className="size-3.5" />
+                            )}
+                            {continueTarget?.taskId === task.id && continueTarget?.resultIndex === idx ? '续改中' : '继续改图'}
+                          </button>
                           {isUpscaled && <button type="button"
                             onClick={() => setEditingArtwork({ task, index: idx, initialExport: true })}
                             className="inline-flex h-8 items-center gap-1 rounded-lg bg-white/95 px-2.5 text-[11px] font-semibold text-indigo-700 shadow-md hover:bg-white"
@@ -1443,12 +1535,12 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
   });
 
   const inputArea = (
-    <div className="ig-input-bar shrink-0 border-t border-slate-200/80 bg-white/90 px-4 py-3.5 backdrop-blur-md">
+    <div className="ig-input-bar shrink-0 px-4 pb-4 pt-3">
       <div className="mx-auto max-w-4xl">
         {error && (
           <div
             role="alert"
-            className="mb-2.5 flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50/85 px-3.5 py-2 text-xs font-medium text-rose-700"
+            className="mb-2.5 flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50/90 px-3.5 py-2 text-xs font-medium text-rose-700 shadow-xs"
           >
             <AlertCircle className="size-3.5 shrink-0 text-rose-600" />
             <span className="flex-1">{error}</span>
@@ -1463,215 +1555,326 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
           </div>
         )}
 
-        {/* 紧凑参数条：模型切换 + 比例弹出选择器 + 分段出图模式/分辨率 + 已选参考图 */}
-        <div className="mb-2.5 flex flex-wrap items-center gap-2.5">
-          {/* 模型切换 */}
-          <GlacierFluidTabs activeKey={modelFamily} className="ig-model-tabs inline-flex rounded-xl bg-slate-100/90 p-0.5 ring-1 ring-slate-200/60" role="tablist" aria-label="选择生图模型">
-            {IMAGE_MODELS.map((opt) => {
-              const isSelected = modelFamily === opt.value;
-              return (
-                <button
-                  key={opt.value}
-                  type="button"
-                  role="tab"
-                  aria-selected={isSelected}
-                  data-fluid-active={isSelected ? 'true' : undefined}
-                  onClick={() => handleSwitchModelFamily(opt.value)}
-                  title={opt.description}
-                  className={cn(
-                    'inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg px-2.5 text-xs font-semibold transition-all',
-                    isSelected
-                      ? 'bg-white text-indigo-700 shadow-2xs ring-1 ring-indigo-100'
-                      : 'text-slate-500 hover:text-slate-800'
-                  )}
-                >
-                  <span>{opt.label}</span>
-                  <span className="text-[10px] font-medium opacity-75">{opt.badge}</span>
-                </button>
-              );
-            })}
-          </GlacierFluidTabs>
-
-          {/* 比例弹出选择器 */}
-          <div ref={ratioMenuRef} className="relative">
-            <button
-              type="button"
-              aria-haspopup="listbox"
-              aria-expanded={ratioMenuOpen}
-              onClick={() => setRatioMenuOpen((open) => !open)}
-              className={cn(
-                'inline-flex h-8 cursor-pointer items-center gap-2 rounded-xl border px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/30',
-                ratioMenuOpen
-                  ? 'border-indigo-300 bg-indigo-50/70 text-indigo-700'
-                  : 'border-slate-200 bg-slate-50/70 text-slate-700 hover:border-slate-300 hover:bg-white'
-              )}
+        {/* 悬浮冰川玻璃创作底座：固定双层参数行（零跳动）+ 提示词输入盒 */}
+        <div className="ig-composer-card rounded-[22px] p-3">
+          {/* 第 1 行（固定高度 h-9）：左=模型切换，右=预计价格（切换模型时位置纹丝不动） */}
+          <div className="flex h-9 items-center justify-between gap-2">
+            <GlacierFluidTabs
+              activeKey={modelFamily}
+              className="ig-model-tabs inline-flex shrink-0 rounded-xl p-0.5"
+              role="tablist"
+              aria-label="选择生图模型"
             >
-              <span
-                className="inline-block shrink-0 rounded-[2px] border-[1.5px] border-current"
-                style={{ width: activeRatioDims.w, height: activeRatioDims.h }}
-                aria-hidden="true"
-              />
-              <span className="tabular-nums">{formatSizeLabel(size)}</span>
-              <ChevronDown className={cn('size-3.5 text-slate-400 transition-transform', ratioMenuOpen && 'rotate-180 text-indigo-600')} />
-            </button>
+              {IMAGE_MODELS.map((opt) => {
+                const isSelected = modelFamily === opt.value;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    role="tab"
+                    aria-selected={isSelected}
+                    data-fluid-active={isSelected ? 'true' : undefined}
+                    onClick={() => handleSwitchModelFamily(opt.value)}
+                    title={opt.description}
+                    className={cn(
+                      'inline-flex h-7 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg px-2.5 text-xs font-semibold transition-all',
+                      isSelected
+                        ? 'bg-white text-blue-700 shadow-2xs ring-1 ring-blue-100'
+                        : 'text-slate-500 hover:text-slate-800'
+                    )}
+                  >
+                    <span>{opt.label}</span>
+                    <span className="text-[10px] font-medium opacity-75">{opt.badge}</span>
+                  </button>
+                );
+              })}
+            </GlacierFluidTabs>
 
-            {ratioMenuOpen && (
-              <div
-                role="listbox"
-                aria-label="选择画面比例"
+            {/* 预计单张价格：永远固定在右上角，绝不挤换行 */}
+            <span
+              title={priceEstimate.tooltip}
+              className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-blue-200/80 bg-blue-50/75 px-2.5 text-xs font-medium text-blue-800 tabular-nums"
+            >
+              <span className="text-[11px] text-blue-600/80">预计</span>
+              <span className="font-semibold">≈ ¥{priceEstimate.cny.toFixed(2)}/张</span>
+            </span>
+          </div>
+
+          {/* 第 2 行（固定单行高度 h-9，绝不折行）：比例 + 分辨率/模式 + 模型专属扩展控件 */}
+          <div className="mt-2 flex h-9 items-center gap-2">
+            {/* 比例弹出选择器（置于 overflow 外层，弹出面板精准贴合按钮不被裁剪） */}
+            <div ref={ratioMenuRef} className="relative shrink-0">
+              <button
+                type="button"
+                aria-haspopup="listbox"
+                aria-expanded={ratioMenuOpen}
+                onClick={() => setRatioMenuOpen((open) => !open)}
                 className={cn(
-                  'absolute bottom-full left-0 z-40 mb-2 rounded-xl border border-slate-200/90 bg-white p-2.5 shadow-[0_14px_36px_-10px_rgba(15,23,42,0.18)] ring-1 ring-slate-900/5',
-                  modelFamily === 'gpt' ? 'w-72' : 'w-60'
+                  'inline-flex h-8 cursor-pointer items-center gap-2 whitespace-nowrap rounded-xl border px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/30',
+                  ratioMenuOpen
+                    ? 'border-blue-300 bg-blue-50/80 text-blue-700'
+                    : 'border-slate-200/90 bg-slate-50/80 text-slate-700 hover:border-blue-200 hover:bg-white'
                 )}
               >
-                <div className={cn('grid gap-1.5', modelFamily === 'gpt' ? 'grid-cols-5' : 'grid-cols-3')}>
-                  {activeSizeOptions.map((opt) => {
-                    const dims = getRatioPreviewDims(opt.value);
-                    const isSelected = size === opt.value;
+                <span
+                  className="inline-block shrink-0 rounded-[2px] border-[1.5px] border-current"
+                  style={{ width: activeRatioDims.w, height: activeRatioDims.h }}
+                  aria-hidden="true"
+                />
+                <span className="tabular-nums">{formatSizeLabel(size)}</span>
+                <ChevronDown className={cn('size-3.5 text-slate-400 transition-transform', ratioMenuOpen && 'rotate-180 text-blue-600')} />
+              </button>
+
+              {ratioMenuOpen && (
+                <div
+                  role="listbox"
+                  aria-label="选择画面比例"
+                  className={cn(
+                    'absolute bottom-full left-0 z-40 mb-2 rounded-xl border border-blue-100 bg-white/98 p-2.5 shadow-[0_14px_36px_-10px_rgba(37,99,235,0.22)] ring-1 ring-blue-900/5 backdrop-blur-md',
+                    modelFamily === 'gpt' ? 'w-72' : 'w-60'
+                  )}
+                >
+                  <div className={cn('grid gap-1.5', modelFamily === 'gpt' ? 'grid-cols-5' : 'grid-cols-3')}>
+                    {activeSizeOptions.map((opt) => {
+                      const dims = getRatioPreviewDims(opt.value);
+                      const isSelected = size === opt.value;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          role="option"
+                          aria-selected={isSelected}
+                          onClick={() => {
+                            setSize(opt.value);
+                            setRatioMenuOpen(false);
+                          }}
+                          className={cn(
+                            'flex cursor-pointer flex-col items-center justify-center gap-1 rounded-lg border py-1.5 text-[11px] font-medium tabular-nums transition-colors',
+                            isSelected
+                              ? 'border-blue-300 bg-blue-50 text-blue-700'
+                              : 'border-transparent bg-slate-50 text-slate-600 hover:border-slate-200 hover:bg-white'
+                          )}
+                        >
+                          <span
+                            className="inline-block rounded-[2px] border-[1.5px] border-current"
+                            style={{ width: dims.w, height: dims.h }}
+                          />
+                          <span>{opt.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <span className="h-4 w-px shrink-0 bg-slate-200/90" aria-hidden="true" />
+
+            <div className="flex min-w-0 flex-1 flex-nowrap items-center gap-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+
+            {/* 出图模式 / 分辨率分段切换 */}
+            {isNanoModel ? (
+              <div className="inline-flex shrink-0 items-center gap-2">
+                <div className="inline-flex rounded-xl bg-slate-100/90 p-0.5 ring-1 ring-slate-200/70">
+                  {(Object.keys(NANO_PRICES) as NanoTier[]).map((tier) => (
+                    <button
+                      key={tier}
+                      type="button"
+                      aria-pressed={nanoResolution === tier}
+                      onClick={() => setNanoResolution(tier)}
+                      className={cn(
+                        'h-7 cursor-pointer whitespace-nowrap rounded-lg px-2.5 text-xs font-medium transition-all',
+                        nanoResolution === tier ? 'bg-white text-blue-700 shadow-2xs ring-1 ring-blue-100' : 'text-slate-500 hover:text-slate-800'
+                      )}
+                    >
+                      {tier}{tier === '1K' ? ' 草稿' : ''}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={nanoTransparent}
+                  onClick={() => setNanoTransparent((value) => !value)}
+                  className={cn(
+                    'inline-flex h-8 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-xl border px-2.5 text-xs font-medium transition-colors',
+                    nanoTransparent
+                      ? 'border-blue-300 bg-blue-50 text-blue-700'
+                      : 'border-slate-200/90 bg-slate-50/80 text-slate-600 hover:border-slate-300 hover:bg-white'
+                  )}
+                >
+                  <span
+                    className={cn('inline-block size-2 rounded-full', nanoTransparent ? 'bg-blue-600' : 'bg-slate-300')}
+                    aria-hidden="true"
+                  />
+                  <span>透明底</span>
+                </button>
+              </div>
+            ) : isSeedreamModel ? (
+              <div className="inline-flex shrink-0 items-center gap-2">
+                <div className="inline-flex rounded-xl bg-slate-100/90 p-0.5 ring-1 ring-slate-200/70">
+                  {SEEDREAM_RESOLUTIONS.map((opt) => {
+                    const isSelected = seedreamResolution === opt.value;
                     return (
                       <button
                         key={opt.value}
                         type="button"
-                        role="option"
-                        aria-selected={isSelected}
-                        onClick={() => {
-                          setSize(opt.value);
-                          setRatioMenuOpen(false);
-                        }}
+                        onClick={() => setSeedreamResolution(opt.value)}
+                        title={opt.description}
                         className={cn(
-                          'flex cursor-pointer flex-col items-center justify-center gap-1 rounded-lg border py-1.5 text-[11px] font-medium tabular-nums transition-colors',
+                          'inline-flex h-7 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg px-2.5 text-xs font-medium transition-all',
                           isSelected
-                            ? 'border-indigo-300 bg-indigo-50 text-indigo-700'
-                            : 'border-transparent bg-slate-50 text-slate-600 hover:border-slate-200 hover:bg-white'
+                            ? 'bg-white text-blue-700 shadow-2xs ring-1 ring-blue-100'
+                            : 'text-slate-500 hover:text-slate-800'
                         )}
                       >
-                        <span
-                          className="inline-block rounded-[2px] border-[1.5px] border-current"
-                          style={{ width: dims.w, height: dims.h }}
-                        />
                         <span>{opt.label}</span>
                       </button>
                     );
                   })}
                 </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={seedreamTransparent}
+                  onClick={() => setSeedreamTransparent((prev) => !prev)}
+                  title="开启后输出原生透明背景 PNG（适合贴纸、图标、免抠素材）"
+                  className={cn(
+                    'inline-flex h-8 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-xl border px-2.5 text-xs font-medium transition-colors',
+                    seedreamTransparent
+                      ? 'border-blue-300 bg-blue-50 text-blue-700'
+                      : 'border-slate-200/90 bg-slate-50/80 text-slate-600 hover:border-slate-300 hover:bg-white'
+                  )}
+                >
+                  <span
+                    className={cn(
+                      'inline-block size-2 rounded-full',
+                      seedreamTransparent ? 'bg-blue-600' : 'bg-slate-300'
+                    )}
+                    aria-hidden="true"
+                  />
+                  <span>透明底</span>
+                </button>
               </div>
-            )}
-          </div>
-
-          {/* 出图模式 / 分辨率分段切换 */}
-          {isNanoModel ? (
-            <div className="inline-flex flex-wrap items-center gap-2">
-              <div className="inline-flex rounded-xl bg-slate-100/90 p-0.5 ring-1 ring-slate-200/60">
-                {(Object.keys(NANO_PRICES) as NanoTier[]).map((tier) => (
-                  <button key={tier} type="button" aria-pressed={nanoResolution === tier} onClick={() => setNanoResolution(tier)}
-                    className={cn('h-7 rounded-lg px-2.5 text-xs font-medium', nanoResolution === tier ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-500 hover:text-slate-800')}>
-                    {tier}{tier === '1K' ? ' 草稿' : ''}
-                  </button>
-                ))}
-              </div>
-              <button type="button" role="switch" aria-checked={nanoTransparent} onClick={() => setNanoTransparent((value) => !value)}
-                className={cn('h-8 rounded-xl border px-2.5 text-xs font-medium', nanoTransparent ? 'border-indigo-300 bg-indigo-50 text-indigo-700' : 'border-slate-200 text-slate-600')}>透明底</button>
-            </div>
-          ) : isSeedreamModel ? (
-            <div className="inline-flex items-center gap-2">
-              <div className="inline-flex rounded-xl bg-slate-100/90 p-0.5 ring-1 ring-slate-200/60">
-                {SEEDREAM_RESOLUTIONS.map((opt) => {
-                  const isSelected = seedreamResolution === opt.value;
+            ) : (
+              <div className="inline-flex shrink-0 rounded-xl bg-slate-100/90 p-0.5 ring-1 ring-slate-200/70">
+                {GENERATION_MODES.map((opt) => {
+                  const isSelected = generationMode === opt.value;
                   return (
                     <button
                       key={opt.value}
                       type="button"
-                      onClick={() => setSeedreamResolution(opt.value)}
-                      title={opt.description}
+                      onClick={() => setGenerationMode(opt.value)}
+                      title={`${opt.resolution.toUpperCase()} · ${opt.description}`}
                       className={cn(
-                        'inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg px-2.5 text-xs font-medium transition-all',
+                        'inline-flex h-7 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg px-2.5 text-xs font-medium transition-all',
                         isSelected
-                          ? 'bg-white text-indigo-700 shadow-2xs ring-1 ring-indigo-100'
+                          ? 'bg-white text-blue-700 shadow-2xs ring-1 ring-blue-100'
                           : 'text-slate-500 hover:text-slate-800'
                       )}
                     >
                       <span>{opt.label}</span>
+                      <span className="text-[10px] opacity-65">{opt.resolution.toUpperCase()}</span>
                     </button>
                   );
                 })}
               </div>
+            )}
+
+            {isNanoModel && (
+              <>
+                <span className="h-4 w-px shrink-0 bg-slate-200/90" aria-hidden="true" />
+                <div className="inline-flex shrink-0 items-center gap-1.5">
+                  <input type="file" accept="image/png,image/jpeg,image/webp" hidden ref={artworkUploadRef} onChange={(event) => void handleUploadForUpscale(event)} />
+                  <select
+                    aria-label="上传超分目标"
+                    value={uploadUpscaleTier}
+                    disabled={isUploadingArtwork}
+                    onChange={(event) => setUploadUpscaleTier(event.target.value as NanoUpscaleTier)}
+                    className="h-8 cursor-pointer rounded-xl border border-slate-200/90 bg-slate-50/80 px-2 text-xs font-medium text-slate-700 outline-none focus:border-blue-400"
+                  >
+                    {NANO_UPSCALE_TIERS.map((tier) => (
+                      <option key={tier} value={tier}>{tier}</option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    disabled={isUploadingArtwork}
+                    onClick={() => artworkUploadRef.current?.click()}
+                    className="inline-flex h-8 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-xl border border-blue-200 bg-blue-50/70 px-2.5 text-xs font-semibold text-blue-700 transition-colors hover:bg-blue-100/80 disabled:opacity-50"
+                  >
+                    {isUploadingArtwork ? <Loader2 className="size-3.5 animate-spin" /> : <ZoomIn className="size-3.5" />}
+                    上传超分
+                  </button>
+                </div>
+              </>
+            )}
+            {!continueTarget && latestCompletedTask && (
               <button
                 type="button"
-                role="switch"
-                aria-checked={seedreamTransparent}
-                onClick={() => setSeedreamTransparent((prev) => !prev)}
-                title="开启后输出原生透明背景 PNG（适合贴纸、图标、免抠素材）"
-                className={cn(
-                  'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-xl border px-2.5 text-xs font-medium transition-colors',
-                  seedreamTransparent
-                    ? 'border-indigo-300 bg-indigo-50 text-indigo-700'
-                    : 'border-slate-200 bg-slate-50/70 text-slate-600 hover:border-slate-300 hover:bg-white'
-                )}
+                disabled={Boolean(loadingContinueKey)}
+                onClick={() => void handleSelectContinueTarget(latestCompletedTask, 0)}
+                className="ml-auto inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-xl border border-[#bfdcf6] bg-[#edf6ff] px-3 text-xs font-semibold text-[#105ec6] transition-colors hover:border-[#8fc0ea] hover:bg-[#e1f1ff] disabled:opacity-50"
+                title="一键锁定最近一张生成图，直接打字描述修改点"
               >
-                <span
-                  className={cn(
-                    'inline-block size-2 rounded-full',
-                    seedreamTransparent ? 'bg-indigo-600' : 'bg-slate-300'
-                  )}
-                  aria-hidden="true"
+                {loadingContinueKey === `${latestCompletedTask.id}-0` ? (
+                  <Loader2 className="size-3.5 animate-spin" />
+                ) : (
+                  <MessageSquarePlus className="size-3.5" />
+                )}
+                <span>续改上一张</span>
+              </button>
+            )}
+            </div>
+          </div>
+
+          {/* 轻量连续改图目标条 */}
+          {continueTarget && (
+            <div className="ig-continue-banner mt-2.5 flex flex-wrap items-center justify-between gap-2.5 rounded-xl px-3 py-2">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <img
+                  src={continueTarget.previewUrl}
+                  alt="当前续改目标图"
+                  className="size-9 shrink-0 rounded-lg border border-white object-cover shadow-xs"
                 />
-                <span>透明底</span>
-              </button>
-            </div>
-          ) : (
-            <div className="inline-flex rounded-xl bg-slate-100/90 p-0.5 ring-1 ring-slate-200/60">
-              {GENERATION_MODES.map((opt) => {
-                const isSelected = generationMode === opt.value;
-                return (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    onClick={() => setGenerationMode(opt.value)}
-                    title={`${opt.resolution.toUpperCase()} · ${opt.description}`}
-                    className={cn(
-                      'inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg px-2.5 text-xs font-medium transition-all',
-                      isSelected
-                        ? 'bg-white text-indigo-700 shadow-2xs ring-1 ring-indigo-100'
-                        : 'text-slate-500 hover:text-slate-800'
-                    )}
-                  >
-                    <span>{opt.label}</span>
-                    <span className="text-[10px] opacity-65">{opt.resolution.toUpperCase()}</span>
-                  </button>
-                );
-              })}
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-[#105ec6]">
+                    <MessageSquarePlus className="size-3.5 shrink-0" />
+                    <span>基于此图继续修改</span>
+                  </div>
+                  <p className="truncate text-[11px] text-[#506985]">{continueTarget.promptSnippet}</p>
+                </div>
+              </div>
+              <div className="flex items-center gap-3">
+                <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-medium text-[#324f70] select-none">
+                  <input
+                    type="checkbox"
+                    checked={autoFollowContinue}
+                    onChange={(e) => setAutoFollowContinue(e.target.checked)}
+                    className="size-3.5 rounded accent-[#105ec6]"
+                  />
+                  <span>出图后自动接力</span>
+                </label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setContinueTarget(null);
+                    pendingFollowTaskIdRef.current = null;
+                  }}
+                  className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg border border-[#c7dff3] bg-white/90 px-2.5 text-[11px] font-semibold text-[#324f70] transition-colors hover:border-[#8fc0ea] hover:text-[#102945]"
+                >
+                  <X className="size-3" />
+                  退出续改
+                </button>
+              </div>
             </div>
           )}
 
-          {isNanoModel && (
-            <>
-              <input type="file" accept="image/png,image/jpeg,image/webp" hidden ref={artworkUploadRef} onChange={(event) => void handleUploadForUpscale(event)} />
-              <select aria-label="上传超分目标" value={uploadUpscaleTier} disabled={isUploadingArtwork}
-                onChange={(event) => setUploadUpscaleTier(event.target.value as NanoUpscaleTier)}
-                className="rounded-lg border border-slate-200 bg-white px-1.5 py-1 text-xs text-slate-700">
-                {NANO_UPSCALE_TIERS.map(tier => <option key={tier} value={tier}>{tier}</option>)}
-              </select>
-              <button type="button" disabled={isUploadingArtwork} onClick={() => artworkUploadRef.current?.click()}
-                className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-indigo-200 px-2.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-50 disabled:opacity-50">
-                {isUploadingArtwork ? <Loader2 className="size-3.5 animate-spin" /> : <ZoomIn className="size-3.5" />}上传图片超分
-              </button>
-            </>
-          )}
-
-          {/* 预计单张价格 */}
-          <span
-            title={priceEstimate.tooltip}
-            className="inline-flex h-8 items-center gap-1 rounded-xl border border-amber-200/80 bg-amber-50/70 px-2.5 text-xs font-medium text-amber-800 tabular-nums"
-          >
-            <span className="text-[11px] text-amber-600/90">预计</span>
-            <span className="font-semibold">≈ ¥{priceEstimate.cny.toFixed(2)}/张</span>
-          </span>
-
-          {/* 已选参考图预览 */}
+          {/* 已选参考图预览（仅上传参考图后出现，不干扰模型切换行） */}
           {referenceImages.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1.5">
+            <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-2.5">
               {referenceImages.map((img, idx) => (
-                <div key={idx} className="group relative size-8 overflow-hidden rounded-lg border border-indigo-200/80">
+                <div key={idx} className="group relative size-9 overflow-hidden rounded-lg border border-blue-200/80 shadow-2xs">
                   <img src={img} alt="" className="h-full w-full object-cover" />
                   <button
                     type="button"
@@ -1688,25 +1891,24 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
                   title="继续添加参考图"
-                  className="flex size-8 cursor-pointer items-center justify-center rounded-lg border border-dashed border-slate-300 text-slate-400 transition-colors hover:border-indigo-400 hover:text-indigo-600"
+                  className="flex size-9 cursor-pointer items-center justify-center rounded-lg border border-dashed border-slate-300 text-slate-400 transition-colors hover:border-blue-400 hover:text-blue-600"
                 >
                   <Plus className="size-3.5" />
                 </button>
               )}
             </div>
           )}
-        </div>
 
-        {/* 提示词输入盒（支持拖拽参考图） */}
-        <div
-          onDragOver={handleComposerDragOver}
-          onDragLeave={handleComposerDragLeave}
-          onDrop={handleComposerDrop}
-          className={cn(
-            'relative flex items-end gap-2 rounded-2xl border bg-slate-50/50 p-2 transition-all focus-within:border-indigo-400 focus-within:bg-white focus-within:shadow-[0_6px_24px_-10px_rgba(79,70,229,0.22)] focus-within:ring-2 focus-within:ring-indigo-500/15',
-            isDraggingRefImage ? 'border-indigo-500 bg-indigo-50/50' : 'border-slate-200/90'
-          )}
-        >
+          {/* 提示词输入盒（支持拖拽参考图） */}
+          <div
+            onDragOver={handleComposerDragOver}
+            onDragLeave={handleComposerDragLeave}
+            onDrop={handleComposerDrop}
+            className={cn(
+              'relative mt-2.5 flex items-end gap-2 rounded-2xl border bg-[#F8FBFF]/90 p-2 transition-all focus-within:border-blue-400 focus-within:bg-white focus-within:shadow-[0_6px_22px_-10px_rgba(37,99,235,0.22)] focus-within:ring-2 focus-within:ring-blue-500/15',
+              isDraggingRefImage ? 'border-blue-500 bg-blue-50/60' : 'border-blue-100/90'
+            )}
+          >
           <textarea
             ref={textareaRef}
             value={prompt}
@@ -1717,7 +1919,11 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
                 void handleSubmit();
               }
             }}
-            placeholder="描述你想生成的画面…（支持拖拽参考图）"
+            placeholder={
+              continueTarget
+                ? '直接描述要修改的地方，例如：把左边山体调暗一点、右上角加柔和暖光…（Enter 发送）'
+                : '描述你想生成的画面…（支持拖拽参考图）'
+            }
             rows={4}
             className="min-h-[104px] max-h-56 flex-1 resize-y overflow-y-auto bg-transparent px-3.5 py-2.5 text-[15px] leading-relaxed text-slate-800 outline-none placeholder:text-slate-400"
           />
@@ -1836,16 +2042,17 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
               onClick={() => void handleSubmit()}
               disabled={isSubmitting || isProcessingImages || !prompt.trim()}
               className={cn(
-                'flex size-9 cursor-pointer items-center justify-center rounded-xl transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40',
+                'flex size-9 cursor-pointer items-center justify-center rounded-xl transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40',
                 isSubmitting || isProcessingImages || !prompt.trim()
                   ? 'cursor-not-allowed bg-slate-200/80 text-slate-400'
-                  : 'ig-send-btn bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-[0_4px_12px_-4px_rgba(79,70,229,0.55)] hover:from-indigo-500 hover:to-violet-500'
+                  : 'ig-send-btn text-white'
               )}
               title="发送生成（Enter）"
             >
               {isSubmitting ? <Loader2 className="size-4 animate-spin motion-reduce:animate-none" /> : <Send className="size-4" />}
             </button>
           </div>
+        </div>
         </div>
       </div>
 
@@ -1989,7 +2196,7 @@ export default function ImageGenerationPage({ onBack, onNavigate }: ImageGenerat
         </AnimatePresence>
 
         {/* Main Content */}
-        <main className="ig-main flex flex-1 flex-col overflow-hidden bg-[#f7f8fc] bg-[radial-gradient(ellipse_75%_40%_at_50%_-10%,rgba(99,102,241,0.08),transparent)]">
+        <main className="ig-main flex flex-1 flex-col overflow-hidden">
           {/* Scrollable Area */}
           <div ref={scrollRef} className="flex-1 overflow-y-auto">
             <div className="mx-auto max-w-4xl px-4 pb-6">

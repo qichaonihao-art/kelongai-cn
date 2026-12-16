@@ -156,10 +156,12 @@ test('render retains original vocal outside changed window and music at its sour
     assert.ok(stages.some(({ stage }) => stage.includes('BGM')));
     assert.equal(output.duration, 10);
     const filter = ffmpegArgs[ffmpegArgs.indexOf('-filter_complex') + 1];
-    assert.match(filter, /\[1:a\]aresample=24000,volume=0\.9\[bed\]/);
-    assert.match(filter, /atrim=start=0\.000:end=4\.000/);
-    assert.match(filter, /aresample=24000,volume=-6\.00dB,atrim=duration=2\.000.*adelay=4000:all=1\[new0\]/);
-    assert.match(filter, /atrim=start=6\.000:end=10\.000/);
+    assert.match(filter, /\[1:a\]aformat=sample_rates=44100\|48000\[bed\]/);
+    // Only the unchanged sentence and its small lead/tail margins should survive.
+    assert.match(filter, /\[0:a\]atrim=start=0\.940:end=2\.580.*adelay=940:all=1\[orig0\]/);
+    assert.equal(filter.match(/\[0:a\]atrim/g)?.length, 1);
+    assert.match(filter, /aresample=24000[^;]*volume=-6\.00dB,atrim=duration=2\.000.*adelay=4000:all=1\[new0\]/);
+    assert.match(filter, /\[bed\]\[vocals\]amix=[^;]*atrim=duration=10\.000/);
     const archive = await service.bundle({ outputIds: [output.outputId] });
     assert.match(archive.archiveUrl, /_copy_package\.tar\.gz$/);
   } finally { await rm(dir, { recursive: true, force: true }); }

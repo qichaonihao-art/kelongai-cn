@@ -1,80 +1,101 @@
-/* Glacier Blue 2.0 scoped strictly to ImageGenerationPage. */
+/* Unified Glacier Glass aesthetic scoped strictly to ImageGenerationPage */
 .image-gen-v2 {
-  --g2-ink: #102945;
-  --g2-secondary: #324f70;
-  --g2-muted: #506985;
-  --g2-action: #105ec6;
-  --g2-inset: #eff7ff;
-  --g2-line: #c7dff3;
-  --g2-subtle: #deecf8;
-  --g2-surface: linear-gradient(145deg, #fffffffa, #f6fcffda);
-  --g2-shadow: 0 9px 22px -14px #225da348, 0 2px 5px #1d5c9b09, inset 0 1px #fff;
-  --g2-primary: linear-gradient(120deg, #104ac1, #0965ce 65%, #097ead);
-  --g2-accent: linear-gradient(118deg, #174ecb, #0874d2);
+  --g2-ink: #0f172a;
+  --g2-secondary: #475569;
+  --g2-muted: #64748b;
+  --g2-action: #2563eb;
+  --g2-inset: #eff6ff;
+  --g2-line: rgba(191, 219, 254, 0.9);
+  --g2-subtle: rgba(219, 234, 254, 0.85);
+  --g2-surface: linear-gradient(155deg, rgba(255, 255, 255, 0.94), rgba(246, 250, 255, 0.88));
+  --g2-shadow: 0 10px 28px -14px rgba(37, 99, 235, 0.14), 0 2px 6px rgba(15, 23, 42, 0.04), inset 0 1px 0 rgba(255, 255, 255, 0.98);
+  --g2-primary: linear-gradient(135deg, #3b82f6 0%, #2563eb 55%, #1d4ed8 100%);
+  --g2-accent: linear-gradient(135deg, #2563eb 0%, #3b82f6 100%);
   color: var(--g2-ink);
   color-scheme: light;
-}
-
-/* Main canvas */
-.image-gen-v2 .ig-main {
   background:
-    linear-gradient(132deg, transparent 64%, #ffffff38 64.1%, transparent 78%) top / 100% 38rem no-repeat,
-    radial-gradient(ellipse 65% 36rem at 98% 4rem, #bceaff, transparent),
-    radial-gradient(ellipse 68% 41rem at 3% 8rem, #d3e6ff, transparent),
-    linear-gradient(#effaff, #e6f2ff 64rem, #f3f9ff);
+    radial-gradient(ellipse 78% 42rem at 92% -4%, rgba(147, 197, 253, 0.42), transparent 68%),
+    radial-gradient(ellipse 72% 38rem at 6% 18%, rgba(191, 219, 254, 0.36), transparent 65%),
+    linear-gradient(180deg, #f3f8ff 0%, #eaf2fe 52%, #f1f6ff 100%);
 }
 
-/* Left history sidebar */
+/* Main canvas seamlessly inherits the unified Glacier Glass backdrop (zero split) */
+.image-gen-v2 .ig-main {
+  background: transparent;
+}
+
+/* Left history sidebar — translucent frosted glass integrated with the canvas */
 .image-gen-v2 .ig-sidebar {
-  border-right-color: #d5e7f6;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.88), rgba(242, 250, 255, 0.84));
-  box-shadow: inset -1px 0 #ffffff;
+  border-right-color: rgba(191, 219, 254, 0.72);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.72), rgba(244, 249, 255, 0.68));
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow: inset -1px 0 rgba(255, 255, 255, 0.85);
 }
 
 /* Welcome icon & example prompt cards */
 .image-gen-v2 .ig-welcome-icon {
   background: var(--g2-primary);
-  border: 1px solid rgba(255, 255, 255, 0.55);
-  box-shadow: 0 12px 26px -10px rgba(18, 90, 197, 0.58), inset 0 1px 1px rgba(255, 255, 255, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.65);
+  box-shadow: 0 14px 28px -10px rgba(37, 99, 235, 0.52), inset 0 1px 1px rgba(255, 255, 255, 0.5);
 }
 
 .image-gen-v2 .ig-example-card {
-  border-color: #ffffffea;
+  border-color: rgba(255, 255, 255, 0.92);
   background: var(--g2-surface);
   color: var(--g2-secondary);
   box-shadow: var(--g2-shadow);
 }
 
 .image-gen-v2 .ig-example-card:hover {
-  border-color: #9dc6ea;
+  border-color: rgba(147, 197, 253, 0.95);
   background: #ffffff;
   color: var(--g2-ink);
-  box-shadow: 0 12px 26px -14px rgba(24, 98, 186, 0.38), 0 2px 6px rgba(29, 92, 155, 0.08), inset 0 1px #fff;
+  box-shadow: 0 14px 30px -14px rgba(37, 99, 235, 0.24), 0 2px 6px rgba(15, 23, 42, 0.05), inset 0 1px 0 #ffffff;
 }
 
-/* Bottom frosted input dock */
+/* Bottom floating composer wrapper — soft transparent fade instead of hard white split bar */
 .image-gen-v2 .ig-input-bar {
-  border-top-color: #d6e8f7;
-  background: linear-gradient(180deg, rgba(249, 253, 255, 0.92), rgba(240, 249, 255, 0.96));
-  box-shadow: 0 -6px 22px -12px rgba(29, 85, 146, 0.14), inset 0 1px #ffffff;
+  border-top: none;
+  background: linear-gradient(180deg, rgba(241, 246, 255, 0) 0%, rgba(238, 245, 255, 0.78) 28%, rgba(236, 244, 255, 0.96) 100%);
+  box-shadow: none;
+}
+
+/* Floating pure-white glacier glass composer card */
+.image-gen-v2 .ig-composer-card {
+  border: 1px solid rgba(255, 255, 255, 0.96);
+  background: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  box-shadow:
+    0 16px 40px -16px rgba(37, 99, 235, 0.2),
+    0 0 0 1px rgba(191, 219, 254, 0.72),
+    inset 0 1px 0 rgba(255, 255, 255, 0.98);
 }
 
 /* Model switcher track with Glacier Liquid pill */
 .image-gen-v2 .ig-model-tabs {
   --g2-fluid-radius: 9px;
-  border: 1px solid rgba(255, 255, 255, 0.94);
-  background: linear-gradient(180deg, rgba(227, 241, 254, 0.86), rgba(239, 248, 255, 0.94));
-  box-shadow: inset 0 1px 2px rgba(24, 82, 148, 0.08), 0 1px 0 rgba(255, 255, 255, 0.9);
+  border: 1px solid rgba(191, 219, 254, 0.85);
+  background: rgba(239, 246, 255, 0.9);
+  box-shadow: inset 0 1px 2px rgba(37, 99, 235, 0.06);
 }
 
 /* Send primary button */
 .image-gen-v2 .ig-send-btn {
-  border: 1px solid rgba(255, 255, 255, 0.28);
+  border: 1px solid rgba(255, 255, 255, 0.3);
   background: var(--g2-accent);
   color: #ffffff;
-  box-shadow: 0 6px 16px -6px rgba(16, 95, 189, 0.65), inset 0 1px 1px rgba(255, 255, 255, 0.45);
+  box-shadow: 0 8px 18px -6px rgba(37, 99, 235, 0.58), inset 0 1px 1px rgba(255, 255, 255, 0.42);
 }
 
 .image-gen-v2 .ig-send-btn:hover:not(:disabled) {
-  filter: brightness(1.05);
+  filter: brightness(1.06);
+}
+
+/* Lightweight continuous-edit target banner */
+.image-gen-v2 .ig-continue-banner {
+  border: 1px solid #bfdcf6;
+  background: linear-gradient(125deg, rgba(235, 246, 255, 0.94), rgba(246, 252, 255, 0.96));
+  box-shadow: 0 6px 16px -12px rgba(16, 94, 198, 0.35), inset 0 1px #ffffff;
 }
