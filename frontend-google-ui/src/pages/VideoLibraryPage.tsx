@@ -636,7 +636,7 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
     <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
       {visibleFolders.map((folder) => {
         const folderCount = folderCounts.get(folder) || 0;
-        const isOverlimit = folderCount >= 100;
+        const isOverlimit = folder !== DEFAULT_FOLDER && folderCount >= 100;
         return (
         <div key={folder} data-recent={recentFolders.has(folder) ? 'true' : undefined} data-overlimit={isOverlimit ? 'true' : undefined} className="vl-folder-card group relative flex aspect-[1.35] flex-col items-center justify-center rounded-2xl border border-slate-200 bg-white p-4 text-center shadow-sm transition-all hover:-translate-y-0.5 hover:border-sky-300 hover:shadow-md">
           {isOverlimit && (
@@ -1682,7 +1682,7 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
                 </button>
               )}
               <span className="rounded-full bg-slate-200 px-2 py-0.5 text-[11px] font-black text-slate-500">{folderItems.length}</span>
-              {(folderCounts.get(folder) || folderItems.length) >= 100 && (
+              {folder !== DEFAULT_FOLDER && (folderCounts.get(folder) || folderItems.length) >= 100 && (
                 <span
                   className="vl-overlimit-pill"
                   title="单个文件夹素材数量达到 100 个警戒线，请及时清理旧素材以释放服务器空间"
