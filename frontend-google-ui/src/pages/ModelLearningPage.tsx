@@ -34,7 +34,7 @@ import { type ModuleId } from '@/src/components/ModuleQuickNav';
 import ModuleTopBar from '@/src/components/ModuleTopBar';
 import LearningReferenceReceipt, { type LearningReceipt } from '../components/LearningReferenceReceipt';
 import ThinkingOrbAnimation from '../components/ThinkingOrbAnimation';
-import ConnectingInfinityAnimation from '../components/ConnectingInfinityAnimation';
+import { ConnectingStatusCard } from '../components/ConnectingInfinityAnimation';
 import HomeBackButton from '@/src/components/HomeBackButton';
 
 type Blueprint = { hook: string; story: string; closing: string };
@@ -597,13 +597,9 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
         subLeft={
           <>
             <div className="glacier-bar-pill" role="status">
-              {data?.running ? (
-                <ConnectingInfinityAnimation width={26} height={14} active tone="vivid" />
-              ) : data?.configured ? (
-                <ConnectingInfinityAnimation width={26} height={14} active={false} tone="vivid" />
-              ) : (
-                <Clock className="size-3" aria-hidden="true" />
-              )}
+              {data?.running ? <RefreshCw className="size-3 animate-spin text-(--stats-cyan)" aria-hidden="true" />
+                : data?.configured ? <span className="size-1.5 rounded-full bg-(--stats-green)" aria-hidden="true" />
+                : <Clock className="size-3" aria-hidden="true" />}
               <span>{data?.running ? '后台提炼中' : data?.configured ? '空闲时自动学习' : loading ? '读取学习状态…' : data ? '自动学习待配置' : '学习状态暂不可用'}</span>
             </div>
             <button
@@ -635,8 +631,17 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
             </div>
           </div>
 
-          {/* Segmented View Tabs */}
-          <GlacierFluidTabs activeKey={tab} className="stats-tabs inline-flex flex-wrap items-center gap-1" role="group" aria-label="模型学习视图">
+          <div className="flex flex-wrap items-center gap-3">
+            {(data?.running || data?.configured) && (
+              <ConnectingStatusCard
+                title={data?.running ? '后台提炼中' : '空闲时自动学习'}
+                subtitle={data?.running ? 'AI LEARNING · RUNNING' : 'AUTO LEARNING · LIVE'}
+                active
+              />
+            )}
+
+            {/* Segmented View Tabs */}
+            <GlacierFluidTabs activeKey={tab} className="stats-tabs inline-flex flex-wrap items-center gap-1" role="group" aria-label="模型学习视图">
             <button
               type="button"
               aria-pressed={tab === 'records'}
@@ -683,6 +688,7 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
               <span className="font-mono text-[11px] opacity-75 tabular-nums">{enabledPlaybookCount}</span>
             </button>
           </GlacierFluidTabs>
+          </div>
         </div>
 
         <section aria-labelledby="learning-usage-title" className="learning-usage-hero rounded-xl border px-5 py-5 sm:px-6">

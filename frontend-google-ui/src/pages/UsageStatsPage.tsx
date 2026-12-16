@@ -33,7 +33,7 @@ import '../components/glacier-glass.css';
 import './usage-stats.css';
 import GlacierFluidTabs from '../components/GlacierFluidTabs';
 import GlacierDialog from '../components/GlacierDialog';
-import ConnectingInfinityAnimation from '../components/ConnectingInfinityAnimation';
+import { ConnectingStatusCard } from '../components/ConnectingInfinityAnimation';
 import UsageInsightsPanel from '../components/UsageInsightsPanel';
 import HomeBackButton from '../components/HomeBackButton';
 import { type ModuleId } from '../components/ModuleQuickNav';
@@ -452,9 +452,16 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
       )}
 
       <main className="mx-auto max-w-[74rem] space-y-5 px-4 pb-24 pt-6 sm:px-6">
-        <div className="stats-heading flex items-center gap-3.5">
-          <span className="stats-heading-icon" aria-hidden="true"><Activity className="size-5" /></span>
-          <h1 className="text-[clamp(1.65rem,3vw,2.45rem)] font-bold tracking-[-0.03em]">动态统计</h1>
+        <div className="flex flex-wrap items-center justify-between gap-4 px-1">
+          <div className="stats-heading flex items-center gap-3.5">
+            <span className="stats-heading-icon" aria-hidden="true"><Activity className="size-5" /></span>
+            <h1 className="text-[clamp(1.65rem,3vw,2.45rem)] font-bold tracking-[-0.03em]">动态统计</h1>
+          </div>
+          <ConnectingStatusCard
+            title={loading ? '实时同步中…' : error ? '监控连接中断' : '实时监控连接中'}
+            subtitle={error ? 'TELEMETRY · OFFLINE' : 'LIVE TELEMETRY · 24H'}
+            active={!error}
+          />
         </div>
         {/* Primary View Tabs + Range Filter Bar */}
         <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-(--stats-line) bg-(--stats-panel) px-4 py-3 shadow-xs">
@@ -933,7 +940,7 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
 
         {/* Recent Real-Time Activity Feed */}
         <section className="rounded-xl border border-(--stats-line) bg-(--stats-panel) shadow-xs">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-(--stats-line-subtle) px-4 py-3">
+          <div className="flex items-center justify-between border-b border-(--stats-line-subtle) px-4 py-3">
             <div className="flex items-center gap-2">
               <Clock className="h-4 w-4 text-(--stats-cyan)" />
               <h2 className="text-sm font-bold text-(--stats-ink)">
@@ -941,13 +948,6 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
                   ? `当天全部实时动态（共 ${filteredEvents.length} 条）`
                   : `区间全部实时动态（共 ${filteredEvents.length} 条）`}
               </h2>
-            </div>
-            <div
-              role="status"
-              className="inline-flex items-center gap-1.5 rounded-full border border-(--stats-line-subtle) bg-(--stats-tint) px-2.5 py-1 text-[11px] font-semibold text-(--stats-secondary)"
-            >
-              <ConnectingInfinityAnimation width={26} height={14} active={!error} tone="vivid" />
-              <span>{loading ? '实时同步中…' : error ? '监控连接中断' : '实时监控连接中'}</span>
             </div>
           </div>
           {filteredEvents.length === 0 ? (
