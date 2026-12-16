@@ -35,6 +35,92 @@ assert.throws(() => normalizeVolcAsrSentences({
   result: { utterances: [{ text: '静', words: [{ text: '静', start_time: 100, end_time: 100 }] }] }
 }), /时间戳无效/);
 
+// Minor overlap (<=300ms), zero-duration fast word, single -1 unaligned token, and whitespace word should repair cleanly
+const repairStats = {};
+const repaired = normalizeVolcAsrSentences({
+  result: {
+    utterances: [{
+      text: '这款挂画放客厅很好看',
+      start_time: 100,
+      end_time: 2200,
+      words: [
+        { text: '这款', start_time: 100, end_time: 400 },
+        { text: ' ', start_time: -1, end_time: -1 },
+        { text: '挂画', start_time: 360, end_time: 700 },
+        { text: '放', start_time: 700, end_time: 700 },
+        { text: '客厅', start_time: 700, end_time: 1100 },
+        { text: '很', start_time: 1100, end_time: 1400 },
+        { text: '好', start_time: 1400, end_time: 1700 },
+        { text: '看', start_time: 1700, end_time: 2200 }
+      ]
+    }]
+  }
+}, { stats: repairStats });
+assert.equal(repaired[0].words.length, 7);
+assert.equal(repairStats.clampedOverlaps, 1);
+assert.equal(repairStats.repairedWords, 1);
+for (let i = 0; i < repaired[0].words.length; i++) {
+  const w = repaired[0].words[i];
+  assert.ok(w.begin_time >= 0 && w.end_time > w.begin_time, `word ${i} valid`);
+  if (i > 0) assert.ok(w.begin_time >= repaired[0].words[i - 1].end_time, `word ${i} monotonic`);
+}
+
+// Single -1 unaligned token among valid words repairs cleanly
+const negStats = {};
+const repairedNeg = normalizeVolcAsrSentences({
+  result: {
+    utterances: [{
+      text: '五路财神摆台真喜庆',
+      start_time: 0,
+      end_time: 2000,
+      words: [
+        { text: '五路', start_time: 0, end_time: 400 },
+        { text: '财神', start_time: 400, end_time: 800 },
+        { text: '摆台', start_time: -1, end_time: -1 },
+        { text: '真', start_time: 1200, end_time: 1500 },
+        { text: '喜庆', start_time: 1500, end_time: 2000 }
+      ]
+    }]
+  }
+}, { stats: negStats });
+assert.equal(negStats.repairedWords, 1);
+assert.ok(repairedNeg[0].words[2].begin_time >= 800 && repairedNeg[0].words[2].end_time <= 1200);
+
+// Large backward jump (>300ms) or too many broken words (>20%) must still fail and report timestampReason
+assert.throws(() => normalizeVolcAsrSentences({
+  result: {
+    utterances: [{
+      text: '大跳变',
+      start_time: 100,
+      end_time: 1200,
+      words: [
+        { text: '大', start_time: 600, end_time: 900 },
+        { text: '跳变', start_time: 200, end_time: 1200 }
+      ]
+    }]
+  }
+}), (err) => /时间戳无效/.test(err.message) && err.timestampReason === 'overlap');
+
+assert.throws(() => normalizeVolcAsrSentences({
+  result: {
+    utterances: [{
+      text: '太多坏词',
+      start_time: 0,
+      end_time: 1000,
+      words: [
+        { text: '太', start_time: 0, end_time: 200 },
+        { text: '多', start_time: -1, end_time: -1 },
+        { text: '坏', start_time: -1, end_time: -1 },
+        { text: '词', start_time: 800, end_time: 1000 }
+      ]
+    }]
+  }
+}), (err) => /时间戳无效/.test(err.message) && err.timestampReason === 'too_many_repairs');
+
+assert.throws(() => normalizeVolcAsrSentences({
+  result: { utterances: [{ text: '无词', start_time: 0, end_time: 500, words: [] }] }
+}), (err) => /词级时间戳/.test(err.message) && err.timestampReason === 'missing_words');
+
 const calls = [];
 globalThis.fetch = async (url, init = {}) => {
   calls.push({ url: String(url), init });

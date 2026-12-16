@@ -11364,7 +11364,7 @@ function buildVolcAsrContext(text, contextText = '') {
   });
 }
 
-function normalizeVolcAsrSentences(payload, { requireWords = true } = {}) {
+function normalizeVolcAsrSentences(payload, { requireWords = true, stats = null } = {}) {
   const utterances = payload?.result?.utterances;
   if (!Array.isArray(utterances) || !utterances.length) throw new Error('火山字幕识别结果为空');
   const sentences = utterances.map((utterance) => {
@@ -11378,28 +11378,111 @@ function normalizeVolcAsrSentences(payload, { requireWords = true } = {}) {
         text: String(word?.text || ''),
         begin_time: Number(word?.start_time),
         end_time: Number(word?.end_time)
-      })).filter((word) => word.text) : []
+      })).filter((word) => word.text.trim()) : []
     };
-  }).filter((sentence) => sentence.text);
+  }).filter((sentence) => sentence.text.trim());
   if (!sentences.length) throw new Error('火山字幕识别结果为空');
+  const failTimestamp = (message, timestampReason) => Object.assign(new Error(message), { timestampReason });
   if (requireWords) {
     if (sentences.some((sentence) => !sentence.words.length)) {
-      throw new Error('火山服务未返回完整的词级时间戳');
+      throw failTimestamp('火山服务未返回完整的词级时间戳', 'missing_words');
     }
+    const MAX_OVERLAP_CLAMP_MS = 300;
+    let totalWords = 0;
+    let repairedWords = 0;
+    let clampedOverlaps = 0;
     let previousEnd = -1;
     for (const sentence of sentences) {
-      for (const word of sentence.words) {
-        if (!Number.isFinite(word.begin_time) || !Number.isFinite(word.end_time)
-          || word.begin_time < 0 || word.end_time <= word.begin_time
-          || word.begin_time < previousEnd) {
-          throw new Error('火山服务返回的词级时间戳无效');
+      const sentenceHasBounds = Number.isFinite(sentence.begin_time) && Number.isFinite(sentence.end_time)
+        && sentence.begin_time >= 0 && sentence.end_time > sentence.begin_time;
+      const validWordCount = sentence.words.filter((word) => (
+        Number.isFinite(word.begin_time) && Number.isFinite(word.end_time)
+        && word.begin_time >= 0 && word.end_time > word.begin_time
+      )).length;
+      totalWords += sentence.words.length;
+      for (let idx = 0; idx < sentence.words.length; idx++) {
+        const word = sentence.words[idx];
+        const finite = Number.isFinite(word.begin_time) && Number.isFinite(word.end_time);
+        const negative = finite && (word.begin_time < 0 || word.end_time < 0);
+        const zeroDuration = finite && word.begin_time >= 0 && word.end_time === word.begin_time;
+        const canRepairWord = validWordCount > 0 || (sentenceHasBounds && sentence.words.length > 1);
+
+        if (!finite) {
+          throw failTimestamp('火山服务返回的词级时间戳无效', 'non_finite');
+        }
+
+        if (negative || zeroDuration) {
+          if (!canRepairWord) {
+            throw failTimestamp('火山服务返回的词级时间戳无效', negative ? 'negative' : 'zero_duration');
+          }
+          const lo = Math.max(
+            previousEnd >= 0 ? previousEnd : 0,
+            zeroDuration ? word.begin_time : 0,
+            sentenceHasBounds && previousEnd < sentence.begin_time ? sentence.begin_time : 0
+          );
+          let nextValid = null;
+          let consecutiveBad = 1;
+          for (let j = idx + 1; j < sentence.words.length; j++) {
+            const candidate = sentence.words[j];
+            if (Number.isFinite(candidate.begin_time) && Number.isFinite(candidate.end_time)
+              && candidate.begin_time >= 0 && candidate.end_time > candidate.begin_time) {
+              nextValid = candidate;
+              break;
+            }
+            consecutiveBad++;
+          }
+          let hi = nextValid ? nextValid.begin_time : (sentenceHasBounds ? sentence.end_time : -1);
+          let borrowedFromNext = false;
+          if (hi <= lo && nextValid && nextValid.end_time > lo + 1) {
+            // Borrow a small slice from the start of the immediately following valid word.
+            const borrow = Math.min(40, Math.floor((nextValid.end_time - lo) / 2));
+            if (borrow >= 1) {
+              hi = lo + borrow;
+              borrowedFromNext = true;
+            }
+          }
+          if (hi > lo) {
+            const span = hi - lo;
+            const slice = nextValid
+              ? Math.max(1, Math.min(40, Math.floor(span / (consecutiveBad + 1)) || 1))
+              : Math.max(1, Math.min(span, Math.floor(span / consecutiveBad) || 1));
+            word.begin_time = lo;
+            word.end_time = Math.min(hi, lo + slice);
+            if (borrowedFromNext && nextValid.begin_time < word.end_time) {
+              nextValid.begin_time = word.end_time;
+            }
+            repairedWords++;
+          } else {
+            throw failTimestamp('火山服务返回的词级时间戳无效', negative ? 'negative' : 'zero_duration');
+          }
+        }
+
+        if (word.begin_time < previousEnd) {
+          const overlapMs = previousEnd - word.begin_time;
+          if (overlapMs <= MAX_OVERLAP_CLAMP_MS && word.end_time > previousEnd) {
+            word.begin_time = previousEnd;
+            clampedOverlaps++;
+          } else {
+            throw failTimestamp('火山服务返回的词级时间戳无效', 'overlap');
+          }
+        }
+
+        if (word.begin_time < 0 || word.end_time <= word.begin_time || word.begin_time < previousEnd) {
+          throw failTimestamp('火山服务返回的词级时间戳无效', word.end_time <= word.begin_time ? 'zero_duration' : 'overlap');
         }
         previousEnd = word.end_time;
       }
     }
+    if (totalWords > 0 && repairedWords / totalWords > 0.2) {
+      throw failTimestamp('火山服务返回的词级时间戳无效', 'too_many_repairs');
+    }
+    if (stats && typeof stats === 'object') {
+      stats.repairedWords = repairedWords;
+      stats.clampedOverlaps = clampedOverlaps;
+    }
   } else if (sentences.some((sentence) => !Number.isFinite(sentence.begin_time) || !Number.isFinite(sentence.end_time)
     || sentence.begin_time < 0 || sentence.end_time <= sentence.begin_time)) {
-    throw new Error('火山服务返回的句级时间戳无效');
+    throw failTimestamp('火山服务返回的句级时间戳无效', 'invalid_sentence');
   }
   return sentences;
 }
@@ -11408,21 +11491,27 @@ async function transcribeAudioWithVolcWordTimestamps(options) {
   const source = options.diarizationEnabled ? 'copy' : 'editor';
   const started = Date.now();
   return speech.scope('volc_asr', source, async () => {
-    let status = 'failed', code = '';
+    let status = 'failed', code = '', detail = '';
+    const metrics = { queryCount: 0, queryMaxMs: 0, repairedWords: 0, clampedOverlaps: 0 };
     const editor = source === 'editor';
     if (editor) editorRecognitions++;
     const reverseActiveAtStart = videoReversals > 0;
     try {
-      const result = await recognizeVolcAudio(options);
+      const result = await recognizeVolcAudio({ ...options, metrics });
       status = 'ok';
       return result;
     } catch (error) {
       code = recognitionCode(error);
+      detail = String(error?.timestampReason || '');
       if (code === '20000003') status = 'silence';
       throw error;
     } finally {
       if (editor) { editorRecognitions--; lastEditorRequest = Date.now(); }
       speechEvents.record({ source, resource: 'volc_asr', action: 'recognition', status, code,
+        ...(detail ? { detail } : {}),
+        ...(metrics.queryCount ? { queryCount: metrics.queryCount, queryMaxMs: metrics.queryMaxMs } : {}),
+        ...(metrics.repairedWords ? { repairedWords: metrics.repairedWords } : {}),
+        ...(metrics.clampedOverlaps ? { clampedOverlaps: metrics.clampedOverlaps } : {}),
         job: options.requestId, reverseActiveAtStart,
         ms: Date.now() - started, overlap: !!speech.current().overlap });
     }
@@ -11439,6 +11528,7 @@ async function recognizeVolcAudio({
   enableItn = false,
   requireWords = true,
   useDefaultWavParams = true,
+  metrics = null,
 }) {
   const apiKey = readValue(SERVER_CONFIG.volcAsrApiKey);
   if (!apiKey) throw new Error('服务端未配置 VOLC_ASR_API_KEY');
@@ -11483,12 +11573,23 @@ async function recognizeVolcAudio({
     ? { url: audioUrl, format: 'wav', language: 'zh-CN', rate: 16000, bits: 16, channel: 1 }
     : { url: audioUrl, format: 'wav', language: 'zh-CN' };
   const callAsr = async (action, url, options, stage) => {
-    const send = () => speech.request(action, async () => readResponse(await request(url, options), stage));
-    try { return await send(); }
+    const reqOptions = action === 'query' ? { recordHealthy: false } : undefined;
+    const runOne = async () => {
+      const callStarted = Date.now();
+      try {
+        return await speech.request(action, async () => readResponse(await request(url, options), stage), reqOptions);
+      } finally {
+        if (action === 'query' && metrics) {
+          metrics.queryCount += 1;
+          metrics.queryMaxMs = Math.max(metrics.queryMaxMs, Date.now() - callStarted);
+        }
+      }
+    };
+    try { return await runOne(); }
     catch (error) {
       if (error.statusCode !== 429 || Date.now() + 1500 >= deadline) throw error;
       await sleep(1000);
-      return send();
+      return runOne();
     }
   };
   const submitted = await callAsr('submit', VOLC_ASR_SUBMIT_URL, {
@@ -11509,7 +11610,7 @@ async function recognizeVolcAudio({
       method: 'POST', headers, body: '{}'
     }, '查询火山字幕识别');
     if (queried.statusCode === '20000000') {
-      const result = normalizeVolcAsrSentences(queried.payload, { requireWords });
+      const result = normalizeVolcAsrSentences(queried.payload, { requireWords, stats: metrics });
       const lastEndMs = result.reduce((max, item) => Math.max(max, Number(item.end_time) || 0), 0);
       usageStatsService.recordUsage({
         category: 'audio',
@@ -11681,7 +11782,7 @@ async function transcribeAudioWithAliyunWordTimestamps({ audioPath, contextText 
 async function handleLocalEditorSubtitleAlign(req, res) {
   const requestId = createRequestId('subtitle_align');
   const started = Date.now();
-  let asrEngine = 'aliyun', fallbackCode = '';
+  let asrEngine = 'aliyun', fallbackCode = '', fallbackDetail = '';
   try {
     const form = await readMultipartFormBody(req);
     const file = form.file;
@@ -11712,8 +11813,9 @@ async function handleLocalEditorSubtitleAlign(req, res) {
           asrEngine = 'volc';
         } catch (error) {
           fallbackCode = recognitionCode(error);
+          fallbackDetail = String(error?.timestampReason || '');
           volcFallbackReason = error?.message || '火山字幕识别失败';
-          console.warn('[subtitle align] volc_failed_falling_back', { requestId, reason: volcFallbackReason });
+          console.warn('[subtitle align] volc_failed_falling_back', { requestId, reason: volcFallbackReason, fallbackDetail });
         }
       }
       if (!sentences) {
@@ -11730,14 +11832,14 @@ async function handleLocalEditorSubtitleAlign(req, res) {
         return;
       }
       speechEvents.record({ resource: 'subtitle', source: 'editor', job: requestId, action: 'alignment',
-        status: 'ok', asrEngine, fallbackCode, ms: Date.now() - started });
+        status: 'ok', asrEngine, fallbackCode, ...(fallbackDetail ? { fallbackDetail } : {}), ms: Date.now() - started });
       sendJson(res, 200, { ok: true, transcript, sentences, asrEngine, volcFallbackReason });
     } finally {
       await unlink(audioPath).catch(() => {});
     }
   } catch (error) {
     speechEvents.record({ resource: 'subtitle', source: 'editor', job: requestId, action: 'alignment',
-      status: 'failed', asrEngine, fallbackCode, code: recognitionCode(error), ms: Date.now() - started });
+      status: 'failed', asrEngine, fallbackCode, ...(fallbackDetail ? { fallbackDetail } : {}), code: recognitionCode(error), ms: Date.now() - started });
     sendJson(res, 502, { ok: false, error: error?.message || '字幕对齐失败' });
   }
 }

@@ -506,7 +506,10 @@ export default function CreativeFeedingPage({ onBack, onNavigate }: CreativeFeed
         }
       />
 
-      <main className="mx-auto w-full max-w-[1280px] px-6 py-6 pb-24">
+      <main className={cn(
+        "mx-auto w-full px-6 py-6 pb-24 transition-[max-width] duration-200",
+        activeTab === 'library' && isOpeningFormCollapsed && !editingId ? "max-w-[960px]" : "max-w-[1160px]"
+      )}>
         <section className="glass-card cf-shell overflow-hidden rounded-3xl border-white/80 shadow-glass">
           <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
             <div className="flex flex-wrap items-center gap-3">

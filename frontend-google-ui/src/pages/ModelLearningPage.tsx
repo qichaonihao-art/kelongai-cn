@@ -33,6 +33,8 @@ import {
 import { type ModuleId } from '@/src/components/ModuleQuickNav';
 import ModuleTopBar from '@/src/components/ModuleTopBar';
 import LearningReferenceReceipt, { type LearningReceipt } from '../components/LearningReferenceReceipt';
+import ThinkingOrbAnimation from '../components/ThinkingOrbAnimation';
+import ConnectingInfinityAnimation from '../components/ConnectingInfinityAnimation';
 import HomeBackButton from '@/src/components/HomeBackButton';
 
 type Blueprint = { hook: string; story: string; closing: string };
@@ -595,9 +597,13 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
         subLeft={
           <>
             <div className="glacier-bar-pill" role="status">
-              {data?.running ? <RefreshCw className="size-3 animate-spin text-(--stats-cyan)" aria-hidden="true" />
-                : data?.configured ? <span className="size-1.5 rounded-full bg-(--stats-green)" aria-hidden="true" />
-                : <Clock className="size-3" aria-hidden="true" />}
+              {data?.running ? (
+                <ConnectingInfinityAnimation width={26} height={14} active tone="vivid" />
+              ) : data?.configured ? (
+                <ConnectingInfinityAnimation width={26} height={14} active={false} tone="vivid" />
+              ) : (
+                <Clock className="size-3" aria-hidden="true" />
+              )}
               <span>{data?.running ? '后台提炼中' : data?.configured ? '空闲时自动学习' : loading ? '读取学习状态…' : data ? '自动学习待配置' : '学习状态暂不可用'}</span>
             </div>
             <button
@@ -1340,13 +1346,31 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
                 </p>
               )}
               {unresolved && <p className="mt-2 text-xs text-(--stats-amber)">上次请求可能已计费，系统不会自动重试。重新归纳可能再次计费。</p>}
-              {(synthesisJob || synthesisSubmitError || synthesisStatusError) && (
-                <div role="status" className="mt-3 space-y-1 rounded-xl border border-(--stats-line-subtle) bg-(--stats-tint) px-3 py-2 text-xs leading-5 text-(--stats-secondary)">
-                  {synthesisJob?.status === 'running' && <p>正在后台归纳。离开页面或刷新后，回来仍可查看结果。</p>}
-                  {synthesisJob?.status === 'completed' && (
+              {(synthesizing || synthesisJob || synthesisSubmitError || synthesisStatusError) && (
+                <div role="status" className="mt-3 space-y-2 rounded-xl border border-(--stats-line-subtle) bg-(--stats-tint) px-3.5 py-3 text-xs leading-5 text-(--stats-secondary)">
+                  {synthesizing && (
+                    <div className="flex flex-wrap items-center gap-4">
+                      <ThinkingOrbAnimation width={136} height={80} label="正在归纳中" />
+                      <div className="min-w-[200px] flex-1 space-y-1">
+                        <div className="flex items-center gap-2">
+                          <span className="relative flex size-2">
+                            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-indigo-400 opacity-75 motion-reduce:animate-none" />
+                            <span className="relative inline-flex size-2 rounded-full bg-indigo-500" />
+                          </span>
+                          <span className="text-[13px] font-semibold text-(--stats-ink)">
+                            {synthesisSubmitting ? '正在提交归纳任务…' : '正在归纳新增样本…'}
+                          </span>
+                        </div>
+                        <p className="text-xs leading-5 text-(--stats-secondary)">
+                          模型正在提炼团队通用的开头思路、表达与避用偏好，离开页面或刷新后回来仍可查看结果。
+                        </p>
+                      </div>
+                    </div>
+                  )}
+                  {!synthesizing && synthesisJob?.status === 'completed' && (
                     <p>最近一次归纳完成。{synthesisJob.added ? `新增 ${synthesisJob.added} 条团队写法。` : '没有需要增补的新写法。'}</p>
                   )}
-                  {(synthesisJob?.status === 'failed' || synthesisJob?.status === 'interrupted') && (
+                  {!synthesizing && (synthesisJob?.status === 'failed' || synthesisJob?.status === 'interrupted') && (
                     <p className="text-(--stats-amber)">{synthesisJob.error}</p>
                   )}
                   {synthesisSubmitError && <p className="text-(--stats-amber)">{synthesisSubmitError}</p>}

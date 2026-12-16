@@ -111,3 +111,23 @@ test('high volume polling cannot evict a subtitle outcome from the export', () =
   assert.ok(result.events.some(e => e.action === 'alignment' && e.fallbackCode === '45000006'));
   db.close();
 });
+
+test('recordHealthy: false suppresses routine query events but records slow, failed, or overlapping queries', async () => {
+  let now = 1000;
+  const events = [];
+  const c = createSpeechCoordinator({ now: () => now, record: e => events.push(e) });
+  await c.scope('volc_asr', 'editor', async () => {
+    await c.request('submit', async () => { now += 100; });
+    await c.request('query', async () => { now += 80; }, { recordHealthy: false });
+    await c.request('query', async () => { now += 5200; }, { recordHealthy: false });
+    await assert.rejects(
+      c.request('query', async () => { throw Object.assign(new Error('rate limit'), { statusCode: 429 }); }, { recordHealthy: false })
+    );
+  });
+  assert.equal(events.length, 3);
+  assert.equal(events[0].action, 'submit');
+  assert.equal(events[1].action, 'query');
+  assert.equal(events[1].ms, 5200);
+  assert.equal(events[2].action, 'query');
+  assert.equal(events[2].status, 'limited');
+});

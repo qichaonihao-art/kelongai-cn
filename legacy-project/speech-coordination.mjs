@@ -64,7 +64,7 @@ export function createSpeechCoordinator({ record = () => {}, now = Date.now, gap
     try { return await context.run(entry, work); }
     finally { state.active.delete(entry); drain(state); }
   }
-  async function request(action, work) {
+  async function request(action, work, { recordHealthy = true } = {}) {
     const entry = context.getStore();
     if (!entry) return work();
     const { resource, source } = entry;
@@ -88,6 +88,7 @@ export function createSpeechCoordinator({ record = () => {}, now = Date.now, gap
       throw error;
     } finally {
       const ms = now() - started;
+      const waitMs = started - queued;
       const both = overlap(state);
       if (both) {
         state.slow = ms >= 5000 ? state.slow + 1 : 0;
@@ -97,8 +98,12 @@ export function createSpeechCoordinator({ record = () => {}, now = Date.now, gap
           state.last = source;
         }
       }
-      record({ resource, source, action, status, code, ms, waitMs: started - queued,
-        overlap: !!entry.overlap, paced, avoidance: both && state.until > now(), job: entry.job });
+      const avoidance = both && state.until > now();
+      const hasOverlap = !!entry.overlap;
+      if (recordHealthy || status !== 'ok' || paced || avoidance || hasOverlap || waitMs > 0 || ms >= 5000) {
+        record({ resource, source, action, status, code, ms, waitMs,
+          overlap: hasOverlap, paced, avoidance, job: entry.job });
+      }
     }
   }
   return { scope, request, current: () => context.getStore() };
