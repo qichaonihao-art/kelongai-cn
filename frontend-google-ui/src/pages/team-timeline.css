@@ -73,10 +73,13 @@
   box-shadow: var(--g2-card-shadow-hover);
 }
 
-/* Subtle Glacier Reflection Callout */
+/* Subtle Glacier Reflection Callout (left bar color controlled per year theme) */
 .team-timeline-v2 .tl-challenge-box {
-  border: 1px solid rgba(191, 219, 254, 0.75);
-  border-left: 3px solid #2563eb;
-  background: linear-gradient(135deg, rgba(239, 246, 255, 0.85), rgba(248, 251, 255, 0.92));
+  border-top: 1px solid rgba(191, 219, 254, 0.72);
+  border-right: 1px solid rgba(191, 219, 254, 0.72);
+  border-bottom: 1px solid rgba(191, 219, 254, 0.72);
+  border-left-width: 3px;
+  border-left-style: solid;
+  background: linear-gradient(135deg, rgba(239, 246, 255, 0.72), rgba(248, 251, 255, 0.92));
   box-shadow: 0 1px 2px rgba(16, 74, 193, 0.04);
 }
