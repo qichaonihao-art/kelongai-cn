@@ -124,19 +124,19 @@ function ContinuousTimelineTrack({
       <div className="space-y-9">
         {groupedByYear.map((group) => (
           <section key={group.year} aria-label={`${group.year}年轨迹`}>
-            {/* 年份里程碑章节头：直接锚定在连续冰川主干线上 */}
-            <div className="relative mb-5 flex items-center gap-3">
+            {/* 年份里程碑章节头：大号醒目年份数字，直接锚定在连续冰川主干线上 */}
+            <div className="relative mb-6 flex items-center gap-4">
               <span
                 aria-hidden="true"
-                className="absolute -left-[24px] top-1/2 z-10 flex size-3.5 -translate-y-1/2 items-center justify-center rounded-full border-2 border-[#2563eb] bg-[#eff6ff] shadow-[0_0_0_3px_rgba(37,99,235,0.12)] sm:-left-[22px]"
+                className="absolute -left-[25px] top-1/2 z-10 flex size-4 -translate-y-1/2 items-center justify-center rounded-full border-2 border-[#2563eb] bg-[#eff6ff] shadow-[0_0_0_4px_rgba(37,99,235,0.14)] sm:-left-[23px]"
               >
                 <span className="size-1.5 rounded-full bg-[#2563eb]" />
               </span>
-              <span className="font-mono text-2xl font-bold tracking-tight text-[#102945] tabular-nums">
+              <span className="bg-gradient-to-r from-[#102945] via-[#174ecb] to-[#0874d2] bg-clip-text font-mono text-4xl font-black leading-none tracking-[-0.04em] text-transparent tabular-nums sm:text-5xl">
                 {group.year}
               </span>
-              <span className="h-px flex-1 bg-blue-900/10" />
-              <span className="rounded-full border border-white/95 bg-white/85 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[#105ec6] shadow-2xs ring-1 ring-blue-100/90 tabular-nums">
+              <span className="h-px flex-1 bg-blue-900/12" />
+              <span className="rounded-full border border-white/95 bg-white/85 px-3 py-1 font-mono text-xs font-semibold text-[#105ec6] shadow-2xs ring-1 ring-blue-100/90 tabular-nums">
                 {group.items.length} 条记录
               </span>
             </div>
