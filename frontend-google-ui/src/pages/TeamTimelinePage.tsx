@@ -47,6 +47,115 @@ interface TimelineDraft {
 const EMPTY_DRAFT: TimelineDraft = { date: '', title: '', content: '', challenge: '' };
 const AUTO_SCROLL_SPEED_PX_PER_SEC = 22;
 
+interface YearTheme {
+  textGradient: string;
+  dotBg: string;
+  ringBorder: string;
+  ringGlow: string;
+  divider: string;
+  pill: string;
+  dateBadge: string;
+  dateIcon: string;
+  accentBar: string;
+  navActive: string;
+  challengeBorder: string;
+  challengeTitle: string;
+}
+
+// 6 组高辨识度、相邻色相明显拉开的高级章节色（全部适配冰川浅蓝白画布）
+const YEAR_THEMES: YearTheme[] = [
+  {
+    textGradient: 'from-[#102945] via-[#1d4ed8] to-[#0284c7]',
+    dotBg: 'bg-blue-600',
+    ringBorder: 'border-blue-600',
+    ringGlow: 'shadow-[0_0_0_4px_rgba(37,99,235,0.16)]',
+    divider: 'from-blue-400/55 via-blue-200/40 to-transparent',
+    pill: 'border-blue-200/90 bg-blue-50/90 text-blue-700',
+    dateBadge: 'bg-blue-50/90 text-blue-700 ring-blue-200/80',
+    dateIcon: 'text-blue-500',
+    accentBar: 'from-sky-400 to-blue-700',
+    navActive: 'bg-blue-50 text-blue-700 ring-1 ring-blue-200/80',
+    challengeBorder: 'border-l-blue-600',
+    challengeTitle: 'text-blue-700',
+  },
+  {
+    textGradient: 'from-[#064e3b] via-[#059669] to-[#0d9488]',
+    dotBg: 'bg-emerald-600',
+    ringBorder: 'border-emerald-600',
+    ringGlow: 'shadow-[0_0_0_4px_rgba(5,150,105,0.16)]',
+    divider: 'from-emerald-400/55 via-emerald-200/40 to-transparent',
+    pill: 'border-emerald-200/90 bg-emerald-50/90 text-emerald-700',
+    dateBadge: 'bg-emerald-50/90 text-emerald-700 ring-emerald-200/80',
+    dateIcon: 'text-emerald-500',
+    accentBar: 'from-teal-400 to-emerald-600',
+    navActive: 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200/80',
+    challengeBorder: 'border-l-emerald-600',
+    challengeTitle: 'text-emerald-700',
+  },
+  {
+    textGradient: 'from-[#7c2d12] via-[#d97706] to-[#ea580c]',
+    dotBg: 'bg-amber-600',
+    ringBorder: 'border-amber-600',
+    ringGlow: 'shadow-[0_0_0_4px_rgba(217,119,6,0.16)]',
+    divider: 'from-amber-400/55 via-amber-200/40 to-transparent',
+    pill: 'border-amber-200/90 bg-amber-50/90 text-amber-800',
+    dateBadge: 'bg-amber-50/90 text-amber-800 ring-amber-200/80',
+    dateIcon: 'text-amber-600',
+    accentBar: 'from-amber-400 to-orange-600',
+    navActive: 'bg-amber-50 text-amber-800 ring-1 ring-amber-200/80',
+    challengeBorder: 'border-l-amber-600',
+    challengeTitle: 'text-amber-800',
+  },
+  {
+    textGradient: 'from-[#3b0764] via-[#7c3aed] to-[#4f46e5]',
+    dotBg: 'bg-violet-600',
+    ringBorder: 'border-violet-600',
+    ringGlow: 'shadow-[0_0_0_4px_rgba(124,58,237,0.16)]',
+    divider: 'from-violet-400/55 via-violet-200/40 to-transparent',
+    pill: 'border-violet-200/90 bg-violet-50/90 text-violet-700',
+    dateBadge: 'bg-violet-50/90 text-violet-700 ring-violet-200/80',
+    dateIcon: 'text-violet-500',
+    accentBar: 'from-purple-400 to-violet-700',
+    navActive: 'bg-violet-50 text-violet-700 ring-1 ring-violet-200/80',
+    challengeBorder: 'border-l-violet-600',
+    challengeTitle: 'text-violet-700',
+  },
+  {
+    textGradient: 'from-[#881337] via-[#e11d48] to-[#db2777]',
+    dotBg: 'bg-rose-600',
+    ringBorder: 'border-rose-600',
+    ringGlow: 'shadow-[0_0_0_4px_rgba(225,29,72,0.16)]',
+    divider: 'from-rose-400/55 via-rose-200/40 to-transparent',
+    pill: 'border-rose-200/90 bg-rose-50/90 text-rose-700',
+    dateBadge: 'bg-rose-50/90 text-rose-700 ring-rose-200/80',
+    dateIcon: 'text-rose-500',
+    accentBar: 'from-pink-400 to-rose-600',
+    navActive: 'bg-rose-50 text-rose-700 ring-1 ring-rose-200/80',
+    challengeBorder: 'border-l-rose-600',
+    challengeTitle: 'text-rose-700',
+  },
+  {
+    textGradient: 'from-[#164e63] via-[#0891b2] to-[#0369a1]',
+    dotBg: 'bg-cyan-600',
+    ringBorder: 'border-cyan-600',
+    ringGlow: 'shadow-[0_0_0_4px_rgba(8,145,178,0.16)]',
+    divider: 'from-cyan-400/55 via-cyan-200/40 to-transparent',
+    pill: 'border-cyan-200/90 bg-cyan-50/90 text-cyan-800',
+    dateBadge: 'bg-cyan-50/90 text-cyan-800 ring-cyan-200/80',
+    dateIcon: 'text-cyan-600',
+    accentBar: 'from-cyan-400 to-sky-700',
+    navActive: 'bg-cyan-50 text-cyan-800 ring-1 ring-cyan-200/80',
+    challengeBorder: 'border-l-cyan-600',
+    challengeTitle: 'text-cyan-800',
+  },
+];
+
+function getYearTheme(year: string, allYearsAsc: string[]): YearTheme {
+  const idx = allYearsAsc.indexOf(year);
+  const safeIndex = idx >= 0 ? idx : Math.abs(Number(year) || 0);
+  return YEAR_THEMES[safeIndex % YEAR_THEMES.length];
+}
+
 function formatDate(value: string) {
   const [year, month] = value.split('-');
   return month ? `${year}年${Number(month)}月` : value;
@@ -92,10 +201,12 @@ function sortRecords(records: TimelineRecord[], order: 'asc' | 'desc' = 'asc') {
 
 function ContinuousTimelineTrack({
   groupedByYear,
+  allYearsAsc,
   onEdit,
   onCreate,
 }: {
   groupedByYear: { year: string; items: TimelineRecord[] }[];
+  allYearsAsc: string[];
   onEdit: (record: TimelineRecord) => void;
   onCreate: () => void;
 }) {
@@ -121,97 +232,125 @@ function ContinuousTimelineTrack({
         />
       </div>
 
-      <div className="space-y-9">
-        {groupedByYear.map((group) => (
-          <section key={group.year} aria-label={`${group.year}年轨迹`}>
-            {/* 年份里程碑章节头：大号醒目年份数字，直接锚定在连续冰川主干线上 */}
-            <div className="relative mb-6 flex items-center gap-4">
-              <span
-                aria-hidden="true"
-                className="absolute -left-[25px] top-1/2 z-10 flex size-4 -translate-y-1/2 items-center justify-center rounded-full border-2 border-[#2563eb] bg-[#eff6ff] shadow-[0_0_0_4px_rgba(37,99,235,0.14)] sm:-left-[23px]"
-              >
-                <span className="size-1.5 rounded-full bg-[#2563eb]" />
-              </span>
-              <span className="bg-gradient-to-r from-[#102945] via-[#174ecb] to-[#0874d2] bg-clip-text font-mono text-4xl font-black leading-none tracking-[-0.04em] text-transparent tabular-nums sm:text-5xl">
-                {group.year}
-              </span>
-              <span className="h-px flex-1 bg-blue-900/12" />
-              <span className="rounded-full border border-white/95 bg-white/85 px-3 py-1 font-mono text-xs font-semibold text-[#105ec6] shadow-2xs ring-1 ring-blue-100/90 tabular-nums">
-                {group.items.length} 条记录
-              </span>
-            </div>
+      <div className="space-y-14">
+        {groupedByYear.map((group) => {
+          const theme = getYearTheme(group.year, allYearsAsc);
+          return (
+            <section key={group.year} aria-label={`${group.year}年轨迹`}>
+              {/* 年份里程碑章节头：专属色超大年份数字 + 渐隐章节分割线，年份隔离感鲜明 */}
+              <div className="relative mb-6 flex items-center gap-4">
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    'absolute -left-[25px] top-1/2 z-10 flex size-4 -translate-y-1/2 items-center justify-center rounded-full border-2 bg-white sm:-left-[23px]',
+                    theme.ringBorder,
+                    theme.ringGlow,
+                  )}
+                >
+                  <span className={cn('size-1.5 rounded-full', theme.dotBg)} />
+                </span>
+                <span
+                  className={cn(
+                    'bg-gradient-to-r bg-clip-text font-mono text-4xl font-black leading-none tracking-[-0.04em] text-transparent tabular-nums sm:text-5xl',
+                    theme.textGradient,
+                  )}
+                >
+                  {group.year}
+                </span>
+                <span className={cn('h-[2px] flex-1 rounded-full bg-gradient-to-r', theme.divider)} />
+                <span
+                  className={cn(
+                    'rounded-full border px-3 py-1 font-mono text-xs font-semibold shadow-2xs tabular-nums',
+                    theme.pill,
+                  )}
+                >
+                  {group.items.length} 条记录
+                </span>
+              </div>
 
-            {/* 该年份下的里程碑卡片列表 */}
-            <div className="space-y-5">
-              {group.items.map((record) => (
-                <article key={record.id} className="group relative">
-                  {/* 左侧月份刻度（桌面端，紧凑对齐不浪费宽度） */}
-                  <div className="pointer-events-none absolute -left-16 top-6 hidden w-10 text-right font-mono text-xs font-bold text-[#506985]/70 tabular-nums transition-colors duration-200 group-hover:text-[#105ec6] sm:block">
-                    {formatMonthOnly(record.date)}
-                  </div>
-
-                  {/* 主干线上的轻量节点刻点 */}
-                  <span
-                    aria-hidden="true"
-                    className="absolute -left-[22px] top-[27px] z-10 size-2.5 rounded-full border-2 border-blue-500 bg-white transition-all duration-200 group-hover:scale-125 group-hover:border-[#104ac1] group-hover:bg-[#2563eb] sm:-left-[20px]"
-                  />
-
-                  {/* 沉稳有物理立体层次的冰川白玻璃里程碑卡片 */}
-                  <div
-                    onDoubleClick={() => onEdit(record)}
-                    className="tl-milestone-card relative overflow-hidden rounded-[20px] p-5 transition-all duration-200 hover:-translate-y-0.5 sm:px-7 sm:py-6"
-                  >
-                    {/* 左侧极克制的冰川蓝立体强调条（悬停显现） */}
-                    <span
-                      aria-hidden="true"
-                      className="pointer-events-none absolute inset-y-4 left-0 w-[3px] rounded-r-full bg-gradient-to-b from-sky-400 to-[#174ecb] opacity-0 transition-opacity duration-200 group-hover:opacity-100"
-                    />
-
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="inline-flex items-center gap-1 rounded-md bg-blue-50/90 px-2 py-0.5 font-mono text-[11px] font-semibold text-[#105ec6] ring-1 ring-blue-200/70 tabular-nums">
-                            <Calendar className="size-3 text-blue-500" />
-                            {formatDate(record.date)}
-                          </span>
-                        </div>
-                        <h2 className="mt-2.5 text-lg font-bold leading-snug tracking-[-0.02em] text-[#102945]">
-                          {highlightTeamPhrase(record.title)}
-                        </h2>
-                      </div>
-
-                      <button
-                        type="button"
-                        onClick={() => onEdit(record)}
-                        title={`编辑“${record.title}”`}
-                        aria-label={`编辑${record.title}`}
-                        className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-transparent text-slate-400 transition-colors hover:border-blue-200 hover:bg-blue-50 hover:text-[#105ec6] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/30"
-                      >
-                        <Pencil className="size-3.5" />
-                      </button>
+              {/* 该年份下的里程碑卡片列表 */}
+              <div className="space-y-5">
+                {group.items.map((record) => (
+                  <article key={record.id} className="group relative">
+                    {/* 左侧月份刻度（桌面端，紧凑对齐不浪费宽度） */}
+                    <div className="pointer-events-none absolute -left-16 top-6 hidden w-10 text-right font-mono text-xs font-bold text-[#506985]/70 tabular-nums transition-colors duration-200 group-hover:text-[#102945] sm:block">
+                      {formatMonthOnly(record.date)}
                     </div>
 
-                    <p className="mt-3 whitespace-pre-wrap break-words text-[15px] leading-8 text-[#324f70]">
-                      {record.content ? highlightTeamPhrase(record.content) : '暂无详细记录'}
-                    </p>
+                    {/* 主干线上的轻量节点刻点（呼应所属年份专属色） */}
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        'absolute -left-[22px] top-[27px] z-10 size-2.5 rounded-full border-2 bg-white transition-all duration-200 group-hover:scale-125 sm:-left-[20px]',
+                        theme.ringBorder,
+                      )}
+                    />
 
-                    {record.challenge && (
-                      <div className="tl-challenge-box mt-4 rounded-xl px-4 py-3 text-[13px] leading-7 text-[#102945]">
-                        <div className="mb-1 flex items-center gap-1.5 font-bold text-[#105ec6]">
-                          <Lightbulb className="size-3.5 shrink-0 text-blue-500" />
-                          <span>困难 / 思考</span>
+                    {/* 沉稳有物理立体层次的纯白玻璃里程碑卡片 */}
+                    <div
+                      onDoubleClick={() => onEdit(record)}
+                      className="tl-milestone-card relative overflow-hidden rounded-[20px] p-5 transition-all duration-200 hover:-translate-y-0.5 sm:px-7 sm:py-6"
+                    >
+                      {/* 左侧专属年份色立体强调条（悬停显现） */}
+                      <span
+                        aria-hidden="true"
+                        className={cn(
+                          'pointer-events-none absolute inset-y-4 left-0 w-[3px] rounded-r-full bg-gradient-to-b opacity-0 transition-opacity duration-200 group-hover:opacity-100',
+                          theme.accentBar,
+                        )}
+                      />
+
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span
+                              className={cn(
+                                'inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-mono text-[11px] font-semibold ring-1 tabular-nums',
+                                theme.dateBadge,
+                              )}
+                            >
+                              <Calendar className={cn('size-3', theme.dateIcon)} />
+                              {formatDate(record.date)}
+                            </span>
+                          </div>
+                          <h2 className="mt-2.5 text-lg font-bold leading-snug tracking-[-0.02em] text-[#102945]">
+                            {highlightTeamPhrase(record.title)}
+                          </h2>
                         </div>
-                        <p className="whitespace-pre-wrap break-words font-medium text-[#244162]">
-                          {highlightTeamPhrase(record.challenge)}
-                        </p>
+
+                        <button
+                          type="button"
+                          onClick={() => onEdit(record)}
+                          title={`编辑“${record.title}”`}
+                          aria-label={`编辑${record.title}`}
+                          className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-transparent text-slate-400 transition-colors hover:border-blue-200 hover:bg-blue-50 hover:text-[#105ec6] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/30"
+                        >
+                          <Pencil className="size-3.5" />
+                        </button>
                       </div>
-                    )}
-                  </div>
-                </article>
-              ))}
-            </div>
-          </section>
-        ))}
+
+                      <p className="mt-3 whitespace-pre-wrap break-words text-[15px] leading-8 text-[#324f70]">
+                        {record.content ? highlightTeamPhrase(record.content) : '暂无详细记录'}
+                      </p>
+
+                      {record.challenge && (
+                        <div className={cn('tl-challenge-box mt-4 rounded-xl px-4 py-3 text-[13px] leading-7 text-[#102945]', theme.challengeBorder)}>
+                          <div className={cn('mb-1 flex items-center gap-1.5 font-bold', theme.challengeTitle)}>
+                            <Lightbulb className="size-3.5 shrink-0" />
+                            <span>困难 / 思考</span>
+                          </div>
+                          <p className="whitespace-pre-wrap break-words font-medium text-[#244162]">
+                            {highlightTeamPhrase(record.challenge)}
+                          </p>
+                        </div>
+                      )}
+                    </div>
+                  </article>
+                ))}
+              </div>
+            </section>
+          );
+        })}
 
         {/* 底部快捷新增入口 */}
         <div className="pt-2">
@@ -272,6 +411,15 @@ export default function TeamTimelinePage({ onBack, onNavigate }: TeamTimelinePag
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isEditorOpen, isSaving, isDeleting]);
+
+  const allYearsAsc = useMemo(() => {
+    const set = new Set<string>();
+    for (const item of records) {
+      const y = getYear(item.date);
+      if (/^\d{4}$/.test(y)) set.add(y);
+    }
+    return [...set].sort((a, b) => a.localeCompare(b));
+  }, [records]);
 
   const yearStats = useMemo(() => {
     const map = new Map<string, number>();
@@ -634,6 +782,7 @@ export default function TeamTimelinePage({ onBack, onNavigate }: TeamTimelinePag
                 </button>
                 {yearStats.map(({ year, count }) => {
                   const active = selectedYear === year;
+                  const theme = getYearTheme(year, allYearsAsc);
                   return (
                     <button
                       key={year}
@@ -643,11 +792,14 @@ export default function TeamTimelinePage({ onBack, onNavigate }: TeamTimelinePag
                       className={cn(
                         'flex w-full cursor-pointer items-center justify-between rounded-xl px-2.5 py-2 font-mono text-xs font-semibold tabular-nums transition-colors',
                         active
-                          ? 'bg-[#eff6ff] text-[#105ec6] ring-1 ring-blue-200/80'
+                          ? theme.navActive
                           : 'text-[#324f70] hover:bg-blue-50/60 hover:text-[#102945]',
                       )}
                     >
-                      <span>{year} 年</span>
+                      <span className="inline-flex items-center gap-2">
+                        <span className={cn('size-2 shrink-0 rounded-full', theme.dotBg)} aria-hidden="true" />
+                        <span>{year} 年</span>
+                      </span>
                       <span className="text-[11px] opacity-75">{count}</span>
                     </button>
                   );
@@ -697,6 +849,7 @@ export default function TeamTimelinePage({ onBack, onNavigate }: TeamTimelinePag
             ) : (
               <ContinuousTimelineTrack
                 groupedByYear={groupedByYear}
+                allYearsAsc={allYearsAsc}
                 onEdit={openEdit}
                 onCreate={openCreate}
               />
