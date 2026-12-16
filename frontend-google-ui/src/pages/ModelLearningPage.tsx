@@ -34,7 +34,6 @@ import { type ModuleId } from '@/src/components/ModuleQuickNav';
 import ModuleTopBar from '@/src/components/ModuleTopBar';
 import LearningReferenceReceipt, { type LearningReceipt } from '../components/LearningReferenceReceipt';
 import ThinkingOrbAnimation from '../components/ThinkingOrbAnimation';
-import { ConnectingStatusCard } from '../components/ConnectingInfinityAnimation';
 import HomeBackButton from '@/src/components/HomeBackButton';
 
 type Blueprint = { hook: string; story: string; closing: string };
@@ -631,17 +630,7 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
             </div>
           </div>
 
-          {(data?.running || data?.configured) && (
-            <ConnectingStatusCard
-              title={data?.running ? '后台提炼中' : '空闲时自动学习'}
-              subtitle={data?.running ? 'AI LEARNING · RUNNING' : 'AUTO LEARNING · LIVE'}
-              active
-            />
-          )}
-        </div>
-
-        {/* Segmented View Tabs */}
-        <div className="px-1">
+          {/* Segmented View Tabs */}
           <GlacierFluidTabs activeKey={tab} className="stats-tabs inline-flex flex-wrap items-center gap-1" role="group" aria-label="模型学习视图">
             <button
               type="button"
@@ -691,7 +680,11 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
           </GlacierFluidTabs>
         </div>
 
-        <section aria-labelledby="learning-usage-title" className="learning-usage-hero rounded-xl border px-5 py-5 sm:px-6">
+        <section
+          aria-labelledby="learning-usage-title"
+          data-live-active={data?.running ? 'running' : 'idle'}
+          className="learning-usage-hero glacier-live-beam rounded-xl border px-5 py-5 sm:px-6"
+        >
           <div className="flex flex-wrap items-end justify-between gap-3">
             <div>
               <h2 id="learning-usage-title" className="inline-flex items-center gap-2 text-sm font-semibold text-(--stats-ink)"><Link2 className="size-4" aria-hidden="true" />学习参考已使用</h2>
@@ -741,7 +734,7 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
               setStatus('');
               setOffset(0);
             }}
-            className={`${cardClass} stats-primary-kpi cursor-pointer p-4 text-left transition-colors hover:border-(--stats-line) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--stats-cyan)/30`}
+            className={`${cardClass} stats-primary-kpi glacier-kpi-beam cursor-pointer p-4 text-left transition-colors hover:border-(--stats-line) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--stats-cyan)/30`}
           >
             <div className="flex items-center justify-between text-xs font-medium text-(--stats-muted)">
               <span>累计学习样本</span>

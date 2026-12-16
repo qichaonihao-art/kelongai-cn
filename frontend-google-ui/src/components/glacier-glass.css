@@ -270,3 +270,111 @@
   border-radius: inherit;
   background: linear-gradient(90deg, #3e80cf, #70b7e4);
 }
+
+/* Native Glacier-Blue Border Beam & subtle breathing aurora wash for live monitoring / learning cards */
+@property --glacier-beam-angle {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 0deg;
+}
+
+@keyframes glacier-beam-spin {
+  to { --glacier-beam-angle: 360deg; }
+}
+
+@keyframes glacier-aurora-drift {
+  0%, 100% {
+    background-position: 0% 50%, 100% 50%;
+    opacity: 0.45;
+  }
+  50% {
+    background-position: 100% 50%, 0% 50%;
+    opacity: 0.78;
+  }
+}
+
+.stats-console .glacier-live-beam {
+  position: relative;
+  isolation: isolate;
+}
+
+.stats-console .glacier-live-beam::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 55% 120% at 15% 0%, rgba(56, 189, 248, 0.14), transparent 70%),
+    radial-gradient(ellipse 55% 120% at 85% 100%, rgba(99, 102, 241, 0.11), transparent 70%);
+  background-size: 160% 160%, 160% 160%;
+  animation: glacier-aurora-drift 9s ease-in-out infinite;
+}
+
+.stats-console .glacier-live-beam::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  z-index: 2;
+  border-radius: inherit;
+  padding: 1.75px;
+  pointer-events: none;
+  background: conic-gradient(
+    from var(--glacier-beam-angle),
+    transparent 0deg 255deg,
+    rgba(56, 189, 248, 0.35) 286deg,
+    rgba(14, 165, 233, 0.85) 314deg,
+    rgba(99, 102, 241, 0.92) 334deg,
+    rgba(168, 85, 247, 0.65) 348deg,
+    transparent 360deg
+  );
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  animation: glacier-beam-spin 6.5s linear infinite;
+}
+
+.stats-console .glacier-live-beam[data-live-active="running"]::after {
+  animation-duration: 3s;
+}
+
+.stats-console .glacier-live-beam[data-live-active="running"]::before {
+  animation-duration: 4.5s;
+}
+
+.stats-console .glacier-kpi-beam {
+  position: relative;
+}
+
+.stats-console .glacier-kpi-beam::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  z-index: 2;
+  border-radius: inherit;
+  padding: 1.75px;
+  pointer-events: none;
+  background: conic-gradient(
+    from var(--glacier-beam-angle),
+    transparent 0deg 265deg,
+    rgba(125, 211, 252, 0.45) 295deg,
+    rgba(224, 242, 254, 0.95) 324deg,
+    rgba(56, 189, 248, 0.85) 342deg,
+    transparent 360deg
+  );
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  animation: glacier-beam-spin 7.5s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stats-console .glacier-live-beam::before,
+  .stats-console .glacier-live-beam::after,
+  .stats-console .glacier-kpi-beam::after {
+    animation: none;
+  }
+}
