@@ -55,15 +55,6 @@
   box-shadow: 0 14px 28px -14px rgba(24, 98, 186, 0.4), 0 2px 6px rgba(29, 92, 155, 0.08), inset 0 1px #fff;
 }
 
-.video-library-v2 .vl-folder-card[data-recent="true"] {
-  border-color: #d0efe4;
-  background: linear-gradient(148deg, #fffffffa 22%, #eefbf6eb 100%);
-}
-
-.video-library-v2 .vl-folder-card[data-recent="true"]:hover {
-  border-color: #9ddbc5;
-}
-
 /* Overlimit (>= 100 videos) soft amber warning state */
 .video-library-v2 .vl-folder-card[data-overlimit="true"] {
   border-color: #f0d39d;
