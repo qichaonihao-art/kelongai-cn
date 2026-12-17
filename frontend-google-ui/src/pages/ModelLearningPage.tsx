@@ -174,6 +174,29 @@ type SynthesisJob = {
 };
 
 export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () => void; onNavigate: (page: ModuleId) => void }) {
+  const [learningPulse, setLearningPulse] = useState(0);
+
+  useEffect(() => {
+    if (typeof EventSource === 'undefined') return;
+    let stream: EventSource | undefined;
+    function syncStream() {
+      stream?.close();
+      if (document.hidden) return;
+      const current = new EventSource('/api/model-learning/events');
+      stream = current;
+      current.addEventListener('learned', () => {
+        if (stream === current && !document.hidden) setLearningPulse(value => value + 1);
+      });
+    }
+    syncStream();
+    document.addEventListener('visibilitychange', syncStream);
+    return () => {
+      document.removeEventListener('visibilitychange', syncStream);
+      stream?.close();
+      stream = undefined;
+    };
+  }, []);
+
   const [expanded, setExpanded] = useState(false);
   const [tab, setTab] = useState<'records' | 'products' | 'playbook'>('records');
   const [data, setData] = useState<Result | null>(null);
@@ -695,15 +718,15 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
                 {usageOverview ? '近 90 天已记录的成功请求。每次请求只计一次，同一任务重试单独计请求。' : (loading ? '正在读取引用回执…' : '使用统计暂不可用，页面将自动重试。')}
               </p>
             </div>
-            <GlacierRibbon label="Learning" />
+            <GlacierRibbon label="Learning" pulse={learningPulse} />
             <div className="learning-age">
               <p title={data?.learningStartDate ? `起始日期 ${data.learningStartDate}（北京时间，含首日）` : undefined}>
                 已学习 <strong>{data?.learningDays?.toLocaleString('zh-CN') ?? '—'}</strong> 天
               </p>
               {!!usageOverview?.modules.length && (
-                <ul aria-label="按模块统计" className="flex flex-wrap gap-2">
+                <ul aria-label="按模块统计" className="flex flex-wrap gap-x-5 gap-y-2">
                   {usageOverview.modules.map(({ module, count }) => (
-                    <li key={module} className="rounded-lg border border-(--stats-line-subtle) bg-(--stats-panel) px-2.5 py-1 text-xs text-(--stats-cyan)">
+                    <li key={module} className="text-xs text-(--stats-cyan)">
                       {referenceModules[module] || module || '未标记模块'} <strong className="tabular-nums">{count.toLocaleString('zh-CN')}</strong> 次
                     </li>
                   ))}

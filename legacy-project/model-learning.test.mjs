@@ -59,8 +59,10 @@ test('worker persists and deduplicates samples; archives unchecked drafts; manua
 test('extraction yields to foreground, never overwrites human edits, and failure remains isolated', async t => {
   const root = await mkdtemp(path.join(tmpdir(), 'model-learning-worker-'));
   let calls = 0;
+  let learned = 0;
   let worker;
   const service = createModelLearning({ runtimeStateDir: root, apiKey: 'fake', baseUrl: 'https://unused.invalid', timing: { idleMs: 0, cooldownMs: 0, intervalMs: 10, timeoutMs: 2000, retryMs: 10000 },
+    onLearned: () => learned++,
     workerFactory: (url, options) => {
       worker = new Worker(new URL('./test-fixtures/model-learning-worker.mjs', import.meta.url), options);
       worker.on('message', message => { if (message.type === 'test-call') calls++; });
@@ -91,6 +93,20 @@ test('extraction yields to foreground, never overwrites human edits, and failure
   respond(503);
   data = await waitFor(async () => { const d = await service.request('list'); return d.records.find(r => r.status === 'error') && d; });
   assert.match(data.lastError, /503/);
+  assert.equal(learned, 0);
+  const failed = data.records.find(row => row.status === 'error');
+  await service.request('retry', { id: failed.id });
+  await waitFor(() => calls === 4);
+  worker.postMessage({ type: 'test-response', status: 200, analysis: { ...analysis('曾国藩'), uncertain: true } });
+  await waitFor(async () => (await service.request('list')).records.some(row => row.status === 'review'));
+  assert.equal(learned, 0);
+  await service.request('retry', { id: failed.id });
+  await waitFor(() => calls === 5);
+  respond();
+  await waitFor(async () => (await service.request('list')).records.some(row => row.id === failed.id && row.status === 'ready'));
+  assert.equal(learned, 1);
+  await service.request('list');
+  assert.equal(learned, 1);
   assert.ok(service.context({ target: { name: '人工修正摆台' } }));
 });
 
@@ -330,8 +346,9 @@ test('playbook synthesis shares foreground priority and single concurrency; inva
   respond({items:[
     {dimension:'tone',content:'沿用 同事的口语习惯！',sourceIndices:[1]},
     {dimension:'tone',content:'沿用同事的口语习惯吧',sourceIndices:[1]},
-    {dimension:'closing',content:'结尾说得自然',sourceIndices:[1,2]},
+    {dimension:'closing',content:'结尾说得自然',sourceIndices:['1', 2, '2', 99]},
     {dimension:'closing',content:'结尾说得自然',sourceIndices:[2]},
+    {dimension:'story',content:'虚构单条跳过不炸整批',sourceIndices:[999]},
   ]});
   assert.equal((await finished()).added,2);
   const rules = async () => (await service.request('list')).playbook;

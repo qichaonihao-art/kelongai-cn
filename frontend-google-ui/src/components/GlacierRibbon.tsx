@@ -123,7 +123,7 @@ function draw(ctx: CanvasRenderingContext2D, learning: boolean, width: number, h
   glow(0, 0, learning ? 93 : 63, learning ? 32 : 16, '#f5fbffea');
 }
 
-export default function GlacierRibbon({ label }: { label: Label }) {
+export default function GlacierRibbon({ label, pulse = 0 }: { label: Label; pulse?: number }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const learning = label === 'Learning';
   const width = learning ? 600 : 204;
@@ -168,7 +168,10 @@ export default function GlacierRibbon({ label }: { label: Label }) {
   return (
     <div className="glacier-ribbon" aria-hidden="true">
       <canvas ref={ref} width={width * 2} height={height * 2} />
-      <span>{label}</span>
+      <span key={pulse} className={pulse ? 'ribbon-learned' : undefined}>
+        {label}
+        {pulse > 0 && <strong className="ribbon-increment">+1</strong>}
+      </span>
     </div>
   );
 }

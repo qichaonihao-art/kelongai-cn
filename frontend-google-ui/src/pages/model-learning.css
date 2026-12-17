@@ -263,3 +263,29 @@
 .model-learning[data-expanded="false"] > main { padding-bottom: 1.25rem; }
 .model-learning[data-expanded="false"] .learning-disclosure { margin-block-end: 0; }
 body:has(.model-learning) { background: #f4f9fe; }
+
+/* Only a committed automatic extraction can start this one-shot animation. */
+.model-learning .ribbon-increment {
+  position: absolute;
+  inset: auto 0 100%;
+  color: #164ec9;
+  font-size: 1.4em;
+  font-weight: 800;
+  letter-spacing: -.04em;
+  text-align: center;
+  text-shadow: 0 0 5px #fff, 0 0 13px #fff, 0 2px 12px #4ebeffaa;
+  animation: learning-increment 1.9s ease-out both;
+}
+@keyframes learning-increment {
+  0% { opacity: 0; transform: translateY(.45em) scale(.6); }
+  17% { opacity: 1; transform: translateY(.04em) scale(1.08); }
+  30%, 60% { opacity: 1; transform: translateY(-.06em); }
+  100% { opacity: 0; transform: translateY(-1em) scale(.93); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .model-learning .ribbon-increment { animation-name: learning-increment-still; }
+}
+@keyframes learning-increment-still {
+  0%, 85% { opacity: 1; }
+  100% { opacity: 0; }
+}

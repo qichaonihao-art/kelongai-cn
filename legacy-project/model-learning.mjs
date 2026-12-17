@@ -337,6 +337,7 @@ export function createModelLearning({
   baseUrl = DEFAULT_MODEL_LEARNING_BASE_URL,
   model = DEFAULT_MODEL_LEARNING_MODEL,
   onUsage = () => {},
+  onLearned = () => {},
   timing = {},
   workerFactory = (url, options) => new Worker(url, options),
 }) {
@@ -427,6 +428,9 @@ export function createModelLearning({
           cacheReady = true;
           cache = message.records || [];
           if (Array.isArray(message.playbook)) playbookCache = message.playbook;
+        }
+        if (message.type === 'learned') {
+          try { onLearned(); } catch { /* UI listeners must not interrupt learning. */ }
         }
         if (message.type === 'usage') {
           try { onUsage(message.usage); } catch {}
@@ -902,18 +906,25 @@ if (!isMainThread && workerData?.modelLearning) {
     const { text: rawText, truncated } = extractLlmResponseText(result);
     if (truncated) throw new Error('归纳回答达到长度上限被截断，已有写法已保留');
     const raw = parseJsonObjectText(rawText);
-    if (!Array.isArray(raw?.items) || raw.items.length > 8) throw new Error('归纳结果格式无效，已有写法已保留');
-    const items = raw.items.map(item => {
+    if (!Array.isArray(raw?.items)) throw new Error('归纳结果格式无效，已有写法已保留');
+    const parsedItems = raw.items.slice(0, 8).map(item => {
       if (!item || typeof item.content !== 'string' || !item.content.trim() || !PLAYBOOK_DIMENSIONS.has(item.dimension)) {
         throw new Error('归纳条目无效，已有写法已保留');
       }
-      if (!Array.isArray(item.sourceIndices) || !item.sourceIndices.length || item.sourceIndices.length > 3) {
-        throw new Error('归纳来源编号无效，未推进归纳进度');
-      }
-      const sources = [...new Set(item.sourceIndices)].filter(i => Number.isInteger(i) && i >= 1 && i <= samples.length);
-      if (!sources.length) throw new Error('归纳来源编号无效，未推进归纳进度');
+      if (!Array.isArray(item.sourceIndices)) return null;
+      const normalizedIndices = item.sourceIndices.map(i => (
+        typeof i === 'string' && /^\d+$/.test(i.trim()) ? Number(i.trim()) : i
+      ));
+      const sources = [...new Set(normalizedIndices)]
+        .filter(i => Number.isInteger(i) && i >= 1 && i <= samples.length)
+        .slice(0, 3);
+      if (!sources.length) return null;
       return { content: trim(item.content, 180), dimension: item.dimension, sources };
     });
+    const items = parsedItems.filter(Boolean);
+    if (raw.items.length > 0 && !items.length) {
+      throw new Error('归纳来源编号无效，未推进归纳进度');
+    }
     signal.throwIfAborted();
     transaction(() => {
       const now = mutationTimestamp();
@@ -1335,8 +1346,10 @@ if (!isMainThread && workerData?.modelLearning) {
       } else if (!hasHumanRevisionDiff) raw.diffPreferences = [];
       const analysis = normalizeLearning(raw, learningText);
       if (!analysis.product.name || /未知/.test(analysis.product.category) || !hasLearningContent(analysis)) analysis.uncertain = true;
-      db.prepare("UPDATE samples SET analysis=?,status=?,error='',updatedAt=? WHERE id=? AND humanEdited=0 AND status='processing'")
+      const saved = db.prepare("UPDATE samples SET analysis=?,status=?,error='',updatedAt=? WHERE id=? AND humanEdited=0 AND status='processing'")
         .run(JSON.stringify(analysis), analysis.uncertain ? 'review' : 'ready', mutationTimestamp(), row.id);
+      // A manual edit or deletion can win the race while inference is in flight.
+      if (saved.changes === 1 && !analysis.uncertain) parentPort.postMessage({ type: 'learned' });
       lastError = '';
       publish();
     } catch (e) {

@@ -23671,7 +23671,13 @@ const copyVoiceService = createVoiceTransferService({
 });
 
 // Learning runs outside the request thread; foreground tasks only read a bounded cache.
+const learningStreams = new Set();
 const modelLearning = createModelLearning({
+  onLearned() {
+    for (const res of learningStreams) {
+      if (!res.destroyed && !res.writableEnded) res.write('event: learned\ndata: 1\n\n');
+    }
+  },
   runtimeStateDir: RUNTIME_STATE_DIR,
   apiKey: readValue(SERVER_CONFIG.arkApiKey),
   baseUrl: 'https://ark.cn-beijing.volces.com/api/v3',
@@ -24658,6 +24664,15 @@ function buildBackgroundTasksSummary(deviceId, batchDeviceId = deviceId) {
     try {
       if (req.method === 'GET' && url.pathname === '/api/model-learning') {
         sendJson(res, 200, await modelLearning.request('list', Object.fromEntries(url.searchParams)));
+      } else if (req.method === 'GET' && url.pathname === '/api/model-learning/events') {
+        // Live only: opening a tab or reconnecting never replays previous completions.
+        startSseResponse(res);
+        learningStreams.add(res);
+        const heartbeat = setInterval(() => res.write(': keepalive\n\n'), 25_000);
+        res.once('close', () => {
+          clearInterval(heartbeat);
+          learningStreams.delete(res);
+        });
       } else if (req.method === 'GET' && url.pathname === '/api/model-learning/reference-uses') {
         sendJson(res, 200, await modelLearning.request('reference-uses', Object.fromEntries(url.searchParams)));
       } else if (req.method === 'GET' && url.pathname === '/api/model-learning/playbook/synthesis') {
