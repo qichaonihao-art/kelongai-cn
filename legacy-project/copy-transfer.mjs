@@ -1,4 +1,5 @@
 import { digest, exportEvidence } from './learning-evidence.mjs';
+import { detectResidualFactConflicts } from './copy-fact-check.mjs';
 import { retainMediaFiles } from './media-lifetime.mjs';
 import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
@@ -322,6 +323,17 @@ export function createCopyTransferService({ uploadTempDir, checkpoints, voiceSer
     let learningUsage;
     const edits = await editText({ sentences, profile, painting, onProgress, learningTaskId: planId, onLearningUsage: receipt => { learningUsage = receipt; } });
     const revised = applyCopyEdits(sentences, edits);
+    const residualConflicts = detectResidualFactConflicts(revised, profile);
+    if (residualConflicts.length) {
+      const warningByIndex = new Map(residualConflicts.map((c) => [c.index, `${c.reason}：${c.matchedTerms.join('、')}`]));
+      for (let idx = 0; idx < revised.length; idx++) {
+        const warning = warningByIndex.get(idx);
+        if (warning) {
+          revised[idx].needsReview = true;
+          revised[idx].factWarning = warning;
+        }
+      }
+    }
     const speakerMap = new Map(separated.speakers.map((sp) => [String(sp.speakerId), sp]));
     const needsReview = Boolean(painting) || separated.speakers.length > 1 || revised.some((s) => s.needsReview || (s.changes.length && (!speakerMap.has(s.speakerId) || speakerMap.get(s.speakerId).durationSeconds < 3)));
     const plan = {

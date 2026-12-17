@@ -144,3 +144,28 @@
   padding-block: .45rem;
 }
 .usage-stats .glacier-dialog input:focus { background: white; box-shadow: 0 0 0 3px #1763db1a; }
+
+.usage-refresh {
+  display: flex;
+  align-items: center;
+  margin-left: auto;
+  max-width: 100%;
+  min-height: 44px;
+}
+.usage-refresh-text {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  min-height: 28px;
+  padding-left: 13px;
+  border-left: 1px solid #aac8e2;
+  color: #345774;
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 700px) {
+  .usage-refresh { flex-basis: 100%; margin: 0; }
+  .usage-refresh-text { padding-left: 8px; }
+  .usage-refresh .glacier-ribbon { width: 150px; flex: none; }
+}

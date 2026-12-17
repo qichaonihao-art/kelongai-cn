@@ -562,6 +562,26 @@ if (!isMainThread && workerData?.modelLearning) {
       createdAt TEXT NOT NULL,
       updatedAt TEXT NOT NULL
     );`);
+  // Preserve the first non-draft intake date even after the sample is deleted.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS learning_start (
+      id INTEGER PRIMARY KEY CHECK (id = 1), day TEXT NOT NULL
+    );
+    INSERT OR IGNORE INTO learning_start
+      SELECT 1, min(date(createdAt, '+8 hours')) FROM samples WHERE status <> 'archived'
+      HAVING min(date(createdAt, '+8 hours')) IS NOT NULL;
+    CREATE TRIGGER IF NOT EXISTS learning_start_insert AFTER INSERT ON samples
+      WHEN NEW.status <> 'archived' AND NOT EXISTS (SELECT 1 FROM learning_start)
+      BEGIN INSERT INTO learning_start VALUES (1, date(NEW.createdAt, '+8 hours')); END;
+    CREATE TRIGGER IF NOT EXISTS learning_start_promote AFTER UPDATE OF status ON samples
+      WHEN OLD.status = 'archived' AND NEW.status <> 'archived' AND NOT EXISTS (SELECT 1 FROM learning_start)
+      BEGIN INSERT INTO learning_start VALUES (1, date('now', '+8 hours')); END;
+  `);
+  const learningAge = db.prepare(`
+    SELECT day AS learningStartDate,
+      max(0, 1 + CAST(julianday(date('now', '+8 hours')) - julianday(day) AS INTEGER)) AS learningDays
+    FROM learning_start WHERE id = 1
+  `);
   // Smooth schema migration for existing SQLite databases.
   const sampleCols = db.prepare('PRAGMA table_info(samples)').all().map(c => c.name);
   if (!sampleCols.includes('starred')) {
@@ -1062,6 +1082,7 @@ if (!isMainThread && workerData?.modelLearning) {
         sourceCounts: db.prepare('SELECT source,count(*) count FROM samples GROUP BY source').all(),
         starredCount: db.prepare('SELECT count(*) n FROM samples WHERE starred=1').get().n,
         synthesis: synthesisStatus(),
+        ...(learningAge.get() ?? { learningStartDate: null, learningDays: 0 }),
         referenceUsageOverview: referenceUsageOverview(),
         products: getProductSummary(),
         playbook: listPlaybook().map(item => ({ ...item, referenceUsage: useStats.get(`playbook:${item.id}`) })),

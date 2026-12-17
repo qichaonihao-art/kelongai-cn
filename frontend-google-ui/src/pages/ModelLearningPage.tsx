@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import '../components/glacier-glass.css';
+import GlacierRibbon from '../components/GlacierRibbon';
 import './model-learning.css';
 import GlacierFluidTabs from '../components/GlacierFluidTabs';
 import { createCopyId } from '../lib/copyBatch';
@@ -13,6 +14,7 @@ import {
   Check,
   CheckCircle2,
   CheckSquare,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -22,7 +24,6 @@ import {
   Link2,
   Pencil,
   Plus,
-  RefreshCw,
   RotateCcw,
   Search,
   Sparkles,
@@ -79,6 +80,7 @@ type PlaybookItem = {
   referenceUsage?: ReferenceUsage;
 };
 type Result = {
+  synthesis?: SynthesisJob | null;
   records: RecordItem[];
   total: number;
   counts: { status: string; count: number }[];
@@ -86,6 +88,8 @@ type Result = {
   starredCount?: number;
   products?: ProductSummary[];
   playbook?: PlaybookItem[];
+  learningStartDate?: string | null;
+  learningDays?: number;
   referenceUsageOverview?: {
     count: number;
     taskCount: number;
@@ -170,6 +174,7 @@ type SynthesisJob = {
 };
 
 export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () => void; onNavigate: (page: ModuleId) => void }) {
+  const [expanded, setExpanded] = useState(false);
   const [tab, setTab] = useState<'records' | 'products' | 'playbook'>('records');
   const [data, setData] = useState<Result | null>(null);
   const [search, setSearch] = useState('');
@@ -352,6 +357,19 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
   const playbook = data?.playbook || [];
   const enabledPlaybookCount = playbook.filter((p) => p.enabled).length;
   const products = data?.products || [];
+
+  const latestJob = tab === 'playbook' && synthesisConnected ? synthesisJob : data?.synthesis;
+  const synthesisIssue = latestJob?.status === 'failed' || latestJob?.status === 'interrupted';
+  function showRecords(filter: 'error' | 'review') {
+    setExpanded(true);
+    setTab('records');
+    setSearch('');
+    setSourceFilter('');
+    setProductFilter('');
+    setStarredOnly(false);
+    setOffset(0);
+    setStatus(filter);
+  }
 
   function open(row: RecordItem) {
     const a: Analysis = {
@@ -586,36 +604,16 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
     'stats-glass-card rounded-xl border border-(--stats-line) bg-(--stats-panel)';
 
   return (
-    <div className="stats-console model-learning flex min-h-dvh flex-col">
+    <div className="stats-console model-learning" data-expanded={expanded}>
       {/* Sticky Minimal Glass Top Bar */}
       <ModuleTopBar
         current="learning"
         onBack={onBack}
         onNavigate={onNavigate}
         className="stats-toolbar"
-        subLeft={
-          <>
-            <div className="glacier-bar-pill" role="status">
-              {data?.running ? <RefreshCw className="size-3 animate-spin text-(--stats-cyan)" aria-hidden="true" />
-                : data?.configured ? <span className="size-1.5 rounded-full bg-(--stats-green)" aria-hidden="true" />
-                : <Clock className="size-3" aria-hidden="true" />}
-              <span>{data?.running ? '后台提炼中' : data?.configured ? '空闲时自动学习' : loading ? '读取学习状态…' : data ? '自动学习待配置' : '学习状态暂不可用'}</span>
-            </div>
-            <button
-              type="button"
-              disabled={loading}
-              onClick={() => setRefresh((x) => x + 1)}
-              className="glacier-bar-btn"
-              aria-label="刷新学习记录"
-            >
-              <RefreshCw className={`size-3.5 ${loading ? 'animate-spin motion-reduce:animate-none' : ''}`} />
-              <span>刷新</span>
-            </button>
-          </>
-        }
       />
 
-      <main className="mx-auto w-full max-w-[74rem] flex-1 space-y-5 px-4 pb-24 pt-6 md:px-6">
+      <main className="mx-auto w-full max-w-[74rem] space-y-5 px-4 pt-6 md:px-6">
         {/* Page Header */}
         <div className="flex flex-wrap items-center justify-between gap-4 px-1">
           <div className="stats-heading flex gap-3.5">
@@ -636,7 +634,7 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
               type="button"
               aria-pressed={tab === 'records'}
               data-fluid-active={tab === 'records' ? 'true' : undefined}
-              onClick={() => setTab('records')}
+              onClick={() => { setTab('records'); setExpanded(true); }}
               className={`inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg px-3.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--stats-cyan)/30 ${
                 tab === 'records'
                   ? 'stats-tab-active text-(--stats-cyan)'
@@ -651,7 +649,7 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
               type="button"
               aria-pressed={tab === 'products'}
               data-fluid-active={tab === 'products' ? 'true' : undefined}
-              onClick={() => setTab('products')}
+              onClick={() => { setTab('products'); setExpanded(true); }}
               className={`inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg px-3.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--stats-cyan)/30 ${
                 tab === 'products'
                   ? 'stats-tab-active text-(--stats-cyan)'
@@ -666,7 +664,7 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
               type="button"
               aria-pressed={tab === 'playbook'}
               data-fluid-active={tab === 'playbook' ? 'true' : undefined}
-              onClick={() => setTab('playbook')}
+              onClick={() => { setTab('playbook'); setExpanded(true); }}
               className={`inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg px-3.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--stats-cyan)/30 ${
                 tab === 'playbook'
                   ? 'stats-tab-active text-(--stats-cyan)'
@@ -683,9 +681,9 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
         <section
           aria-labelledby="learning-usage-title"
           data-live-active={data?.running ? 'running' : 'idle'}
-          className="learning-usage-hero glacier-live-beam rounded-xl border px-5 py-5 sm:px-6"
+          className="learning-usage-hero glacier-aurora rounded-xl border px-5 py-5 sm:px-6"
         >
-          <div className="flex flex-wrap items-end justify-between gap-3">
+          <div className="learning-focus">
             <div>
               <h2 id="learning-usage-title" className="inline-flex items-center gap-2 text-sm font-semibold text-(--stats-ink)"><Link2 className="size-4" aria-hidden="true" />学习参考已使用</h2>
               <p className="mt-1 flex flex-wrap items-baseline gap-x-2 text-(--stats-cyan)">
@@ -693,20 +691,26 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
                 <span className="text-xs font-medium">次请求</span>
                 {usageOverview && <span className="ml-1 text-xs text-(--stats-secondary)">关联 {usageOverview.taskCount.toLocaleString('zh-CN')} 个任务</span>}
               </p>
+              <p className="mt-2 text-xs leading-5 text-(--stats-secondary)">
+                {usageOverview ? '近 90 天已记录的成功请求。每次请求只计一次，同一任务重试单独计请求。' : (loading ? '正在读取引用回执…' : '使用统计暂不可用，页面将自动重试。')}
+              </p>
             </div>
-            {!!usageOverview?.modules.length && (
-              <ul aria-label="按模块统计" className="flex flex-wrap gap-2">
-                {usageOverview.modules.map(({ module, count }) => (
-                  <li key={module} className="rounded-lg border border-(--stats-line-subtle) bg-(--stats-panel) px-2.5 py-1 text-xs text-(--stats-cyan)">
-                    {referenceModules[module] || module || '未标记模块'} <strong className="tabular-nums">{count.toLocaleString('zh-CN')}</strong> 次
-                  </li>
-                ))}
-              </ul>
-            )}
+            <GlacierRibbon label="Learning" />
+            <div className="learning-age">
+              <p title={data?.learningStartDate ? `起始日期 ${data.learningStartDate}（北京时间，含首日）` : undefined}>
+                已学习 <strong>{data?.learningDays?.toLocaleString('zh-CN') ?? '—'}</strong> 天
+              </p>
+              {!!usageOverview?.modules.length && (
+                <ul aria-label="按模块统计" className="flex flex-wrap gap-2">
+                  {usageOverview.modules.map(({ module, count }) => (
+                    <li key={module} className="rounded-lg border border-(--stats-line-subtle) bg-(--stats-panel) px-2.5 py-1 text-xs text-(--stats-cyan)">
+                      {referenceModules[module] || module || '未标记模块'} <strong className="tabular-nums">{count.toLocaleString('zh-CN')}</strong> 次
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
           </div>
-          <p className="mt-2 text-xs leading-5 text-(--stats-secondary)">
-            {usageOverview ? '近 90 天已记录的成功请求。每次请求只计一次，同一任务重试单独计请求。' : (loading ? '正在读取引用回执…' : '使用统计暂不可用，请刷新后再试。')}
-          </p>
           {!!usageOverview?.recent.length && (
             <details className="mt-2 border-t border-(--stats-line-subtle) pt-2 text-xs">
               <summary className="w-fit cursor-pointer rounded-sm font-semibold text-(--stats-cyan) focus-visible:outline-2 focus-visible:outline-violet-600">查看最近使用的任务</summary>
@@ -724,6 +728,71 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
           )}
         </section>
 
+        {/* System Feedback Banners */}
+        {data && !data.configured && (
+          <div role="status" className="flex items-center gap-2.5 rounded-2xl border border-(--stats-amber-line) bg-(--stats-amber-tint) px-4 py-3 text-xs font-medium text-(--stats-amber)">
+            <AlertCircle className="size-4 shrink-0 text-(--stats-amber)" />
+            <span>文案已留存。服务端配置火山引擎豆包（ARK_API_KEY）后，会在空闲时自动提炼。</span>
+          </div>
+        )}
+        {(error || listError) && (
+          <div role="alert" className="flex items-center gap-2.5 rounded-2xl border border-(--stats-red-line) bg-(--stats-red-tint) px-4 py-3 text-xs font-medium text-(--stats-red)">
+            <AlertCircle className="size-4 shrink-0 text-(--stats-red)" />
+            <span>{error || listError}</span>
+          </div>
+        )}
+        {notice && !error && (
+          <div role="status" className="flex items-center justify-between gap-2.5 rounded-2xl border border-(--stats-green-line) bg-(--stats-green-tint) px-4 py-3 text-xs font-medium text-(--stats-green)">
+            <span className="flex items-center gap-2">
+              <CheckCircle2 className="size-4 shrink-0 text-(--stats-green)" />
+              {notice}
+            </span>
+            <button type="button" onClick={() => setNotice('')} className="cursor-pointer text-(--stats-green) hover:text-(--stats-green)" aria-label="关闭提示">
+              <X className="size-3.5" />
+            </button>
+          </div>
+        )}
+        {data?.lastError && data.lastError !== error && !(synthesisIssue && data.lastError === latestJob?.error) && (
+          <div role="status" className="flex items-center gap-2.5 rounded-2xl border border-(--stats-amber-line) bg-(--stats-amber-tint) px-4 py-3 text-xs font-medium text-(--stats-amber)">
+            <AlertCircle className="size-4 shrink-0 text-(--stats-amber)" />
+            <span>最近一次后台提示：{data.lastError}</span>
+          </div>
+        )}
+
+        <div className="learning-disclosure">
+          <div role="status" className="flex flex-wrap items-center justify-center gap-2">
+            {errorCount > 0 && (
+              <button type="button" className="learning-failure" onClick={() => showRecords('error')}>
+                <AlertCircle aria-hidden="true" className="size-4" />
+                {errorCount} 条提炼失败 · 查看
+              </button>
+            )}
+            {reviewCount > 0 && (
+              <button type="button" className="learning-review" onClick={() => showRecords('review')}>
+                <Clock aria-hidden="true" className="size-4" />
+                {reviewCount} 条待人工确认
+              </button>
+            )}
+            {synthesisIssue && (
+              <button type="button" className="learning-failure" onClick={() => { setTab('playbook'); setExpanded(true); }}>
+                <AlertCircle aria-hidden="true" className="size-4" />
+                团队写法归纳{latestJob.status === 'failed' ? '失败' : '中断'} · 查看详情
+              </button>
+            )}
+          </div>
+          <button
+            type="button"
+            className="learning-toggle"
+            aria-expanded={expanded}
+            aria-controls="learning-details"
+            onClick={() => setExpanded(value => !value)}
+          >
+            {expanded ? '收起学习详情' : '展开学习详情'}
+            <ChevronDown aria-hidden="true" className={expanded ? 'size-4 rotate-180' : 'size-4'} />
+          </button>
+        </div>
+
+        <div id="learning-details" hidden={!expanded} className="space-y-5">
         {/* Overview KPI Strip */}
         <section aria-label="学习样本概览" className="stats-kpis grid grid-cols-2 gap-3 lg:grid-cols-4">
           <button
@@ -734,7 +803,7 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
               setStatus('');
               setOffset(0);
             }}
-            className={`${cardClass} stats-primary-kpi glacier-kpi-beam cursor-pointer p-4 text-left transition-colors hover:border-(--stats-line) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--stats-cyan)/30`}
+            className={`${cardClass} stats-primary-kpi relative cursor-pointer p-4 text-left transition-colors hover:border-(--stats-line) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--stats-cyan)/30`}
           >
             <div className="flex items-center justify-between text-xs font-medium text-(--stats-muted)">
               <span>累计学习样本</span>
@@ -796,37 +865,6 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
             <p className="mt-1 text-[11px] text-(--stats-muted)">跨品类共用的开头与表达法则</p>
           </button>
         </section>
-
-        {/* System Feedback Banners */}
-        {data && !data.configured && (
-          <div className="flex items-center gap-2.5 rounded-2xl border border-(--stats-amber-line) bg-(--stats-amber-tint) px-4 py-3 text-xs font-medium text-(--stats-amber)">
-            <AlertCircle className="size-4 shrink-0 text-(--stats-amber)" />
-            <span>文案已留存。服务端配置火山引擎豆包（ARK_API_KEY）后，会在空闲时自动提炼。</span>
-          </div>
-        )}
-        {(error || listError) && (
-          <div role="alert" className="flex items-center gap-2.5 rounded-2xl border border-(--stats-red-line) bg-(--stats-red-tint) px-4 py-3 text-xs font-medium text-(--stats-red)">
-            <AlertCircle className="size-4 shrink-0 text-(--stats-red)" />
-            <span>{error || listError}</span>
-          </div>
-        )}
-        {notice && !error && (
-          <div role="status" className="flex items-center justify-between gap-2.5 rounded-2xl border border-(--stats-green-line) bg-(--stats-green-tint) px-4 py-3 text-xs font-medium text-(--stats-green)">
-            <span className="flex items-center gap-2">
-              <CheckCircle2 className="size-4 shrink-0 text-(--stats-green)" />
-              {notice}
-            </span>
-            <button type="button" onClick={() => setNotice('')} className="cursor-pointer text-(--stats-green) hover:text-(--stats-green)" aria-label="关闭提示">
-              <X className="size-3.5" />
-            </button>
-          </div>
-        )}
-        {data?.lastError && !error && (
-          <div className="flex items-center gap-2.5 rounded-2xl border border-(--stats-amber-line) bg-(--stats-amber-tint) px-4 py-3 text-xs font-medium text-(--stats-amber)">
-            <AlertCircle className="size-4 shrink-0 text-(--stats-amber)" />
-            <span>最近一次后台提示：{data.lastError}</span>
-          </div>
-        )}
 
         {/* TAB 1: LEARNING RECORDS */}
         {tab === 'records' && (
@@ -1536,6 +1574,7 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
             )}
           </div>
         )}
+        </div>
       </main>
 
       {/* RECORD EDIT DRAWER (Sticky Header + Scrollable Body + Sticky Footer) */}

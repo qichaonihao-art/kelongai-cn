@@ -30,6 +30,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import '../components/glacier-glass.css';
+import GlacierRibbon from '../components/GlacierRibbon';
 import './usage-stats.css';
 import GlacierFluidTabs from '../components/GlacierFluidTabs';
 import GlacierDialog from '../components/GlacierDialog';
@@ -451,14 +452,24 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
       )}
 
       <main className="mx-auto max-w-[74rem] space-y-5 px-4 pb-24 pt-6 sm:px-6">
-        <div className="stats-heading flex items-center gap-3.5">
+        <div className="stats-heading flex flex-wrap items-center gap-3.5">
           <span className="stats-heading-icon" aria-hidden="true"><Activity className="size-5" /></span>
           <h1 className="text-[clamp(1.65rem,3vw,2.45rem)] font-bold tracking-[-0.03em]">动态统计</h1>
+          <div className="usage-refresh">
+            <GlacierRibbon label="Monitoring" />
+            <span className="usage-refresh-text">
+              {loading
+                ? <><RefreshCw className="size-3 animate-spin" aria-hidden="true" />正在刷新</>
+                : error
+                  ? <><AlertTriangle className="size-3 text-(--stats-amber)" aria-hidden="true" />刷新失败{lastUpdated ? ` · 上次 ${formatTimeHm(lastUpdated)}` : ''}</>
+                  : <><span className="size-1.5 rounded-full bg-(--stats-green)" aria-hidden="true" />每 30 秒自动刷新{lastUpdated ? ` · 更新于 ${formatTimeHm(lastUpdated)}` : ''}</>}
+            </span>
+          </div>
         </div>
         {/* Primary View Tabs + Range Filter Bar */}
         <section
           data-live-active={loading ? 'running' : 'idle'}
-          className="glacier-live-beam flex flex-wrap items-center justify-between gap-3 rounded-xl border border-(--stats-line) bg-(--stats-panel) px-4 py-3 shadow-xs"
+          className="glacier-aurora flex flex-wrap items-center justify-between gap-3 rounded-xl border border-(--stats-line) bg-(--stats-panel) px-4 py-3 shadow-xs"
         >
           <div className="flex flex-wrap items-center gap-2">
             <GlacierFluidTabs activeKey={activeTab} className="stats-tabs inline-flex flex-wrap gap-1" role="group" aria-label="统计视图">
@@ -556,13 +567,6 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
           </div>
 
           <div className="flex flex-wrap items-center gap-2 text-xs text-(--stats-muted)">
-            <span className="inline-flex min-h-7 items-center gap-1.5 rounded-full border border-(--stats-line-subtle) bg-white/70 px-2.5">
-              {loading
-                ? <><RefreshCw className="size-3 animate-spin" aria-hidden="true" />正在刷新</>
-                : error
-                  ? <><AlertTriangle className="size-3 text-(--stats-amber)" aria-hidden="true" />刷新失败{lastUpdated ? ` · 上次 ${formatTimeHm(lastUpdated)}` : ''}</>
-                  : <><span className="size-1.5 rounded-full bg-(--stats-green)" aria-hidden="true" />每 30 秒自动刷新{lastUpdated ? ` · 更新于 ${formatTimeHm(lastUpdated)}` : ''}</>}
-            </span>
             {stats?.range && (
               <span className="hidden rounded bg-(--stats-raised) px-2 py-0.5 font-mono text-[11px] text-(--stats-secondary) sm:inline">
                 {stats.range.from === stats.range.to ? stats.range.from : `${stats.range.from} ~ ${stats.range.to}`}
@@ -582,7 +586,7 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
         <>
         {/* Top Hero KPI Cards */}
         <section className="stats-kpis usage-overview grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="stats-primary-kpi glacier-kpi-beam rounded-2xl border p-4.5">
+          <div className="stats-primary-kpi relative rounded-2xl border p-4.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="inline-flex items-center gap-2 text-xs font-semibold text-white">
                 <span className="flex size-7 items-center justify-center rounded-xl bg-white/20 text-white backdrop-blur-xs">

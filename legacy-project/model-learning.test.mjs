@@ -600,3 +600,28 @@ test('legacy baseline, bounded history, timeout acknowledgement and live source 
   await assert.rejects(start('last'),/还差 2/);
   assert.equal(calls.length,4);
 });
+
+test('learning days use Beijing dates, ignore drafts and survive filters, deletion and restart', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'learning-days-'));
+  const start = () => createModelLearning({ runtimeStateDir: root, apiKey: '', baseUrl: '' });
+  let service = start();
+  t.after(async () => { await service.close(); await rm(root, { recursive: true, force: true }); });
+  service.capture({ source: 'copy-transfer', text: '山水挂画放在客厅真好看', draft: '初稿', original: '原稿' });
+  assert.equal((await service.request('list')).learningDays, 0);
+  service.capture({ source: 'voice-clone', text: '曾国藩摆台放在桌上真耐看' });
+  const first = await service.request('list');
+  assert.equal(first.learningDays, 1);
+  const id = first.records.find(row => row.source === 'voice-clone').id;
+  await service.close();
+  const db = new DatabaseSync(path.join(root, 'model-learning.sqlite'));
+  db.exec("DROP TABLE learning_start; UPDATE samples SET createdAt=strftime('%Y-%m-%dT16:01:00Z','now','+8 hours','-3 days') WHERE status <> 'archived'");
+  db.close();
+  service = start();
+  const filtered = await service.request('list', { status: 'error' });
+  assert.equal(filtered.total, 0);
+  assert.equal(filtered.learningDays, 3);
+  await service.request('delete', { id });
+  await service.close();
+  service = start();
+  assert.equal((await service.request('list')).learningDays, 3);
+});
