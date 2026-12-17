@@ -668,7 +668,8 @@ if (!isMainThread && workerData?.modelLearning) {
     try { pruneEvidence(db); } catch (error) { lastError = trim(error.message,200); }
   }, 3600000).unref();
 
-  const timing = { idleMs: 15000, cooldownMs: 30000, timeoutMs: 150000, intervalMs: 2000, retryMs: 300000, ...workerData.timing };
+  const timing = { idleMs: 15000, cooldownMs: 30000, timeoutMs: 150000, synthesisTimeoutMs: 360000, intervalMs: 2000, retryMs: 300000, ...workerData.timing };
+  const effectiveSynthesisTimeoutMs = workerData.timing?.synthesisTimeoutMs ?? (workerData.timing?.timeoutMs ?? timing.synthesisTimeoutMs);
   let foreground = 0;
   let controller = null;
   let busy = false;
@@ -884,7 +885,7 @@ if (!isMainThread && workerData?.modelLearning) {
         model: llmModel,
         stream: false,
         max_output_tokens: 16384,
-        reasoning: { effort: 'high' },
+        reasoning: { effort: 'medium' },
         text: { format: { type: 'json_object' } },
         input: [
           {
@@ -1010,7 +1011,7 @@ if (!isMainThread && workerData?.modelLearning) {
     lastExtraction = Date.now();
     const activeController = new AbortController();
     controller = activeController;
-    const timeout = setTimeout(() => activeController.abort(new Error('归纳超时')), timing.timeoutMs);
+    const timeout = setTimeout(() => activeController.abort(new Error('归纳超时')), effectiveSynthesisTimeoutMs);
     try {
       await generatePlaybook(activeController.signal, jobId, samples);
       lastError = '';
