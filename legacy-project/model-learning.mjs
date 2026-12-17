@@ -336,6 +336,7 @@ export function createModelLearning({
   apiKey,
   baseUrl = DEFAULT_MODEL_LEARNING_BASE_URL,
   model = DEFAULT_MODEL_LEARNING_MODEL,
+  synthesisModel = model,
   onUsage = () => {},
   onLearned = () => {},
   timing = {},
@@ -400,7 +401,7 @@ export function createModelLearning({
     if (closing) return false;
     try {
       const nextWorker = workerFactory(new URL(import.meta.url), {
-        workerData: { modelLearning: true, runtimeStateDir, apiKey, baseUrl, model, timing },
+        workerData: { modelLearning: true, runtimeStateDir, apiKey, baseUrl, model, synthesisModel, timing },
       });
       worker = nextWorker;
       for (const message of evidenceQueue.values()) nextWorker.postMessage(message);
@@ -433,7 +434,7 @@ export function createModelLearning({
           try { onLearned(); } catch { /* UI listeners must not interrupt learning. */ }
         }
         if (message.type === 'usage') {
-          try { onUsage(message.usage); } catch {}
+          try { onUsage(message.usage, message.model); } catch {}
         }
         if (message.id && pending.has(message.id)) {
           const p = pending.get(message.id);
@@ -872,7 +873,7 @@ if (!isMainThread && workerData?.modelLearning) {
     const digests = samples.map((r,i) => ({ index:i+1, starred:r.starred, ...r.content }));
     const existing = listPlaybook().map(p => ({ dimension: p.dimension, content: p.content, source: p.source, enabled: p.enabled }));
     const llmBaseUrl = String(workerData.baseUrl || DEFAULT_MODEL_LEARNING_BASE_URL).replace(/\/+$/, '');
-    const llmModel = String(workerData.model || DEFAULT_MODEL_LEARNING_MODEL).trim();
+    const llmModel = String(workerData.synthesisModel || workerData.model || DEFAULT_MODEL_LEARNING_MODEL).trim();
 
     db.prepare("UPDATE playbook_synthesis SET billingState='submitted_unknown' WHERE id=?").run(jobId);
     const response = await fetch(`${llmBaseUrl}/responses`, {
@@ -902,7 +903,7 @@ if (!isMainThread && workerData?.modelLearning) {
     });
     const result = await readLearningModelResponse(response, '归纳');
     signal.throwIfAborted();
-    parentPort.postMessage({ type: 'usage', usage: result.usage || {} });
+    parentPort.postMessage({ type: 'usage', usage: result.usage || {}, model: llmModel });
     const { text: rawText, truncated } = extractLlmResponseText(result);
     if (truncated) throw new Error('归纳回答达到长度上限被截断，已有写法已保留');
     const raw = parseJsonObjectText(rawText);
@@ -1334,7 +1335,7 @@ if (!isMainThread && workerData?.modelLearning) {
       });
       const result = await readLearningModelResponse(response, '提炼');
       controller.signal.throwIfAborted();
-      parentPort.postMessage({ type: 'usage', usage: result.usage || {} });
+      parentPort.postMessage({ type: 'usage', usage: result.usage || {}, model: llmModel });
       const { text: rawText, truncated } = extractLlmResponseText(result);
       if (truncated) throw new Error('提炼回答达到长度上限被截断，将自动重试');
       const raw = parseJsonObjectText(rawText);

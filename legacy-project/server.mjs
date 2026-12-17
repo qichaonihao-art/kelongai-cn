@@ -23682,8 +23682,9 @@ const modelLearning = createModelLearning({
   apiKey: readValue(SERVER_CONFIG.arkApiKey),
   baseUrl: 'https://ark.cn-beijing.volces.com/api/v3',
   model: DEFAULT_DOUBAO_LITE_MODEL,
-  onUsage: (usage) => usageStatsService.recordUsage({
-    category: 'text', subType: 'model_learning', provider: 'volcengine', model: DEFAULT_DOUBAO_LITE_MODEL,
+  synthesisModel: DEFAULT_DOUBAO_MULTIMODAL_MODEL,
+  onUsage: (usage, usedModel) => usageStatsService.recordUsage({
+    category: 'text', subType: 'model_learning', provider: 'volcengine', model: usedModel || DEFAULT_DOUBAO_LITE_MODEL,
     status: 'succeeded',
     inputTokens: Number(usage.input_tokens ?? usage.prompt_tokens) || 0,
     outputTokens: Number(usage.output_tokens ?? usage.completion_tokens) || 0,
@@ -23895,8 +23896,8 @@ const copyTransferService = createCopyTransferService({
         body: JSON.stringify({
           model: COPY_TRANSFER_MODEL,
           stream: false,
-          reasoning: { effort: 'low' },
-          max_output_tokens: attempt > 1 ? 12288 : 8192,
+          reasoning: { effort: 'medium' },
+          max_output_tokens: 12288,
           text: { format: { type: 'json_object' } },
           input,
         }),
