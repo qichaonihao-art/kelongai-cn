@@ -27,7 +27,9 @@ import { type ModuleId } from '@/src/components/ModuleQuickNav';
 import ModuleTopBar from '@/src/components/ModuleTopBar';
 import CreativeSubNav from '@/src/components/CreativeSubNav';
 import { BorderBeam } from '@/src/components/LightBeamEffects';
+import VoiceConnecting from '../components/VoiceConnecting';
 import './copy-transfer.css';
+import './voice-transfer.css';
 import { resolveCpExtract, type DouyinDownloadCandidate, type DouyinResolveResult } from '@/src/lib/douyin';
 import { usageSession } from '@/src/lib/usageTelemetry';
 import { cn } from '@/src/lib/utils';
@@ -794,7 +796,7 @@ export default function VoiceTransferPage({
       : 100;
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#f7f8fc] bg-[radial-gradient(ellipse_75%_40%_at_50%_-10%,rgba(124,58,237,0.09),transparent)] text-slate-900">
+    <div className="voice-transfer flex min-h-screen flex-col">
       <input
         ref={fileInputRef}
         type="file"
@@ -1140,7 +1142,7 @@ export default function VoiceTransferPage({
             ) : (
               <div className="space-y-4">
                 {/* 文件信息条 */}
-                <div className="flex items-center gap-3 rounded-xl border border-slate-200/80 bg-slate-50/70 px-3.5 py-2.5">
+                <div className="voice-source-info flex items-center gap-3 rounded-xl border border-slate-200/80 bg-slate-50/70 px-3.5 py-2.5">
                   <div className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-slate-200/80 bg-white text-slate-600">
                     {source.hasVideo ? <Film className="size-4" /> : <FileAudio className="size-4" />}
                   </div>
@@ -1193,7 +1195,7 @@ export default function VoiceTransferPage({
                 </div>
 
                 {/* 截取区间控制 + 可视化选区条 */}
-                <div className="rounded-xl border border-slate-200/80 bg-slate-50/60 p-4">
+                <div className="voice-range rounded-xl border border-slate-200/80 bg-slate-50/60 p-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800">
                       <Scissors className="size-3.5 text-indigo-600" />
@@ -1482,14 +1484,6 @@ export default function VoiceTransferPage({
                   role="status"
                   aria-live="polite"
                 >
-                  <BorderBeam
-                    trigger="always"
-                    active
-                    colorFrom="#7c3aed"
-                    colorTo="#06b6d4"
-                    borderWidth={1.75}
-                    duration={3.2}
-                  />
                   <div className="relative flex items-center justify-between gap-2 text-xs font-semibold text-slate-900">
                     <span className="flex items-center gap-2.5">
                       <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-violet-50 text-violet-600 ring-1 ring-violet-200/70">
@@ -1511,6 +1505,7 @@ export default function VoiceTransferPage({
                       ? `${separationProgress.stage} · ${separationProgress.percent}%（检测到多种音色时会暂停供你试听）`
                       : '首次生成可能需要等待音色部署；再次生成会复用当前音色。'}
                   </p>
+                  <VoiceConnecting />
                   <div className="relative mt-3 h-1.5 overflow-hidden rounded-full bg-violet-100/80">
                     <div
                       className="h-full rounded-full bg-gradient-to-r from-violet-600 via-indigo-500 to-cyan-500 transition-[width] duration-700"

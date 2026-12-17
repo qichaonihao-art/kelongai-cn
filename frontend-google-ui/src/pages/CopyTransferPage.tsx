@@ -32,7 +32,7 @@ import HomeBackButton from '@/src/components/HomeBackButton';
 import { type ModuleId } from '@/src/components/ModuleQuickNav';
 import ModuleTopBar from '@/src/components/ModuleTopBar';
 import CreativeSubNav from '@/src/components/CreativeSubNav';
-import { BorderBeam } from '@/src/components/LightBeamEffects';
+import BatchSoundFilter from '../components/BatchSoundFilter';
 import { resolveCpExtract, type DouyinDownloadCandidate, type DouyinResolveResult } from '@/src/lib/douyin';
 import {
   blobToFile,
@@ -1445,7 +1445,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
   }, [message, isErrorMessage]);
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#f7f8fc] bg-[radial-gradient(ellipse_75%_40%_at_50%_-10%,rgba(99,102,241,0.09),transparent)] text-slate-900">
+    <div className="copy-transfer flex min-h-screen flex-col">
       {/* 顶部导航栏 */}
       <ModuleTopBar
         current="creative"
@@ -1482,7 +1482,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
         {/* 极简页头 */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-600 to-violet-600 text-white shadow-[0_6px_16px_-4px_rgba(99,102,241,0.45)]">
+            <span className="transfer-icon flex shrink-0 items-center justify-center">
               <FileAudio className="size-4.5" strokeWidth={1.8} />
             </span>
             <h1 className="text-lg font-semibold tracking-tight text-slate-900">文案转移</h1>
@@ -1524,15 +1524,15 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
         )}
 
         {/* Step 1: 转换模板配置 */}
-        <section className="rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04),0_8px_24px_-12px_rgba(79,70,229,0.08)]">
+        <section>
           <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5">
             <div className="flex min-w-0 flex-1 items-center gap-3">
-              <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-indigo-50 text-[11px] font-bold text-indigo-700 ring-1 ring-indigo-200/70 tabular-nums">
+              <span className="transfer-step flex size-6 shrink-0 items-center justify-center rounded-full text-[11px] font-bold tabular-nums">
                 1
               </span>
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="shrink-0 text-xs font-medium text-slate-500">产品模板</span>
+                  <span className="shrink-0 text-[13px] font-semibold text-[#234365]">产品模板</span>
                   {!templatesLoaded ? (
                     <span className="text-xs text-slate-400">加载中…</span>
                   ) : (() => {
@@ -1910,10 +1910,10 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
         </section>
 
         {/* Step 2: 空闲时导入素材，批量处理时自动切换为全局任务总览看板，完成后自动恢复 */}
-        <section className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_8px_24px_-12px_rgba(79,70,229,0.08)] sm:p-6">
+        <section className="transfer-import p-5 sm:p-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2.5">
-              <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-indigo-50 text-[11px] font-bold text-indigo-700 ring-1 ring-indigo-200/70 tabular-nums">
+              <span className="transfer-step flex size-6 shrink-0 items-center justify-center rounded-full text-[11px] font-bold tabular-nums">
                 2
               </span>
               <h2 className="text-sm font-semibold text-slate-900">
@@ -1923,7 +1923,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
 
             {busy && rows.length > 0 ? (
               <span className="inline-flex items-center gap-1.5 rounded-full border border-indigo-200/80 bg-indigo-50/80 px-3 py-1 text-xs font-semibold text-indigo-700">
-                <span className="size-1.5 animate-pulse rounded-full bg-indigo-500 motion-reduce:animate-none" />
+                <span className="size-1.5 rounded-full bg-indigo-500" />
                 批量运行中
               </span>
             ) : (
@@ -1981,17 +1981,8 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
                   role="status"
                   aria-live="polite"
                   aria-atomic="true"
-                  className="relative overflow-hidden rounded-xl border border-indigo-200/80 bg-white p-4 shadow-[0_4px_18px_-10px_rgba(79,70,229,0.16)] sm:p-5"
+                  className="transfer-overview border p-4 sm:p-5"
                 >
-                  <BorderBeam
-                    trigger="always"
-                    active
-                    colorFrom="#4f46e5"
-                    colorTo="#06b6d4"
-                    borderWidth={1.75}
-                    duration={3.2}
-                  />
-
                   {/* 顶部实时动态 + 全局百分比 */}
                   <div className="relative flex flex-wrap items-center justify-between gap-3">
                     <div className="flex min-w-0 items-center gap-3">
@@ -2016,8 +2007,9 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
                     </span>
                   </div>
 
+                  <BatchSoundFilter />
                   {/* 全局总进度条 */}
-                  <div className="relative mt-4 h-1.5 overflow-hidden rounded-full bg-indigo-100/80">
+                  <div className="relative h-1.5 overflow-hidden rounded-full bg-indigo-100/80">
                     <div
                       className="h-full rounded-full bg-gradient-to-r from-indigo-600 via-violet-500 to-cyan-500 transition-[width] duration-700"
                       style={{ width: `${Math.max(4, overallPercent)}%` }}
@@ -2074,7 +2066,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
                 onDragLeave={handleDragLeave}
                 onDrop={handleDrop}
                 className={cn(
-                  'group flex cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed px-6 py-7 text-center transition-all',
+                  'transfer-drop group flex cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed px-6 py-7 text-center transition-all',
                   isDragging
                     ? 'border-indigo-500 bg-indigo-50/70 shadow-inner'
                     : 'border-indigo-200/90 bg-gradient-to-b from-indigo-50/35 to-white hover:border-indigo-400 hover:from-indigo-50/60',
@@ -2212,11 +2204,11 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
         </section>
 
         {/* Step 3: 队列与批量处理 */}
-        <section className="rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04),0_8px_24px_-12px_rgba(79,70,229,0.08)]">
+        <section>
           {/* 队列顶栏：统计 + 人工确认开关 + 批量主操作 */}
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4 sm:px-6">
+          <div className="transfer-queue-header flex flex-wrap items-center justify-between gap-3 border-b px-5 py-4 sm:px-6">
             <div className="flex flex-wrap items-center gap-3">
-              <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-indigo-50 text-[11px] font-bold text-indigo-700 ring-1 ring-indigo-200/70 tabular-nums">
+              <span className="transfer-step flex size-6 shrink-0 items-center justify-center rounded-full text-[11px] font-bold tabular-nums">
                 3
               </span>
               <div>
@@ -2687,7 +2679,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
 
                     {/* 单条进度条 */}
                     {isRowActive && (
-                      <div role="status" aria-live="polite" className="mt-3">
+                      <div role="status" aria-live="polite" className="transfer-row-progress">
                         <div className="mb-1.5 flex items-center justify-between gap-2 text-xs tabular-nums">
                           <span className="text-slate-500">
                             {(() => {
@@ -2738,7 +2730,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
                               if (!isDetailsExpanded && row.sentences) patch(row.key, { inspected: true });
                               setExpandedRowKey(prev => prev === row.key ? null : row.key);
                             }}
-                            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-1.5 py-1 text-xs font-semibold text-slate-600 transition-colors hover:bg-slate-100 hover:text-indigo-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/30"
+                            className="inline-flex flex-wrap cursor-pointer items-center gap-1.5 rounded-lg px-1.5 py-1 text-left text-xs font-semibold text-slate-600 transition-colors hover:bg-slate-100 hover:text-indigo-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/30"
                           >
                             {isDetailsExpanded ? <ChevronUp className="size-4 text-slate-400" /> : <ChevronDown className="size-4 text-slate-400" />}
                             <span>{isDetailsExpanded ? '收起详情' : '展开详情'}</span>

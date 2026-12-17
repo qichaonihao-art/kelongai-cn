@@ -1,0 +1,148 @@
+.voice-transfer {
+  --voice-accent: linear-gradient(118deg,#174ecb,#0874d2);
+  --voice-shadow: 0 9px 22px -14px #225da348,0 2px 5px #1d5c9b09,inset 0 1px #fff;
+  --voice-surface: linear-gradient(145deg,#fffffffa,#f6fcffda);
+  background: linear-gradient(132deg,transparent 64%,#ffffff38 64.1%,transparent 78%) top / 100% 38rem no-repeat,radial-gradient(ellipse 65% 36rem at 98% 4rem,#bceaff,transparent),radial-gradient(ellipse 68% 41rem at 3% 8rem,#d3e6ff,transparent),linear-gradient(#effaff,#e6f2ff 64rem,#f3f9ff);
+  color: #102945;
+}
+
+.voice-transfer main {
+  --color-violet-50: #e8f5ff;
+  --color-violet-100: #d4ebfe;
+  --color-violet-200: #b3d9fd;
+  --color-violet-300: #85c1ff;
+  --color-violet-500: #1476e6;
+  --color-violet-600: #1265cf;
+  --color-violet-700: #1058b5;
+  --color-indigo-50: #e7f3ff;
+  --color-indigo-100: #d4eaff;
+  --color-indigo-200: #b5d7fc;
+  --color-indigo-500: #1980eb;
+  --color-indigo-600: #105ec6;
+  --color-indigo-700: #1156b9;
+  --color-slate-900: #102945;
+  --color-slate-500: #506985;
+  --color-slate-400: #607a94;
+  --color-slate-200: #ccdef0;
+  --color-slate-100: #e6f1fc;
+  --color-slate-50: #f1f8ff;
+}
+
+.voice-transfer main > div:first-child span.size-9,
+.voice-transfer section .size-6.rounded-full {
+  color: white;
+  background: var(--voice-accent);
+  box-shadow: 0 5px 13px -6px #105fbda8,inset 0 1px 1px #ffffff50;
+}
+
+.voice-transfer main > div:first-child span.size-9 {
+  width: 42px;
+  height: 42px;
+  border-radius: 14px;
+}
+
+.voice-transfer main > div:first-child svg {
+  width: 22px;
+  height: 22px;
+}
+
+.voice-transfer h1 {
+  font: 700 22px/1.25 system-ui;
+  letter-spacing: .02em;
+}
+
+.voice-transfer main > div:first-child > .rounded-full {
+  box-shadow: var(--voice-shadow);
+  border-color: white;
+}
+
+.voice-transfer section {
+  border: 1px solid #fff;
+  border-radius: 18px;
+  background: var(--voice-surface);
+  box-shadow: var(--voice-shadow);
+}
+
+.voice-transfer main textarea {
+  background: linear-gradient(135deg,#f1f8ff9e,#fff);
+  border: 1px solid #c6def2;
+  box-shadow: inset 0 2px 5px #18579707,0 1px white;
+  font-size: 13px;
+  line-height: 1.95;
+}
+
+.voice-transfer main [role=tablist] {
+  background: #deefff;
+  box-shadow: inset 0 1px 4px #1b52871c;
+}
+
+.voice-transfer main :is([role=tab][aria-selected=true],button.from-violet-600) {
+  background: var(--voice-accent);
+  color: #fff;
+  box-shadow: 0 5px 14px -7px #195ebe99,inset 0 1px #ffffff50;
+}
+
+.voice-transfer main .h-2 > .absolute,
+.voice-transfer main [role=status] .h-full.rounded-full {
+  background: linear-gradient(90deg,#1762ea,#25b6ed);
+}
+
+.voice-transfer section .bg-slate-950:has(audio) {
+  border-color: #c5e0f6;
+  background: #e4f3ff;
+}
+
+.voice-transfer section .bg-slate-900:has(audio) {
+  background: radial-gradient(ellipse at 94% 0,#c5f1ff,transparent 65%),linear-gradient(120deg,#d9e9ff,#f0faff);
+}
+
+.voice-transfer main audio::-webkit-media-controls-panel {
+  background: #f9fcff;
+}
+
+.voice-transfer main section [role=status] {
+  background: radial-gradient(ellipse at 88% 18%,#dbf3ff,transparent 60%),linear-gradient(125deg,#fff,#ebf5ff);
+  box-shadow: var(--voice-shadow);
+  border-color: #cbe2f8;
+}
+
+.voice-transfer main section [role=status] .rounded-full.font-mono {
+  background: #ffffffc9;
+}
+
+.voice-transfer main .voice-source-info {
+  background: linear-gradient(115deg,#fff,#e9f5ff);
+  border-color: #d4e7fa;
+}
+
+.voice-transfer main .voice-source-info > .size-9 {
+  color: #1265ca;
+  border-color: #cce4fb;
+  background: #e6f3ff;
+}
+
+.voice-transfer main .voice-range {
+  background: linear-gradient(118deg,#ffffffc5,#e9f5ffd9);
+  border-color: #d4e7fa;
+}
+
+.voice-transfer main section button.btn-light-sweep:disabled {
+  opacity: .63;
+}
+
+.voice-transfer main textarea:focus-visible {
+  border-color: #3686df;
+  box-shadow: 0 0 0 3px #1476e622;
+}
+
+.voice-transfer main button.from-violet-600:enabled:hover {
+  filter: brightness(1.08);
+}
+
+.voice-transfer .voice-connecting {
+  width: 100%;
+  height: auto;
+  display: block;
+  margin: 9px 0 -6px;
+  pointer-events: none;
+}
