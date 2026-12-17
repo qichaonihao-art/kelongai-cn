@@ -567,23 +567,37 @@ if (!isMainThread && workerData?.modelLearning) {
       createdAt TEXT NOT NULL,
       updatedAt TEXT NOT NULL
     );`);
-  // Preserve the first non-draft intake date even after the sample is deleted.
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS learning_start (
-      id INTEGER PRIMARY KEY CHECK (id = 1), day TEXT NOT NULL
-    );
-    INSERT OR IGNORE INTO learning_start
-      SELECT 1, min(date(createdAt, '+8 hours')) FROM samples WHERE status <> 'archived'
-      HAVING min(date(createdAt, '+8 hours')) IS NOT NULL;
-    CREATE TRIGGER IF NOT EXISTS learning_start_insert AFTER INSERT ON samples
-      WHEN NEW.status <> 'archived' AND NOT EXISTS (SELECT 1 FROM learning_start)
-      BEGIN INSERT INTO learning_start VALUES (1, date(NEW.createdAt, '+8 hours')); END;
-    CREATE TRIGGER IF NOT EXISTS learning_start_promote AFTER UPDATE OF status ON samples
-      WHEN OLD.status = 'archived' AND NEW.status <> 'archived' AND NOT EXISTS (SELECT 1 FROM learning_start)
-      BEGIN INSERT INTO learning_start VALUES (1, date('now', '+8 hours')); END;
-  `);
+  // Preserve the first learning instant independently of future sample deletion.
+  transaction(() => {
+    db.exec(`CREATE TABLE IF NOT EXISTS learning_start (
+      id INTEGER PRIMARY KEY CHECK (id = 1), day TEXT NOT NULL, startedAt TEXT
+    )`);
+    if (!db.prepare('PRAGMA table_info(learning_start)').all().some(c => c.name === 'startedAt')) {
+      db.exec(`
+        ALTER TABLE learning_start ADD COLUMN startedAt TEXT;
+        DROP TRIGGER IF EXISTS learning_start_insert;
+        DROP TRIGGER IF EXISTS learning_start_promote;
+        UPDATE learning_start SET startedAt = (
+          SELECT min(createdAt) FROM samples
+          WHERE status <> 'archived' AND date(createdAt, '+8 hours') = learning_start.day
+        );
+      `);
+    }
+    db.exec(`
+      INSERT OR IGNORE INTO learning_start(id, day, startedAt)
+        SELECT 1, date(createdAt, '+8 hours'), createdAt FROM samples
+        WHERE status <> 'archived' AND NOT EXISTS (SELECT 1 FROM learning_start)
+        ORDER BY createdAt LIMIT 1;
+      CREATE TRIGGER IF NOT EXISTS learning_start_insert AFTER INSERT ON samples
+        WHEN NEW.status <> 'archived' AND NOT EXISTS (SELECT 1 FROM learning_start)
+        BEGIN INSERT INTO learning_start VALUES (1, date(NEW.createdAt, '+8 hours'), NEW.createdAt); END;
+      CREATE TRIGGER IF NOT EXISTS learning_start_promote AFTER UPDATE OF status ON samples
+        WHEN OLD.status = 'archived' AND NEW.status <> 'archived' AND NOT EXISTS (SELECT 1 FROM learning_start)
+        BEGIN INSERT INTO learning_start VALUES (1, date('now', '+8 hours'), strftime('%Y-%m-%dT%H:%M:%fZ','now')); END;
+    `);
+  });
   const learningAge = db.prepare(`
-    SELECT day AS learningStartDate,
+    SELECT day AS learningStartDate, startedAt AS learningStartedAt,
       max(0, 1 + CAST(julianday(date('now', '+8 hours')) - julianday(day) AS INTEGER)) AS learningDays
     FROM learning_start WHERE id = 1
   `);
@@ -1095,7 +1109,8 @@ if (!isMainThread && workerData?.modelLearning) {
         sourceCounts: db.prepare('SELECT source,count(*) count FROM samples GROUP BY source').all(),
         starredCount: db.prepare('SELECT count(*) n FROM samples WHERE starred=1').get().n,
         synthesis: synthesisStatus(),
-        ...(learningAge.get() ?? { learningStartDate: null, learningDays: 0 }),
+        ...(learningAge.get() ?? { learningStartDate: null, learningStartedAt: null, learningDays: 0 }),
+        serverTimeMs: Date.now(),
         referenceUsageOverview: referenceUsageOverview(),
         products: getProductSummary(),
         playbook: listPlaybook().map(item => ({ ...item, referenceUsage: useStats.get(`playbook:${item.id}`) })),

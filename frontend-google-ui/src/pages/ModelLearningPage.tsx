@@ -89,7 +89,8 @@ type Result = {
   products?: ProductSummary[];
   playbook?: PlaybookItem[];
   learningStartDate?: string | null;
-  learningDays?: number;
+  learningStartedAt?: string | null;
+  serverTimeMs?: number;
   referenceUsageOverview?: {
     count: number;
     taskCount: number;
@@ -172,6 +173,44 @@ type SynthesisJob = {
   added: number | null;
   error: string;
 };
+
+function LearningClock({ data }: { data: Result | null }) {
+  const day = data?.learningStartDate;
+  const exact = data?.learningStartedAt;
+  const start = Date.parse(exact || (day ? `${day}T00:00:00+08:00` : ''));
+  const serverTime = data?.serverTimeMs;
+  const [seconds, setSeconds] = useState(0);
+
+  useEffect(() => {
+    if (!Number.isFinite(start)) return;
+    // Recalculate from the clock, so sleeping tabs do not accumulate timer drift.
+    const offset = (serverTime ?? Date.now()) - Date.now();
+    const tick = () => setSeconds(Math.max(0, Math.floor((Date.now() + offset - start) / 1000)));
+    tick();
+    const timer = window.setInterval(tick, 1000);
+    document.addEventListener('visibilitychange', tick);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', tick);
+    };
+  }, [start, serverTime]);
+
+  if (!Number.isFinite(start)) return <p>已学习 <strong>{data && !day ? 0 : '—'}</strong> 天</p>;
+  const two = (n: number) => String(n).padStart(2, '0');
+  const title = exact
+    ? '首次学习时间（北京时间）' + new Date(start).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false })
+    : `仅留存起始日期，按北京时间 ${day} 零点估算`;
+  return (
+    <p role="timer" title={title}>
+      已学习{!exact && '约'} <strong>{Math.floor(seconds / 86400)}</strong> 天
+      <span className="learning-clock">
+        <b>{two(Math.floor(seconds / 3600) % 24)}</b>时
+        <b>{two(Math.floor(seconds / 60) % 60)}</b>分
+        <b>{two(seconds % 60)}</b>秒
+      </span>
+    </p>
+  );
+}
 
 export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () => void; onNavigate: (page: ModuleId) => void }) {
   const [learningPulse, setLearningPulse] = useState(0);
@@ -720,9 +759,7 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
             </div>
             <GlacierRibbon label="Learning" pulse={learningPulse} />
             <div className="learning-age">
-              <p title={data?.learningStartDate ? `起始日期 ${data.learningStartDate}（北京时间，含首日）` : undefined}>
-                已学习 <strong>{data?.learningDays?.toLocaleString('zh-CN') ?? '—'}</strong> 天
-              </p>
+              <LearningClock data={data} />
               {!!usageOverview?.modules.length && (
                 <ul aria-label="按模块统计" className="flex flex-wrap gap-x-5 gap-y-2">
                   {usageOverview.modules.map(({ module, count }) => (

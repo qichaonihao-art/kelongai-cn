@@ -289,3 +289,20 @@ body:has(.model-learning) { background: #f4f9fe; }
   0%, 85% { opacity: 1; }
   100% { opacity: 0; }
 }
+
+.learning-clock {
+  display: block;
+  margin-top: 7px;
+  color: var(--stats-secondary);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.learning-clock b {
+  display: inline-block;
+  margin: 0 4px 0 10px;
+  color: var(--stats-cyan);
+  font: 650 22px/1.2 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  min-width: 2ch;
+}
+.learning-clock b:first-child { margin-left: 0; }
