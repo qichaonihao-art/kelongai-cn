@@ -968,7 +968,7 @@ export default function CopywritingPage({
         }
       />
 
-      <main className="mx-auto w-full max-w-[1380px] flex-1 px-4 py-6 md:px-6">
+      <main className="mx-auto w-full max-w-[1200px] flex-1 px-4 py-6 md:px-6">
         {/* Editorial Header + Product Type Switcher */}
         <section className="cw-card mb-5 flex flex-col gap-4 rounded-2xl border border-slate-200/85 bg-white p-5 lg:flex-row lg:items-center lg:justify-between">
           <div>
