@@ -500,11 +500,11 @@ function translateUpstreamError(rawError, fallback = '请求失败，请稍后�
   if (/timeout|etimedout|timed out|network timeout|connect timeout/i.test(raw)) {
     return '请求超时，请稍后重试。';
   }
-  if (/429|too many requests|rate limit|rate exceeded|throttled/i.test(raw)) {
-    return '当前请求过于频繁，请稍后再试。';
+  if (/429|too many requests|rate limit|rate exceeded|throttled|throttling|capacity|overloaded|server busy/i.test(raw)) {
+    return '上游模型算力紧张或接口限流（非本平台故障），请稍后再试。';
   }
   if (/5\d\d|internal server error|bad gateway|service unavailable|upstream error/i.test(raw)) {
-    return '服务暂时不可用，请稍后再试。';
+    return '上游模型服务暂时不可用或算力波动（非本平台故障），请稍后再试。';
   }
   if (/file.*too large|file size|unsupported format|file.*format|invalid file/i.test(raw)) {
     return '上传失败：文件大小或格式不符合要求，请更换素材后再试。';
@@ -19899,6 +19899,9 @@ async function processBatchTask(taskId) {
     await paintingBatchRenderSemaphore.acquire();
     try {
       const startedAt = Date.now();
+      let lastUpstreamStatus = '';
+      let successfulPollCount = 0;
+      let consecutivePollErrors = 0;
       while (true) {
         task = dbGetPaintingBatchTask(task.id);
         const currentRun = dbGetPaintingBatchRun(task.batchRunId);
@@ -19914,6 +19917,8 @@ async function processBatchTask(taskId) {
 
         try {
           const poll = await pollSeedanceTaskForBatch(task.seedanceTaskId);
+          successfulPollCount += 1;
+          consecutivePollErrors = 0;
           if (poll.videoUrl) {
             dbUpdatePaintingBatchTask(task.id, {
               status: 'video_succeeded',
@@ -19923,6 +19928,7 @@ async function processBatchTask(taskId) {
             break;
           }
           const statusLower = String(poll.status || '').toLowerCase();
+          if (statusLower) lastUpstreamStatus = statusLower;
           if (['succeed', 'succeeded', 'success', 'completed', 'done'].includes(statusLower)) {
             if (poll.videoUrl) {
               dbUpdatePaintingBatchTask(task.id, {
@@ -19956,6 +19962,7 @@ async function processBatchTask(taskId) {
             return;
           }
         } catch (pollError) {
+          consecutivePollErrors += 1;
           console.warn('[painting batch] seedance poll error', {
             batchRunId: task.batchRunId,
             taskId: task.id,
@@ -19965,9 +19972,15 @@ async function processBatchTask(taskId) {
         }
 
         if (Date.now() - startedAt > PAINTING_BATCH_TASK_TIMEOUT_MS) {
+          const timeoutMinutes = Math.round(PAINTING_BATCH_TASK_TIMEOUT_MS / 60000);
+          const upstreamCongested = successfulPollCount > 0 && consecutivePollErrors < 5 && (
+            !lastUpstreamStatus || ['pending', 'queued', 'running', 'processing', 'submitted', 'in_progress', 'created'].includes(lastUpstreamStatus)
+          );
           dbUpdatePaintingBatchTask(task.id, {
             status: 'failed',
-            errorMessage: `${providerLabel} 渲染等待超过 15 分钟`,
+            errorMessage: upstreamCongested
+              ? `${providerLabel} 渲染等待超过 ${timeoutMinutes} 分钟（当前上游算力紧张、排队较慢，非本平台故障；可稍后点“查询原任务”确认是否已生成）`
+              : `${providerLabel} 渲染等待超过 ${timeoutMinutes} 分钟（轮询上游状态受阻，非提示词问题；可稍后点“查询原任务”确认结果）`,
           });
           return;
         }

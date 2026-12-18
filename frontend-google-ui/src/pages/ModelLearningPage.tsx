@@ -666,7 +666,7 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
     'stats-glass-card rounded-xl border border-(--stats-line) bg-(--stats-panel)';
 
   return (
-    <div className="stats-console model-learning" data-expanded={expanded}>
+    <div className="stats-console model-learning flex min-h-screen flex-col" data-expanded={expanded}>
       {/* Sticky Minimal Glass Top Bar */}
       <ModuleTopBar
         current="learning"
@@ -771,8 +771,48 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
               )}
             </div>
           </div>
+          {/* 底部一体化操作条：左侧放最近任务/异常状态提示，右侧放展开/收起详情按钮（消除原本多余的外部嵌套卡片） */}
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-(--stats-line-subtle) pt-3.5">
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              {errorCount > 0 && (
+                <button type="button" className="learning-failure" onClick={() => showRecords('error')}>
+                  <AlertCircle aria-hidden="true" className="size-3.5" />
+                  {errorCount} 条提炼失败 · 查看
+                </button>
+              )}
+              {reviewCount > 0 && (
+                <button type="button" className="learning-review" onClick={() => showRecords('review')}>
+                  <Clock aria-hidden="true" className="size-3.5" />
+                  {reviewCount} 条待人工确认
+                </button>
+              )}
+              {synthesisIssue && (
+                <button type="button" className="learning-failure" onClick={() => { setTab('playbook'); setExpanded(true); }}>
+                  <AlertCircle aria-hidden="true" className="size-3.5" />
+                  团队写法归纳{latestJob.status === 'failed' ? '失败' : '中断'} · 查看详情
+                </button>
+              )}
+              {errorCount === 0 && reviewCount === 0 && !synthesisIssue && (
+                <span className="text-xs text-(--stats-muted)">
+                  {expanded ? '已展开全部学习样本、产品汇总与团队通用写法' : '当前已收起明细列表，点击右侧可展开查看全部记录与写法'}
+                </span>
+              )}
+            </div>
+
+            <button
+              type="button"
+              className="learning-toggle"
+              aria-expanded={expanded}
+              aria-controls="learning-details"
+              onClick={() => setExpanded(value => !value)}
+            >
+              {expanded ? '收起学习详情' : '展开学习详情'}
+              <ChevronDown aria-hidden="true" className={expanded ? 'size-4 rotate-180 transition-transform' : 'size-4 transition-transform'} />
+            </button>
+          </div>
+
           {!!usageOverview?.recent.length && (
-            <details className="mt-2 border-t border-(--stats-line-subtle) pt-2 text-xs">
+            <details className="mt-3 border-t border-(--stats-line-subtle) pt-2.5 text-xs">
               <summary className="w-fit cursor-pointer rounded-sm font-semibold text-(--stats-cyan) focus-visible:outline-2 focus-visible:outline-violet-600">查看最近使用的任务</summary>
               <ul className="mt-2 divide-y divide-(--stats-line-subtle)">
                 {usageOverview.recent.map((item) => (
@@ -818,39 +858,6 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
             <span>最近一次后台提示：{data.lastError}</span>
           </div>
         )}
-
-        <div className="learning-disclosure">
-          <div role="status" className="flex flex-wrap items-center justify-center gap-2">
-            {errorCount > 0 && (
-              <button type="button" className="learning-failure" onClick={() => showRecords('error')}>
-                <AlertCircle aria-hidden="true" className="size-4" />
-                {errorCount} 条提炼失败 · 查看
-              </button>
-            )}
-            {reviewCount > 0 && (
-              <button type="button" className="learning-review" onClick={() => showRecords('review')}>
-                <Clock aria-hidden="true" className="size-4" />
-                {reviewCount} 条待人工确认
-              </button>
-            )}
-            {synthesisIssue && (
-              <button type="button" className="learning-failure" onClick={() => { setTab('playbook'); setExpanded(true); }}>
-                <AlertCircle aria-hidden="true" className="size-4" />
-                团队写法归纳{latestJob.status === 'failed' ? '失败' : '中断'} · 查看详情
-              </button>
-            )}
-          </div>
-          <button
-            type="button"
-            className="learning-toggle"
-            aria-expanded={expanded}
-            aria-controls="learning-details"
-            onClick={() => setExpanded(value => !value)}
-          >
-            {expanded ? '收起学习详情' : '展开学习详情'}
-            <ChevronDown aria-hidden="true" className={expanded ? 'size-4 rotate-180' : 'size-4'} />
-          </button>
-        </div>
 
         <div id="learning-details" hidden={!expanded} className="space-y-5">
         {/* Overview KPI Strip */}

@@ -206,63 +206,50 @@
   .learning-age > ul { justify-content: flex-start; }
 }
 
-.learning-disclosure {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 12px;
-  padding: 12px 16px;
-  background: var(--learning-group);
-  border: 1px solid #ffffffea;
-  border-radius: 16px;
-  box-shadow: var(--glacier-shadow);
-}
-.learning-disclosure > div:empty { display: none; }
-.learning-disclosure:has(> div:empty) {
-  justify-content: center;
-  background: none;
-  border: none;
-  padding: 0;
-  box-shadow: none;
-}
-.learning-disclosure button {
+/* Integrated footer action pills inside .learning-usage-hero */
+.learning-usage-hero .learning-failure,
+.learning-usage-hero .learning-review,
+.learning-usage-hero .learning-toggle {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 9px 14px;
-  border-radius: 12px;
+  gap: 6px;
+  padding: 7px 14px;
+  border-radius: 999px;
   border: 1px solid var(--stats-line);
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 600;
   cursor: pointer;
+  transition: filter 160ms ease, background-color 160ms ease, border-color 160ms ease, box-shadow 160ms ease;
 }
-.learning-disclosure button:hover { filter: brightness(.96); }
-.learning-disclosure .learning-failure {
+.learning-usage-hero .learning-failure:hover,
+.learning-usage-hero .learning-review:hover {
+  filter: brightness(0.96);
+}
+.learning-usage-hero .learning-failure {
   background: var(--stats-red-tint);
   color: var(--stats-red);
   border-color: var(--stats-red-line);
 }
-.learning-disclosure .learning-review {
+.learning-usage-hero .learning-review {
   background: var(--stats-amber-tint);
   color: var(--stats-amber);
   border-color: var(--stats-amber-line);
 }
-.learning-toggle {
-  background: var(--stats-panel);
+.learning-usage-hero .learning-toggle {
+  background: linear-gradient(180deg, #ffffff, #f0f8ff);
   color: var(--stats-cyan);
-  box-shadow: 0 3px 9px #164d8b0c;
+  border-color: #bfe0f8;
+  box-shadow: 0 3px 10px -4px rgba(16, 94, 198, 0.22), inset 0 1px #ffffff;
+}
+.learning-usage-hero .learning-toggle:hover {
+  background: #ffffff;
+  border-color: #8fc0ea;
+  box-shadow: 0 6px 14px -6px rgba(16, 94, 198, 0.3), inset 0 1px #ffffff;
 }
 
-/* Keep the dashboard surface only as tall as its visible content. */
-.model-learning > main { padding-bottom: 2rem; }
-.model-learning[data-expanded="false"] {
-  border-radius: 0 0 24px 24px;
-  box-shadow: 0 12px 28px -20px #225da345, inset 0 -1px #cee3f7;
-}
-.model-learning[data-expanded="false"] > main { padding-bottom: 1.25rem; }
-.model-learning[data-expanded="false"] .learning-disclosure { margin-block-end: 0; }
-body:has(.model-learning) { background: #f4f9fe; }
+/* Full-viewport seamless Glacier canvas (no bottom cut-off box when collapsed) */
+.model-learning > main { padding-bottom: 3rem; }
+body:has(.model-learning) { background: #f3f9ff; }
 
 /* Only a committed automatic extraction can start this one-shot animation. */
 .model-learning .ribbon-increment {
