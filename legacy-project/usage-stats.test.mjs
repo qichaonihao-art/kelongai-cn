@@ -304,3 +304,58 @@ test('usage stats excludes records and daily trend bars before 2026-12-04', () =
   assert.equal(reportYesterday.summary.totalCostCny, 0);
   assert.deepEqual(reportYesterday.dailyTrend, []);
 });
+
+test('usage stats caches immutable historical days, invalidates on pricing change, and caps recentEvents', () => {
+  const db = new DatabaseSync(':memory:');
+  const stats = createUsageStatsService({ getDb: () => db });
+  const day1 = Date.parse('2026-12-10T10:00:00+08:00');
+  const day2 = Date.parse('2026-12-12T10:00:00+08:00');
+
+  for (let i = 0; i < 5; i += 1) {
+    stats.recordUsage({
+      eventKey: `hist:${i}`,
+      createdAt: day1 + i * 1000,
+      category: 'video',
+      provider: 'aliyun',
+      model: 'wan3.0-video',
+      status: 'succeeded',
+      durationSeconds: 10,
+      resolution: '480p',
+      unit: 'second',
+    });
+  }
+
+  // First query caches 2026-12-10 (day1 < day2)
+  const first = stats.getUsageStats({ range: '7d', nowMs: day2, recentLimit: 2 });
+  assert.equal(first.summary.totalVideos, 5);
+  assert.equal(first.summary.totalCostCny, 15);
+  assert.equal(first.recentEvents.length, 2);
+  assert.equal(first.recentEventsTotal, 5);
+
+  // Repeat query hits historical rollup cache with identical totals
+  const second = stats.getUsageStats({ range: '7d', nowMs: day2, recentLimit: 2 });
+  assert.equal(second.summary.totalCostCny, 15);
+  assert.equal(second.recentEventsTotal, 5);
+
+  // Updating pricing invalidates historical rollup cache immediately
+  stats.savePricingOverrides({ 'video:wan3.0-video:480p': 0.5 });
+  const afterPrice = stats.getUsageStats({ range: '7d', nowMs: day2, recentLimit: 2 });
+  assert.equal(afterPrice.summary.totalCostCny, 25);
+
+  // Backdated write invalidates that specific historical date
+  stats.recordUsage({
+    eventKey: 'hist:backdated',
+    createdAt: day1 + 9999,
+    category: 'video',
+    provider: 'aliyun',
+    model: 'wan3.0-video',
+    status: 'succeeded',
+    durationSeconds: 10,
+    resolution: '480p',
+    unit: 'second',
+  });
+  const afterBackdate = stats.getUsageStats({ range: '7d', nowMs: day2, recentLimit: 2 });
+  assert.equal(afterBackdate.summary.totalVideos, 6);
+  assert.equal(afterBackdate.summary.totalCostCny, 30);
+  assert.equal(afterBackdate.recentEventsTotal, 6);
+});

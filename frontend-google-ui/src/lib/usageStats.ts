@@ -86,6 +86,7 @@ export interface UsageStatsResponse {
   models: UsageModelBreakdown[];
   dailyTrend: UsageDailyPoint[];
   recentEvents: UsageRecentEvent[];
+  recentEventsTotal?: number;
 }
 
 export interface PricingConfigItem {

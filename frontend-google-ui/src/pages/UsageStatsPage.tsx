@@ -943,9 +943,11 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
             <div className="flex items-center gap-2">
               <Clock className="h-4 w-4 text-(--stats-cyan)" />
               <h2 className="text-sm font-bold text-(--stats-ink)">
-                {stats?.range.from && stats.range.from === stats.range.to
-                  ? `当天全部实时动态（共 ${filteredEvents.length} 条）`
-                  : `区间全部实时动态（共 ${filteredEvents.length} 条）`}
+                {selectedCategory === 'all' && (stats?.recentEventsTotal || 0) > filteredEvents.length
+                  ? `近期实时动态（展示最近 ${filteredEvents.length} 条 / 共 ${stats?.recentEventsTotal} 条）`
+                  : stats?.range.from && stats.range.from === stats.range.to
+                    ? `当天全部实时动态（共 ${filteredEvents.length} 条）`
+                    : `区间实时动态（共 ${filteredEvents.length} 条）`}
               </h2>
             </div>
           </div>

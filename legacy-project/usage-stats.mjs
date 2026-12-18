@@ -423,7 +423,18 @@ export function computeRecordCostCny(record, priceLookup) {
 
 export function createUsageStatsService({ getDb, minDate = USAGE_STATS_MIN_DATE }) {
   let initialized = false;
+  let pricingVersion = 0;
+  const dailyRollupCache = new Map();
+  const MAX_DAILY_ROLLUP_CACHE = 400;
   const effectiveMinDate = typeof minDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(minDate) ? minDate : '';
+
+  function invalidateDailyCache(dateStr = '') {
+    if (dateStr) {
+      dailyRollupCache.delete(dateStr);
+      return;
+    }
+    dailyRollupCache.clear();
+  }
 
   function ensureSchema() {
     if (initialized) return;
@@ -449,6 +460,7 @@ export function createUsageStatsService({ getDb, minDate = USAGE_STATS_MIN_DATE 
         meta_json TEXT NOT NULL DEFAULT '{}'
       );
       CREATE INDEX IF NOT EXISTS idx_ai_usage_ledger_date ON ai_usage_ledger(created_date);
+      CREATE INDEX IF NOT EXISTS idx_ai_usage_ledger_date_ts ON ai_usage_ledger(created_date, created_at DESC);
       CREATE INDEX IF NOT EXISTS idx_ai_usage_ledger_cat ON ai_usage_ledger(created_date, category);
       CREATE INDEX IF NOT EXISTS idx_ai_usage_ledger_model ON ai_usage_ledger(created_date, model);
       CREATE TABLE IF NOT EXISTS ai_usage_pricing_overrides (
@@ -469,6 +481,7 @@ export function createUsageStatsService({ getDb, minDate = USAGE_STATS_MIN_DATE 
         error_message TEXT NOT NULL DEFAULT ''
       );
       CREATE INDEX IF NOT EXISTS idx_ai_error_logs_date ON ai_error_logs(created_date);
+      CREATE INDEX IF NOT EXISTS idx_ai_error_logs_date_ts ON ai_error_logs(created_date, created_at DESC);
       CREATE INDEX IF NOT EXISTS idx_ai_error_logs_module ON ai_error_logs(created_date, module);
       CREATE INDEX IF NOT EXISTS idx_ai_error_logs_sig ON ai_error_logs(created_date, error_signature);
     `);
@@ -586,6 +599,7 @@ export function createUsageStatsService({ getDb, minDate = USAGE_STATS_MIN_DATE 
         costCny,
         JSON.stringify(normalized.meta),
       );
+      invalidateDailyCache(createdDate);
     } catch (error) {
       console.warn('[usage-stats] recordUsage failed (non-blocking):', error?.message || error);
     }
@@ -624,6 +638,8 @@ export function createUsageStatsService({ getDb, minDate = USAGE_STATS_MIN_DATE 
         upsert.run(key, Math.round(num * 10000) / 10000, now);
       }
     }
+    pricingVersion += 1;
+    invalidateDailyCache();
     return getPricingConfig();
   }
 
@@ -641,25 +657,26 @@ export function createUsageStatsService({ getDb, minDate = USAGE_STATS_MIN_DATE 
     };
   }
 
-  function getUsageStats({ range = 'today', from = '', to = '', nowMs = Date.now() } = {}) {
-    ensureSchema();
-    const { resolved, beforeMinDate } = clampRangeToMinDate(resolveDateRange(range, from, to, nowMs));
-    const priceLookup = getEffectivePriceLookup();
-    const rows = beforeMinDate
-      ? []
-      : getDb().prepare(`
-      SELECT id, created_at, created_date, category, sub_type, provider, model,
-             status, quantity, unit, input_tokens, output_tokens,
-             duration_seconds, resolution, meta_json
+  function parseMetaJson(raw) {
+    if (typeof raw !== 'string' || !raw || raw === '{}') return {};
+    try {
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+
+  function computeSingleDayRollup(dateStr, priceLookup) {
+    const rows = getDb().prepare(`
+      SELECT category, sub_type, provider, model, status, quantity, unit,
+             input_tokens, output_tokens, duration_seconds, resolution, meta_json
       FROM ai_usage_ledger
-      WHERE created_date >= ? AND created_date <= ?
-      ORDER BY created_at DESC
-    `).all(resolved.from, resolved.to);
+      WHERE created_date = ?
+    `).all(dateStr);
 
     const categoryMap = new Map(USAGE_CATEGORIES.map((c) => [c.id, {
       id: c.id,
-      label: c.label,
-      unitLabel: c.unitLabel,
       successCount: 0,
       failedCount: 0,
       totalCostCny: 0,
@@ -668,20 +685,8 @@ export function createUsageStatsService({ getDb, minDate = USAGE_STATS_MIN_DATE 
       totalTokens: 0,
       totalImages: 0,
     }]));
-
     const modelMap = new Map();
-    const dailyMap = new Map();
-
-    // Seed daily trend dates across the selected range (capped at 60 days, never before effectiveMinDate)
-    const startMs = Date.parse(`${resolved.from}T00:00:00+08:00`);
-    const endMs = Date.parse(`${resolved.to}T00:00:00+08:00`);
-    if (!beforeMinDate && Number.isFinite(startMs) && Number.isFinite(endMs) && endMs >= startMs) {
-      const spanDays = Math.min(60, Math.round((endMs - startMs) / (24 * 60 * 60 * 1000)) + 1);
-      for (let i = 0; i < spanDays; i += 1) {
-        const dStr = toBeijingDateString(startMs + i * 24 * 60 * 60 * 1000);
-        dailyMap.set(dStr, { date: dStr, totalCostCny: 0, videoCount: 0, imageCount: 0, audioCount: 0, textCount: 0, mediaCount: 0 });
-      }
-    }
+    const dailyPoint = { date: dateStr, totalCostCny: 0, videoCount: 0, imageCount: 0, audioCount: 0, textCount: 0, mediaCount: 0 };
 
     let totalCostCny = 0;
     let totalSuccessCount = 0;
@@ -694,7 +699,9 @@ export function createUsageStatsService({ getDb, minDate = USAGE_STATS_MIN_DATE 
     let totalMediaCalls = 0;
 
     for (const row of rows) {
-      const cost = computeRecordCostCny(row, priceLookup);
+      const meta = parseMetaJson(row.meta_json);
+      const rowWithMeta = { ...row, meta };
+      const cost = computeRecordCostCny(rowWithMeta, priceLookup);
       const isOk = row.status !== 'failed';
       const cat = categoryMap.get(row.category) || categoryMap.get('text');
 
@@ -703,40 +710,44 @@ export function createUsageStatsService({ getDb, minDate = USAGE_STATS_MIN_DATE 
         totalSuccessCount += 1;
         cat.successCount += 1;
         cat.totalCostCny += cost;
+        dailyPoint.totalCostCny += cost;
         if (row.category === 'video') {
           totalVideos += 1;
           totalVideoSeconds += Number(row.duration_seconds) || 0;
           cat.totalDurationSeconds += Number(row.duration_seconds) || 0;
+          dailyPoint.videoCount += 1;
         } else if (row.category === 'image') {
           const imgs = Math.max(1, Math.round(Number(row.quantity) || 1));
           totalImages += imgs;
           cat.totalImages += imgs;
+          dailyPoint.imageCount += imgs;
         } else if (row.category === 'audio') {
           totalAudioCalls += 1;
           cat.totalDurationSeconds += Number(row.duration_seconds) || 0;
           if (row.unit === 'char') cat.totalChars += Number(row.quantity) || 0;
+          dailyPoint.audioCount += 1;
         } else if (row.category === 'text') {
           totalTextCalls += 1;
           cat.totalTokens += (Number(row.input_tokens) || 0) + (Number(row.output_tokens) || 0);
+          dailyPoint.textCount += 1;
         } else if (row.category === 'media') {
           totalMediaCalls += 1;
           cat.totalDurationSeconds += Number(row.duration_seconds) || 0;
+          dailyPoint.mediaCount += 1;
         }
       } else {
         totalFailedCount += 1;
         cat.failedCount += 1;
       }
 
-      const resolvedModule = resolveUsageModule(row);
+      const resolvedModule = resolveUsageModule(rowWithMeta);
       const modelKey = `${row.category}:${row.provider}:${row.model}`;
       if (!modelMap.has(modelKey)) {
         modelMap.set(modelKey, {
+          key: modelKey,
           category: row.category,
-          categoryLabel: cat.label,
           provider: row.provider,
-          providerLabel: getProviderDisplayName(row.provider),
           model: row.model,
-          modelLabel: getModelDisplayName(row.model),
           moduleLabels: new Set(),
           successCount: 0,
           failedCount: 0,
@@ -759,11 +770,7 @@ export function createUsageStatsService({ getDb, minDate = USAGE_STATS_MIN_DATE 
         if (row.category === 'image') mEntry.totalImages += Math.max(1, Math.round(Number(row.quantity) || 1));
         if (row.unit === 'char') mEntry.totalChars += Number(row.quantity) || 0;
         mEntry.totalInputTokens += Number(row.input_tokens) || 0;
-        let rowMeta = {};
-        if (typeof row.meta_json === 'string' && row.meta_json) {
-          try { rowMeta = JSON.parse(row.meta_json); } catch {}
-        }
-        mEntry.totalCachedTokens += Math.min(Number(row.input_tokens) || 0, Math.max(0, Number(rowMeta?.cachedTokens || 0) || 0));
+        mEntry.totalCachedTokens += Math.min(Number(row.input_tokens) || 0, Math.max(0, Number(meta.cachedTokens || 0) || 0));
         mEntry.totalOutputTokens += Number(row.output_tokens) || 0;
         if (row.resolution) {
           mEntry.resolutions[row.resolution] = (mEntry.resolutions[row.resolution] || 0) + 1;
@@ -771,18 +778,176 @@ export function createUsageStatsService({ getDb, minDate = USAGE_STATS_MIN_DATE 
       } else {
         mEntry.failedCount += 1;
       }
+    }
 
-      if (isOk) {
-        if (!dailyMap.has(row.created_date)) {
-          dailyMap.set(row.created_date, { date: row.created_date, totalCostCny: 0, videoCount: 0, imageCount: 0, audioCount: 0, textCount: 0, mediaCount: 0 });
+    return {
+      totalRows: rows.length,
+      summary: {
+        totalCostCny,
+        totalSuccessCount,
+        totalFailedCount,
+        totalVideos,
+        totalVideoSeconds,
+        totalImages,
+        totalAudioCalls,
+        totalTextCalls,
+        totalMediaCalls,
+      },
+      categories: [...categoryMap.values()],
+      models: [...modelMap.values()].map((m) => ({ ...m, moduleLabels: [...m.moduleLabels] })),
+      dailyPoint,
+    };
+  }
+
+  function getDailyRollup(dateStr, todayStr, priceLookup) {
+    if (dateStr < todayStr) {
+      const cached = dailyRollupCache.get(dateStr);
+      if (cached && cached.pricingVersion === pricingVersion) {
+        return cached.rollup;
+      }
+      const rollup = computeSingleDayRollup(dateStr, priceLookup);
+      if (dailyRollupCache.size >= MAX_DAILY_ROLLUP_CACHE) {
+        const oldestKey = dailyRollupCache.keys().next().value;
+        if (oldestKey) dailyRollupCache.delete(oldestKey);
+      }
+      dailyRollupCache.set(dateStr, { pricingVersion, rollup });
+      return rollup;
+    }
+    return computeSingleDayRollup(dateStr, priceLookup);
+  }
+
+  function getUsageStats({ range = 'today', from = '', to = '', nowMs = Date.now(), recentLimit = 200 } = {}) {
+    ensureSchema();
+    const { resolved, beforeMinDate } = clampRangeToMinDate(resolveDateRange(range, from, to, nowMs));
+    const priceLookup = getEffectivePriceLookup();
+    const todayStr = toBeijingDateString(nowMs);
+
+    const categoryMap = new Map(USAGE_CATEGORIES.map((c) => [c.id, {
+      id: c.id,
+      label: c.label,
+      unitLabel: c.unitLabel,
+      successCount: 0,
+      failedCount: 0,
+      totalCostCny: 0,
+      totalDurationSeconds: 0,
+      totalChars: 0,
+      totalTokens: 0,
+      totalImages: 0,
+    }]));
+
+    const modelMap = new Map();
+    const dailyMap = new Map();
+
+    // Seed daily trend dates across the selected range (capped at 60 days, never before effectiveMinDate)
+    const startMs = Date.parse(`${resolved.from}T00:00:00+08:00`);
+    const endMs = Date.parse(`${resolved.to}T00:00:00+08:00`);
+    const seededDates = [];
+    let spanDays = 0;
+    if (!beforeMinDate && Number.isFinite(startMs) && Number.isFinite(endMs) && endMs >= startMs) {
+      spanDays = Math.round((endMs - startMs) / (24 * 60 * 60 * 1000)) + 1;
+      const trendDays = Math.min(60, spanDays);
+      for (let i = 0; i < trendDays; i += 1) {
+        const dStr = toBeijingDateString(startMs + i * 24 * 60 * 60 * 1000);
+        seededDates.push(dStr);
+        dailyMap.set(dStr, { date: dStr, totalCostCny: 0, videoCount: 0, imageCount: 0, audioCount: 0, textCount: 0, mediaCount: 0 });
+      }
+    }
+
+    const datesToAggregate = beforeMinDate
+      ? []
+      : spanDays <= 60
+        ? seededDates
+        : getDb().prepare(`
+            SELECT DISTINCT created_date
+            FROM ai_usage_ledger
+            WHERE created_date >= ? AND created_date <= ?
+            ORDER BY created_date ASC
+          `).all(resolved.from, resolved.to).map((r) => String(r.created_date));
+
+    let totalCostCny = 0;
+    let totalSuccessCount = 0;
+    let totalFailedCount = 0;
+    let totalVideos = 0;
+    let totalVideoSeconds = 0;
+    let totalImages = 0;
+    let totalAudioCalls = 0;
+    let totalTextCalls = 0;
+    let totalMediaCalls = 0;
+    let recentEventsTotal = 0;
+
+    for (const dateStr of datesToAggregate) {
+      const rollup = getDailyRollup(dateStr, todayStr, priceLookup);
+      recentEventsTotal += rollup.totalRows;
+      totalCostCny += rollup.summary.totalCostCny;
+      totalSuccessCount += rollup.summary.totalSuccessCount;
+      totalFailedCount += rollup.summary.totalFailedCount;
+      totalVideos += rollup.summary.totalVideos;
+      totalVideoSeconds += rollup.summary.totalVideoSeconds;
+      totalImages += rollup.summary.totalImages;
+      totalAudioCalls += rollup.summary.totalAudioCalls;
+      totalTextCalls += rollup.summary.totalTextCalls;
+      totalMediaCalls += rollup.summary.totalMediaCalls;
+
+      for (const rc of rollup.categories) {
+        const target = categoryMap.get(rc.id);
+        if (!target) continue;
+        target.successCount += rc.successCount;
+        target.failedCount += rc.failedCount;
+        target.totalCostCny += rc.totalCostCny;
+        target.totalDurationSeconds += rc.totalDurationSeconds;
+        target.totalChars += rc.totalChars;
+        target.totalTokens += rc.totalTokens;
+        target.totalImages += rc.totalImages;
+      }
+
+      for (const rm of rollup.models) {
+        if (!modelMap.has(rm.key)) {
+          const cat = categoryMap.get(rm.category) || categoryMap.get('text');
+          modelMap.set(rm.key, {
+            category: rm.category,
+            categoryLabel: cat.label,
+            provider: rm.provider,
+            providerLabel: getProviderDisplayName(rm.provider),
+            model: rm.model,
+            modelLabel: getModelDisplayName(rm.model),
+            moduleLabels: new Set(),
+            successCount: 0,
+            failedCount: 0,
+            totalCostCny: 0,
+            totalDurationSeconds: 0,
+            totalImages: 0,
+            totalChars: 0,
+            totalInputTokens: 0,
+            totalCachedTokens: 0,
+            totalOutputTokens: 0,
+            resolutions: {},
+          });
         }
-        const day = dailyMap.get(row.created_date);
-        day.totalCostCny += cost;
-        if (row.category === 'video') day.videoCount += 1;
-        else if (row.category === 'image') day.imageCount += Math.max(1, Math.round(Number(row.quantity) || 1));
-        else if (row.category === 'audio') day.audioCount += 1;
-        else if (row.category === 'text') day.textCount += 1;
-        else if (row.category === 'media') day.mediaCount += 1;
+        const mEntry = modelMap.get(rm.key);
+        for (const label of rm.moduleLabels) mEntry.moduleLabels.add(label);
+        mEntry.successCount += rm.successCount;
+        mEntry.failedCount += rm.failedCount;
+        mEntry.totalCostCny += rm.totalCostCny;
+        mEntry.totalDurationSeconds += rm.totalDurationSeconds;
+        mEntry.totalImages += rm.totalImages;
+        mEntry.totalChars += rm.totalChars;
+        mEntry.totalInputTokens += rm.totalInputTokens;
+        mEntry.totalCachedTokens += rm.totalCachedTokens;
+        mEntry.totalOutputTokens += rm.totalOutputTokens;
+        for (const [resKey, cnt] of Object.entries(rm.resolutions || {})) {
+          mEntry.resolutions[resKey] = (mEntry.resolutions[resKey] || 0) + cnt;
+        }
+      }
+
+      if (rollup.dailyPoint.totalCostCny > 0 || rollup.totalRows > 0 || dailyMap.has(dateStr)) {
+        const day = dailyMap.get(dateStr) || { date: dateStr, totalCostCny: 0, videoCount: 0, imageCount: 0, audioCount: 0, textCount: 0, mediaCount: 0 };
+        day.totalCostCny += rollup.dailyPoint.totalCostCny;
+        day.videoCount += rollup.dailyPoint.videoCount;
+        day.imageCount += rollup.dailyPoint.imageCount;
+        day.audioCount += rollup.dailyPoint.audioCount;
+        day.textCount += rollup.dailyPoint.textCount;
+        day.mediaCount += rollup.dailyPoint.mediaCount;
+        dailyMap.set(dateStr, day);
       }
     }
 
@@ -810,8 +975,23 @@ export function createUsageStatsService({ getDb, minDate = USAGE_STATS_MIN_DATE 
       .sort((a, b) => a.date.localeCompare(b.date))
       .map((d) => ({ ...d, totalCostCny: round4(d.totalCostCny) }));
 
-    const recentEvents = rows.map((row) => {
-      const resolvedModule = resolveUsageModule(row);
+    const effectiveRecentLimit = Math.max(1, Math.min(2000, Number(recentLimit) || 200));
+    const recentRows = beforeMinDate
+      ? []
+      : getDb().prepare(`
+          SELECT id, created_at, created_date, category, sub_type, provider, model,
+                 status, quantity, unit, input_tokens, output_tokens,
+                 duration_seconds, resolution, meta_json
+          FROM ai_usage_ledger
+          WHERE created_date >= ? AND created_date <= ?
+          ORDER BY created_at DESC
+          LIMIT ?
+        `).all(resolved.from, resolved.to, effectiveRecentLimit);
+
+    const recentEvents = recentRows.map((row) => {
+      const meta = parseMetaJson(row.meta_json);
+      const rowWithMeta = { ...row, meta };
+      const resolvedModule = resolveUsageModule(rowWithMeta);
       return {
         id: row.id,
         createdAt: row.created_at,
@@ -832,7 +1012,7 @@ export function createUsageStatsService({ getDb, minDate = USAGE_STATS_MIN_DATE 
         inputTokens: Number(row.input_tokens) || 0,
         outputTokens: Number(row.output_tokens) || 0,
         resolution: row.resolution,
-        costCny: round4(computeRecordCostCny(row, priceLookup)),
+        costCny: round4(computeRecordCostCny(rowWithMeta, priceLookup)),
       };
     });
 
@@ -853,6 +1033,7 @@ export function createUsageStatsService({ getDb, minDate = USAGE_STATS_MIN_DATE 
       models,
       dailyTrend,
       recentEvents,
+      recentEventsTotal,
     };
   }
 
