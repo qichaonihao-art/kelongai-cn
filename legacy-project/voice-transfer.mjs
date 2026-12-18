@@ -788,12 +788,26 @@ export function createVoiceTransferService({
       }
 
       await ensureTools();
-      const vocalBuffer = await readFile(vocalPath);
-      if (!vocalBuffer.length || vocalBuffer.length > 10 * 1024 * 1024) {
+      let enrollBuffer = await readFile(vocalPath);
+      const vocalDuration = await probeAudioDuration(vocalPath).catch(() => 0);
+      if (vocalDuration > 55) {
+        const trimPath = path.join(uploadTempDir, `${randomBytes(8).toString('hex')}_vt_enroll.wav`);
+        try {
+          await exec('ffmpeg', [
+            '-y', '-i', vocalPath, '-t', '45',
+            '-vn', '-ac', '1', '-ar', '24000', '-c:a', 'pcm_s16le',
+            trimPath,
+          ], { timeout: 60 * 1000, killSignal: 'SIGKILL', maxBuffer: 4 * 1024 * 1024 });
+          enrollBuffer = await readFile(trimPath);
+        } finally {
+          await unlink(trimPath).catch(() => {});
+        }
+      }
+      if (!enrollBuffer.length || enrollBuffer.length > 10 * 1024 * 1024) {
         throw fail('纯人声样本大小不符合阿里云要求（需大于 0 且不超过 10MB）', 400);
       }
 
-      const vocalFingerprint = createHash('sha256').update(vocalBuffer).digest('hex');
+      const vocalFingerprint = createHash('sha256').update(enrollBuffer).digest('hex');
       const voiceCacheKey = `${voiceModel}:${vocalFingerprint}`;
       let cachedVoice = tempVoiceCache.get(voiceCacheKey);
       let reusedVoice = false;
@@ -801,7 +815,7 @@ export function createVoiceTransferService({
       if (cachedVoice && cachedVoice.expiresAt > Date.now() && cachedVoice.voiceId) {
         reusedVoice = true;
       } else {
-        const audioData = `data:audio/wav;base64,${vocalBuffer.toString('base64')}`;
+        const audioData = `data:audio/wav;base64,${enrollBuffer.toString('base64')}`;
         const created = await aliyunVoiceService.create({
           apiKey,
           preferredName: `vt${vocalFingerprint.slice(0, 8)}`,
