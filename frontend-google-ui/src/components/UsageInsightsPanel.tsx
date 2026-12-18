@@ -750,7 +750,7 @@ export default function UsageInsightsPanel({
 
       {/* Step Latency Breakdown & Recent Task Timeline */}
       {summary && (
-        <div className="grid gap-4 lg:grid-cols-2">
+        <div className="grid items-start gap-4 lg:grid-cols-2">
           {summary.phases.length > 0 && (
             <details className="rounded-xl border border-(--stats-line) bg-(--stats-panel) p-4 shadow-xs" open>
               <summary className="flex cursor-pointer items-center gap-2 text-xs font-bold text-(--stats-ink)">

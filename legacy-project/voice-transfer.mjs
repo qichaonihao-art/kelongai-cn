@@ -790,14 +790,23 @@ export function createVoiceTransferService({
       await ensureTools();
       let enrollBuffer = await readFile(vocalPath);
       const vocalDuration = await probeAudioDuration(vocalPath).catch(() => 0);
-      if (vocalDuration > 55) {
+      if (vocalDuration > 22) {
         const trimPath = path.join(uploadTempDir, `${randomBytes(8).toString('hex')}_vt_enroll.wav`);
         try {
           await exec('ffmpeg', [
-            '-y', '-i', vocalPath, '-t', '45',
-            '-vn', '-ac', '1', '-ar', '24000', '-c:a', 'pcm_s16le',
+            '-y', '-i', vocalPath,
+            '-vn', '-af', 'silenceremove=start_periods=1:start_duration=0.1:start_threshold=-45dB:stop_periods=-1:stop_duration=0.6:stop_threshold=-45dB',
+            '-t', '20', '-ac', '1', '-ar', '24000', '-c:a', 'pcm_s16le',
             trimPath,
           ], { timeout: 60 * 1000, killSignal: 'SIGKILL', maxBuffer: 4 * 1024 * 1024 });
+          const trimDuration = await probeAudioDuration(trimPath).catch(() => 0);
+          if (trimDuration < 3) {
+            await exec('ffmpeg', [
+              '-y', '-i', vocalPath, '-t', '20',
+              '-vn', '-ac', '1', '-ar', '24000', '-c:a', 'pcm_s16le',
+              trimPath,
+            ], { timeout: 60 * 1000, killSignal: 'SIGKILL', maxBuffer: 4 * 1024 * 1024 });
+          }
           enrollBuffer = await readFile(trimPath);
         } finally {
           await unlink(trimPath).catch(() => {});

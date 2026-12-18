@@ -451,7 +451,7 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
         </div>
       )}
 
-      <main className="mx-auto max-w-[74rem] space-y-5 px-4 pb-24 pt-6 sm:px-6">
+      <main className="mx-auto max-w-[74rem] space-y-5 px-4 pb-6 pt-6 sm:px-6">
         <div className="stats-heading flex flex-wrap items-center gap-3.5">
           <span className="stats-heading-icon" aria-hidden="true"><Activity className="size-5" /></span>
           <h1 className="text-[clamp(1.65rem,3vw,2.45rem)] font-bold tracking-[-0.03em]">动态统计</h1>
