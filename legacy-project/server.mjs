@@ -23884,9 +23884,11 @@ const copyTransferService = createCopyTransferService({
     };
 
     let lastDiagnostic = {};
+    let timedOutOnce = false;
     for (let attempt = 1; attempt <= 2; attempt += 1) {
       let response;
-      const input = attempt === 1 ? baseInput : [
+      const reasoningEffort = timedOutOnce ? 'low' : 'medium';
+      const input = (attempt === 1 || timedOutOnce) ? baseInput : [
         ...baseInput,
         { role: 'user', content: [{ type: 'input_text', text: `上次回复未通过校验（${lastDiagnostic.code || '服务波动'}）。请严格返回完整JSON修改列表，逐项核对句子编号和原文唯一子串。不需要改动时返回{"edits":[]}，不要返回全文或解释。` }] },
       ];
@@ -23896,14 +23898,23 @@ const copyTransferService = createCopyTransferService({
         body: JSON.stringify({
           model: COPY_TRANSFER_MODEL,
           stream: false,
-          reasoning: { effort: 'medium' },
+          reasoning: { effort: reasoningEffort },
           max_output_tokens: 12288,
           text: { format: { type: 'json_object' } },
           input,
         }),
-        signal: AbortSignal.timeout(2 * 60 * 1000),
+        signal: AbortSignal.timeout(3 * 60 * 1000),
       }); } catch (error) {
         onLearningUsage?.(modelLearning.recordReferenceUse(learningSelection, { module: 'copy_transfer', taskId: learningTaskId, stage: '局部文案修改', status: 'unconfirmed' }));
+        const isTimeout = error?.name === 'TimeoutError' || /timeout|timed out/i.test(String(error?.message || ''));
+        if (attempt < 2 && isTimeout) {
+          timedOutOnce = true;
+          lastDiagnostic = { code: 'upstream_timeout', attempt, reasoningEffort };
+          console.warn('[copy-transfer] primary request timed out, retrying with low reasoning', lastDiagnostic);
+          onProgress?.('豆包响应超时，自动切换轻度思考重试', 78, { retry: true });
+          await new Promise((resolve) => setTimeout(resolve, 800));
+          continue;
+        }
         throw error;
       }
       const recordLearning = (status) => {
