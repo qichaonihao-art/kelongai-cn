@@ -4487,28 +4487,67 @@ async function handleGetVideoLibrarySummary(req, res) {
   sendJson(res, 200, { ok: true, items: dbGetVideoLibrarySummary() });
 }
 
-async function readVideoLibraryRemoteBuffer(response) {
+async function streamVideoLibrarySourceToTempFile(readableStream, {
+  maxBytes = VIDEO_LIBRARY_MAX_FILE_BYTES,
+  emptyError = '生成视频文件为空',
+  invalidMp4Error = '生成结果不是有效的 MP4 文件，请刷新任务后重试',
+  sizeLimitError = '生成视频超过 100MB，暂时不能保存到视频素材库',
+} = {}) {
+  await ensureVideoLibraryDir();
+  const temporaryPath = path.join(VIDEO_LIBRARY_DIR, `.importing-${Date.now()}-${randomBytes(8).toString('hex')}.mp4`);
+  const hash = createHash('sha256');
+  const headerChunks = [];
+  let headerBytes = 0;
+  let totalBytes = 0;
+  const inspector = new Transform({
+    transform(chunk, _encoding, callback) {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      totalBytes += buf.length;
+      if (totalBytes > maxBytes) {
+        callback(new Error(sizeLimitError));
+        return;
+      }
+      if (headerBytes < 12) {
+        const needed = Math.min(buf.length, 12 - headerBytes);
+        headerChunks.push(buf.subarray(0, needed));
+        headerBytes += needed;
+      }
+      hash.update(buf);
+      callback(null, buf);
+    },
+  });
+  try {
+    await pipeline(readableStream, inspector, createWriteStream(temporaryPath, { flags: 'wx' }));
+    if (totalBytes <= 0) throw new Error(emptyError);
+    const header = Buffer.concat(headerChunks, headerBytes);
+    if (header.length < 12 || header.subarray(4, 8).toString('ascii') !== 'ftyp') {
+      throw new Error(invalidMp4Error);
+    }
+    const savedFile = await stat(temporaryPath);
+    if (savedFile.size !== totalBytes) {
+      throw new Error('保存后文件大小校验失败，请重试');
+    }
+    return {
+      temporaryPath,
+      sha256: hash.digest('hex'),
+      fileSize: totalBytes,
+    };
+  } catch (error) {
+    await unlink(temporaryPath).catch(() => {});
+    throw error;
+  }
+}
+
+async function streamRemoteVideoToTempFile(response, options = {}) {
+  const maxBytes = options.maxBytes ?? VIDEO_LIBRARY_MAX_FILE_BYTES;
+  const sizeLimitError = options.sizeLimitError || '生成视频超过 100MB，暂时不能保存到视频素材库';
   const declaredSize = Number(response.headers.get('content-length') || 0);
-  if (declaredSize > VIDEO_LIBRARY_MAX_FILE_BYTES) {
-    throw new Error('生成视频超过 100MB，暂时不能保存到视频素材库');
+  if (declaredSize > maxBytes) {
+    await response.body?.cancel().catch(() => {});
+    throw new Error(sizeLimitError);
   }
   if (!response.body) throw new Error('生成视频没有可读取的文件内容');
-
-  const reader = response.body.getReader();
-  const chunks = [];
-  let totalBytes = 0;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    const chunk = Buffer.from(value);
-    totalBytes += chunk.length;
-    if (totalBytes > VIDEO_LIBRARY_MAX_FILE_BYTES) {
-      await reader.cancel().catch(() => {});
-      throw new Error('生成视频超过 100MB，暂时不能保存到视频素材库');
-    }
-    chunks.push(chunk);
-  }
-  return Buffer.concat(chunks, totalBytes);
+  return streamVideoLibrarySourceToTempFile(Readable.fromWeb(response.body), { ...options, maxBytes, sizeLimitError });
 }
 
 function getVideoLibraryModelLabel(model, provider = '') {
@@ -4546,37 +4585,38 @@ function normalizeLegacyVideoLibrarySourceNote(note) {
   return direction ? `来自创意素材 · 方向${direction}` : '来自创意素材';
 }
 
-// 常规生成、元素替换和人物替换共用无损入库、命名、去重及480P增强。
-async function saveCreativeVideoBufferToLibrary(buffer, { folderName, createdAt, model, provider, directionNumber = 0, req }) {
-  if (!buffer.length) throw new Error('生成视频文件为空');
-  if (buffer.length < 12 || buffer.subarray(4, 8).toString('ascii') !== 'ftyp') throw new Error('生成结果不是有效的 MP4 文件，请刷新任务后重试');
-  const sha256 = createHash('sha256').update(buffer).digest('hex');
+// 常规生成、元素替换和人物替换共用无损流式入库、命名、去重及480P增强。
+async function saveStreamedCreativeVideoToLibrary({ temporaryPath, sha256, fileSize }, { folderName, createdAt, model, provider, directionNumber = 0, req }) {
   let item = dbFindVideoLibraryByHash(sha256);
   let duplicate = !!item;
-  if (!item) {
-    await ensureVideoLibraryDir();
-    const storedName = `${sha256}.mp4`;
-    const temporaryPath = path.join(VIDEO_LIBRARY_DIR, `${sha256}.${randomBytes(12).toString('hex')}.importing`);
-    try {
-      await writeFile(temporaryPath, buffer);
-      if ((await stat(temporaryPath)).size !== buffer.length) throw new Error('保存后文件大小校验失败，请重试');
+  try {
+    if (!item) {
+      await ensureVideoLibraryDir();
+      const storedName = `${sha256}.mp4`;
       await rename(temporaryPath, path.join(VIDEO_LIBRARY_DIR, storedName));
       // Recheck after filesystem awaits: concurrent saves of the same bytes share one library entry.
       item = dbFindVideoLibraryByHash(sha256);
       duplicate = !!item;
       if (!item) item = dbInsertVideoLibraryItem({
         folderName, originalName: formatSeedanceVideoLibraryName(createdAt), storedName,
-        mimeType: 'video/mp4', fileSize: buffer.length, sha256,
+        mimeType: 'video/mp4', fileSize, sha256,
         note: formatVideoLibrarySourceNote({ model, provider, directionNumber: getPaintingFrameworkPosition(directionNumber) ? directionNumber : 0 }),
       });
-    } finally { await unlink(temporaryPath).catch(() => {}); }
-    void ensureVideoLibraryPreview({ id: item.id, stored_name: storedName, sha256 }).catch(() => {});
-    void ensureVideoLibraryThumbnail({ id: item.id, stored_name: storedName, sha256 }).catch(() => {});
+      void ensureVideoLibraryPreview({ id: item.id, stored_name: storedName, sha256 }).catch(() => {});
+      void ensureVideoLibraryThumbnail({ id: item.id, stored_name: storedName, sha256 }).catch(() => {});
+    }
+  } finally {
+    await unlink(temporaryPath).catch(() => {});
   }
   const enhancement = await queueVideoEnhancementForLibraryItem(item, { enabled: true, req });
   item = enhancement.item || item;
-  return { ok: true, duplicate, item, sourceBytes: buffer.length, savedBytes: item.fileSize, enhancement,
+  return { ok: true, duplicate, item, sourceBytes: fileSize, savedBytes: item.fileSize, enhancement,
     message: duplicate ? `这个视频已经保存在“${item.folderName}”文件夹` : `已无损保存到“${item.folderName}”文件夹` };
+}
+
+async function saveCreativeVideoFileToLibrary(sourceFilePath, options) {
+  const streamed = await streamVideoLibrarySourceToTempFile(createReadStream(sourceFilePath));
+  return saveStreamedCreativeVideoToLibrary(streamed, options);
 }
 
 async function handleSaveSeedanceVideoToLibrary(req, res) {
@@ -4611,8 +4651,8 @@ async function handleSaveSeedanceVideoToLibrary(req, res) {
       throw new Error('生成视频链接已失效，请刷新任务后重试');
     }
 
-    const buffer = await readVideoLibraryRemoteBuffer(videoResponse);
-    const result = await saveCreativeVideoBufferToLibrary(buffer, {
+    const streamed = await streamRemoteVideoToTempFile(videoResponse);
+    const result = await saveStreamedCreativeVideoToLibrary(streamed, {
       folderName, createdAt: Number(taskResult.createdAt || requestedCreatedAt || 0),
       model: requestedModel, provider: taskResult.provider, directionNumber: paintingDirectionNumber, req,
     });
@@ -19558,56 +19598,51 @@ async function downloadAndSaveSeedanceVideoForBatch(seedanceTaskId, folderName, 
     throw new Error('生成视频链接已失效');
   }
 
-  const buffer = await readVideoLibraryRemoteBuffer(videoResponse);
-  if (!buffer.length) {
-    throw new Error('生成视频文件为空');
-  }
-  if (buffer.length < 12 || buffer.subarray(4, 8).toString('ascii') !== 'ftyp') {
-    throw new Error('生成结果不是有效的 MP4 文件');
-  }
-  const sha256 = createHash('sha256').update(buffer).digest('hex');
-  const existing = dbFindVideoLibraryByHash(sha256);
-  if (existing) {
-    const enhancementResult = await queueVideoEnhancementForLibraryItem(existing, { enabled: batchMeta.autoEnhance480p === true });
-    return { item: enhancementResult.item || existing, duplicate: true, sourceBytes: buffer.length, savedBytes: existing.fileSize, enhancement: enhancementResult };
-  }
-
-  const taskCreatedAt = Number(taskPayload?.created_at || taskPayload?.data?.created_at || 0);
-  const paintingPosition = getPaintingFrameworkPosition(batchMeta.directionNumber);
-  const originalName = formatPaintingSeedanceVideoLibraryName(taskCreatedAt, batchMeta.directionNumber);
-  const storedName = `${sha256}.mp4`;
-  await ensureVideoLibraryDir();
-  const filePath = path.join(VIDEO_LIBRARY_DIR, storedName);
-  await writeFile(filePath, buffer);
-  const savedFile = await stat(filePath);
-  if (savedFile.size !== buffer.length) {
-    throw new Error('保存后文件大小校验失败');
-  }
-
-  const note = formatVideoLibrarySourceNote({
-    model: batchMeta.model,
-    directionNumber: batchMeta.directionNumber,
+  const { temporaryPath, sha256, fileSize } = await streamRemoteVideoToTempFile(videoResponse, {
+    invalidMp4Error: '生成结果不是有效的 MP4 文件',
   });
-  let item = dbInsertVideoLibraryItem({
-    folderName,
-    originalName,
-    storedName,
-    mimeType: 'video/mp4',
-    fileSize: savedFile.size,
-    sha256,
-    note,
-  });
-  void ensureVideoLibraryPreview({ id: item.id, stored_name: storedName, sha256 }).catch(() => {});
-  void ensureVideoLibraryThumbnail({ id: item.id, stored_name: storedName, sha256 }).catch((thumbnailError) => {
-    console.warn('[painting batch] thumbnail_generation_failed', {
-      id: item.id,
-      taskId: seedanceTaskId,
-      message: thumbnailError?.message || '',
-    });
-  });
+  let item = dbFindVideoLibraryByHash(sha256);
+  let duplicate = !!item;
+  try {
+    if (!item) {
+      const taskCreatedAt = Number(taskPayload?.created_at || taskPayload?.data?.created_at || 0);
+      const originalName = formatPaintingSeedanceVideoLibraryName(taskCreatedAt, batchMeta.directionNumber);
+      const storedName = `${sha256}.mp4`;
+      await ensureVideoLibraryDir();
+      const filePath = path.join(VIDEO_LIBRARY_DIR, storedName);
+      await rename(temporaryPath, filePath);
+      item = dbFindVideoLibraryByHash(sha256);
+      duplicate = !!item;
+      if (!item) {
+        const note = formatVideoLibrarySourceNote({
+          model: batchMeta.model,
+          directionNumber: batchMeta.directionNumber,
+        });
+        item = dbInsertVideoLibraryItem({
+          folderName,
+          originalName,
+          storedName,
+          mimeType: 'video/mp4',
+          fileSize,
+          sha256,
+          note,
+        });
+      }
+      void ensureVideoLibraryPreview({ id: item.id, stored_name: storedName, sha256 }).catch(() => {});
+      void ensureVideoLibraryThumbnail({ id: item.id, stored_name: storedName, sha256 }).catch((thumbnailError) => {
+        console.warn('[painting batch] thumbnail_generation_failed', {
+          id: item.id,
+          taskId: seedanceTaskId,
+          message: thumbnailError?.message || '',
+        });
+      });
+    }
+  } finally {
+    await unlink(temporaryPath).catch(() => {});
+  }
   const enhancementResult = await queueVideoEnhancementForLibraryItem(item, { enabled: batchMeta.autoEnhance480p === true });
   item = enhancementResult.item || item;
-  return { item, duplicate: false, sourceBytes: buffer.length, savedBytes: item.fileSize, enhancement: enhancementResult };
+  return { item, duplicate, sourceBytes: fileSize, savedBytes: item.fileSize, enhancement: enhancementResult };
 }
 
 // 提示词多样性提交锁：并发生成后，串行地对“已提交提示词”做相似度复核，避免两个并发任务
@@ -24305,7 +24340,7 @@ async function handlePersonReplacement(req, res, url) {
       const body = await readRequestBody(req);
       const folderName = sanitizeVideoLibraryFolder(body?.folderName);
       const result = await personReplacement.resultFile(id, deviceId);
-      const saved = await saveCreativeVideoBufferToLibrary(await readFile(result.path), {
+      const saved = await saveCreativeVideoFileToLibrary(result.path, {
         folderName, createdAt: result.createdAt, model: result.model, provider: 'seedance', req,
       });
       personReplacement.markLibrarySaved(id, saved.item, deviceId);

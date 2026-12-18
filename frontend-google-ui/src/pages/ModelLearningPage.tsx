@@ -1444,10 +1444,36 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
                 </button>
               </div>
               {synthesisConnected && pendingCount != null && (
-                <p className="mt-2 text-xs text-(--stats-secondary)">
-                  {pendingCount === 0 ? '暂无新增有效样本，无需重复归纳。' :
-                    `新增 ${pendingCount} 条有效样本，${pendingCount < 3 ? `还差 ${3 - pendingCount} 条即可归纳。` : `本次最多归纳 ${Math.min(40, pendingCount)} 条，手动发起后才会调用模型。`}`}
-                </p>
+                <div
+                  className={
+                    pendingCount >= 3
+                      ? 'mt-3.5 inline-flex flex-wrap items-center gap-2 rounded-xl border border-blue-200/95 bg-gradient-to-r from-[#eff6ff] to-[#e4f2fe] px-3.5 py-2 text-[13px] font-medium text-[#102945] shadow-[0_4px_12px_-6px_rgba(16,94,198,0.26),inset_0_1px_0_rgba(255,255,255,0.9)]'
+                      : 'mt-3 inline-flex flex-wrap items-center gap-2 rounded-xl border border-(--stats-line-subtle) bg-(--stats-inset) px-3 py-1.5 text-xs font-medium text-(--stats-secondary)'
+                  }
+                >
+                  <span
+                    className={
+                      pendingCount >= 3
+                        ? 'size-2 shrink-0 rounded-full bg-[#105ec6] shadow-[0_0_0_3px_rgba(16,94,198,0.18)]'
+                        : 'size-1.5 shrink-0 rounded-full bg-slate-400'
+                    }
+                    aria-hidden="true"
+                  />
+                  {pendingCount === 0 ? (
+                    <span>暂无新增有效样本，无需重复归纳。</span>
+                  ) : pendingCount < 3 ? (
+                    <span>
+                      新增 <strong className="font-mono font-bold text-[#102945] tabular-nums">{pendingCount}</strong> 条有效样本，还差{' '}
+                      <strong className="font-mono font-bold text-[#105ec6] tabular-nums">{3 - pendingCount}</strong> 条即可归纳。
+                    </span>
+                  ) : (
+                    <span>
+                      新增 <strong className="mx-0.5 font-mono text-sm font-extrabold text-[#105ec6] tabular-nums">{pendingCount}</strong> 条有效样本，本次最多归纳{' '}
+                      <strong className="mx-0.5 font-mono text-sm font-extrabold text-[#105ec6] tabular-nums">{Math.min(40, pendingCount)}</strong> 条，
+                      <span className="text-[#324f70]">手动发起后才会调用模型。</span>
+                    </span>
+                  )}
+                </div>
               )}
               {unresolved && <p className="mt-2 text-xs text-(--stats-amber)">上次请求可能已计费，系统不会自动重试。重新归纳可能再次计费。</p>}
               {(synthesizing || synthesisJob || synthesisSubmitError || synthesisStatusError) && (
