@@ -14,6 +14,8 @@ import { replacementProductRules, wrapReplacementPrompt, replacementElementLabel
 import { useState, useRef, useEffect, useMemo, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
 import {
   Send,
+  ImagePlus,
+  AlertTriangle,
   Film,
   Sparkles,
   Loader2,
@@ -1782,6 +1784,19 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
   const seedanceHistoryHydratedRef = useRef(false);
   const [selectedHistoryDate, setSelectedHistoryDate] = useState<string>(() => toISODate(new Date()));
   const [showSeedanceSettings, setShowSeedanceSettings] = useState(false);
+  const [materialConfirm, setMaterialConfirm] = useState<{
+    audioOnly: boolean;
+    detail: string;
+    proceed: () => void;
+  } | null>(null);
+  const materialDialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = materialDialog.current;
+    if (!dialog || !materialConfirm) return;
+    dialog.showModal();
+    dialog.querySelector<HTMLButtonElement>('[data-add-material]')?.focus();
+    return () => dialog.close();
+  }, [materialConfirm]);
   const [resolution720pConfirm, setResolution720pConfirm] = useState<{
     sceneLabel: string;
     detail?: string;
@@ -3568,6 +3583,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
     directionNumber?: number;
     variationRound?: number;
     creativeSessionId?: string;
+    confirmedNoVisual?: boolean;
     confirmed720p?: boolean;
   }) {
     const isVideoEdit = seedanceTaskMode === 'video-edit-painting';
@@ -3661,9 +3677,17 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
       setSeedancePrompt(prompt);
     }
 
-    if (!isVideoEdit && references.length === 0) {
-      const confirmed = window.confirm('当前未添加任何参考图片或视频，确定只使用文本提示词生成视频吗？');
-      if (!confirmed) return;
+    if (!isVideoEdit && !overrides?.confirmedNoVisual &&
+        !references.some(ref => ref.kind === 'image' || ref.kind === 'video')) {
+      setMaterialConfirm({
+        audioOnly: references.some(ref => ref.kind === 'audio'),
+        detail: `${getSeedanceModelLabel(generationModel)} · ${duration === -1 ? '智能时长' : duration + ' 秒'} · ${String(generationResolution).toUpperCase()}`,
+        proceed: () => {
+          setMaterialConfirm(null);
+          void handleCreateSeedanceVideo({ ...overrides, confirmedNoVisual: true });
+        },
+      });
+      return;
     }
 
     const lastPrompt = seedanceHistory[0]?.prompt;
@@ -9827,6 +9851,48 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
           }
         }}
       />}
+
+      {materialConfirm && (
+        <dialog
+          ref={materialDialog}
+          aria-labelledby="material-check-title"
+          aria-describedby="material-check-description"
+          onCancel={() => setMaterialConfirm(null)}
+          className="fixed inset-0 m-auto w-[calc(100%-2rem)] max-w-md overflow-y-auto rounded-3xl border border-white bg-white p-0 text-slate-900 shadow-2xl backdrop:bg-slate-950/55 backdrop:backdrop-blur-sm"
+        >
+          <div className="relative bg-gradient-to-b from-amber-50 to-white px-6 pt-6">
+            <button type="button" aria-label="关闭提醒" onClick={() => setMaterialConfirm(null)}
+              className="absolute right-4 top-4 grid size-8 place-items-center rounded-full text-slate-500 hover:bg-white hover:text-slate-900">
+              <X className="size-5" />
+            </button>
+            <div className="mb-4 flex items-center gap-3">
+              <span className="grid size-12 shrink-0 place-items-center rounded-2xl bg-amber-100 text-amber-700 ring-1 ring-amber-200">
+                <AlertTriangle className="size-6" />
+              </span>
+              <div className="pr-6">
+                <h3 id="material-check-title" className="text-xl font-bold">未添加参考图片或视频</h3>
+                <p className="mt-1 text-xs font-medium text-slate-500">{materialConfirm.detail}</p>
+              </div>
+            </div>
+            <p id="material-check-description" className="text-sm leading-6 text-slate-600">
+              {materialConfirm.audioOnly ? '当前只添加了音频，画面将根据提示词生成。' : '本次将仅根据文字提示词生成视频。'}
+              如果需要保留产品原貌，请先添加参考素材。
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-3 p-6">
+            <button type="button" onClick={materialConfirm.proceed}
+              className="h-11 flex-1 whitespace-nowrap rounded-xl border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-700 hover:bg-slate-50">
+              继续生成
+            </button>
+            <button type="button" data-add-material onClick={() => {
+              setMaterialConfirm(null);
+              seedanceFileInputRef.current?.click();
+            }} className="inline-flex h-11 flex-auto items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 text-sm font-bold text-white shadow-sm hover:bg-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500">
+              <ImagePlus className="size-4" />返回添加素材
+            </button>
+          </div>
+        </dialog>
+      )}
 
       <Resolution720pConfirmModal
         open={!!resolution720pConfirm}
