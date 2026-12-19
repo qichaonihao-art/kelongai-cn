@@ -1290,7 +1290,7 @@ export default function VoiceCloningPage({ onBack, onNavigate }: VoiceCloningPag
         current="voice"
         onBack={onBack}
         onNavigate={onNavigate}
-        subLeft={
+        subRight={
           <button
             type="button"
             onClick={() => setIsMyVoicesOpen(true)}
