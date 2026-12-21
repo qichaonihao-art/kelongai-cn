@@ -19,6 +19,7 @@ export function classifyInsightRoute(route) {
   if (/^\/api\/(?:image\/|images\/)/.test(route)) return { module: 'image', terminal: false };
   if (/^\/api\/(?:douyin\/|extract\/)/.test(route)) return { module: 'douyin', terminal: /download|transcript|extract/.test(route) };
   if (/video-library.*enhance/.test(route)) return { module: 'library', terminal: false };
+  if (route === '/api/local-editor/subtitle-correct') return { module: 'subtitle_correction', terminal: true };
   return null;
 }
 

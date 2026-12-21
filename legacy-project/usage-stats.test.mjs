@@ -359,3 +359,59 @@ test('usage stats caches immutable historical days, invalidates on pricing chang
   assert.equal(afterBackdate.summary.totalCostCny, 30);
   assert.equal(afterBackdate.recentEventsTotal, 6);
 });
+
+test('recordError preserves subtitle correction and alignment diagnostic fields', () => {
+  const db = new DatabaseSync(':memory:');
+  const stats = createUsageStatsService({ getDb: () => db });
+  const now = Date.parse('2026-12-21T17:15:00+08:00');
+
+  stats.recordError({
+    createdAt: now,
+    module: 'subtitle_correction',
+    provider: 'volcengine',
+    model: 'doubao-seed-2-1-lite-260915',
+    stage: '轻剪字幕纠错',
+    httpStatus: 504,
+    message: '字幕纠错未完成',
+    diagnostic: {
+      effort: 'low',
+      stage: 'timeout',
+      elapsedMs: 25012,
+      upstreamStatus: 504,
+      upstreamCode: 'Timeout',
+      abortedBy: 'timeout',
+    },
+  });
+  stats.recordError({
+    createdAt: now + 1000,
+    module: 'subtitle_align',
+    provider: 'volcengine+aliyun',
+    model: 'volc.seedasr.auc -> paraformer-v2',
+    stage: '轻剪字幕对齐',
+    httpStatus: 504,
+    message: '字幕识别超时，请重试',
+    diagnostic: {
+      requestId: 'subtitle_align_test1',
+      code: 'timeout',
+      stage: 'alignment',
+      elapsedMs: 300010,
+      fallbackCode: 'timeout',
+      waitMs: 1200,
+    },
+  });
+
+  const errors = stats.getErrorStats({ range: 'today', nowMs: now + 2000 });
+  assert.equal(errors.summary.totalErrors, 2);
+  const corr = errors.recentErrors.find(e => e.module === 'subtitle_correction');
+  const align = errors.recentErrors.find(e => e.module === 'subtitle_align');
+  assert.equal(corr.moduleLabel, '轻剪字幕纠错');
+  assert.equal(corr.diagnostic.effort, 'low');
+  assert.equal(corr.diagnostic.elapsedMs, 25012);
+  assert.equal(corr.diagnostic.upstreamStatus, 504);
+  assert.equal(corr.diagnostic.stage, 'timeout');
+  assert.equal(corr.diagnostic.abortedBy, 'timeout');
+  assert.equal(align.moduleLabel, '轻剪字幕对齐');
+  assert.equal(align.diagnostic.requestId, 'subtitle_align_test1');
+  assert.equal(align.diagnostic.fallbackCode, 'timeout');
+  assert.equal(align.diagnostic.waitMs, 1200);
+});

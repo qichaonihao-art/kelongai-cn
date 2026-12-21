@@ -23,18 +23,84 @@ export function createRenderQueue() {
   };
 }
 
-// Limits new starts only while both workflows are present and contention is observed.
-export function createSpeechCoordinator({ record = () => {}, now = Date.now, gapMs = 600, cooldownMs = 15000 } = {}) {
+// Limits new starts when workflows contend, and enforces optional per-resource concurrency slots and pacing.
+export function createSpeechCoordinator({ record = () => {}, now = Date.now, gapMs = 600, cooldownMs = 15000, limits = {} } = {}) {
   const context = new AsyncLocalStorage();
   const lanes = new Map();
   function lane(resource) {
-    if (!lanes.has(resource)) lanes.set(resource, {
-      active: new Set(), waiting: [], until: 0, next: 0, last: '', timer: null, slow: 0,
-    });
+    if (!lanes.has(resource)) {
+      const cfg = limits?.[resource];
+      const maxConcurrent = Number.isInteger(cfg?.maxConcurrent) && cfg.maxConcurrent > 0 ? cfg.maxConcurrent : 0;
+      const startGapMs = Number.isFinite(cfg?.startGapMs) && cfg.startGapMs > 0 ? cfg.startGapMs : 0;
+      lanes.set(resource, {
+        active: new Set(), waiting: [], until: 0, next: 0, last: '', timer: null, slow: 0,
+        limit: maxConcurrent > 0 || startGapMs > 0 ? { maxConcurrent, startGapMs } : null,
+        slots: 0, slotQueue: [], nextSlotAt: 0, slotTimer: null,
+      });
+    }
     return lanes.get(resource);
   }
-  function overlap(state) {
+  function crossWorkflowOverlap(state) {
     return new Set(Array.from(state.active, item => item.source)).size > 1;
+  }
+  function overlap(state) {
+    if (crossWorkflowOverlap(state)) return true;
+    return Boolean(state.limit && (state.active.size + state.slotQueue.length) > 1);
+  }
+  function drainSlots(state) {
+    clearTimeout(state.slotTimer);
+    state.slotTimer = null;
+    if (!state.limit || !state.slotQueue.length) return;
+    const { maxConcurrent, startGapMs } = state.limit;
+    while (state.slotQueue.length) {
+      if (maxConcurrent > 0 && state.slots >= maxConcurrent) return;
+      const current = now();
+      if (startGapMs > 0 && state.nextSlotAt > current) {
+        state.slotTimer = setTimeout(() => drainSlots(state), Math.max(1, state.nextSlotAt - current));
+        state.slotTimer.unref?.();
+        return;
+      }
+      const waiter = state.slotQueue.shift();
+      if (waiter.deadlineTimer) clearTimeout(waiter.deadlineTimer);
+      if (waiter.settled) continue;
+      waiter.settled = true;
+      state.slots++;
+      if (startGapMs > 0) state.nextSlotAt = current + startGapMs;
+      waiter.resolve();
+    }
+  }
+  async function acquireSlot(state, deadlineAt = 0) {
+    if (!state.limit) return { waitMs: 0, paced: false };
+    const queued = now();
+    if (deadlineAt > 0 && queued >= deadlineAt) {
+      throw Object.assign(new Error('等待语音识别并发槽位超时'), { name: 'TimeoutError', waitMs: 0 });
+    }
+    const { maxConcurrent, startGapMs } = state.limit;
+    const canStartImmediately = !state.slotQueue.length
+      && (maxConcurrent === 0 || state.slots < maxConcurrent)
+      && (startGapMs === 0 || queued >= state.nextSlotAt);
+    if (canStartImmediately) {
+      state.slots++;
+      if (startGapMs > 0) state.nextSlotAt = queued + startGapMs;
+      return { waitMs: 0, paced: false };
+    }
+    await new Promise((resolve, reject) => {
+      const waiter = { resolve, reject, settled: false, deadlineTimer: null };
+      if (deadlineAt > 0) {
+        const remaining = Math.max(1, deadlineAt - queued);
+        waiter.deadlineTimer = setTimeout(() => {
+          if (waiter.settled) return;
+          waiter.settled = true;
+          const idx = state.slotQueue.indexOf(waiter);
+          if (idx >= 0) state.slotQueue.splice(idx, 1);
+          reject(Object.assign(new Error('等待语音识别并发槽位超时'), { name: 'TimeoutError', waitMs: Math.max(0, now() - queued) }));
+        }, remaining);
+        waiter.deadlineTimer.unref?.();
+      }
+      state.slotQueue.push(waiter);
+      drainSlots(state);
+    });
+    return { waitMs: Math.max(0, now() - queued), paced: true };
   }
   function drain(state) {
     clearTimeout(state.timer);
@@ -58,11 +124,21 @@ export function createSpeechCoordinator({ record = () => {}, now = Date.now, gap
   }
   async function scope(resource, source, work, extra = {}) {
     const state = lane(resource);
-    const entry = { source, resource, ...extra };
+    const hadConcurrent = Boolean(state.limit && (state.active.size > 0 || state.slotQueue.length > 0));
+    if (hadConcurrent) for (const item of state.active) item.overlap = true;
+    const { waitMs, paced } = await acquireSlot(state, Number(extra?.deadlineAt) || 0);
+    const entry = { source, resource, ...extra, waitMs, paced, overlap: hadConcurrent };
     state.active.add(entry);
     if (overlap(state)) for (const item of state.active) item.overlap = true;
     try { return await context.run(entry, work); }
-    finally { state.active.delete(entry); drain(state); }
+    finally {
+      state.active.delete(entry);
+      if (state.limit) {
+        state.slots = Math.max(0, state.slots - 1);
+        drainSlots(state);
+      }
+      drain(state);
+    }
   }
   async function request(action, work, { recordHealthy = true } = {}) {
     const entry = context.getStore();
@@ -100,9 +176,10 @@ export function createSpeechCoordinator({ record = () => {}, now = Date.now, gap
       }
       const avoidance = both && state.until > now();
       const hasOverlap = !!entry.overlap;
-      if (recordHealthy || status !== 'ok' || paced || avoidance || hasOverlap || waitMs > 0 || ms >= 5000) {
+      const crossOverlap = crossWorkflowOverlap(state);
+      if (recordHealthy || status !== 'ok' || paced || avoidance || crossOverlap || waitMs > 0 || ms >= 5000) {
         record({ resource, source, action, status, code, ms, waitMs,
-          overlap: hasOverlap, paced, avoidance, job: entry.job });
+          overlap: hasOverlap, paced: paced || Boolean(entry.paced && action === 'submit'), avoidance, job: entry.job });
       }
     }
   }

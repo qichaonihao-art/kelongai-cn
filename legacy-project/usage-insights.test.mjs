@@ -22,6 +22,7 @@ test('dates use Beijing boundaries and only business routes are observed', () =>
   assert.equal(classifyInsightRoute('/api/model-learning/save'), null);
   assert.equal(classifyInsightRoute('/api/voice-transfer/cleanup'), null);
   assert.equal(classifyInsightRoute('/api/tts/aliyun').terminal, true);
+  assert.deepEqual(classifyInsightRoute('/api/local-editor/subtitle-correct'), { module: 'subtitle_correction', terminal: true });
 });
 
 test('deduplication, resource aliases and final outcomes distinguish operations from whole workflows', () => {

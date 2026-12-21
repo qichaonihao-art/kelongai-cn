@@ -118,6 +118,7 @@ const moduleLabels: Record<string, string> = {
   collection: '店铺总览',
   stats: '动态统计',
   topmodel: '顶级模型',
+  subtitle_correction: '轻剪字幕纠错',
 };
 const states: Record<string, string> = {
   queued: '等待空闲分析',

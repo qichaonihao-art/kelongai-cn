@@ -2232,8 +2232,21 @@ function parseJsonString(value, fallback = null) {
 
 // --- Collection Module Database ---
 
+const VOLC_ASR_MAX_CONCURRENT = Math.max(1, Math.min(8, Number(process.env.VOLC_ASR_MAX_CONCURRENT) || 2));
+const VOLC_ASR_START_GAP_MS = Math.max(0, Math.min(5000, Number(process.env.VOLC_ASR_START_GAP_MS) || 600));
+const ALIYUN_ASR_MAX_CONCURRENT = Math.max(1, Math.min(8, Number(process.env.ALIYUN_ASR_MAX_CONCURRENT) || 3));
+const ALIYUN_ASR_START_GAP_MS = Math.max(0, Math.min(5000, Number(process.env.ALIYUN_ASR_START_GAP_MS) || 400));
+const SUBTITLE_CORRECT_MEDIUM_TIMEOUT_MS = Math.max(15000, Math.min(120000, Number(process.env.SUBTITLE_CORRECT_MEDIUM_TIMEOUT_MS) || 40000));
+const SUBTITLE_CORRECT_LOW_TIMEOUT_MS = Math.max(15000, Math.min(120000, Number(process.env.SUBTITLE_CORRECT_LOW_TIMEOUT_MS) || 25000));
+
 const speechEvents = speechLog(getCollectionDb);
-const speech = createSpeechCoordinator({ record: speechEvents.record });
+const speech = createSpeechCoordinator({
+  record: speechEvents.record,
+  limits: {
+    volc_asr: { maxConcurrent: VOLC_ASR_MAX_CONCURRENT, startGapMs: VOLC_ASR_START_GAP_MS },
+    aliyun_asr: { maxConcurrent: ALIYUN_ASR_MAX_CONCURRENT, startGapMs: ALIYUN_ASR_START_GAP_MS },
+  },
+});
 const usageStatsService = createUsageStatsService({ getDb: getCollectionDb });
 const videoTaskUsageMeta = new Map();
 function rememberVideoTaskUsageMeta(taskId, meta) {
@@ -11574,19 +11587,27 @@ async function transcribeAudioWithVolcWordTimestamps(options) {
   const source = options.diarizationEnabled ? 'copy' : 'editor';
   const started = Date.now();
   return speech.scope('volc_asr', source, async () => {
+    const current = speech.current() || {};
+    const waitMs = Number(current.waitMs) || 0;
+    const paced = Boolean(current.paced);
     let status = 'failed', code = '', detail = '';
     const metrics = { queryCount: 0, queryMaxMs: 0, repairedWords: 0, clampedOverlaps: 0 };
     const editor = source === 'editor';
     if (editor) editorRecognitions++;
     const reverseActiveAtStart = videoReversals > 0;
+    const attemptTimeoutMs = Number(options.attemptTimeoutMs) || 0;
+    const effectiveDeadlineAt = attemptTimeoutMs > 0
+      ? (options.parentDeadlineAt ? Math.min(options.parentDeadlineAt, Date.now() + attemptTimeoutMs) : Date.now() + attemptTimeoutMs)
+      : options.parentDeadlineAt;
     try {
-      const result = await recognizeVolcAudio({ ...options, metrics });
+      const result = await recognizeVolcAudio({ ...options, parentDeadlineAt: effectiveDeadlineAt, metrics });
       status = 'ok';
       return result;
     } catch (error) {
       code = recognitionCode(error);
       detail = String(error?.timestampReason || '');
       if (code === '20000003') status = 'silence';
+      if (waitMs > 0 && error && typeof error === 'object' && error.waitMs == null) error.waitMs = waitMs;
       throw error;
     } finally {
       if (editor) { editorRecognitions--; lastEditorRequest = Date.now(); }
@@ -11596,9 +11617,9 @@ async function transcribeAudioWithVolcWordTimestamps(options) {
         ...(metrics.repairedWords ? { repairedWords: metrics.repairedWords } : {}),
         ...(metrics.clampedOverlaps ? { clampedOverlaps: metrics.clampedOverlaps } : {}),
         job: options.requestId, reverseActiveAtStart,
-        ms: Date.now() - started, overlap: !!speech.current().overlap });
+        ms: Date.now() - started, waitMs, paced, overlap: !!current.overlap });
     }
-  });
+  }, { deadlineAt: Number(options.parentDeadlineAt) || 0, job: options.requestId });
 }
 
 async function recognizeVolcAudio({
@@ -11777,10 +11798,12 @@ async function getAliyunSubtitleVocabulary({ apiKey, contextText, deadline }) {
   return id;
 }
 
-async function transcribeAudioWithAliyunWordTimestamps({ audioPath, contextText = '', parentDeadlineAt = 0, diarizationEnabled = false }) {
+async function transcribeAudioWithAliyunWordTimestamps({ audioPath, contextText = '', parentDeadlineAt = 0, diarizationEnabled = false, requestId = '' }) {
   const apiKey = readValue(SERVER_CONFIG.dashscopeApiKey) || readValue(SERVER_CONFIG.aliyunApiKey);
   if (!apiKey) throw new Error('服务端未配置 DashScope API Key');
   const deadline = parentDeadlineAt || Date.now() + SUBTITLE_ALIGN_TOTAL_TIMEOUT_MS;
+  const source = diarizationEnabled ? 'copy' : 'editor';
+  return speech.scope('aliyun_asr', source, async () => {
   const request = async (url, options = {}) => {
     const remaining = deadline - Date.now();
     if (remaining <= 0) throw new Error('字幕对齐超时');
@@ -11860,6 +11883,7 @@ async function transcribeAudioWithAliyunWordTimestamps({ audioPath, contextText 
     if (!['PENDING', 'RUNNING'].includes(status.output?.task_status)) throw new Error(`字幕识别未完成：${status.output?.task_status || '无效状态'}`);
   }
   throw new Error('字幕识别超时，请重试');
+  }, { deadlineAt: deadline, job: requestId });
 }
 
 // Mirror 轻剪 0.3.24 safety checks before returning model edits.
@@ -11902,10 +11926,14 @@ async function handleLocalEditorSubtitleCorrection(req, res) {
       || input.lines.some(line => typeof line !== 'string') || JSON.stringify(input).length > 16000) {
     return sendJson(res, 400, { error: '纠错输入无效或过长' });
   }
+  const startedAt = Date.now();
   const controller = new AbortController();
-  const abort = () => controller.abort();
-  const timer = setTimeout(abort, effort === 'medium' ? 30000 : 15000);
-  res.once('close', abort);
+  let abortReason = '';
+  const abortByTimeout = () => { if (!abortReason) abortReason = 'timeout'; controller.abort(); };
+  const abortByClose = () => { if (!abortReason) abortReason = 'client_close'; controller.abort(); };
+  const timeoutMs = effort === 'medium' ? SUBTITLE_CORRECT_MEDIUM_TIMEOUT_MS : SUBTITLE_CORRECT_LOW_TIMEOUT_MS;
+  const timer = setTimeout(abortByTimeout, timeoutMs);
+  res.once('close', abortByClose);
   let usage;
   let valid = false;
   let status = 502;
@@ -11947,13 +11975,18 @@ async function handleLocalEditorSubtitleCorrection(req, res) {
     valid = true;
     return sendJson(res, 200, { version: 'editor-typos-v1', model, effort, edits });
   } catch {
-    if (controller.signal.aborted) { status = 504; diagnostic.stage = 'timeout'; }
+    diagnostic.elapsedMs = Date.now() - startedAt;
+    if (controller.signal.aborted) {
+      status = 504;
+      diagnostic.stage = abortReason === 'client_close' ? 'client_close' : 'timeout';
+      diagnostic.abortedBy = abortReason || 'timeout';
+    }
     usageStatsService.recordError({ module: 'subtitle_correction', provider: 'volcengine', model,
       stage: '轻剪字幕纠错', httpStatus: status, message: '字幕纠错未完成', diagnostic });
     if (!res.destroyed && !res.writableEnded) sendJson(res, status, { error: '字幕纠错未完成', diagnostic });
   } finally {
     clearTimeout(timer);
-    res.off('close', abort);
+    res.off('close', abortByClose);
     // The ledger excludes failed calls from costs. Keep metered tokens even if validation fails.
     if (usage || valid) usageStatsService.recordUsage({
       category: 'text', subType: 'subtitle_correction', provider: 'volcengine', model,
@@ -11990,18 +12023,21 @@ async function handleLocalEditorSubtitleAlign(req, res) {
       const audioUrl = publicBaseUrl ? `${publicBaseUrl}/uploads/${encodeURIComponent(path.basename(audioPath))}` : '';
       let sentences;
       let volcFallbackReason = '';
+      let volcWaitMs = 0;
       if (readValue(SERVER_CONFIG.volcAsrApiKey) && audioUrl) {
         try {
           sentences = await transcribeAudioWithVolcWordTimestamps({
             requestId, audioUrl,
             text: knownText,
             contextText,
-            parentDeadlineAt: Math.min(deadline, Date.now() + VOLC_ASR_ATTEMPT_TIMEOUT_MS)
+            parentDeadlineAt: deadline,
+            attemptTimeoutMs: VOLC_ASR_ATTEMPT_TIMEOUT_MS,
           });
           asrEngine = 'volc';
         } catch (error) {
           fallbackCode = recognitionCode(error);
           fallbackDetail = String(error?.timestampReason || '');
+          volcWaitMs = Number(error?.waitMs) || 0;
           volcFallbackReason = error?.message || '火山字幕识别失败';
           console.warn('[subtitle align] volc_failed_falling_back', { requestId, reason: volcFallbackReason, fallbackDetail });
         }
@@ -12016,6 +12052,24 @@ async function handleLocalEditorSubtitleAlign(req, res) {
       }
       const transcript = sentences.map((sentence) => sentence.text).join('').trim();
       if (!transcript) {
+        const emptyElapsedMs = Date.now() - started;
+        usageStatsService.recordError({
+          module: 'subtitle_align',
+          provider: asrEngine === 'volc' ? 'volcengine' : 'aliyun',
+          model: asrEngine === 'volc' ? VOLC_ASR_RESOURCE_ID : ALIYUN_SUBTITLE_MODEL,
+          stage: '轻剪字幕对齐',
+          httpStatus: 502,
+          message: '字幕对齐没有识别到有效文本',
+          diagnostic: {
+            requestId,
+            code: 'empty',
+            stage: 'alignment',
+            elapsedMs: emptyElapsedMs,
+            ...(fallbackCode ? { fallbackCode } : {}),
+            ...(fallbackDetail ? { fallbackDetail } : {}),
+            ...(volcWaitMs > 0 ? { waitMs: volcWaitMs } : {}),
+          },
+        });
         sendJson(res, 502, { ok: false, error: '字幕对齐没有识别到有效文本' });
         return;
       }
@@ -12026,8 +12080,29 @@ async function handleLocalEditorSubtitleAlign(req, res) {
       await unlink(audioPath).catch(() => {});
     }
   } catch (error) {
+    const code = recognitionCode(error);
+    const elapsedMs = Date.now() - started;
+    const waitMs = Number(error?.waitMs) || 0;
+    const isTimeout = code === 'timeout';
     speechEvents.record({ resource: 'subtitle', source: 'editor', job: requestId, action: 'alignment',
-      status: 'failed', asrEngine, fallbackCode, ...(fallbackDetail ? { fallbackDetail } : {}), code: recognitionCode(error), ms: Date.now() - started });
+      status: 'failed', asrEngine, fallbackCode, ...(fallbackDetail ? { fallbackDetail } : {}), code, ms: elapsedMs });
+    usageStatsService.recordError({
+      module: 'subtitle_align',
+      provider: fallbackCode ? 'volcengine+aliyun' : 'aliyun',
+      model: fallbackCode ? `${VOLC_ASR_RESOURCE_ID} -> ${ALIYUN_SUBTITLE_MODEL}` : ALIYUN_SUBTITLE_MODEL,
+      stage: '轻剪字幕对齐',
+      httpStatus: isTimeout ? 504 : 502,
+      message: error?.message || '字幕对齐失败',
+      diagnostic: {
+        requestId,
+        code,
+        stage: 'alignment',
+        elapsedMs,
+        ...(fallbackCode ? { fallbackCode } : {}),
+        ...(fallbackDetail ? { fallbackDetail } : {}),
+        ...(waitMs > 0 ? { waitMs } : {}),
+      },
+    });
     sendJson(res, 502, { ok: false, error: error?.message || '字幕对齐失败' });
   }
 }

@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 
-export const MODULES = { voice: '声音克隆', copy_transfer: '文案转移', voice_transfer: '音色转移', creative: '视频创作', clips: '镜头截取', copywriting: '文案创作', image: '图片生成', douyin: '视频解析', library: '视频素材库', feeding: '创意文库', learning: '模型学习', timeline: '团队轨迹', collection: '店铺总览', stats: '动态统计', topmodel: '顶级模型' };
+export const MODULES = { voice: '声音克隆', copy_transfer: '文案转移', voice_transfer: '音色转移', creative: '视频创作', clips: '镜头截取', copywriting: '文案创作', image: '图片生成', douyin: '视频解析', library: '视频素材库', feeding: '创意文库', learning: '模型学习', timeline: '团队轨迹', collection: '店铺总览', stats: '动态统计', topmodel: '顶级模型', subtitle_correction: '轻剪字幕纠错' };
 const decisions = new Set(['pending', 'adopted', 'implemented', 'effective', 'ineffective', 'dismissed']);
 export const beijingDay = (now = Date.now()) => new Date(now + 8 * 3600000).toISOString().slice(0, 10);
 export function insightRange(from, to) {

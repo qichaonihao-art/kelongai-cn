@@ -131,3 +131,47 @@ test('recordHealthy: false suppresses routine query events but records slow, fai
   assert.equal(events[2].action, 'query');
   assert.equal(events[2].status, 'limited');
 });
+
+test('per-resource concurrency slots and startGapMs pace same-source editor traffic', async () => {
+  const events = [];
+  const c = createSpeechCoordinator({
+    record: e => events.push(e),
+    limits: { volc_asr: { maxConcurrent: 2, startGapMs: 30 } },
+  });
+  let running = 0;
+  let peak = 0;
+  const starts = [];
+  const scopes = [];
+  const runJob = (id) => c.scope('volc_asr', 'editor', async () => {
+    running++;
+    peak = Math.max(peak, running);
+    starts.push({ id, at: Date.now() });
+    scopes.push({ id, waitMs: c.current().waitMs, paced: c.current().paced, overlap: c.current().overlap });
+    await c.request('submit', async () => {});
+    await new Promise(r => setTimeout(r, 80));
+    running--;
+  }, { job: id });
+
+  await Promise.all([runJob('job-1'), runJob('job-2'), runJob('job-3'), runJob('job-4')]);
+  assert.equal(peak, 2);
+  assert.ok(starts[1].at - starts[0].at >= 20, 'second start should be paced by startGapMs');
+  assert.ok(scopes.some(s => s.paced && s.waitMs > 0), 'queued requests should report paced and waitMs > 0');
+  assert.ok(scopes.every(s => s.overlap), 'concurrent same-source requests should report overlap');
+  assert.ok(events.some(e => e.action === 'submit' && e.overlap === true));
+});
+
+test('queued scope fails fast if deadlineAt expires while waiting for a slot', async () => {
+  const c = createSpeechCoordinator({
+    limits: { volc_asr: { maxConcurrent: 1, startGapMs: 0 } },
+  });
+  const release = Promise.withResolvers();
+  const holder = c.scope('volc_asr', 'editor', async () => {
+    await release.promise;
+  });
+  await assert.rejects(
+    c.scope('volc_asr', 'editor', async () => {}, { deadlineAt: Date.now() + 25 }),
+    err => err?.name === 'TimeoutError' && /并发槽位超时/.test(err.message)
+  );
+  release.resolve();
+  await holder;
+});

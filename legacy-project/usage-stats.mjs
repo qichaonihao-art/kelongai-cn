@@ -46,6 +46,7 @@ export const ERROR_MODULE_LABELS = {
   creative: '创意创作',
   video_generate: '创意创作（视频生成）',
   video_batch: '创意创作（全自动批量）',
+  subtitle_align: '轻剪字幕对齐',
   subtitle_correction: '轻剪字幕纠错',
   copy_transfer: '文案转移',
   copywriting: '文案创作',
@@ -130,7 +131,11 @@ export function sanitizeErrorMessage(message) {
 
 export function buildErrorDiagnostic(message, details = {}) {
   const out = {};
-  for (const key of ['code', 'attempt', 'finishReason', 'outputChars', 'requestId', 'validationReason', 'deployPolls', 'transientRetries', 'upstreamStatus', 'operationId']) {
+  for (const key of [
+    'code', 'attempt', 'finishReason', 'outputChars', 'requestId', 'validationReason',
+    'deployPolls', 'transientRetries', 'upstreamStatus', 'operationId',
+    'effort', 'elapsedMs', 'stage', 'upstreamCode', 'abortedBy', 'fallbackCode', 'fallbackDetail', 'waitMs',
+  ]) {
     if (typeof details?.[key] === 'number' && Number.isFinite(details[key])) out[key] = details[key];
     else if (typeof details?.[key] === 'string') out[key] = sanitizeErrorMessage(details[key]).slice(0, 180);
   }
