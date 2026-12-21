@@ -792,44 +792,104 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
         </section>
 
         {/* Daily Spend Trend (shown for multi-day ranges from 2026-12-04 onwards) */}
-        {range !== 'today' && (stats?.dailyTrend?.length || 0) >= 1 && (
-          <section className="rounded-xl border border-(--stats-line) bg-(--stats-panel) p-4 shadow-xs">
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-              <h2 className="inline-flex items-center gap-2 text-sm font-bold text-(--stats-ink)"><BarChart3 className="size-4 text-(--stats-cyan)" aria-hidden="true" />每日消费趋势</h2>
-              <span className="text-xs text-(--stats-muted)">统计自 2026-12-04 起 · 悬停柱条可查看视频与生图数量</span>
-            </div>
-            <div className="stats-chart flex h-44 items-end gap-3 overflow-x-auto pb-1 pt-2">
-              {stats!.dailyTrend.map((day) => {
-                const heightPct = Math.max(day.totalCostCny > 0 ? 10 : 3, (day.totalCostCny / maxDailyCost) * 100);
-                const amountLabel = day.totalCostCny > 0 ? formatCny(day.totalCostCny) : '¥0';
-                return (
-                  <div key={day.date} className="group flex w-[68px] shrink-0 flex-col items-center gap-1.5">
-                    <div className="flex h-32 w-full flex-col items-center justify-end gap-1 border-b border-(--stats-line-subtle)">
-                      <span
-                        className={`shrink-0 whitespace-nowrap font-mono text-[11px] leading-none tabular-nums ${
-                          day.totalCostCny > 0 ? 'font-bold text-(--stats-ink)' : 'font-medium text-(--stats-muted)'
-                        }`}
-                      >
-                        {amountLabel}
-                      </span>
-                      <div className="flex w-full flex-1 items-end justify-center rounded-sm" role="img" tabIndex={0}
-                        aria-label={`${day.date}：${formatCny(day.totalCostCny)}（视频 ${day.videoCount} 条，生图 ${day.imageCount} 张）`}>
-                        <div
-                          title={`${day.date}：${formatCny(day.totalCostCny)}（视频 ${day.videoCount} 条，生图 ${day.imageCount} 张）`}
-                          className="stats-chart-bar w-9 rounded-t-md transition-colors duration-150"
-                          style={{ height: `${heightPct}%` }}
-                        />
+        {range !== 'today' && (stats?.dailyTrend?.length || 0) >= 1 && (() => {
+          const days = stats!.dailyTrend;
+          const dayCount = days.length;
+          const density: 'wide' | 'medium' | 'compact' =
+            dayCount <= 10 ? 'wide' : dayCount <= 18 ? 'medium' : 'compact';
+          const xStep = density === 'compact' ? Math.max(2, Math.ceil(dayCount / 8)) : 1;
+          let peakIndex = -1;
+          let peakValue = 0;
+          days.forEach((d, idx) => {
+            if (d.totalCostCny > peakValue) {
+              peakValue = d.totalCostCny;
+              peakIndex = idx;
+            }
+          });
+
+          return (
+            <section className="rounded-xl border border-(--stats-line) bg-(--stats-panel) p-4 shadow-xs">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <h2 className="inline-flex items-center gap-2 text-sm font-bold text-(--stats-ink)">
+                  <BarChart3 className="size-4 text-(--stats-cyan)" aria-hidden="true" />
+                  每日消费趋势
+                  <span className="rounded-full bg-(--stats-inset) px-2 py-0.5 font-mono text-[11px] font-semibold text-(--stats-muted) tabular-nums">
+                    共 {dayCount} 天
+                  </span>
+                </h2>
+                <span className="text-xs text-(--stats-muted)">统计自 2026-12-04 起 · 悬停柱条可查看当日消费与产出明细</span>
+              </div>
+              <div
+                data-density={density}
+                className={`stats-chart relative flex h-48 items-end pb-1 pt-7 ${
+                  density === 'wide' ? 'gap-2 overflow-x-auto' : 'gap-0.5 overflow-visible'
+                }`}
+              >
+                {days.map((day, idx) => {
+                  const heightPct = Math.max(day.totalCostCny > 0 ? 10 : 3, (day.totalCostCny / maxDailyCost) * 100);
+                  const amountLabel = day.totalCostCny > 0 ? formatCny(day.totalCostCny) : '¥0';
+                  const showInlineAmount =
+                    density === 'wide' ||
+                    (density === 'medium' && day.totalCostCny > 0) ||
+                    (density === 'compact' && idx === peakIndex && day.totalCostCny > 0);
+                  const showDateLabel =
+                    density !== 'compact' ||
+                    idx === 0 ||
+                    idx === dayCount - 1 ||
+                    (idx % xStep === 0 && dayCount - 1 - idx >= Math.ceil(xStep / 2));
+
+                  return (
+                    <div key={day.date} className="group relative flex flex-col items-center gap-1.5">
+                      {/* 悬停精致浮窗气泡（特别是 30 天紧凑视图下，精准展示任意一天的完整数据） */}
+                      <div className="pointer-events-none absolute -top-7 left-1/2 z-30 hidden -translate-x-1/2 whitespace-nowrap rounded-lg border border-blue-200/90 bg-white/96 px-2.5 py-1 text-[11px] font-semibold text-[#102945] shadow-[0_8px_20px_-8px_rgba(16,94,198,0.35)] backdrop-blur-md group-hover:block group-focus-within:block">
+                        <span className="font-mono text-[#506985]">{day.date.slice(5)}</span>
+                        <span className="mx-1.5 font-mono font-bold text-[#105ec6]">{amountLabel}</span>
+                        <span className="text-[10px] font-medium text-[#506985]">
+                          视频 {day.videoCount} · 生图 {day.imageCount}
+                        </span>
                       </div>
+
+                      <div className="flex h-32 w-full flex-col items-center justify-end gap-1 border-b border-(--stats-line-subtle)">
+                        <span
+                          className={`shrink-0 whitespace-nowrap font-mono leading-none tabular-nums ${
+                            density === 'wide' ? 'text-[11px]' : 'text-[10px]'
+                          } ${
+                            showInlineAmount
+                              ? day.totalCostCny > 0
+                                ? 'font-bold text-(--stats-ink)'
+                                : 'font-medium text-(--stats-muted)'
+                              : 'invisible select-none'
+                          }`}
+                        >
+                          {amountLabel}
+                        </span>
+                        <div
+                          className="flex w-full flex-1 items-end justify-center rounded-sm"
+                          role="img"
+                          tabIndex={0}
+                          aria-label={`${day.date}：${formatCny(day.totalCostCny)}（视频 ${day.videoCount} 条，生图 ${day.imageCount} 张）`}
+                        >
+                          <div
+                            title={`${day.date}：${formatCny(day.totalCostCny)}（视频 ${day.videoCount} 条，生图 ${day.imageCount} 张）`}
+                            className="stats-chart-bar transition-all duration-150 group-hover:brightness-105"
+                            style={{ height: `${heightPct}%` }}
+                          />
+                        </div>
+                      </div>
+                      <span
+                        className={`h-4 whitespace-nowrap font-mono tabular-nums ${
+                          density === 'wide' ? 'text-[11px]' : 'text-[10px]'
+                        } ${showDateLabel ? 'text-(--stats-muted)' : 'invisible select-none'}`}
+                      >
+                        {day.date.slice(5)}
+                      </span>
                     </div>
-                    <span className="font-mono text-[11px] text-(--stats-muted) tabular-nums">
-                      {day.date.slice(5)}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-          </section>
-        )}
+                  );
+                })}
+              </div>
+            </section>
+          );
+        })()}
 
         {/* Model Breakdown Table */}
         <section className="rounded-xl border border-(--stats-line) bg-(--stats-panel) shadow-xs">

@@ -119,17 +119,38 @@
 .usage-stats .stats-provider-card .stats-provider-icon > :is(img, svg) { width: 1.55rem; height: 1.55rem; }
 .usage-stats .usage-group strong { color: var(--stats-cyan); font-size: .875rem; }
 
-/* Share spare width across short ranges; keep daily labels scrollable for long ranges. */
+/* Adaptive bar chart: wide bars for short ranges (e.g. 7d), auto-fit full width for 30d without clipping */
 .usage-stats .stats-chart {
-  gap: 0;
   background: repeating-linear-gradient(to top, transparent 0 31px, #d9eaf8aa 31px 32px);
 }
-.usage-stats .stats-chart > .group { flex: 1 0 4.75rem; min-width: max-content; }
+.usage-stats .stats-chart[data-density="wide"] > .group {
+  flex: 0 1 5.5rem;
+  min-width: 3.75rem;
+}
+.usage-stats .stats-chart[data-density="medium"] > .group {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.usage-stats .stats-chart[data-density="compact"] > .group {
+  flex: 1 1 0;
+  min-width: 0;
+}
 .usage-stats .stats-chart-bar {
-  width: min(48%, 3.5rem);
   border-radius: 8px 8px 2px 2px;
   background: linear-gradient(#1673ec, #36a6fc 56%, #8bdbff);
   box-shadow: inset 0 1px 2px #ffffff75, 0 4px 12px -6px #087ae084;
+}
+.usage-stats .stats-chart[data-density="wide"] .stats-chart-bar {
+  width: min(56%, 2.5rem);
+}
+.usage-stats .stats-chart[data-density="medium"] .stats-chart-bar {
+  width: min(62%, 1.65rem);
+  border-radius: 6px 6px 2px 2px;
+}
+.usage-stats .stats-chart[data-density="compact"] .stats-chart-bar {
+  width: min(74%, 1.1rem);
+  min-width: 5px;
+  border-radius: 5px 5px 2px 2px;
 }
 .usage-stats table th { background-color: #eef6ff; }
 .usage-stats table tbody tr:nth-child(even):not(:hover) td { background-color: #f7fbff; }
