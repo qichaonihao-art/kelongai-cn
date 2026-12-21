@@ -1,0 +1,118 @@
+set -Eeuo pipefail
+umask 077
+trap 'echo "已停止，检查第 $LINENO 行报错。请勿粘贴密码或密钥。" >&2' ERR
+cd /www/wwwroot/kelongai-cn
+root=$PWD
+state=/www/wwwroot/kelongai-runtime-state
+base=/www/wwwroot/kelongai-runtime-state-backups
+grep -Fx "RUNTIME_STATE_DIR=$state" legacy-project/.env
+ls -ld "$state"
+test -s "$state/voice-archive.json" && echo "voice archive OK" || exit 1
+test -s "$state/collection.db"
+test ! -f "$state/local-editor-shot-voices.json" || echo "local editor shot voices OK"
+b=$base/qj024-20261220-095310-xJ7y
+test -s "$b/state.tar.gz"
+exec 9>"$base/qj024.lock"
+flock -n 9
+id=$(pm2 jlist | node -e '
+const raw=require("node:util").stripVTControlCharacters(require("fs").readFileSync(0,"utf8"))
+const lists=[]
+for(const line of raw.split(/\r?\n/)){
+ if(!line.trimStart().startsWith("["))continue
+ try{
+  const v=JSON.parse(line)
+  if(Array.isArray(v)&&v.every(x=>x?.pm2_env&&Number.isInteger(x.pm_id)))lists.push(v)
+ }catch{}
+}
+if(lists.length!==1)throw Error("未取得完整PM2进程列表，未修改平台")
+const a=lists[0].filter(x=>{
+ const e=x.pm2_env, dir=process.cwd()+"/legacy-project"
+ return e.status==="online" && (e.pm_exec_path===dir+"/server.mjs" ||
+ (e.pm_cwd===dir && ["legacy-project","kelongai-cn"].includes(x.name)))
+})
+if(a.length!==1)console.error("当前PM2应用",lists[0].map(x=>[x.pm_id,x.name,x.pm2_env.status,x.pm2_env.pm_cwd]))
+if(a.length!==1)throw Error("无法唯一定位平台PM2进程")
+const p=a[0]; if(p.pm2_env.RUNTIME_STATE_DIR && p.pm2_env.RUNTIME_STATE_DIR!=="/www/wwwroot/kelongai-runtime-state")throw Error("PM2状态目录异常")
+console.log(p.pm_id)')
+[[ "$id" =~ ^[0-9]+$ ]]
+echo "PM2 ID $id"
+node -e 'const e=require("./legacy-project/node_modules/dotenv").parse(require("fs").readFileSync("legacy-project/.env"));if(!e.ARK_API_KEY||!e.APP_LOGIN_PASSWORD||e.RUNTIME_STATE_DIR!==process.argv[1])throw Error("配置不符");require("node:sqlite")' "$state"
+
+echo "2f1ea5dd357177aa7eaef4c213c12bb20b98eda7b42a81eb2c54a03348076780  $b/change.patch" | sha256sum -c -
+echo "fcab21dd60b3244c7e52bd92c9db612c9f4dd59658b75adf1e057c738dd32e05  $b/editor.cjs" | sha256sum -c -
+cmp legacy-project/server.mjs "$b/server.mjs"
+cmp legacy-project/usage-stats.mjs "$b/usage-stats.mjs"
+sha256sum -c "$b/protected.sha"
+python3 - "$state/collection.db" "$b/state.tar.gz" <<'PYTHON'
+import sys,sqlite3,json,os
+db=sqlite3.connect('file:'+sys.argv[1]+'?mode=ro',uri=True)
+row=db.execute("select created_at,input_tokens,output_tokens,cost_cny,meta_json from ai_usage_ledger where sub_type='subtitle_correction' and model='doubao-seed-2-1-lite-260915' order by created_at desc limit 1").fetchone()
+if not row: sys.exit('NO_LEDGER: 没有上次纠错记录，未改动平台')
+m=json.loads(row[4])
+print('上次实际记录',row[:4],m.get('correctionValid'),m.get('effort'))
+if not (row[0]>=int(os.stat(sys.argv[2]).st_mtime)*1000 and row[1]>0 and row[2]>0 and m.get('correctionValid') is True and m.get('effort')=='medium'):sys.exit('LEDGER_MISMATCH: 未改动平台')
+PYTHON
+tar -tzf "$b/state.tar.gz" > /dev/null
+echo "已核验上次备份与用量，开始重试"
+cat >"$b/retry-check.cjs" <<'JS'
+const fs=require('node:fs'),assert=require('node:assert/strict')
+const env=require(process.cwd()+'/legacy-project/node_modules/dotenv').parse(fs.readFileSync('legacy-project/.env'))
+const {createAiClient}=require('./editor.cjs')
+const baseUrl='http://127.0.0.1:'+Number(env.PORT||3000)
+const input={lines:['锦里聚财','成都锦里'],locked:[1],glossary:'锦鲤聚财',hints:[],contexts:[]}
+async function main(){
+ const client=createAiClient({baseUrl,fetchImpl:async (url,opts)=>{
+   const r=await fetch(url,{...opts,redirect:'error'})
+   if(r.status>=500)console.log('服务诊断',r.status,(await r.clone().json().catch(()=>({}))).diagnostic)
+   return r
+ }})
+ for(let i=0;i<30;i++){
+  if(await client.correctSubtitleText(input).then(()=>false,e=>e.status===401))break
+  if(i===29)throw Error('服务或鉴权异常')
+  await new Promise(r=>setTimeout(r,1000))
+ }
+ await client.login(env.APP_LOGIN_PASSWORD)
+ try{
+   await assert.rejects(client.correctSubtitleText({lines:[]}),{status:400})
+   const start=Date.now()
+   const data=await client.correctSubtitleText(input)
+   assert.equal(data.version,'editor-typos-v1')
+   assert.equal(data.model,'doubao-seed-2-1-lite-260915')
+   assert.equal(data.effort,'medium')
+   assert(Array.isArray(data.edits)&&data.edits.every(e=>e.line===0))
+   console.log('轻剪0.3.24测试结果',data.edits)
+   const db=new (require('node:sqlite').DatabaseSync)(env.RUNTIME_STATE_DIR+'/collection.db',{readOnly:true})
+   let row; for(let i=0;i<40;i++){
+   row=db.prepare("select input_tokens,output_tokens,cost_cny,meta_json from ai_usage_ledger where sub_type='subtitle_correction' and model=? and created_at>=? order by created_at desc limit 1").get(data.model,start)
+   if(row)break;await new Promise(r=>setTimeout(r,250))
+   }
+   assert(row && row.input_tokens>0 && row.output_tokens>0 && JSON.parse(row.meta_json).correctionValid)
+   console.log('鉴权、方舟、响应及用量检查通过',data.model,data.effort,data.edits.length,row.input_tokens,row.output_tokens,row.cost_cny)
+ }finally{await client.logout().catch(()=>{})}
+}
+main().catch(e=>{console.error('验证未通过',e.message);process.exitCode=1})
+JS
+node --check "$b/retry-check.cjs"
+changed=0
+restart=0
+rollback(){
+ if ((changed)); then
+  echo "恢复部署前两个代码文件，不改业务数据"
+  cp -p "$b/server.mjs" "$b/usage-stats.mjs" "$root/legacy-project/"
+  if ((restart)); then pm2 restart "$id" >/dev/null; fi
+ fi
+}
+trap rollback EXIT
+git apply --check "$b/change.patch"
+git apply "$b/change.patch"
+changed=1
+node --check legacy-project/server.mjs
+node --check legacy-project/usage-stats.mjs
+git apply --reverse --check "$b/change.patch"
+echo "备份、文件校验通过，重启平台并检查字幕接口…"
+restart=1
+pm2 restart "$id" >/dev/null
+node "$b/retry-check.cjs"
+sha256sum -c "$b/protected.sha"
+changed=0
+echo "QJ024_OK 轻剪字幕纠错已部署，备份位于 $b"

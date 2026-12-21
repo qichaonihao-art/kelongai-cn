@@ -1595,7 +1595,7 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
             </button>
             <div role="group" aria-label="素材类型" className="vl-role-track grid flex-1 grid-cols-2 gap-2 rounded-2xl bg-slate-100 p-1.5">
               {([
-                { id: 'regular', label: '普通素材', description: '轻剪均分到镜头2～6', icon: Film },
+                { id: 'regular', label: '普通素材', description: '轻剪默认均分镜头3～6（镜头2留实拍，可切2～6）', icon: Film },
                 { id: 'shot-one', label: '镜头一', description: '轻剪全部放入镜头1', icon: Video },
               ] as const).map(({ id, label, description, icon: Icon }) => {
                 const active = shotRoleView === id;

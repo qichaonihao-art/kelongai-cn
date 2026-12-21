@@ -1,0 +1,183 @@
+bash <<'QJ024_DEPLOY'
+set -Eeuo pipefail
+umask 077
+trap 'echo "已停止，检查第 $LINENO 行报错。请勿粘贴密码或密钥。"' ERR
+cd /www/wwwroot/kelongai-cn
+root=$PWD
+state=/www/wwwroot/kelongai-runtime-state
+base=/www/wwwroot/kelongai-runtime-state-backups
+grep -Fx "RUNTIME_STATE_DIR=$state" legacy-project/.env
+ls -lah "$state"
+test -s "$state/voice-archive.json" && echo "voice archive OK" || exit 1
+test -s "$state/collection.db"
+test ! -f "$state/local-editor-shot-voices.json" || echo "local editor shot voices OK"
+mkdir -p "$base"
+b=$(mktemp -d "$base/qj024-$(date +%Y%m%d-%H%M%S)-XXXX")
+echo "备份目录 $b"
+exec 9>"$base/qj024.lock"
+flock -n 9
+id=$(pm2 jlist | node -e '
+const a=JSON.parse(require("fs").readFileSync(0,"utf8")).filter(x=>{
+const e=x.pm2_env;return e.status==="online" && (e.pm_exec_path===process.cwd()+"/legacy-project/server.mjs" || (e.pm_cwd===process.cwd()+"/legacy-project" && ["legacy-project","kelongai-cn"].includes(x.name)))})
+if(a.length!==1)throw Error("无法唯一定位平台PM2进程")
+const p=a[0]; if(p.pm2_env.RUNTIME_STATE_DIR && p.pm2_env.RUNTIME_STATE_DIR!=="/www/wwwroot/kelongai-runtime-state")throw Error("PM2状态目录异常")
+console.log(p.pm_id)')
+[[ "$id" =~ ^[0-9]+$ ]]
+echo "PM2 ID $id"
+node -e 'const e=require("./legacy-project/node_modules/dotenv").parse(require("fs").readFileSync("legacy-project/.env"));if(!e.ARK_API_KEY||!e.APP_LOGIN_PASSWORD||e.RUNTIME_STATE_DIR!==process.argv[1])throw Error("配置不符");require("node:sqlite")' "$state"
+base64 -d <<'PATCH' | gzip -dc >"$b/change.patch"
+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
+PATCH
+echo "3682a134c5c195d349c75d1f1b0db55738b9508bb4d763508ae55c7e09b7d8e1  $b/change.patch" | sha256sum -c -
+git apply --check "$b/change.patch"
+grep -Fq "const DEFAULT_DOUBAO_LITE_MODEL = 'doubao-seed-2-1-lite-260915'" legacy-project/server.mjs
+grep -Fq "doubao-seed-2-1-lite-260915:output_1m" legacy-project/usage-stats.mjs
+for f in voice-archive.json local-editor-shot-voices.json volc-speaker-ownership.json home-culture-mottos.json; do
+ if test -f "$state/$f"; then sha256sum "$state/$f" >>"$b/protected.sha"; fi
+done
+free=$(df -Pk "$base"|awk 'END{print $4}')
+size=$(du -sk "$state"|cut -f1)
+if ((free < 2*size+524288)); then echo "磁盘余量不足，未部署"; exit 1; fi
+tar -czf "$b/state.tar.gz" -C /www/wwwroot kelongai-runtime-state
+tar -tzf "$b/state.tar.gz" >"$b/files"
+grep -Fx kelongai-runtime-state/voice-archive.json "$b/files"
+python3 - "$state" "$b" <<'PY'
+import sys,sqlite3,os
+a=sqlite3.connect('file:'+sys.argv[1]+'/collection.db?mode=ro',uri=True)
+b=sqlite3.connect(sys.argv[2]+'/collection.db')
+a.backup(b)
+if b.execute("pragma quick_check").fetchone()!=('ok',): raise RuntimeError('数据库备份校验失败')
+PY
+sha256sum -c "$b/protected.sha"
+cp -p legacy-project/{server,usage-stats}.mjs "$b/"
+cat >"$b/check.cjs" <<'JS'
+const fs=require('fs'),assert=require('assert/strict')
+const env=require(process.cwd()+'/legacy-project/node_modules/dotenv').parse(fs.readFileSync('legacy-project/.env'))
+const base='http://127.0.0.1:'+Number(env.PORT||3000)
+const path='/api/local-editor/subtitle-correct'
+async function post(p,data,cookie=''){
+ return fetch(base+p,{method:'POST',headers:{'Content-Type':'application/json',cookie},body:JSON.stringify(data),signal:AbortSignal.timeout(36000),redirect:'error'})
+}
+async function main(){
+ for(let i=0;i<30;i++){
+   if((await post(path,{}).catch(()=>null))?.status===401)break
+   if(i===29)throw Error('服务或鉴权检查未通过')
+   await new Promise(r=>setTimeout(r,1000))
+ }
+ const login=await post('/api/auth/login',{password:env.APP_LOGIN_PASSWORD})
+ assert.equal(login.status,200)
+ const cookie=login.headers.get('set-cookie').split(';')[0]
+ try{
+   assert.equal((await post(path,{},cookie)).status,400)
+   const start=Date.now()
+   const timeouts={}
+   async function readJson(endpoint,options){
+     const r=await post(endpoint,options.json,cookie)
+     if(!r.ok)throw Object.assign(Error('HTTP '+r.status),{status:r.status})
+     return r.json()
+   }
+   const editor={async correctSubtitleText(input, signal) {
+      const request = effort => readJson('/api/local-editor/subtitle-correct', {
+        method: 'POST', json: { input, effort }, signal,
+        timeout: timeouts.subtitleCorrection ?? (effort === 'medium' ? 35000 : 20000)
+      });
+      try {
+        return await request('medium');
+      } catch (error) {
+        if (signal?.aborted || (error.kind !== 'timeout' && error.status !== 504)) throw error;
+        return request('low');
+      }
+    },}
+   const data=await editor.correctSubtitleText({lines:['锦里聚财','成都锦里'],locked:[1],glossary:'锦鲤聚财',hints:[],contexts:[]})
+   assert.equal(data.model,'doubao-seed-2-1-lite-260915')
+   assert.equal(data.version,'editor-typos-v1')
+   assert(['medium','low'].includes(data.effort))
+   assert(Array.isArray(data.edits)&&data.edits.every(e=>e.line===0))
+   const db=new (require('node:sqlite').DatabaseSync)(env.RUNTIME_STATE_DIR+'/collection.db',{readOnly:true})
+   const row=db.prepare("select input_tokens,output_tokens,cost_cny,meta_json from ai_usage_ledger where sub_type='subtitle_correction' and model=? and created_at>=? order by created_at desc limit 1").get(data.model,start)
+   assert(row && row.input_tokens>0 && row.output_tokens>0 && JSON.parse(row.meta_json).correctionValid)
+   console.log('鉴权、方舟、响应及用量检查通过',data.model,data.effort,data.edits.length,row.input_tokens,row.output_tokens,row.cost_cny)
+ }finally{await post('/api/auth/logout',{},cookie).catch(()=>{})}
+}
+main().catch(e=>{console.error('验证未通过',e.message);process.exitCode=1})
+JS
+node --check "$b/check.cjs"
+changed=0
+restart=0
+rollback(){
+ if ((changed)); then
+  echo "恢复部署前两个代码文件，不改业务数据"
+  cp -p "$b/server.mjs" "$b/usage-stats.mjs" "$root/legacy-project/"
+  if ((restart)); then pm2 restart "$id" >/dev/null; fi
+ fi
+}
+trap rollback EXIT
+git apply "$b/change.patch"
+changed=1
+node --check legacy-project/server.mjs
+node --check legacy-project/usage-stats.mjs
+git apply --reverse --check "$b/change.patch"
+restart=1
+pm2 restart "$id" >/dev/null
+node "$b/check.cjs"
+sha256sum -c "$b/protected.sha"
+changed=0
+echo "QJ024_OK 轻剪字幕纠错已部署，备份位于 $b"
+QJ024_DEPLOY

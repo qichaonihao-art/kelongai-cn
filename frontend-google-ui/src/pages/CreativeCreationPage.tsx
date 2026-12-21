@@ -1,3 +1,4 @@
+import { imageIntentRules, intentGroups, toggleImageChoice, type ImageChoice } from '../lib/imageVideoIntent';
 import { noteUsageAction } from '../lib/usageTelemetry';
 import type { CreativeTaskDestination } from '../lib/taskCapsuleNavigation';
 import { startReverseActivity } from '../lib/creativeTaskActivity';
@@ -693,6 +694,7 @@ const VIDEO_REPLACE_PROMPT = (target: string, replacement: string, options: Vide
 
 
 const IMAGE_TO_VIDEO_PROMPT = (options: {
+  choices: ImageChoice[];
   durationSeconds: number;
   addPainting?: boolean;
   paintingPlacement?: string;
@@ -710,11 +712,14 @@ const IMAGE_TO_VIDEO_PROMPT = (options: {
     addPainting
       ? `我上传的第二张图片是要插入的挂画/装饰画参考图。${paintingPlacement ? `请将它放置在：${paintingPlacement}。` : '请根据基础图片中适合的墙面或空间位置合理放置。'} 在不破坏原图片主体、构图和场景关系的前提下，加入这幅挂画；必须保持参考图的画面内容、宽高比、材质和主要颜色，并自然融入墙面透视、光影和空间比例。${PAINTING_WOOD_BAR_RULE}`
       : '',
-    additionalChange ? `其他调整要求：${additionalChange}` : '',
+    imageIntentRules(additionalChange || '', options.choices),
   ].filter(Boolean).join('\n');
 
+  const speechCriterion = additionalChange || options.choices.length
+    ? '按最终视频判断，人物发声、对话或旁白均为是，无人声为否。手写要求优先于快捷选项。两者都未涉及声音时沿用图片判定规则：' + HUMAN_SPEECH_CRITERION_IMAGE
+    : HUMAN_SPEECH_CRITERION_IMAGE;
   const imageIsolationRule = `本次任务只基于当前上传的图片${addPainting ? '和当前上传的挂画参考图片' : ''}以及本条指令进行判断。不得引用、继承、延续或假设任何历史会话、旧图片、旧提示词中的主体、道具、场景、挂画、装饰物、文字内容或风格要求；如果图片中没有明确出现某元素，除非用户在本条指令中明确要求，否则不得写入分析和最终提示词。`;
-  return `请把我上传的这张图片作为唯一的视觉基准，生成一份可以直接交给 Seedance 图生视频模型使用的完整视频提示词。目标视频总时长必须严格为 ${durationSeconds} 秒。不是简单描述图片，而是要在尽量保持图片内容一致的基础上，补全合理、真实、可执行的视频动作、镜头、时间顺序和动态细节。\n\n${HUMAN_SPEECH_MARKER_RULE(HUMAN_SPEECH_CRITERION_IMAGE)}\n\n${imageIsolationRule}\n\n请严格按以下结构输出：\n\n一、核心主体信息\n二、场景与背景环境\n三、构图与机位\n四、镜头运动\n五、动作设计与时间顺序\n六、节奏与动态风格\n七、光影与色彩\n八、情绪与气质\n九、图片生视频关键约束（提炼 8 条最关键因素）\n十、负面约束（列出应避免的问题）\n十一、最终可直接用于视频生成模型的完整提示词\n十二、负面提示词\n\n必须遵守以下规则：\n1. 先完整识别图片中的主体、人物年龄和性别（仅在确实可判断时）、服装、发型、姿态、道具、背景、空间层次、构图、景别、光线方向和色彩，再设计动态；不确定的内容不要臆造。\n2. 图片是本次唯一基准。除用户明确提出的调整外，主体身份、人物外观、场景、道具、画面布局、空间比例、色彩和氛围都要保持一致，不得凭借历史对话增加以前出现过的挂画、家具、人物或其他元素。\n3. 生成的视频动作必须从静态图片自然延伸出来，并围绕 ${durationSeconds} 秒总时长设计。所有时间段必须从 0 秒开始，连续且不重叠，按先后顺序排列，最后一个时间段必须准确结束于 ${durationSeconds} 秒；禁止时间倒置、区间交叉、时间断层或超过总时长。\n4. 镜头运动要克制、真实并服务于主体，不要凭空添加复杂运镜；同时明确固定机位、推近、横移、跟拍或轻微环绕等动作的起止时间。\n5. 如果有人物，正面或偏正面能看见眼睛时，必须表现出真人感：适当自然眨眼、视线轻微移动和真实聚焦变化，避免眼睛一直睁着、眼珠固定、空洞凝视和 AI 呆滞感。人物手部可见时，重点描述手指、手腕、手掌的自然动作、接触位置、发力方向和动作先后，避免手部畸形和穿模。\n6. 如果出现卷轴式挂画、卷筒挂画或挂画需要打开，必须明确写成沿轴向旋转的滚动展开，画布从卷筒中逐步释放；禁止滑动、平移、平铺或直接弹开。挂画、海报和其他平面元素必须保持原始宽高比、透视、边界和文字内容，不得拉伸变形。${PAINTING_WOOD_BAR_OUTPUT_RULE}\n7. ${subtitleRule}\n8. 画面要减少 AI 感，保持自然的动作惯性、真实材质、合理接触、柔和光影和生活化节奏，避免塑料感、过度磨皮、虚假高光、僵硬表情、异常肢体和过度电影化。\n${optionalRules ? `\n本次可选调整：\n${optionalRules}\n` : ''}${buildRequestedDialogueLock(additionalChange)}\n最终提示词必须以“生成指令”开头，明确写出总时长 ${durationSeconds} 秒，内容完整、具体、可直接复制使用；不要把分析过程写成空泛建议。`;
+  return `请把我上传的这张图片作为唯一的视觉基准，生成一份可以直接交给 Seedance 图生视频模型使用的完整视频提示词。目标视频总时长必须严格为 ${durationSeconds} 秒。不是简单描述图片，而是要在尽量保持图片内容一致的基础上，补全合理、真实、可执行的视频动作、镜头、时间顺序和动态细节。\n\n${HUMAN_SPEECH_MARKER_RULE(speechCriterion)}\n\n${imageIsolationRule}\n\n请严格按以下结构输出：\n\n一、核心主体信息\n二、场景与背景环境\n三、构图与机位\n四、镜头运动\n五、动作设计与时间顺序\n六、节奏与动态风格\n七、光影与色彩\n八、情绪与气质\n九、图片生视频关键约束（提炼 8 条最关键因素）\n十、负面约束（列出应避免的问题）\n十一、最终可直接用于视频生成模型的完整提示词\n十二、负面提示词\n\n必须遵守以下规则：\n1. 先完整识别图片中的主体、人物年龄和性别（仅在确实可判断时）、服装、发型、姿态、道具、背景、空间层次、构图、景别、光线方向和色彩，再设计动态；不确定的内容不要臆造。\n2. 图片是本次唯一基准。除用户明确提出的调整外，主体身份、人物外观、场景、道具、画面布局、空间比例、色彩和氛围都要保持一致，不得凭借历史对话增加以前出现过的挂画、家具、人物或其他元素。\n3. 生成的视频动作必须从静态图片自然延伸出来，并围绕 ${durationSeconds} 秒总时长设计。所有时间段必须从 0 秒开始，连续且不重叠，按先后顺序排列，最后一个时间段必须准确结束于 ${durationSeconds} 秒；禁止时间倒置、区间交叉、时间断层或超过总时长。\n4. 镜头运动要克制、真实并服务于主体，不要凭空添加复杂运镜；同时明确固定机位、推近、横移、跟拍或轻微环绕等动作的起止时间。\n5. 如果有人物，正面或偏正面能看见眼睛时，必须表现出真人感：适当自然眨眼、视线轻微移动和真实聚焦变化，避免眼睛一直睁着、眼珠固定、空洞凝视和 AI 呆滞感。人物手部可见时，重点描述手指、手腕、手掌的自然动作、接触位置、发力方向和动作先后，避免手部畸形和穿模。\n6. 如果出现卷轴式挂画、卷筒挂画或挂画需要打开，必须明确写成沿轴向旋转的滚动展开，画布从卷筒中逐步释放；禁止滑动、平移、平铺或直接弹开。挂画、海报和其他平面元素必须保持原始宽高比、透视、边界和文字内容，不得拉伸变形。${PAINTING_WOOD_BAR_OUTPUT_RULE}\n7. ${subtitleRule}\n8. 画面要减少 AI 感，保持自然的动作惯性、真实材质、合理接触、柔和光影和生活化节奏，避免塑料感、过度磨皮、虚假高光、僵硬表情、异常肢体和过度电影化。\n${optionalRules ? `\n本次可选调整：\n${optionalRules}\n` : ''}${buildRequestedDialogueLock(additionalChange)}\n最终提示词必须以“生成指令”开头，明确写出总时长 ${durationSeconds} 秒，内容完整、具体、可直接复制使用；不要把分析过程写成空泛建议。`;
 };
 const SEEDANCE_RATIOS = ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9', 'adaptive'] as const;
 const SEEDANCE_RESOLUTIONS_2_0 = ['480p', '720p', '1080p', '4k'] as const;
@@ -1936,6 +1941,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
   const [replaceImage, setReplaceImage] = useState<SelectedCreativeMedia | null>(null);
   const [replaceTarget, setReplaceTarget] = useState('');
   const [replaceWith, setReplaceWith] = useState('');
+  const [imageChoices, setImageChoices] = useState<ImageChoice[]>([]);
   const [imageToVideoAddPainting, setImageToVideoAddPainting] = useState(false);
   const [imageToVideoDuration, setImageToVideoDuration] = useState('');
   const [imageToVideoPainting, setImageToVideoPainting] = useState<SelectedCreativeMedia | null>(null);
@@ -2979,6 +2985,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
         return;
       }
       const prompt = IMAGE_TO_VIDEO_PROMPT({
+        choices: imageChoices,
         durationSeconds,
         addPainting: imageToVideoAddPainting,
         paintingPlacement: imageToVideoPaintingPlacement,
@@ -4199,6 +4206,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
     clearPaintingImage();
     setRequestError('');
     setPaintingError('');
+    setImageChoices([]);
     setReverseMode(nextMode);
   }
 
@@ -7610,6 +7618,32 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
                   className="min-h-[48px] w-full resize-none overflow-hidden rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs font-semibold leading-5 text-slate-900 outline-none transition-colors placeholder:text-slate-300 focus:border-indigo-400 disabled:opacity-60"
                 />
                 <p className="text-[10px] text-slate-400">人物台词可写成「台词：“原话”」或「人物说话内容为：原话」；系统会逐字保留到右侧提示词。</p>
+                {reverseMode === 'image' && (
+                  <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/70 p-2.5">
+                    <div className="flex items-center justify-between gap-2 text-[10px] text-slate-500">
+                      <span>快捷选项 · 可不选，冲突时以手写要求为准</span>
+                      {imageChoices.length > 0 && (
+                        <button type="button" disabled={isLoading} onClick={() => setImageChoices([])}
+                          className="shrink-0 font-semibold text-indigo-600 hover:underline">清空选项</button>
+                      )}
+                    </div>
+                    {intentGroups.map(group => (
+                      <div key={group.name} role="group" aria-label={group.name} className="flex items-start gap-2">
+                        <span className="shrink-0 text-[11px] font-semibold leading-6 text-slate-600">{group.name}</span>
+                        <div className="flex flex-wrap gap-1">
+                          {group.choices.map((choice: ImageChoice) => (
+                            <button key={choice} type="button" disabled={isLoading}
+                              aria-pressed={imageChoices.includes(choice)}
+                              onClick={() => setImageChoices(current => toggleImageChoice(current, choice))}
+                              className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] leading-4 text-slate-600 transition-colors hover:border-indigo-300 aria-pressed:border-indigo-500 aria-pressed:bg-indigo-600 aria-pressed:text-white disabled:opacity-60">
+                              {choice}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
 
               <div className="mt-3 flex items-center">

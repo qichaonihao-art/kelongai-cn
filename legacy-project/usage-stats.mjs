@@ -46,6 +46,7 @@ export const ERROR_MODULE_LABELS = {
   creative: '创意创作',
   video_generate: '创意创作（视频生成）',
   video_batch: '创意创作（全自动批量）',
+  subtitle_correction: '轻剪字幕纠错',
   copy_transfer: '文案转移',
   copywriting: '文案创作',
   creative_feeding: '创意文库',
@@ -107,6 +108,7 @@ export function resolveUsageModule(row) {
     if (sub === 'creative_feeding' || sub === 'creative_opening_collect') return { module: 'creative_feeding', moduleLabel: '创意文库' };
     if (sub === 'usage_insights') return { module: 'usage_insights', moduleLabel: '使用洞察' };
     if (sub === 'model_learning') return { module: 'model_learning', moduleLabel: '模型学习' };
+    if (sub === 'subtitle_correction') return { module: sub, moduleLabel: getErrorModuleLabel(sub) };
     if (sub === 'copy_edit') return { module: 'copy_transfer', moduleLabel: '文案转移' };
     if (sub === 'qwen_copy') return { module: 'copywriting', moduleLabel: '文案创作' };
     if (sub === 'ark_text') return { module: 'creative', moduleLabel: '创意创作' };
