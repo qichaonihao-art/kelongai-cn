@@ -237,6 +237,7 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
   }, []);
 
   const [expanded, setExpanded] = useState(false);
+  const [recentOpen, setRecentOpen] = useState(false);
   const [tab, setTab] = useState<'records' | 'products' | 'playbook'>('records');
   const [data, setData] = useState<Result | null>(null);
   const [search, setSearch] = useState('');
@@ -743,25 +744,28 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
         <section
           aria-labelledby="learning-usage-title"
           data-live-active={data?.running ? 'running' : 'idle'}
-          className="learning-usage-hero glacier-aurora rounded-xl border px-5 py-5 sm:px-6"
+          className="learning-usage-hero glacier-aurora rounded-xl border px-5 py-6 sm:px-7 sm:py-8"
         >
           <div className="learning-focus">
             <div>
               <h2 id="learning-usage-title" className="inline-flex items-center gap-2 text-sm font-semibold text-(--stats-ink)"><Link2 className="size-4" aria-hidden="true" />学习参考已使用</h2>
-              <p className="mt-1 flex flex-wrap items-baseline gap-x-2 text-(--stats-cyan)">
+              <p className="mt-1.5 flex flex-wrap items-baseline gap-x-2 text-(--stats-cyan)">
                 <strong className="text-4xl font-bold tracking-[-0.035em] tabular-nums">{usageOverview?.count.toLocaleString('zh-CN') ?? '—'}</strong>
-                <span className="text-xs font-medium">次请求</span>
+                <span className="text-xs font-medium">次</span>
                 {usageOverview && <span className="ml-1 text-xs text-(--stats-secondary)">关联 {usageOverview.taskCount.toLocaleString('zh-CN')} 个任务</span>}
               </p>
-              <p className="mt-2 text-xs leading-5 text-(--stats-secondary)">
-                {usageOverview ? '近 90 天已记录的成功请求。每次请求只计一次，同一任务重试单独计请求。' : (loading ? '正在读取引用回执…' : '使用统计暂不可用，页面将自动重试。')}
+              <p
+                className="mt-1.5 text-xs text-(--stats-muted)"
+                title={usageOverview ? '近 90 天已记录的成功请求。每次请求只计一次，同一任务重试单独计请求。' : undefined}
+              >
+                {usageOverview ? '近 90 天成功调用' : (loading ? '正在读取…' : '统计暂不可用')}
               </p>
             </div>
             <GlacierRibbon label="Learning" pulse={learningPulse} />
             <div className="learning-age">
               <LearningClock data={data} />
               {!!usageOverview?.modules.length && (
-                <ul aria-label="按模块统计" className="flex flex-wrap gap-x-5 gap-y-2">
+                <ul aria-label="按模块统计" className="flex flex-wrap gap-x-4 gap-y-1.5">
                   {usageOverview.modules.map(({ module, count }) => (
                     <li key={module} className="text-xs text-(--stats-cyan)">
                       {referenceModules[module] || module || '未标记模块'} <strong className="tabular-nums">{count.toLocaleString('zh-CN')}</strong> 次
@@ -771,60 +775,71 @@ export default function ModelLearningPage({ onBack, onNavigate }: { onBack: () =
               )}
             </div>
           </div>
-          {/* 底部一体化操作条：左侧放最近任务/异常状态提示，右侧放展开/收起详情按钮（消除原本多余的外部嵌套卡片） */}
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-(--stats-line-subtle) pt-3.5">
-            <div className="flex min-w-0 flex-wrap items-center gap-2">
-              {errorCount > 0 && (
-                <button type="button" className="learning-failure" onClick={() => showRecords('error')}>
-                  <AlertCircle aria-hidden="true" className="size-3.5" />
-                  {errorCount} 条提炼失败 · 查看
-                </button>
-              )}
-              {reviewCount > 0 && (
-                <button type="button" className="learning-review" onClick={() => showRecords('review')}>
-                  <Clock aria-hidden="true" className="size-3.5" />
-                  {reviewCount} 条待人工确认
-                </button>
-              )}
-              {synthesisIssue && (
-                <button type="button" className="learning-failure" onClick={() => { setTab('playbook'); setExpanded(true); }}>
-                  <AlertCircle aria-hidden="true" className="size-3.5" />
-                  团队写法归纳{latestJob.status === 'failed' ? '失败' : '中断'} · 查看详情
-                </button>
-              )}
-              {errorCount === 0 && reviewCount === 0 && !synthesisIssue && (
-                <span className="text-xs text-(--stats-muted)">
-                  {expanded ? '已展开全部学习样本、产品汇总与团队通用写法' : '当前已收起明细列表，点击右侧可展开查看全部记录与写法'}
-                </span>
-              )}
-            </div>
 
-            <button
-              type="button"
-              className="learning-toggle"
-              aria-expanded={expanded}
-              aria-controls="learning-details"
-              onClick={() => setExpanded(value => !value)}
-            >
-              {expanded ? '收起学习详情' : '展开学习详情'}
-              <ChevronDown aria-hidden="true" className={expanded ? 'size-4 rotate-180 transition-transform' : 'size-4 transition-transform'} />
-            </button>
+          <div
+            className={`mt-5 flex flex-wrap items-center gap-2.5 border-t border-(--stats-line-subtle) pt-4 ${
+              errorCount > 0 || reviewCount > 0 || synthesisIssue ? 'justify-between' : 'justify-center'
+            }`}
+          >
+            {(errorCount > 0 || reviewCount > 0 || synthesisIssue) && (
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                {errorCount > 0 && (
+                  <button type="button" className="learning-failure" onClick={() => showRecords('error')}>
+                    <AlertCircle aria-hidden="true" className="size-3.5" />
+                    {errorCount} 条提炼失败 · 查看
+                  </button>
+                )}
+                {reviewCount > 0 && (
+                  <button type="button" className="learning-review" onClick={() => showRecords('review')}>
+                    <Clock aria-hidden="true" className="size-3.5" />
+                    {reviewCount} 条待人工确认
+                  </button>
+                )}
+                {synthesisIssue && (
+                  <button type="button" className="learning-failure" onClick={() => { setTab('playbook'); setExpanded(true); }}>
+                    <AlertCircle aria-hidden="true" className="size-3.5" />
+                    团队写法归纳{latestJob.status === 'failed' ? '失败' : '中断'} · 查看详情
+                  </button>
+                )}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              {!!usageOverview?.recent.length && (
+                <button
+                  type="button"
+                  className="learning-toggle learning-toggle-subtle"
+                  aria-expanded={recentOpen}
+                  onClick={() => setRecentOpen((v) => !v)}
+                >
+                  {recentOpen ? '收起最近使用' : '最近使用任务'}
+                  <ChevronDown aria-hidden="true" className={recentOpen ? 'size-3.5 rotate-180 transition-transform' : 'size-3.5 transition-transform'} />
+                </button>
+              )}
+              <button
+                type="button"
+                className="learning-toggle"
+                aria-expanded={expanded}
+                aria-controls="learning-details"
+                onClick={() => setExpanded((value) => !value)}
+              >
+                {expanded ? '收起学习详情' : '展开学习详情'}
+                <ChevronDown aria-hidden="true" className={expanded ? 'size-3.5 rotate-180 transition-transform' : 'size-3.5 transition-transform'} />
+              </button>
+            </div>
           </div>
 
-          {!!usageOverview?.recent.length && (
-            <details className="mt-3 border-t border-(--stats-line-subtle) pt-2.5 text-xs">
-              <summary className="w-fit cursor-pointer rounded-sm font-semibold text-(--stats-cyan) focus-visible:outline-2 focus-visible:outline-violet-600">查看最近使用的任务</summary>
-              <ul className="mt-2 divide-y divide-(--stats-line-subtle)">
-                {usageOverview.recent.map((item) => (
-                  <li key={item.id} className="flex flex-wrap justify-between gap-x-3 py-2 text-(--stats-secondary)">
-                    <span className="break-all"><strong className="font-semibold text-(--stats-ink)">{referenceModules[item.module] || item.module || '未标记模块'}</strong>
-                      {item.stage && ` · ${item.stage}`}{item.taskId && ` · ${item.taskId}`}
-                    </span>
-                    <time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString('zh-CN')}</time>
-                  </li>
-                ))}
-              </ul>
-            </details>
+          {recentOpen && !!usageOverview?.recent.length && (
+            <ul className="mt-3 divide-y divide-(--stats-line-subtle) rounded-xl border border-(--stats-line-subtle) bg-white/55 px-3.5 text-xs">
+              {usageOverview.recent.map((item) => (
+                <li key={item.id} className="flex flex-wrap justify-between gap-x-3 py-2 text-(--stats-secondary)">
+                  <span className="break-all"><strong className="font-semibold text-(--stats-ink)">{referenceModules[item.module] || item.module || '未标记模块'}</strong>
+                    {item.stage && ` · ${item.stage}`}{item.taskId && ` · ${item.taskId}`}
+                  </span>
+                  <time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString('zh-CN')}</time>
+                </li>
+              ))}
+            </ul>
           )}
         </section>
 

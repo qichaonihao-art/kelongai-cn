@@ -165,7 +165,7 @@
 
 .learning-focus {
   display: grid;
-  grid-template-columns: 29% 45% 26%;
+  grid-template-columns: 24% 52% 24%;
   align-items: center;
 }
 .learning-age { text-align: right; }
@@ -180,25 +180,29 @@
 .learning-age > ul { justify-content: flex-end; margin-top: 12px; }
 .learning-focus .glacier-ribbon {
   width: 100%;
-  height: clamp(198px, 19vw, 242px);
+  height: clamp(260px, 27vw, 340px);
   color: #263584;
-  font-size: clamp(20px, 2vw, 25px);
+  font-size: clamp(24px, 2.5vw, 31px);
+  transition: height 220ms ease;
+}
+.model-learning[data-expanded="true"] .learning-focus .glacier-ribbon {
+  height: clamp(220px, 22vw, 276px);
 }
 .learning-focus .glacier-ribbon canvas {
-  width: 124%;
+  width: 130%;
   max-width: none;
-  mask-image: linear-gradient(to right, transparent, black 19%, black 81%, transparent);
+  mask-image: linear-gradient(to right, transparent, black 17%, black 83%, transparent);
 }
 @media (max-width: 900px) {
-  .learning-focus { grid-template-columns: 1fr 1fr; gap: 12px; }
+  .learning-focus { grid-template-columns: 1fr 1fr; gap: 14px; }
   .learning-focus .glacier-ribbon {
     grid-column: 1 / -1;
     grid-row: 1;
-    width: min(100%, 500px);
-    height: clamp(155px, 46vw, 232px);
+    width: min(100%, 560px);
+    height: clamp(190px, 52vw, 280px);
     justify-self: center;
   }
-  .learning-focus .glacier-ribbon canvas { width: 108%; }
+  .learning-focus .glacier-ribbon canvas { width: 112%; }
 }
 @media (max-width: 560px) {
   .learning-focus { grid-template-columns: 1fr; }
@@ -245,6 +249,18 @@
   background: #ffffff;
   border-color: #8fc0ea;
   box-shadow: 0 6px 14px -6px rgba(16, 94, 198, 0.3), inset 0 1px #ffffff;
+}
+.learning-usage-hero .learning-toggle-subtle {
+  background: rgba(255, 255, 255, 0.72);
+  color: var(--stats-secondary);
+  border-color: var(--stats-line);
+  box-shadow: inset 0 1px #ffffff;
+}
+.learning-usage-hero .learning-toggle-subtle:hover {
+  background: #ffffff;
+  color: var(--stats-cyan);
+  border-color: #a6d0f2;
+  box-shadow: 0 4px 10px -6px rgba(16, 94, 198, 0.22), inset 0 1px #ffffff;
 }
 
 /* Full-viewport seamless Glacier canvas (no bottom cut-off box when collapsed) */
