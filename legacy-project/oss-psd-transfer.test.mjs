@@ -1,0 +1,119 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { Readable } from 'node:stream';
+import test from 'node:test';
+import {
+  buildOssSignedDownloadUrl,
+  createBandwidthThrottle,
+  parseByteRange,
+  resolveOssPsdConfig,
+  uploadFileToOss,
+} from './oss-psd-transfer.mjs';
+
+test('resolveOssPsdConfig normalizes region, internal/public endpoints, and disables when incomplete', () => {
+  assert.equal(resolveOssPsdConfig({}), null);
+  const cfg = resolveOssPsdConfig({
+    OSS_ACCESS_KEY_ID: 'ak-id',
+    OSS_ACCESS_KEY_SECRET: 'ak-secret',
+    OSS_BUCKET: 'my-bucket',
+    OSS_REGION: 'cn-hangzhou',
+  });
+  assert.equal(cfg.region, 'oss-cn-hangzhou');
+  assert.equal(cfg.internalOrigin, 'https://my-bucket.oss-cn-hangzhou-internal.aliyuncs.com');
+  assert.equal(cfg.publicOrigin, 'https://my-bucket.oss-cn-hangzhou.aliyuncs.com');
+  assert.equal(cfg.prefix, 'temp-psd');
+  assert.equal(cfg.ttlSeconds, 3600);
+
+  const pubOnly = resolveOssPsdConfig({
+    OSS_ACCESS_KEY_ID: 'ak-id',
+    OSS_ACCESS_KEY_SECRET: 'ak-secret',
+    OSS_BUCKET: 'my-bucket',
+    OSS_REGION: 'oss-cn-beijing',
+    OSS_USE_INTERNAL: '0',
+    OSS_PUBLIC_ENDPOINT: 'cdn.example.com/',
+  });
+  assert.equal(pubOnly.internalOrigin, 'https://cdn.example.com');
+  assert.equal(pubOnly.publicOrigin, 'https://cdn.example.com');
+});
+
+test('buildOssSignedDownloadUrl creates valid OSS V1 signed attachment URL', () => {
+  const cfg = resolveOssPsdConfig({
+    OSS_ACCESS_KEY_ID: 'test-ak',
+    OSS_ACCESS_KEY_SECRET: 'test-secret',
+    OSS_BUCKET: 'kelong-psd',
+    OSS_REGION: 'oss-cn-hangzhou',
+  });
+  const url = new URL(buildOssSignedDownloadUrl(cfg, 'temp-psd/task-9.psd', {
+    filename: 'artwork-9-8K-layers.psd',
+    nowMs: 1_700_000_000_000,
+    ttlSeconds: 1800,
+  }));
+  assert.equal(url.origin, 'https://kelong-psd.oss-cn-hangzhou.aliyuncs.com');
+  assert.equal(url.pathname, '/temp-psd/task-9.psd');
+  assert.equal(url.searchParams.get('OSSAccessKeyId'), 'test-ak');
+  assert.equal(url.searchParams.get('Expires'), String(1_700_000_000 + 1800));
+  assert.equal(url.searchParams.get('response-content-disposition'), 'attachment; filename="artwork-9-8K-layers.psd"');
+  assert.ok(url.searchParams.get('Signature'));
+});
+
+test('uploadFileToOss uses internal endpoint first and falls back to public endpoint on network error', async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'oss-psd-test-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const filePath = path.join(dir, 'artwork.psd');
+  await writeFile(filePath, Buffer.alloc(1024, 7));
+
+  const cfg = resolveOssPsdConfig({
+    OSS_ACCESS_KEY_ID: 'ak',
+    OSS_ACCESS_KEY_SECRET: 'secret',
+    OSS_BUCKET: 'bucket-a',
+    OSS_REGION: 'oss-cn-hangzhou',
+  });
+
+  const attempted = [];
+  const res = await uploadFileToOss(cfg, {
+    filePath,
+    objectKey: 'temp-psd/test.psd',
+    fetchImpl: async (url, init) => {
+      attempted.push({ url: String(url), method: init.method, auth: init.headers.Authorization, len: init.headers['Content-Length'] });
+      if (String(url).includes('-internal.')) throw new TypeError('fetch failed');
+      return new Response('', { status: 200 });
+    },
+  });
+  assert.equal(attempted.length, 2);
+  assert.match(attempted[0].url, /-internal\.aliyuncs\.com\/temp-psd\/test\.psd$/);
+  assert.match(attempted[1].url, /bucket-a\.oss-cn-hangzhou\.aliyuncs\.com\/temp-psd\/test\.psd$/);
+  assert.match(attempted[0].auth, /^OSS ak:/);
+  assert.equal(attempted[0].len, '1024');
+  assert.equal(res.via, 'public');
+  assert.equal(res.size, 1024);
+});
+
+test('parseByteRange handles valid, open-ended, suffix, and invalid ranges', () => {
+  assert.equal(parseByteRange('', 1000), null);
+  assert.deepEqual(parseByteRange('bytes=0-99', 1000), { start: 0, end: 99, length: 100 });
+  assert.deepEqual(parseByteRange('bytes=500-', 1000), { start: 500, end: 999, length: 500 });
+  assert.deepEqual(parseByteRange('bytes=500-5000', 1000), { start: 500, end: 999, length: 500 });
+  assert.deepEqual(parseByteRange('bytes=-200', 1000), { start: 800, end: 999, length: 200 });
+  assert.deepEqual(parseByteRange('bytes=1000-1200', 1000), { invalid: true });
+  assert.deepEqual(parseByteRange('bytes=300-200', 1000), { invalid: true });
+  assert.deepEqual(parseByteRange('items=0-10', 1000), { invalid: true });
+  assert.equal(parseByteRange('bytes=0-10, 20-30', 1000), null);
+});
+
+test('createBandwidthThrottle preserves data integrity and paces throughput', async () => {
+  assert.equal(createBandwidthThrottle(0), null);
+  const payload = Buffer.alloc(48 * 1024, 0x5a);
+  const throttle = createBandwidthThrottle(256 * 1024); // 256 KB/s -> ~187ms for 48 KB
+  const started = Date.now();
+  const chunks = [];
+  for await (const chunk of Readable.from([payload]).pipe(throttle)) {
+    chunks.push(chunk);
+  }
+  const elapsed = Date.now() - started;
+  const out = Buffer.concat(chunks);
+  assert.equal(out.length, payload.length);
+  assert.ok(out.equals(payload));
+  assert.ok(elapsed >= 120, `expected throttled duration >= 120ms, got ${elapsed}ms`);
+});

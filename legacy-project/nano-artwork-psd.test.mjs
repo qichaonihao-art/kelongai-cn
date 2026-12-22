@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import test from 'node:test';
+import { inflateSync } from 'node:zlib';
 import { prepareArtworkPsd } from './nano-artwork-psd.mjs';
 import { planNanoImage } from './nano-banana-image.mjs';
 
@@ -37,6 +38,16 @@ function pixelFromPackBits(packed, index) {
     }
   }
   throw new Error('RLE row did not provide the expected pixel');
+}
+
+function pixelFromZipPrediction(compressed, rowWidth, rowIndex, colIndex) {
+  const raw = inflateSync(compressed);
+  const start = rowIndex * rowWidth;
+  let value = 0;
+  for (let x = 0; x <= colIndex; x++) {
+    value = (value + raw[start + x]) & 0xff;
+  }
+  return value;
 }
 
 test('native PSD preserves original foreground pixels and writes an independent text layer', async () => {
@@ -86,29 +97,40 @@ test('native PSD preserves original foreground pixels and writes an independent 
     }
     assert.deepEqual(layers[0].box, [4, 4, 7, 8]);
     const expected = [[0, 220, 200, 200], originalPixel, background];
-    for (const [index, { box: [top, left, bottom], lengths }] of layers.entries()) {
+    for (const [index, { box: [top, left, bottom, right], lengths }] of layers.entries()) {
       const testRow = index ? testY - top : 0;
       const testColumn = index ? testX - left : 0;
-      const table = Buffer.alloc(2 + (bottom - top) * 2);
+      const rowWidth = right - left;
       const values = [];
       for (const length of lengths) {
-        await file.read(table, 0, table.length, position);
-        assert.equal(table.readUInt16BE(0), 1);
-        let rowPosition = position + table.length;
-        for (let y = 0; y < testRow; y++) rowPosition += table.readUInt16BE(2 + y * 2);
-        const bytes = Buffer.alloc(table.readUInt16BE(2 + testRow * 2));
-        await file.read(bytes, 0, bytes.length, rowPosition);
-        values.push(pixelFromPackBits(bytes, testColumn));
+        const channelData = Buffer.alloc(length);
+        await file.read(channelData, 0, length, position);
+        assert.equal(channelData.readUInt16BE(0), 3, 'layer channel should use ZIP with prediction');
+        values.push(pixelFromZipPrediction(channelData.subarray(2), rowWidth, testRow, testColumn));
         position += length;
       }
       assert.deepEqual(values, expected[index]);
     }
     const mergedStart = 38 + header.readUInt32BE(34);
-    const pixels = width * height;
-    const sample = Buffer.alloc(1);
-    for (const [band, value] of originalPixel.entries()) {
-      await file.read(sample, 0, 1, mergedStart + 2 + band * pixels + testY * width + testX);
-      assert.equal(sample[0], value);
+    const mergedComp = Buffer.alloc(2);
+    await file.read(mergedComp, 0, 2, mergedStart);
+    assert.equal(mergedComp.readUInt16BE(0), 1, 'merged image data should use RLE compression');
+    const rowTableBytes = 4 * height * 2;
+    const rowTable = Buffer.alloc(rowTableBytes);
+    await file.read(rowTable, 0, rowTableBytes, mergedStart + 2);
+    let dataCursor = mergedStart + 2 + rowTableBytes;
+    for (let band = 0; band < 4; band++) {
+      let targetRowOffset = dataCursor;
+      for (let y = 0; y < height; y++) {
+        const len = rowTable.readUInt16BE((band * height + y) * 2);
+        if (y === testY) {
+          const rowBytes = Buffer.alloc(len);
+          await file.read(rowBytes, 0, len, targetRowOffset);
+          assert.equal(pixelFromPackBits(rowBytes, testX), originalPixel[band]);
+        }
+        targetRowOffset += len;
+      }
+      dataCursor = targetRowOffset;
     }
     execFileSync('ffmpeg', ['-v', 'error', '-i', output, '-frames:v', '1', '-f', 'null', '-']);
   } finally {

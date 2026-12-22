@@ -6,7 +6,7 @@ import { once } from 'node:events';
 import { pipeline } from 'node:stream/promises';
 import { Transform } from 'node:stream';
 import { promisify } from 'node:util';
-import { createDeflate, createInflate } from 'node:zlib';
+import { createDeflate } from 'node:zlib';
 import { isMainThread, parentPort, workerData } from 'node:worker_threads';
 
 const exec = promisify(execFile);
@@ -43,19 +43,26 @@ async function decode(file, output, filter) {
     '-frames:v', '1', '-threads', '1', '-pix_fmt', 'rgba', '-f', 'rawvideo', output], { timeout: 120_000 });
 }
 
-function channel(target, rows) {
+function channel(target, { mode = 'zip_pred', rows = 0 } = {}) {
   const file = createWriteStream(target);
-  const stream = rows ? file : createDeflate({ level: 3 });
-  const done = rows ? once(file, 'finish') : pipeline(stream, file);
+  const stream = mode === 'rle' ? file : createDeflate({ level: 5 });
+  const done = mode === 'rle' ? once(file, 'finish') : pipeline(stream, file);
   // Observe errors while rows are still being produced.
   void done.catch(() => {});
-  return { stream, done, target, rowLengths: rows ? Buffer.alloc(rows * 2) : null, row: 0 };
+  return {
+    stream,
+    done,
+    target,
+    mode,
+    rowLengths: mode === 'rle' ? Buffer.alloc(rows * 2) : null,
+    row: 0,
+  };
 }
 
 function makeLayer(directory, index, name, bounds) {
   return {
     name, ...bounds,
-    channels: CHANNELS.map((_, band) => channel(path.join(directory, `layer-${index}-${band}.rle`), bounds.bottom - bounds.top)),
+    channels: CHANNELS.map((_, band) => channel(path.join(directory, `layer-${index}-${band}.zip`), { mode: 'zip_pred' })),
   };
 }
 
@@ -115,11 +122,23 @@ function axisMap(length, reference) {
   });
 }
 
+function predictRow(row) {
+  const predicted = Buffer.allocUnsafe(row.length);
+  if (!row.length) return predicted;
+  predicted[0] = row[0];
+  for (let i = 1; i < row.length; i++) {
+    predicted[i] = (row[i] - row[i - 1]) & 0xff;
+  }
+  return predicted;
+}
+
 async function append(channel, row) {
   let bytes = row;
-  if (channel.rowLengths) {
+  if (channel.mode === 'rle') {
     bytes = packBits(row);
     channel.rowLengths.writeUInt16BE(bytes.length, channel.row++ * 2);
+  } else if (channel.mode === 'zip_pred') {
+    bytes = predictRow(row);
   }
   if (!channel.stream.write(bytes)) await once(channel.stream, 'drain');
 }
@@ -306,7 +325,9 @@ export async function prepareArtworkPsd({ directory, sourceUrl, layerUrls, overl
   }
   const layers = bounds.map((box, index) => makeLayer(directory, index,
     index === 0 ? '背景' : index === plates.length ? '平台文字（像素层）' : `前景 ${index}`, box));
-  const merged = CHANNELS.map((_, band) => channel(path.join(directory, `merged-${band}.zip`)));
+  // Merged Image Data uses RLE (compression=1): universally supported by Photoshop, macOS Preview, and ffmpeg,
+  // while shrinking solid alpha/flat regions dramatically vs raw uncompressed planes.
+  const merged = CHANNELS.map((_, band) => channel(path.join(directory, `merged-${band}.rle`), { mode: 'rle', rows: target.height }));
   const allChannels = [...layers.flatMap(layer => layer.channels), ...merged];
   try {
     const { previews, previewWidth, previewHeight } = await renderChannels({
@@ -330,14 +351,16 @@ export async function prepareArtworkPsd({ directory, sourceUrl, layerUrls, overl
   await unlink(original);
   layers.reverse();
   const packed = await Promise.all(layers.map(async layer => {
-    const sizes = await Promise.all(layer.channels.map(async ({ target: file, rowLengths }) => (await stat(file)).size + rowLengths.length));
+    const sizes = await Promise.all(layer.channels.map(async ({ target: file }) => (await stat(file)).size));
     return { sizes, layer };
   }));
+  const mergedRleSize = (await Promise.all(merged.map(async ({ target: file, rowLengths }) => (await stat(file)).size + rowLengths.length)))
+    .reduce((sum, size) => sum + size, 0);
   const records = packed.map(({ sizes, layer }, index) => layerRecord(layer, index, sizes));
   const layerLength = 2 + records.reduce((sum, record, index) => sum + record.length
     + packed[index].sizes.reduce((total, size) => total + 2 + size, 0), 0);
   const pad = layerLength % 2;
-  if (layerLength + target.width * target.height * 4 > 2_000_000_000) throw new Error('图层超过 PSD 约 2 GB 的容量，请减少分层元素');
+  if (layerLength + mergedRleSize > 2_000_000_000) throw new Error('图层超过 PSD 约 2 GB 的容量，请减少分层元素');
   const header = Buffer.alloc(44);
   header.write('8BPS', 0);
   header.writeUInt16BE(1, 4);
@@ -351,25 +374,19 @@ export async function prepareArtworkPsd({ directory, sourceUrl, layerUrls, overl
   header.writeInt16BE(-layers.length, 42);
 
   const output = path.join(directory, 'artwork.psd');
+  const zipWithPrediction = Buffer.from([0, 3]);
   const rle = Buffer.from([0, 1]);
   await pipeline(async function* () {
     yield header;
     yield* records;
-    for (const layer of layers) for (const { target: file, rowLengths } of layer.channels) {
-      yield rle;
-      yield rowLengths;
+    for (const layer of layers) for (const { target: file } of layer.channels) {
+      yield zipWithPrediction;
       yield* createReadStream(file);
     }
     yield Buffer.alloc(pad + 4);
-    // Uncompressed merged planes also work in previewers without ZIP support.
-    yield Buffer.alloc(2);
-    for (const { target: file } of merged) {
-      const inflater = createInflate();
-      const decoding = pipeline(createReadStream(file), inflater);
-      void decoding.catch(() => {});
-      yield* inflater;
-      await decoding;
-    }
+    yield rle;
+    for (const { rowLengths } of merged) yield rowLengths;
+    for (const { target: file } of merged) yield* createReadStream(file);
   }, createWriteStream(output));
   await Promise.all(allChannels.map(({ target: file }) => unlink(file)));
   return output;

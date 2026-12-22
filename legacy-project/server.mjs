@@ -21,6 +21,7 @@ import { createCopyTransferTemplateStore } from './copy-transfer-templates.mjs';
 import { createRenderQueue, createSpeechCoordinator, speechLog } from './speech-coordination.mjs';
 import { createUsageStatsService, estimateTokensFromText } from './usage-stats.mjs';
 import { replacementProductFromPrompt, validateReplacementPrompt, replacementStructureRule } from './product-replacement.mjs';
+import { buildOssSignedDownloadUrl, createBandwidthThrottle, parseByteRange, resolveOssPsdConfig, uploadFileToOss } from './oss-psd-transfer.mjs';
 import { createServer } from 'node:http';
 import { execFile, spawn } from 'node:child_process';
 import { createReadStream, createWriteStream, existsSync, readFileSync } from 'node:fs';
@@ -7113,20 +7114,37 @@ const NANO_ARTWORK_OVERLAY_DIR = path.join(RUNTIME_STATE_DIR, 'image-artwork-ove
 const nanoArtworkPsdJobs = new Map();
 let nanoArtworkPsdQueue = Promise.resolve();
 const PSD_TTL = 60 * 60 * 1000;
-for (const [key, name, expires] of checkpoints.entries('psd')) {
-  if (!/^nano-artwork-psd-[a-zA-Z0-9]{6}$/.test(name) || !/^\d+$/.test(key)) continue;
-  const directory = path.join(tmpdir(),name);
-  if (!existsSync(path.join(directory,'artwork.psd'))) continue;
+const PSD_DOWNLOAD_MAX_KBPS = Math.max(0, Number(process.env.PSD_DOWNLOAD_MAX_KBPS ?? 512));
+for (const [key, rawValue, expires] of checkpoints.entries('psd')) {
+  if (!/^\d+$/.test(key)) continue;
+  let dirName = rawValue;
+  let ossObjectKey = '';
+  let fileSize = 0;
+  if (typeof rawValue === 'string' && rawValue.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(rawValue);
+      dirName = String(parsed?.dir || '');
+      ossObjectKey = String(parsed?.ossObjectKey || '');
+      fileSize = Number(parsed?.fileSize) || 0;
+    } catch {
+      continue;
+    }
+  }
+  if (!/^nano-artwork-psd-[a-zA-Z0-9]{6}$/.test(dirName)) continue;
+  const directory = path.join(tmpdir(), dirName);
+  const hasLocalPsd = existsSync(path.join(directory, 'artwork.psd'));
+  const hasOssPsd = Boolean(ossObjectKey && resolveOssPsdConfig());
+  if (!hasLocalPsd && !hasOssPsd) continue;
   const id = Number(key);
-  const job = {status:'ready',directory};
-  nanoArtworkPsdJobs.set(id,job);
-  setTimeout(()=>discardNanoArtworkPsd(id,job),Math.max(0,expires-Date.now())).unref();
+  const job = { status: 'ready', directory, ossObjectKey, fileSize, storage: hasOssPsd ? 'oss' : 'local' };
+  nanoArtworkPsdJobs.set(id, job);
+  setTimeout(() => discardNanoArtworkPsd(id, job), Math.max(0, expires - Date.now())).unref();
 }
 
 function discardNanoArtworkPsd(id, job) {
   if (nanoArtworkPsdJobs.get(id) === job) {
     nanoArtworkPsdJobs.delete(id);
-    checkpoints.delete('psd',id);
+    checkpoints.delete('psd', id);
   }
   job.discarded = true;
   if (job.directory && job.status !== 'processing') void rm(job.directory, { recursive: true, force: true }).catch(() => {});
@@ -7159,8 +7177,31 @@ function enqueueNanoArtworkPsd(task) {
         worker.once('error', reject);
         worker.once('exit', code => reject(new Error(`图层打包进程退出（${code}）`)));
       });
+      const psdPath = path.join(job.directory, 'artwork.psd');
+      const psdStat = await stat(psdPath);
+      job.fileSize = psdStat.size;
+      job.storage = 'local';
+      const ossConfig = resolveOssPsdConfig();
+      if (ossConfig && !job.discarded) {
+        try {
+          const objectKey = `${ossConfig.prefix}/task-${task.id}-${path.basename(job.directory)}.psd`;
+          const uploaded = await uploadFileToOss(ossConfig, { filePath: psdPath, objectKey });
+          job.ossObjectKey = uploaded.objectKey;
+          job.storage = 'oss';
+          console.log('[nano-psd] uploaded_to_oss', { taskId: task.id, size: uploaded.size, via: uploaded.via });
+          await unlink(psdPath).catch(() => {});
+        } catch (ossError) {
+          console.warn('[nano-psd] oss_upload_failed_fallback_local', { taskId: task.id, error: ossError?.message || String(ossError) });
+        }
+      }
       job.status = 'ready';
-      if (!job.discarded) checkpoints.put('psd',task.id,path.basename(job.directory),Date.now()+PSD_TTL);
+      if (!job.discarded) {
+        checkpoints.put('psd', task.id, JSON.stringify({
+          dir: path.basename(job.directory),
+          ossObjectKey: job.ossObjectKey || '',
+          fileSize: job.fileSize || 0,
+        }), Date.now() + PSD_TTL);
+      }
     } catch (error) {
       job.status = 'failed';
       job.error = error.message;
@@ -7181,14 +7222,21 @@ async function handleNanoArtworkPsd(req, res, id, url) {
   }
   if (req.method === 'POST') {
     const existing = nanoArtworkPsdJobs.get(id);
-    if (existing?.status === 'ready' && !existsSync(path.join(existing.directory,'artwork.psd'))) discardNanoArtworkPsd(id,existing);
+    const hasOss = Boolean(existing?.ossObjectKey && resolveOssPsdConfig());
+    const hasLocal = Boolean(existing?.directory && existsSync(path.join(existing.directory, 'artwork.psd')));
+    if (existing?.status === 'ready' && !hasOss && !hasLocal) discardNanoArtworkPsd(id, existing);
     enqueueNanoArtworkPsd(task);
   }
   const job = nanoArtworkPsdJobs.get(id);
   const download = url.searchParams.get('download') === '1';
   const preview = url.searchParams.get('preview');
   if (!download && preview === null) {
-    sendJson(res, 200, { status: job?.status || 'idle', error: job?.error });
+    sendJson(res, 200, {
+      status: job?.status || 'idle',
+      error: job?.error,
+      storage: job?.ossObjectKey ? 'oss' : 'local',
+      fileSize: job?.fileSize || 0,
+    });
     return;
   }
   if (job?.status !== 'ready') {
@@ -7200,19 +7248,55 @@ async function handleNanoArtworkPsd(req, res, id, url) {
     sendJson(res, 404, { error: '图层预览不存在' });
     return;
   }
+  const filename = `artwork-${id}-${task.nano.source_resolution || 'HD'}-layers.psd`;
+  if (download && job.ossObjectKey) {
+    const ossConfig = resolveOssPsdConfig();
+    if (ossConfig) {
+      const signedUrl = buildOssSignedDownloadUrl(ossConfig, job.ossObjectKey, { filename });
+      res.writeHead(302, {
+        Location: signedUrl,
+        'Cache-Control': 'private, no-store',
+      });
+      res.end();
+      return;
+    }
+  }
   const file = path.join(job.directory, download ? 'artwork.psd' : `preview-${preview}.png`);
   const info = await stat(file).catch(() => null);
   if (!info) {
     sendJson(res, 404, { error: '导出文件已过期，请重新打包' });
     return;
   }
-  res.writeHead(200, {
+  const range = download ? parseByteRange(req.headers.range, info.size) : null;
+  if (range?.invalid) {
+    res.writeHead(416, {
+      'Content-Range': `bytes */${info.size}`,
+      'Accept-Ranges': 'bytes',
+      'Cache-Control': 'private, no-store',
+    });
+    res.end();
+    return;
+  }
+  const headers = {
     'Content-Type': download ? 'image/vnd.adobe.photoshop' : 'image/png',
-    'Content-Length': info.size,
+    'Content-Length': range ? range.length : info.size,
+    'Accept-Ranges': 'bytes',
     'Cache-Control': 'private, no-store',
-    ...(download ? { 'Content-Disposition': `attachment; filename="artwork-${id}-${task.nano.source_resolution || 'HD'}-layers.psd"` } : {}),
-  });
-  await pipeline(createReadStream(file), res).catch(() => {});
+    ...(range ? { 'Content-Range': `bytes ${range.start}-${range.end}/${info.size}` } : {}),
+    ...(download ? { 'Content-Disposition': `attachment; filename="${filename}"` } : {}),
+  };
+  res.writeHead(range ? 206 : 200, headers);
+  if (req.method === 'HEAD') {
+    res.end();
+    return;
+  }
+  const readStream = createReadStream(file, range ? { start: range.start, end: range.end } : undefined);
+  const throttle = download && PSD_DOWNLOAD_MAX_KBPS > 0 ? createBandwidthThrottle(PSD_DOWNLOAD_MAX_KBPS * 1024) : null;
+  if (throttle) {
+    await pipeline(readStream, throttle, res).catch(() => {});
+  } else {
+    await pipeline(readStream, res).catch(() => {});
+  }
 }
 
 const imagePreviewInFlight = new Map();
@@ -25800,7 +25884,7 @@ function buildBackgroundTasksSummary(deviceId, batchDeviceId = deviceId) {
   }
 
   const artworkPsdMatch = url.pathname.match(/^\/api\/image\/tasks\/(\d+)\/artwork-psd$/);
-  if (artworkPsdMatch && ['GET', 'POST'].includes(req.method)) {
+  if (artworkPsdMatch && ['GET', 'HEAD', 'POST'].includes(req.method)) {
     await handleNanoArtworkPsd(req, res, Number(artworkPsdMatch[1]), url);
     return;
   }

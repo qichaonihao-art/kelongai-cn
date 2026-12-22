@@ -17,7 +17,18 @@ export default function NanoLayerResult({ task }: { task: ImageTask }) {
   return task.nano?.native_layers ? <NativeLayerResult task={task} /> : <LegacyLayerResult task={task} />;
 }
 
-type PsdStatus = { status: 'idle' | 'queued' | 'processing' | 'ready' | 'failed'; error?: string };
+type PsdStatus = {
+  status: 'idle' | 'queued' | 'processing' | 'ready' | 'failed';
+  error?: string;
+  storage?: 'oss' | 'local';
+  fileSize?: number;
+};
+
+function formatPsdSize(bytes?: number) {
+  if (!bytes || bytes <= 0) return '';
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
 
 function NativeLayerResult({ task }: { task: ImageTask }) {
   const url = `/api/image/tasks/${task.id}/artwork-psd`;
@@ -89,7 +100,17 @@ function NativeLayerResult({ task }: { task: ImageTask }) {
             </label>
           ))}
         </fieldset>
-        <a href={url + '?download=1'} download className={button}><Download size={14} />下载 {tier} 分层 PSD</a>
+        <div className="flex flex-wrap items-center gap-2">
+          <a href={url + '?download=1'} download className={button}>
+            <Download size={14} />
+            下载 {tier} 分层 PSD{job.fileSize ? `（${formatPsdSize(job.fileSize)}）` : ''}
+          </a>
+          {job.storage === 'oss' && (
+            <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700">
+              OSS 高速直链
+            </span>
+          )}
+        </div>
       </>}
       {polling && <p role="status" className="inline-flex items-center gap-1.5 text-xs text-indigo-700">
         <Loader2 size={14} className="animate-spin" />{job?.status === 'queued' ? '高清 PSD 排队中…' : '正在从原图提取像素并打包 PSD…'}
