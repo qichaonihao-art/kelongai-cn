@@ -12441,10 +12441,35 @@ async function handleLocalEditorSubtitleAlign(req, res) {
       const contextText = readValue(form.contextText).slice(0, 4000);
       const deadline = Date.now() + SUBTITLE_ALIGN_TOTAL_TIMEOUT_MS;
       const publicBaseUrl = resolvePublicBaseUrl(req);
-      const audioUrl = publicBaseUrl ? `${publicBaseUrl}/uploads/${encodeURIComponent(path.basename(audioPath))}` : '';
+      const fallbackAudioUrl = publicBaseUrl ? `${publicBaseUrl}/uploads/${encodeURIComponent(path.basename(audioPath))}` : '';
+      let audioUrl = fallbackAudioUrl;
+      let ossAudioConfig = null;
+      let ossAudioObjectKey = '';
+      if (readValue(SERVER_CONFIG.volcAsrApiKey)) {
+        const ossConfig = resolveOssPsdConfig();
+        if (ossConfig) {
+          try {
+            const uploaded = await uploadFileToOss(ossConfig, {
+              filePath: audioPath,
+              objectKey: `${ossConfig.prefix}/asr/${path.basename(audioPath)}`,
+              contentType: 'audio/wav',
+              timeoutMs: 15_000,
+            });
+            ossAudioConfig = ossConfig;
+            ossAudioObjectKey = uploaded.objectKey;
+            audioUrl = buildOssSignedInlineUrl(ossConfig, uploaded.objectKey, { ttlSeconds: 900, quantizeSeconds: 1 });
+          } catch (ossError) {
+            console.warn('[subtitle align] oss_audio_upload_failed_fallback_local', {
+              requestId,
+              error: ossError?.message || String(ossError),
+            });
+          }
+        }
+      }
       let sentences;
       let volcFallbackReason = '';
       let volcWaitMs = 0;
+      try {
       if (readValue(SERVER_CONFIG.volcAsrApiKey) && audioUrl) {
         try {
           sentences = await transcribeAudioWithVolcWordTimestamps({
@@ -12500,6 +12525,11 @@ async function handleLocalEditorSubtitleAlign(req, res) {
       speechEvents.record({ resource: 'subtitle', source: 'editor', job: requestId, action: 'alignment',
         status: 'ok', asrEngine, fallbackCode, ...(fallbackDetail ? { fallbackDetail } : {}), ms: Date.now() - started });
       sendJson(res, 200, { ok: true, transcript, sentences, asrEngine, volcFallbackReason });
+      } finally {
+        if (ossAudioConfig && ossAudioObjectKey) {
+          void deleteOssObject(ossAudioConfig, ossAudioObjectKey).catch(() => {});
+        }
+      }
     } finally {
       await unlink(audioPath).catch(() => {});
     }
