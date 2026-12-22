@@ -10,7 +10,7 @@ const dryRun = args.has('--dry-run');
 
 const runtimeStateDir = path.resolve(process.env.RUNTIME_STATE_DIR || path.join(process.cwd(), 'runtime-state'));
 const videoLibraryDir = path.resolve(process.env.VIDEO_LIBRARY_DIR || path.join(path.dirname(runtimeStateDir), 'kelongai-media', 'video-library'));
-const dbPath = path.join(runtimeStateDir, 'collection.sqlite');
+const dbPath = path.join(runtimeStateDir, 'collection.db');
 
 const mediaConfig = resolveOssMediaConfig();
 if (!mediaConfig) {

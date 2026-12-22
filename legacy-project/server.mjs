@@ -4378,6 +4378,13 @@ async function ensureVideoLibraryPreview(rowOrItem) {
   const sourceExtension = path.extname(row.stored_name || '').toLowerCase();
   if (!['.mp4', '.m4v', '.mov'].includes(sourceExtension)) return sourcePath;
 
+  // When permanent OSS media storage is enabled, standard MP4/M4V originals stream directly at full quality
+  // from OSS without burning ECS CPU to transcode a degraded preview copy.
+  if (resolveOssMediaConfig() && ['.mp4', '.m4v'].includes(sourceExtension)) {
+    scheduleVideoLibraryOssOffload(row.id);
+    return sourcePath;
+  }
+
   const previewPath = path.join(VIDEO_LIBRARY_DIR, getVideoLibraryPreviewName(row));
   if (existsSync(previewPath)) return previewPath;
   if (videoLibraryPreviewPromises.has(previewPath)) {
@@ -4929,6 +4936,8 @@ async function offloadVideoLibraryOriginalToOss(itemId) {
   if (existingOrigKey && existingPreviewKey) return { offloaded: false, reason: 'already_offloaded' };
 
   const sourcePath = path.join(VIDEO_LIBRARY_DIR, row.stored_name);
+  const sourceExtension = path.extname(row.stored_name || '').toLowerCase();
+  const isBrowserNativeVideo = ['.mp4', '.m4v', '.webm'].includes(sourceExtension);
   const previewName = getVideoLibraryPreviewName(row);
   const previewPath = path.join(VIDEO_LIBRARY_DIR, previewName);
   if (!existsSync(path.join(VIDEO_LIBRARY_DIR, getVideoLibraryThumbnailName(row))) && existsSync(sourcePath)) {
@@ -4941,7 +4950,7 @@ async function offloadVideoLibraryOriginalToOss(itemId) {
   let freedBytes = 0;
   let via = '';
 
-  if (!nextOrigKey && existsSync(sourcePath) && (existsSync(previewPath) || nextPreviewKey)) {
+  if (!nextOrigKey && existsSync(sourcePath) && (isBrowserNativeVideo || existsSync(previewPath) || nextPreviewKey)) {
     const localStat = await stat(sourcePath);
     const objectKey = `${mediaConfig.prefix}/${row.stored_name}`;
     const contentType = normalizeVideoLibraryMimeType(row.stored_name, row.mime_type) || 'video/mp4';
@@ -5081,9 +5090,16 @@ async function handleVideoLibraryFile(req, res, id, url) {
         res.end();
         return;
       }
-      if (wantsFastPreview && permanentPreviewKey) {
-        const signedUrl = buildOssSignedInlineUrl(mediaConfig, permanentPreviewKey, { ttlSeconds: 7200, quantizeSeconds: 3600 });
-        res.writeHead(302, { Location: signedUrl, 'Cache-Control': 'private, max-age=1800', 'X-Video-Library-Variant': 'preview' });
+      if (wantsFastPreview && (permanentOssKey || permanentPreviewKey)) {
+        const sourceExt = path.extname(row.stored_name || '').toLowerCase();
+        const preferOriginal = Boolean(permanentOssKey && ['.mp4', '.m4v', '.webm'].includes(sourceExt));
+        const targetKey = preferOriginal ? permanentOssKey : (permanentPreviewKey || permanentOssKey);
+        const signedUrl = buildOssSignedInlineUrl(mediaConfig, targetKey, { ttlSeconds: 7200, quantizeSeconds: 3600 });
+        res.writeHead(302, {
+          Location: signedUrl,
+          'Cache-Control': 'private, max-age=1800',
+          'X-Video-Library-Variant': preferOriginal ? 'original' : 'preview',
+        });
         res.end();
         return;
       }
