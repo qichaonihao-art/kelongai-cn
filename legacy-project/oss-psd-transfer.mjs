@@ -53,11 +53,15 @@ function signOssV1(secret, stringToSign) {
   return createHmac('sha1', secret).update(stringToSign, 'utf8').digest('base64');
 }
 
-export function buildOssSignedDownloadUrl(config, objectKey, { filename = 'artwork.psd', nowMs = Date.now(), ttlSeconds } = {}) {
+export function buildOssSignedDownloadUrl(config, objectKey, { filename = 'artwork.psd', fallbackFilename = '', nowMs = Date.now(), ttlSeconds } = {}) {
   const key = String(objectKey || '').replace(/^\/+/, '');
-  const safeName = String(filename || 'artwork.psd').replace(/["\\\r\n]/g, '_');
+  const rawName = String(filename || 'artwork.psd').replace(/["\\\r\n]/g, '_');
+  const isAscii = /^[\x20-\x7e]+$/.test(rawName);
+  const safeFallback = String(fallbackFilename || (isAscii ? rawName : 'download.bin')).replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_');
   const expires = Math.floor(nowMs / 1000) + Math.max(60, Number(ttlSeconds) || config.ttlSeconds || 3600);
-  const disposition = `attachment; filename="${safeName}"`;
+  const disposition = isAscii
+    ? `attachment; filename="${rawName}"`
+    : `attachment; filename="${safeFallback}"; filename*=UTF-8''${encodeURIComponent(rawName)}`;
   const canonicalResource = `/${config.bucket}/${key}?response-content-disposition=${disposition}`;
   const stringToSign = `GET\n\n\n${expires}\n${canonicalResource}`;
   const signature = signOssV1(config.accessKeySecret, stringToSign);

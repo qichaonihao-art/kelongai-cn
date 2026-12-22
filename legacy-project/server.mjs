@@ -4818,6 +4818,47 @@ function parseVideoLibraryByteRange(rangeHeader, fileSize) {
   };
 }
 
+const VIDEO_LIBRARY_OSS_CACHE_TTL_MS = 18 * 60 * 60 * 1000;
+const videoLibraryOssCache = new Map();
+const videoLibraryOssUploads = new Map();
+
+async function ensureVideoLibraryOssObject(row, filePath, etagBase, contentType) {
+  const ossConfig = resolveOssPsdConfig();
+  if (!ossConfig) return null;
+  const cacheKey = `${Number(row.id)}:${etagBase}`;
+  const cached = videoLibraryOssCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) return cached.objectKey;
+  if (videoLibraryOssUploads.has(cacheKey)) return videoLibraryOssUploads.get(cacheKey);
+
+  const ext = getVideoLibraryExtension(row.stored_name, row.mime_type) || '.mp4';
+  const shortTag = createHash('sha1').update(cacheKey).digest('hex').slice(0, 12);
+  const objectKey = `${ossConfig.prefix}/video-library/v-${Number(row.id)}-${shortTag}${ext}`;
+
+  const task = (async () => {
+    try {
+      const uploaded = await uploadFileToOss(ossConfig, {
+        filePath,
+        objectKey,
+        contentType: contentType || 'video/mp4',
+      });
+      videoLibraryOssCache.set(cacheKey, { objectKey: uploaded.objectKey, expiresAt: Date.now() + VIDEO_LIBRARY_OSS_CACHE_TTL_MS });
+      if (videoLibraryOssCache.size > 1000) {
+        const oldest = videoLibraryOssCache.keys().next().value;
+        if (oldest) videoLibraryOssCache.delete(oldest);
+      }
+      console.log('[video-library] uploaded_to_oss', { id: Number(row.id), size: uploaded.size, via: uploaded.via });
+      return uploaded.objectKey;
+    } catch (error) {
+      console.warn('[video-library] oss_upload_failed_fallback_local', { id: Number(row.id), error: error?.message || String(error) });
+      return null;
+    } finally {
+      videoLibraryOssUploads.delete(cacheKey);
+    }
+  })();
+  videoLibraryOssUploads.set(cacheKey, task);
+  return task;
+}
+
 async function handleVideoLibraryFile(req, res, id, url) {
   try {
     const db = getCollectionDb();
@@ -4839,14 +4880,43 @@ async function handleVideoLibraryFile(req, res, id, url) {
     const info = await stat(filePath);
     const range = req.headers.range;
     const asAttachment = url.searchParams.get('download') === '1';
+    const wantsJson = url.searchParams.get('format') === 'json';
+    const forceDirect = url.searchParams.get('direct') === '1';
     const downloadName = getVideoLibraryDownloadName(row);
     const encodedFilename = encodeURIComponent(downloadName);
     const fallbackFilename = `video-${Number(row.id)}${getVideoLibraryExtension(row.stored_name, row.mime_type)}`;
     const etagBase = readValue(row.sha256) || `${Number(row.id)}-${info.size}`;
+    const contentType = usesReadyPreview ? 'video/mp4' : (normalizeVideoLibraryMimeType(row.stored_name, row.mime_type) || 'video/mp4');
+
+    if (asAttachment && req.method === 'GET' && !forceDirect) {
+      const ossConfig = resolveOssPsdConfig();
+      const objectKey = ossConfig ? await ensureVideoLibraryOssObject(row, filePath, etagBase, contentType) : null;
+      if (ossConfig && objectKey) {
+        const signedUrl = buildOssSignedDownloadUrl(ossConfig, objectKey, {
+          filename: downloadName,
+          fallbackFilename,
+        });
+        if (wantsJson) {
+          sendJson(res, 200, { ok: true, storage: 'oss', url: signedUrl });
+          return;
+        }
+        res.writeHead(302, {
+          Location: signedUrl,
+          'Cache-Control': 'private, no-store',
+        });
+        res.end();
+        return;
+      }
+      if (wantsJson) {
+        sendJson(res, 200, { ok: true, storage: 'local', url: `${url.pathname}?download=1&direct=1` });
+        return;
+      }
+    }
+
     const etag = `"${etagBase}${usesReadyPreview ? '-preview' : ''}"`;
     const headers = {
       'Accept-Ranges': 'bytes',
-      'Content-Type': usesReadyPreview ? 'video/mp4' : (normalizeVideoLibraryMimeType(row.stored_name, row.mime_type) || 'video/mp4'),
+      'Content-Type': contentType,
       'Content-Disposition': `${asAttachment ? 'attachment' : 'inline'}; filename="${fallbackFilename}"; filename*=UTF-8''${encodedFilename}`,
       'Cache-Control': wantsFastPreview && !usesReadyPreview ? 'private, no-store' : 'private, max-age=31536000, immutable',
       'ETag': etag,

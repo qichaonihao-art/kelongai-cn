@@ -252,7 +252,29 @@ export async function downloadVideoLibraryItemLocally(input: {
   let created = false;
   let videoComplete = false;
   try {
-    const response = await fetch(item.downloadUrl, { credentials: 'include', signal });
+    let response: Response | null = null;
+    try {
+      const separator = item.downloadUrl.includes('?') ? '&' : '?';
+      const metaRes = await fetch(`${item.downloadUrl}${separator}format=json`, { credentials: 'include', signal });
+      if (metaRes.ok) {
+        const meta = await metaRes.json().catch(() => null) as { storage?: string; url?: string } | null;
+        if (meta?.storage === 'oss' && typeof meta.url === 'string' && meta.url) {
+          try {
+            const ossRes = await fetch(meta.url, { credentials: 'omit', signal });
+            if (ossRes.ok && ossRes.body) response = ossRes;
+          } catch (ossErr) {
+            if (signal?.aborted) throw ossErr;
+            // OSS CORS not configured or transient error: fall back smoothly to direct server download.
+          }
+        }
+      }
+    } catch (metaErr) {
+      if (signal?.aborted) throw metaErr;
+    }
+    if (!response) {
+      const separator = item.downloadUrl.includes('?') ? '&' : '?';
+      response = await fetch(`${item.downloadUrl}${separator}direct=1`, { credentials: 'include', signal });
+    }
     if (!response.ok) {
       const payload = await response.json().catch(() => null);
       throw new Error(typeof payload?.error === 'string' ? payload.error : `下载失败（HTTP ${response.status}）`);

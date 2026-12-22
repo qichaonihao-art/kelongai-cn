@@ -56,6 +56,18 @@ test('buildOssSignedDownloadUrl creates valid OSS V1 signed attachment URL', () 
   assert.equal(url.searchParams.get('Expires'), String(1_700_000_000 + 1800));
   assert.equal(url.searchParams.get('response-content-disposition'), 'attachment; filename="artwork-9-8K-layers.psd"');
   assert.ok(url.searchParams.get('Signature'));
+
+  const cnUrl = new URL(buildOssSignedDownloadUrl(cfg, 'temp-psd/video-library/v-1.mp4', {
+    filename: '财神摆件-客厅.mp4',
+    fallbackFilename: 'video-1.mp4',
+    nowMs: 1_700_000_000_000,
+    ttlSeconds: 1800,
+  }));
+  assert.equal(
+    cnUrl.searchParams.get('response-content-disposition'),
+    `attachment; filename="video-1.mp4"; filename*=UTF-8''${encodeURIComponent('财神摆件-客厅.mp4')}`
+  );
+  assert.ok(cnUrl.searchParams.get('Signature'));
 });
 
 test('uploadFileToOss uses internal endpoint first and falls back to public endpoint on network error', async (t) => {
