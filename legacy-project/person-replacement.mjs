@@ -560,6 +560,24 @@ export function createPersonReplacementService(deps) {
     try {
       const destination = filePath(job, name);
       const info = await stat(destination);
+      const reqUrl = new URL(req.url || '/', 'http://localhost');
+      if (
+        req.method === 'GET'
+        && typeof deps.resolveOssMediaUrl === 'function'
+        && reqUrl.searchParams.get('direct') !== '1'
+      ) {
+        const signedUrl = await deps.resolveOssMediaUrl({
+          job,
+          name,
+          filePath: destination,
+          asDownload: reqUrl.searchParams.get('download') === '1',
+        }).catch(() => '');
+        if (signedUrl) {
+          res.writeHead(302, { Location: signedUrl, 'Cache-Control': 'private, no-store' });
+          res.end();
+          return;
+        }
+      }
       let start = 0, end = info.size - 1;
       const range = req.headers.range;
       if (range) {
@@ -577,6 +595,45 @@ export function createPersonReplacementService(deps) {
       else { const stream = createReadStream(destination, { start, end }); stream.on('data', countBytes); stream.on('error', () => res.destroy()); res.on('close', () => stream.destroy()); stream.pipe(res); }
     } catch { if (!res.headersSent) res.writeHead(404); res.end(); }
   }
+  const INTERMEDIATE_MEDIA_FILES = ['input.mp4', 'masked.mp4', 'generated.mp4', 'product-padded.png'];
+  let pruneTimer;
+  let pruneInterval;
+
+  async function pruneExpiredMedia({
+    retentionDays = Math.max(1, Number(process.env.PERSON_REPLACEMENT_RETENTION_DAYS) || 14),
+    intermediateDays = Math.max(1, Number(process.env.PERSON_REPLACEMENT_INTERMEDIATE_DAYS) || 3),
+    nowMs = Date.now(),
+  } = {}) {
+    const retentionMs = retentionDays * 24 * 60 * 60 * 1000;
+    const intermediateMs = intermediateDays * 24 * 60 * 60 * 1000;
+    const rows = db().prepare('SELECT id, data FROM person_replacement_jobs').all();
+    let prunedJobs = 0;
+    let prunedIntermediates = 0;
+    for (const row of rows) {
+      let job;
+      try { job = JSON.parse(row.data); } catch { continue; }
+      if (!job || !['completed', 'failed'].includes(job.stage) || job.mediaPrunedAt) continue;
+      const settledAt = Number(job.finishedAt || job.updatedAt || job.createdAt || 0);
+      if (!settledAt) continue;
+      const age = nowMs - settledAt;
+      if (age >= retentionMs) {
+        await rm(path.join(root, job.id), { recursive: true, force: true }).catch(() => {});
+        save(job, { mediaPrunedAt: nowMs });
+        prunedJobs++;
+      } else if (job.stage === 'completed' && age >= intermediateMs && !job.intermediatesPrunedAt) {
+        for (const name of INTERMEDIATE_MEDIA_FILES) {
+          await rm(filePath(job, name), { force: true }).catch(() => {});
+        }
+        save(job, { intermediatesPrunedAt: nowMs });
+        prunedIntermediates++;
+      }
+    }
+    if (prunedJobs || prunedIntermediates) {
+      console.log('[person-replacement] pruned_expired_media', { prunedJobs, prunedIntermediates, retentionDays, intermediateDays });
+    }
+    return { prunedJobs, prunedIntermediates };
+  }
+
   return { create, acceptCallback, recoverTask, get: (id, deviceId) => view(owned(get(id), deviceId)),
     byRequest: (id, deviceId) => {
       const job = byRequest(id);
@@ -586,7 +643,23 @@ export function createPersonReplacementService(deps) {
         if (job && /^[a-zA-Z0-9_-]{16,100}$/.test(id)) db().prepare("UPDATE person_replacement_jobs SET device_id = ? WHERE id = ? AND device_id = ''").run(deviceId, job.id);
       }
       return view(owned(job, deviceId));
-    }, list, retry, media, tick, start: () => schedule(100), stop: () => { clearTimeout(timer); timer = null; },
+    }, list, retry, media, tick, pruneExpiredMedia,
+    start: () => {
+      schedule(100);
+      if (!pruneTimer) {
+        pruneTimer = setTimeout(() => { void pruneExpiredMedia().catch(() => {}); }, 60_000);
+        pruneTimer.unref?.();
+      }
+      if (!pruneInterval) {
+        pruneInterval = setInterval(() => { void pruneExpiredMedia().catch(() => {}); }, 12 * 60 * 60 * 1000);
+        pruneInterval.unref?.();
+      }
+    },
+    stop: () => {
+      clearTimeout(timer); timer = null;
+      clearTimeout(pruneTimer); pruneTimer = null;
+      clearInterval(pruneInterval); pruneInterval = null;
+    },
     markLibrarySaved(id, item, deviceId) { const job = requireOwned(id, deviceId); if (job.stage !== 'completed') throw new Error('视频尚未完成'); save(job, { libraryFolder: item.folderName, libraryItemId: item.id }); },
     async resultFile(id, deviceId) { const job = requireOwned(id, deviceId); if (job.stage !== 'completed') throw new Error('视频尚未完成'); return { path: filePath(job, 'result.mp4'), name: `${job.editVersion === 2 ? '视频编辑' : '人物替换'}-${job.sourceName.replace(/\.[^.]+$/, '')}.mp4`, model: job.model, prompt: job.prompt, createdAt: job.createdAt }; } };
 }

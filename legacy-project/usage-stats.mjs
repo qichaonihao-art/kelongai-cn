@@ -152,6 +152,7 @@ export function buildErrorDiagnostic(message, details = {}) {
 export function normalizeErrorSignature(message, httpStatus = 0) {
   const clean = sanitizeErrorMessage(message);
   // Semantic causes win over the HTTP status used to transport the error.
+  if (/未检测到有效人声|未检测到人声|音轨是否为静音/.test(clean)) return '音频无有效人声或静音';
   if (/模型未返回可核验|修改列表|模型返回了重复|替换无法准确定位/.test(clean)) return '模型修改列表格式或校验异常';
   if (/原素材已过期|纯人声已过期|音轨已过期|预览已过期/.test(clean)) return '临时素材过期或不存在';
   if (/音色.*(?:准备中|准备超时|DEPLOYING)/i.test(clean)) return '音色尚未准备就绪';

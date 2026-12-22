@@ -6,11 +6,19 @@ import { Readable } from 'node:stream';
 import test from 'node:test';
 import {
   buildOssSignedDownloadUrl,
+  buildOssSignedInlineUrl,
   createBandwidthThrottle,
+  deleteOssObject,
+  headOssObject,
   parseByteRange,
+  resolveOssMediaConfig,
   resolveOssPsdConfig,
   uploadFileToOss,
 } from './oss-psd-transfer.mjs';
+import { DatabaseSync } from 'node:sqlite';
+import { existsSync } from 'node:fs';
+import { mkdir } from 'node:fs/promises';
+import { createPersonReplacementService } from './person-replacement.mjs';
 
 test('resolveOssPsdConfig normalizes region, internal/public endpoints, and disables when incomplete', () => {
   assert.equal(resolveOssPsdConfig({}), null);
@@ -68,6 +76,19 @@ test('buildOssSignedDownloadUrl creates valid OSS V1 signed attachment URL', () 
     `attachment; filename="video-1.mp4"; filename*=UTF-8''${encodeURIComponent('财神摆件-客厅.mp4')}`
   );
   assert.ok(cnUrl.searchParams.get('Signature'));
+
+  const inlineA = buildOssSignedInlineUrl(cfg, 'video-library/previews/a.preview-v2.mp4', {
+    nowMs: 1_700_000_100_000,
+    ttlSeconds: 7200,
+    quantizeSeconds: 3600,
+  });
+  const inlineB = buildOssSignedInlineUrl(cfg, 'video-library/previews/a.preview-v2.mp4', {
+    nowMs: 1_700_000_500_000,
+    ttlSeconds: 7200,
+    quantizeSeconds: 3600,
+  });
+  assert.equal(inlineA, inlineB, 'quantized inline preview URLs in same window should be identical for browser cache hits');
+  assert.equal(new URL(inlineA).searchParams.get('response-content-disposition'), null);
 });
 
 test('uploadFileToOss uses internal endpoint first and falls back to public endpoint on network error', async (t) => {
@@ -128,4 +149,87 @@ test('createBandwidthThrottle preserves data integrity and paces throughput', as
   assert.equal(out.length, payload.length);
   assert.ok(out.equals(payload));
   assert.ok(elapsed >= 120, `expected throttled duration >= 120ms, got ${elapsed}ms`);
+});
+
+test('resolveOssMediaConfig uses permanent video-library prefix and supports head/delete verification', async () => {
+  const cfg = resolveOssMediaConfig({
+    OSS_ACCESS_KEY_ID: 'ak',
+    OSS_ACCESS_KEY_SECRET: 'secret',
+    OSS_BUCKET: 'kelongai-psd-temp',
+    OSS_REGION: 'oss-cn-wulanchabu',
+  });
+  assert.equal(cfg.prefix, 'video-library');
+  assert.equal(resolveOssMediaConfig({
+    OSS_ACCESS_KEY_ID: 'ak',
+    OSS_ACCESS_KEY_SECRET: 'secret',
+    OSS_BUCKET: 'kelongai-psd-temp',
+    OSS_REGION: 'oss-cn-wulanchabu',
+    OSS_VIDEO_LIBRARY_PERMANENT: '0',
+  }), null);
+
+  const headOk = await headOssObject(cfg, 'video-library/v1.mp4', {
+    fetchImpl: async (url, init) => {
+      assert.equal(init.method, 'HEAD');
+      assert.match(String(url), /video-library\/v1\.mp4$/);
+      return new Response('', { status: 200, headers: { 'content-length': '204800', etag: '"abc"' } });
+    },
+  });
+  assert.deepEqual(headOk, { exists: true, size: 204800, etag: '"abc"' });
+
+  const headMissing = await headOssObject(cfg, 'video-library/missing.mp4', {
+    fetchImpl: async () => new Response('', { status: 404 }),
+  });
+  assert.deepEqual(headMissing, { exists: false, size: 0 });
+
+  const deleted = await deleteOssObject(cfg, 'video-library/v1.mp4', {
+    fetchImpl: async (_url, init) => {
+      assert.equal(init.method, 'DELETE');
+      return new Response(null, { status: 204 });
+    },
+  });
+  assert.equal(deleted, true);
+});
+
+test('person-replacement pruneExpiredMedia cleans intermediates at 3d and full folders at 14d while sparing active jobs', async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'pr-prune-test-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+
+  const svc = createPersonReplacementService({
+    getDb: () => db,
+    root: dir,
+    probe: async () => ({}),
+    exec: async () => ({}),
+    getConfig: () => ({}),
+    fetchTask: async () => ({}),
+  });
+  // Trigger table creation
+  svc.list('dev1');
+
+  const now = Date.now();
+  const day = 24 * 60 * 60 * 1000;
+  const seedJob = async (id, stage, ageDays, files) => {
+    const jobDir = path.join(dir, id);
+    await mkdir(jobDir, { recursive: true });
+    for (const f of files) await writeFile(path.join(jobDir, f), 'data');
+    const ts = now - ageDays * day;
+    db.prepare('INSERT INTO person_replacement_jobs (id, request_id, device_id, data) VALUES (?, ?, ?, ?)')
+      .run(id, `req-${id}`, 'dev1', JSON.stringify({ id, stage, createdAt: ts, updatedAt: ts, finishedAt: ts }));
+  };
+
+  await seedJob('old-done', 'completed', 20, ['source.mp4', 'masked.mp4', 'result.mp4']);
+  await seedJob('mid-done', 'completed', 5, ['source.mp4', 'masked.mp4', 'generated.mp4', 'result.mp4']);
+  await seedJob('fresh-done', 'completed', 1, ['source.mp4', 'masked.mp4', 'result.mp4']);
+  await seedJob('active-old', 'generating', 20, ['source.mp4', 'masked.mp4']);
+
+  const res = await svc.pruneExpiredMedia({ retentionDays: 14, intermediateDays: 3, nowMs: now });
+  assert.deepEqual(res, { prunedJobs: 1, prunedIntermediates: 1 });
+  assert.equal(existsSync(path.join(dir, 'old-done')), false, '14d+ completed folder should be pruned');
+  assert.equal(existsSync(path.join(dir, 'mid-done', 'masked.mp4')), false, '3d+ intermediate should be pruned');
+  assert.equal(existsSync(path.join(dir, 'mid-done', 'generated.mp4')), false, '3d+ intermediate should be pruned');
+  assert.equal(existsSync(path.join(dir, 'mid-done', 'result.mp4')), true, '3d+ result.mp4 must stay');
+  assert.equal(existsSync(path.join(dir, 'mid-done', 'source.mp4')), true, '3d+ source.mp4 must stay');
+  assert.equal(existsSync(path.join(dir, 'fresh-done', 'masked.mp4')), true, 'recent job must not be touched');
+  assert.equal(existsSync(path.join(dir, 'active-old', 'masked.mp4')), true, 'active job must never be pruned');
 });

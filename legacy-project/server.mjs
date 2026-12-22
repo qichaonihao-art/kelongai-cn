@@ -21,7 +21,7 @@ import { createCopyTransferTemplateStore } from './copy-transfer-templates.mjs';
 import { createRenderQueue, createSpeechCoordinator, speechLog } from './speech-coordination.mjs';
 import { createUsageStatsService, estimateTokensFromText } from './usage-stats.mjs';
 import { replacementProductFromPrompt, validateReplacementPrompt, replacementStructureRule } from './product-replacement.mjs';
-import { buildOssSignedDownloadUrl, createBandwidthThrottle, parseByteRange, resolveOssPsdConfig, uploadFileToOss } from './oss-psd-transfer.mjs';
+import { buildOssSignedDownloadUrl, buildOssSignedInlineUrl, createBandwidthThrottle, deleteOssObject, headOssObject, parseByteRange, resolveOssMediaConfig, resolveOssPsdConfig, uploadFileToOss } from './oss-psd-transfer.mjs';
 import { createServer } from 'node:http';
 import { execFile, spawn } from 'node:child_process';
 import { createReadStream, createWriteStream, existsSync, readFileSync } from 'node:fs';
@@ -44,6 +44,7 @@ import { setVideoLibraryShotRole } from './video-library-shot-role.mjs';
 import { deleteEmptyVideoLibraryFolder } from './video-library-folder-delete.mjs';
 import { renameVideoLibraryFolder } from './video-library-folder-rename.mjs';
 import { normalizeWechatCookie, parseWechatChannelWithYuanbao } from './wechat-channels.mjs';
+import { sanitizeSubtitleCorrections } from './subtitle-correction-validation.mjs';
 
 let usageInsights = null;
 
@@ -1952,6 +1953,40 @@ async function handleClipCleanup(req, res) {
   sendJson(res, 200, { ok: true, deleted: targets.length });
 }
 
+const TEMP_OSS_CACHE_TTL_MS = 18 * 60 * 60 * 1000;
+const tempOssCache = new Map();
+const tempOssUploads = new Map();
+
+async function ensureTempOssObject({ cacheKey, filePath, objectKey, contentType = 'application/octet-stream', logTag = 'oss-temp' }) {
+  const ossConfig = resolveOssPsdConfig();
+  if (!ossConfig) return null;
+  const cached = tempOssCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) return cached.objectKey;
+  if (tempOssUploads.has(cacheKey)) return tempOssUploads.get(cacheKey);
+
+  const task = (async () => {
+    try {
+      const uploaded = await uploadFileToOss(ossConfig, { filePath, objectKey, contentType });
+      tempOssCache.set(cacheKey, { objectKey: uploaded.objectKey, expiresAt: Date.now() + TEMP_OSS_CACHE_TTL_MS });
+      if (tempOssCache.size > 1000) {
+        const oldest = tempOssCache.keys().next().value;
+        if (oldest) tempOssCache.delete(oldest);
+      }
+      console.log(`[${logTag}] uploaded_to_oss`, { objectKey: uploaded.objectKey, size: uploaded.size, via: uploaded.via });
+      return uploaded.objectKey;
+    } catch (error) {
+      console.warn(`[${logTag}] oss_upload_failed_fallback_local`, { objectKey, error: error?.message || String(error) });
+      return null;
+    } finally {
+      tempOssUploads.delete(cacheKey);
+    }
+  })();
+  tempOssUploads.set(cacheKey, task);
+  return task;
+}
+
+const TEMP_MEDIA_OSS_MIN_BYTES = 3 * 1024 * 1024;
+
 async function handlePublicMediaRequest(req, res, requestedFileName) {
   const safeFileName = sanitizeStoredFileName(requestedFileName);
   if (!safeFileName) {
@@ -1978,6 +2013,37 @@ async function handlePublicMediaRequest(req, res, requestedFileName) {
 
     const ext = path.extname(filePath).toLowerCase();
     const contentType = clipSourceMimeTypes.get(safeFileName) || (safeFileName.endsWith('_clip_source') ? 'video/mp4' : (MIME_TYPES[ext] || 'application/octet-stream'));
+    const reqUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+    const isBrowser = /Mozilla|Chrome|Safari|Edge|Firefox/i.test(String(req.headers['user-agent'] || ''));
+    const asDownload = reqUrl.searchParams.get('download') === '1';
+    if (
+      req.method === 'GET'
+      && isBrowser
+      && reqUrl.searchParams.get('direct') !== '1'
+      && info.size >= TEMP_MEDIA_OSS_MIN_BYTES
+      && (ext === '.mp4' || contentType === 'video/mp4')
+      && !safeFileName.includes('_align')
+    ) {
+      const ossConfig = resolveOssPsdConfig();
+      if (ossConfig) {
+        const cacheKey = `temp-media:${safeFileName}:${info.size}:${Math.floor(info.mtimeMs)}`;
+        const objectKey = await ensureTempOssObject({
+          cacheKey,
+          filePath,
+          objectKey: `${ossConfig.prefix}/exports/${safeFileName}`,
+          contentType,
+          logTag: 'temp-media',
+        });
+        if (objectKey) {
+          const signedUrl = asDownload
+            ? buildOssSignedDownloadUrl(ossConfig, objectKey, { filename: safeFileName })
+            : buildOssSignedInlineUrl(ossConfig, objectKey, { ttlSeconds: 3600, quantizeSeconds: 1800 });
+          res.writeHead(302, { Location: signedUrl, 'Cache-Control': 'private, no-store' });
+          res.end();
+          return;
+        }
+      }
+    }
     const rangeHeader = String(req.headers.range || '');
     const baseHeaders = {
       'Content-Type': contentType,
@@ -2237,8 +2303,8 @@ const VOLC_ASR_MAX_CONCURRENT = Math.max(1, Math.min(8, Number(process.env.VOLC_
 const VOLC_ASR_START_GAP_MS = Math.max(0, Math.min(5000, Number(process.env.VOLC_ASR_START_GAP_MS) || 600));
 const ALIYUN_ASR_MAX_CONCURRENT = Math.max(1, Math.min(8, Number(process.env.ALIYUN_ASR_MAX_CONCURRENT) || 3));
 const ALIYUN_ASR_START_GAP_MS = Math.max(0, Math.min(5000, Number(process.env.ALIYUN_ASR_START_GAP_MS) || 400));
-const SUBTITLE_CORRECT_MEDIUM_TIMEOUT_MS = Math.max(15000, Math.min(120000, Number(process.env.SUBTITLE_CORRECT_MEDIUM_TIMEOUT_MS) || 40000));
-const SUBTITLE_CORRECT_LOW_TIMEOUT_MS = Math.max(15000, Math.min(120000, Number(process.env.SUBTITLE_CORRECT_LOW_TIMEOUT_MS) || 25000));
+const SUBTITLE_CORRECT_MEDIUM_TIMEOUT_MS = Math.max(15000, Math.min(120000, Number(process.env.SUBTITLE_CORRECT_MEDIUM_TIMEOUT_MS) || 65000));
+const SUBTITLE_CORRECT_LOW_TIMEOUT_MS = Math.max(15000, Math.min(120000, Number(process.env.SUBTITLE_CORRECT_LOW_TIMEOUT_MS) || 40000));
 
 const speechEvents = speechLog(getCollectionDb);
 const speech = createSpeechCoordinator({
@@ -2523,6 +2589,8 @@ function getCollectionDb() {
       `ALTER TABLE video_library_items ADD COLUMN variant TEXT NOT NULL DEFAULT 'original'`,
       `ALTER TABLE video_library_items ADD COLUMN source_item_id INTEGER`,
       `ALTER TABLE video_library_items ADD COLUMN shot_role INTEGER NOT NULL DEFAULT 0`,
+      `ALTER TABLE video_library_items ADD COLUMN oss_object_key TEXT NOT NULL DEFAULT ''`,
+      `ALTER TABLE video_library_items ADD COLUMN oss_preview_key TEXT NOT NULL DEFAULT ''`,
     ]) {
       try { collectionDb.exec(statement); } catch {}
     }
@@ -3417,12 +3485,21 @@ async function queueVideoEnhancementForLibraryItem(item, { enabled = false, req 
 
 async function handlePublicEnhancementInput(req, res, token) {
   const row = getCollectionDb().prepare(`
-    SELECT e.status, v.stored_name, v.mime_type, v.file_size
+    SELECT e.status, v.stored_name, v.mime_type, v.file_size, v.oss_object_key
     FROM video_enhancement_tasks e JOIN video_library_items v ON v.id = e.source_item_id
     WHERE e.public_token = ? AND e.status NOT IN ('completed', 'failed', 'skipped')
   `).get(String(token || ''));
   if (!row) { sendJson(res, 404, { error: '增强任务素材不存在或已失效' }); return; }
   const filePath = path.join(VIDEO_LIBRARY_DIR, row.stored_name);
+  if (!existsSync(filePath) && row.oss_object_key) {
+    const mediaConfig = resolveOssMediaConfig();
+    if (mediaConfig) {
+      const signedUrl = buildOssSignedDownloadUrl(mediaConfig, row.oss_object_key, { filename: row.stored_name });
+      res.writeHead(302, { Location: signedUrl, 'Cache-Control': 'private, no-store' });
+      res.end();
+      return;
+    }
+  }
   try {
     const info = await stat(filePath);
     const headers = {
@@ -3776,7 +3853,7 @@ function dbUpdateVideoLibraryNote(id, note) {
 
 function dbDeleteVideoLibraryItem(id) {
   const db = getCollectionDb();
-  const row = db.prepare('SELECT id, stored_name, sha256 FROM video_library_items WHERE id = ?').get(Number(id));
+  const row = db.prepare('SELECT id, stored_name, sha256, oss_object_key, oss_preview_key FROM video_library_items WHERE id = ?').get(Number(id));
   if (!row) return null;
   db.prepare('DELETE FROM video_library_items WHERE id = ?').run(Number(id));
   return row;
@@ -3784,11 +3861,18 @@ function dbDeleteVideoLibraryItem(id) {
 
 async function deleteVideoLibraryItemFiles(item) {
   if (!item) return;
+  const mediaConfig = (item.oss_object_key || item.oss_preview_key) ? resolveOssMediaConfig() : null;
   await Promise.all([
     unlink(path.join(VIDEO_LIBRARY_DIR, item.stored_name)).catch(() => {}),
     unlink(path.join(VIDEO_LIBRARY_DIR, getVideoLibraryThumbnailName(item))).catch(() => {}),
     unlink(path.join(VIDEO_LIBRARY_DIR, getVideoLibraryPreviewName(item))).catch(() => {}),
     unlink(path.join(VIDEO_LIBRARY_DIR, getLegacyVideoLibraryPreviewName(item))).catch(() => {}),
+    mediaConfig && item.oss_object_key ? deleteOssObject(mediaConfig, item.oss_object_key).catch((error) => {
+      console.warn('[video-library] oss_delete_failed', { id: item.id, objectKey: item.oss_object_key, error: error?.message || String(error) });
+    }) : Promise.resolve(),
+    mediaConfig && item.oss_preview_key ? deleteOssObject(mediaConfig, item.oss_preview_key).catch((error) => {
+      console.warn('[video-library] oss_preview_delete_failed', { id: item.id, objectKey: item.oss_preview_key, error: error?.message || String(error) });
+    }) : Promise.resolve(),
   ]);
 }
 
@@ -4329,6 +4413,7 @@ async function ensureVideoLibraryPreview(rowOrItem) {
       });
       await rename(temporaryPath, previewPath);
       await unlink(path.join(VIDEO_LIBRARY_DIR, getLegacyVideoLibraryPreviewName(row))).catch(() => {});
+      scheduleVideoLibraryOssOffload(row.id);
       return previewPath;
     } catch (error) {
       await unlink(temporaryPath).catch(() => {});
@@ -4821,6 +4906,104 @@ function parseVideoLibraryByteRange(rangeHeader, fileSize) {
 const VIDEO_LIBRARY_OSS_CACHE_TTL_MS = 18 * 60 * 60 * 1000;
 const videoLibraryOssCache = new Map();
 const videoLibraryOssUploads = new Map();
+const videoLibraryOssOffloadPending = new Set();
+let videoLibraryOssOffloadQueue = Promise.resolve();
+
+function hasActiveVideoEnhancementTask(itemId) {
+  const row = getCollectionDb().prepare(`
+    SELECT id FROM video_enhancement_tasks
+    WHERE source_item_id = ? AND status NOT IN ('completed', 'failed', 'skipped')
+    LIMIT 1
+  `).get(Number(itemId));
+  return Boolean(row);
+}
+
+async function offloadVideoLibraryOriginalToOss(itemId) {
+  const mediaConfig = resolveOssMediaConfig();
+  if (!mediaConfig) return { offloaded: false, reason: 'not_configured' };
+  const db = getCollectionDb();
+  const row = db.prepare('SELECT * FROM video_library_items WHERE id = ?').get(Number(itemId));
+  if (!row) return { offloaded: false, reason: 'missing_item' };
+  const existingOrigKey = readValue(row.oss_object_key);
+  const existingPreviewKey = readValue(row.oss_preview_key);
+  if (existingOrigKey && existingPreviewKey) return { offloaded: false, reason: 'already_offloaded' };
+
+  const sourcePath = path.join(VIDEO_LIBRARY_DIR, row.stored_name);
+  const previewName = getVideoLibraryPreviewName(row);
+  const previewPath = path.join(VIDEO_LIBRARY_DIR, previewName);
+  if (!existsSync(path.join(VIDEO_LIBRARY_DIR, getVideoLibraryThumbnailName(row))) && existsSync(sourcePath)) {
+    await ensureVideoLibraryThumbnail(row).catch(() => {});
+  }
+  if (hasActiveVideoEnhancementTask(row.id)) return { offloaded: false, reason: 'enhancement_active' };
+
+  let nextOrigKey = existingOrigKey;
+  let nextPreviewKey = existingPreviewKey;
+  let freedBytes = 0;
+  let via = '';
+
+  if (!nextOrigKey && existsSync(sourcePath) && (existsSync(previewPath) || nextPreviewKey)) {
+    const localStat = await stat(sourcePath);
+    const objectKey = `${mediaConfig.prefix}/${row.stored_name}`;
+    const contentType = normalizeVideoLibraryMimeType(row.stored_name, row.mime_type) || 'video/mp4';
+    const uploaded = await uploadFileToOss(mediaConfig, { filePath: sourcePath, objectKey, contentType });
+    const verified = await headOssObject(mediaConfig, uploaded.objectKey);
+    if (!verified.exists || verified.size !== localStat.size) {
+      throw new Error(`OSS 原片校验不一致（本地 ${localStat.size}B，远端 ${verified.size}B）`);
+    }
+    nextOrigKey = uploaded.objectKey;
+    via = uploaded.via;
+    db.prepare('UPDATE video_library_items SET oss_object_key = ?, updated_at = unixepoch() WHERE id = ?')
+      .run(nextOrigKey, Number(row.id));
+    if (!hasActiveVideoEnhancementTask(row.id)) {
+      await unlink(sourcePath).catch(() => {});
+      freedBytes += localStat.size;
+    }
+  }
+
+  if (!nextPreviewKey && existsSync(previewPath)) {
+    const previewStat = await stat(previewPath);
+    const previewKey = `${mediaConfig.prefix}/previews/${previewName}`;
+    const uploadedPreview = await uploadFileToOss(mediaConfig, { filePath: previewPath, objectKey: previewKey, contentType: 'video/mp4' });
+    const verifiedPreview = await headOssObject(mediaConfig, uploadedPreview.objectKey);
+    if (!verifiedPreview.exists || verifiedPreview.size !== previewStat.size) {
+      throw new Error(`OSS 预览校验不一致（本地 ${previewStat.size}B，远端 ${verifiedPreview.size}B）`);
+    }
+    nextPreviewKey = uploadedPreview.objectKey;
+    via = via || uploadedPreview.via;
+    db.prepare('UPDATE video_library_items SET oss_preview_key = ?, updated_at = unixepoch() WHERE id = ?')
+      .run(nextPreviewKey, Number(row.id));
+    await unlink(previewPath).catch(() => {});
+    freedBytes += previewStat.size;
+  }
+
+  if (!freedBytes && nextOrigKey === existingOrigKey && nextPreviewKey === existingPreviewKey) {
+    return { offloaded: false, reason: 'nothing_to_offload' };
+  }
+  console.log('[video-library] offloaded_to_oss', {
+    id: Number(row.id),
+    objectKey: nextOrigKey,
+    previewKey: nextPreviewKey,
+    freedBytes,
+    via,
+  });
+  return { offloaded: true, objectKey: nextOrigKey, previewKey: nextPreviewKey, freedBytes, via };
+}
+
+function scheduleVideoLibraryOssOffload(itemId) {
+  const id = Number(itemId);
+  if (!id || !resolveOssMediaConfig() || videoLibraryOssOffloadPending.has(id)) return;
+  videoLibraryOssOffloadPending.add(id);
+  videoLibraryOssOffloadQueue = videoLibraryOssOffloadQueue
+    .then(async () => {
+      try {
+        await offloadVideoLibraryOriginalToOss(id);
+      } catch (error) {
+        console.warn('[video-library] offload_to_oss_failed', { id, error: error?.message || String(error) });
+      } finally {
+        videoLibraryOssOffloadPending.delete(id);
+      }
+    });
+}
 
 async function ensureVideoLibraryOssObject(row, filePath, etagBase, contentType) {
   const ossConfig = resolveOssPsdConfig();
@@ -4870,8 +5053,48 @@ async function handleVideoLibraryFile(req, res, id, url) {
     const wantsFastPreview = url.searchParams.get('preview') === '1' && url.searchParams.get('download') !== '1';
     const sourcePath = path.join(VIDEO_LIBRARY_DIR, row.stored_name);
     const previewPath = path.join(VIDEO_LIBRARY_DIR, getVideoLibraryPreviewName(row));
+    const permanentOssKey = readValue(row.oss_object_key);
+    const permanentPreviewKey = readValue(row.oss_preview_key);
+    const mediaConfig = (permanentOssKey || permanentPreviewKey) ? resolveOssMediaConfig() : null;
     // Never hold a browser connection while a derivative waits in the media queue.
     const usesReadyPreview = wantsFastPreview && existsSync(previewPath);
+    const asAttachment = url.searchParams.get('download') === '1';
+    const wantsJson = url.searchParams.get('format') === 'json';
+    const forceDirect = url.searchParams.get('direct') === '1';
+    const downloadName = getVideoLibraryDownloadName(row);
+    const encodedFilename = encodeURIComponent(downloadName);
+    const fallbackFilename = `video-${Number(row.id)}${getVideoLibraryExtension(row.stored_name, row.mime_type)}`;
+    const contentType = usesReadyPreview ? 'video/mp4' : (normalizeVideoLibraryMimeType(row.stored_name, row.mime_type) || 'video/mp4');
+
+    // Permanent OSS media: zero-wait signed download URL + instant inline preview playback with quantized browser-cacheable URL.
+    if (mediaConfig && req.method === 'GET' && !forceDirect) {
+      if (asAttachment && permanentOssKey) {
+        const signedUrl = buildOssSignedDownloadUrl(mediaConfig, permanentOssKey, {
+          filename: downloadName,
+          fallbackFilename,
+        });
+        if (wantsJson) {
+          sendJson(res, 200, { ok: true, storage: 'oss', url: signedUrl });
+          return;
+        }
+        res.writeHead(302, { Location: signedUrl, 'Cache-Control': 'private, no-store' });
+        res.end();
+        return;
+      }
+      if (wantsFastPreview && permanentPreviewKey) {
+        const signedUrl = buildOssSignedInlineUrl(mediaConfig, permanentPreviewKey, { ttlSeconds: 7200, quantizeSeconds: 3600 });
+        res.writeHead(302, { Location: signedUrl, 'Cache-Control': 'private, max-age=1800', 'X-Video-Library-Variant': 'preview' });
+        res.end();
+        return;
+      }
+      if (!usesReadyPreview && !existsSync(sourcePath) && (permanentPreviewKey || permanentOssKey)) {
+        const signedUrl = buildOssSignedInlineUrl(mediaConfig, permanentPreviewKey || permanentOssKey, { ttlSeconds: 7200, quantizeSeconds: 3600 });
+        res.writeHead(302, { Location: signedUrl, 'Cache-Control': 'private, max-age=1800' });
+        res.end();
+        return;
+      }
+    }
+
     const filePath = usesReadyPreview ? previewPath : sourcePath;
     if (wantsFastPreview && !usesReadyPreview) {
       await stat(sourcePath);
@@ -4879,14 +5102,7 @@ async function handleVideoLibraryFile(req, res, id, url) {
     }
     const info = await stat(filePath);
     const range = req.headers.range;
-    const asAttachment = url.searchParams.get('download') === '1';
-    const wantsJson = url.searchParams.get('format') === 'json';
-    const forceDirect = url.searchParams.get('direct') === '1';
-    const downloadName = getVideoLibraryDownloadName(row);
-    const encodedFilename = encodeURIComponent(downloadName);
-    const fallbackFilename = `video-${Number(row.id)}${getVideoLibraryExtension(row.stored_name, row.mime_type)}`;
     const etagBase = readValue(row.sha256) || `${Number(row.id)}-${info.size}`;
-    const contentType = usesReadyPreview ? 'video/mp4' : (normalizeVideoLibraryMimeType(row.stored_name, row.mime_type) || 'video/mp4');
 
     if (asAttachment && req.method === 'GET' && !forceDirect) {
       const ossConfig = resolveOssPsdConfig();
@@ -7466,6 +7682,8 @@ async function handleGetImageTaskResult(req, res, id, resultIndex) {
     const isPreview = reqUrl.searchParams.get('preview') === '1';
     const isDownload = reqUrl.searchParams.get('download') === '1';
     const isAttachment = reqUrl.searchParams.get('attachment') === '1';
+    const wantsJson = reqUrl.searchParams.get('format') === 'json';
+    const forceDirect = reqUrl.searchParams.get('direct') === '1';
 
     if (reqUrl.searchParams.get('dimensions') === '1') {
       const dimensions = await readNanoResultDimensions(parsedUrl);
@@ -7483,6 +7701,58 @@ async function handleGetImageTaskResult(req, res, id, resultIndex) {
       });
       await pipeline(createReadStream(previewPath), res);
       return;
+    }
+
+    if ((isDownload || isAttachment) && !forceDirect) {
+      const ossConfig = resolveOssPsdConfig();
+      if (ossConfig) {
+        const cacheKey = `image-result:${task.id}:${index}`;
+        let cachedKey = tempOssCache.get(cacheKey);
+        if (!cachedKey || cachedKey.expiresAt <= Date.now()) {
+          const tempFile = path.join(tmpdir(), `image-oss-${task.id}-${index}-${randomBytes(4).toString('hex')}.img`);
+          try {
+            const up = await fetch(parsedUrl, {
+              headers: { Accept: 'image/*' },
+              signal: AbortSignal.timeout(IMAGE_RESULT_FETCH_TIMEOUT_MS),
+            });
+            if (up.ok && up.body) {
+              const ct = String(up.headers.get('content-type') || 'image/png').split(';')[0].trim();
+              if (ct.startsWith('image/')) {
+                const ext = ct === 'image/jpeg' ? 'jpg' : ct === 'image/webp' ? 'webp' : 'png';
+                await pipeline(Readable.fromWeb(up.body), createWriteStream(tempFile));
+                const objectKey = await ensureTempOssObject({
+                  cacheKey,
+                  filePath: tempFile,
+                  objectKey: `${ossConfig.prefix}/images/artwork-${task.id}-${index + 1}.${ext}`,
+                  contentType: ct,
+                  logTag: 'image-result',
+                });
+                if (objectKey) cachedKey = tempOssCache.get(cacheKey);
+              }
+            }
+          } catch (ossErr) {
+            console.warn('[image-result] oss_prepare_failed_fallback_local', { taskId: task.id, index, error: ossErr?.message || String(ossErr) });
+          } finally {
+            await unlink(tempFile).catch(() => {});
+          }
+        }
+        if (cachedKey?.objectKey) {
+          const ext = path.extname(cachedKey.objectKey).slice(1) || 'png';
+          const filename = `artwork-${task.id}-${index + 1}.${ext}`;
+          const signedUrl = buildOssSignedDownloadUrl(ossConfig, cachedKey.objectKey, { filename });
+          if (wantsJson) {
+            sendJson(res, 200, { ok: true, storage: 'oss', url: signedUrl });
+            return;
+          }
+          res.writeHead(302, { Location: signedUrl, 'Cache-Control': 'private, no-store' });
+          res.end();
+          return;
+        }
+      }
+      if (wantsJson) {
+        sendJson(res, 200, { ok: true, storage: 'local', url: `${reqUrl.pathname}?download=1&direct=1` });
+        return;
+      }
     }
 
     const upstreamRes = await fetch(parsedUrl, {
@@ -12040,34 +12310,6 @@ async function transcribeAudioWithAliyunWordTimestamps({ audioPath, contextText 
   }, { deadlineAt: deadline, job: requestId });
 }
 
-// Mirror 轻剪 0.3.24 safety checks before returning model edits.
-function validateSubtitleCorrections(lines, edits, locked) {
-  if (!Array.isArray(edits) || edits.length > 24) throw Error('纠错返回格式异常');
-  const buffers = lines.map(line => Array.from(line));
-  const touched = new Set();
-  for (const edit of edits) {
-    const { line, from, to } = edit || {};
-    if (!Number.isInteger(line) || line < 0 || line >= lines.length || locked.has(line)
-        || typeof from !== 'string' || typeof to !== 'string'
-        || !/^[\p{Script=Han}]{1,8}$/u.test(from) || !/^[\p{Script=Han}]{1,8}$/u.test(to)
-        || from === to || Array.from(from).length !== Array.from(to).length) throw Error('不安全的字幕替换');
-    const offset = lines[line].indexOf(from);
-    if (offset < 0 || offset !== lines[line].lastIndexOf(from)) throw Error('纠错位置不唯一');
-    const start = Array.from(lines[line].slice(0, offset)).length;
-    let changed = 0;
-    for (const [i, char] of Array.from(to).entries()) {
-      const key = line + ':' + (start + i);
-      if (touched.has(key)) throw Error('纠错位置重叠');
-      touched.add(key);
-      const before = buffers[line][start + i];
-      if (before !== char) {
-        if (/[零〇一二三四五六七八九十百千万亿两]/u.test(before + char) || ++changed > 4) throw Error('超出纠错范围');
-        buffers[line][start + i] = char;
-      }
-    }
-  }
-}
-
 async function handleLocalEditorSubtitleCorrection(req, res) {
   const model = DEFAULT_DOUBAO_LITE_MODEL;
   const apiKey = readValue(SERVER_CONFIG.arkApiKey);
@@ -12090,6 +12332,8 @@ async function handleLocalEditorSubtitleCorrection(req, res) {
   res.once('close', abortByClose);
   let usage;
   let valid = false;
+  let droppedEdits = 0;
+  let droppedReasons = [];
   let status = 502;
   const diagnostic = { effort, stage: 'ark_request' };
   try {
@@ -12125,15 +12369,20 @@ async function handleLocalEditorSubtitleCorrection(req, res) {
       .map(part => part.text).join('');
     const { edits } = JSON.parse(String(raw || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, ''));
     diagnostic.stage = 'validate_edits';
-    validateSubtitleCorrections(input.lines, edits, new Set(locked));
+    const sanitized = sanitizeSubtitleCorrections(input.lines, edits, new Set(locked));
+    droppedEdits = sanitized.droppedCount;
+    droppedReasons = sanitized.droppedReasons;
     valid = true;
-    return sendJson(res, 200, { version: 'editor-typos-v1', model, effort, edits });
-  } catch {
+    return sendJson(res, 200, { version: 'editor-typos-v1', model, effort, edits: sanitized.edits });
+  } catch (error) {
     diagnostic.elapsedMs = Date.now() - startedAt;
     if (controller.signal.aborted) {
       status = 504;
       diagnostic.stage = abortReason === 'client_close' ? 'client_close' : 'timeout';
       diagnostic.abortedBy = abortReason || 'timeout';
+    } else if (diagnostic.stage === 'parse_edits' || diagnostic.stage === 'validate_edits') {
+      const reason = String(error?.message || '').trim();
+      if (reason) diagnostic.validationReason = reason.slice(0, 120);
     }
     usageStatsService.recordError({ module: 'subtitle_correction', provider: 'volcengine', model,
       stage: '轻剪字幕纠错', httpStatus: status, message: '字幕纠错未完成', diagnostic });
@@ -12149,7 +12398,8 @@ async function handleLocalEditorSubtitleCorrection(req, res) {
       meta: { exactUsage: usage?.input_tokens != null && usage?.output_tokens != null,
         cachedTokens: Number(usage?.input_tokens_details?.cached_tokens) || 0,
         reasoningTokens: Number(usage?.output_tokens_details?.reasoning_tokens) || 0,
-        effort, correctionValid: valid }
+        effort, correctionValid: valid,
+        ...(droppedEdits > 0 ? { droppedEdits, droppedReasons } : {}) }
     });
   }
 }
@@ -12157,7 +12407,7 @@ async function handleLocalEditorSubtitleCorrection(req, res) {
 async function handleLocalEditorSubtitleAlign(req, res) {
   const requestId = createRequestId('subtitle_align');
   const started = Date.now();
-  let asrEngine = 'aliyun', fallbackCode = '', fallbackDetail = '';
+  let asrEngine = 'aliyun', fallbackCode = '', fallbackDetail = '', audioBytes = 0;
   try {
     const form = await readMultipartFormBody(req);
     const file = form.file;
@@ -12165,6 +12415,7 @@ async function handleLocalEditorSubtitleAlign(req, res) {
       sendJson(res, 400, { ok: false, error: '请上传音频文件' });
       return;
     }
+    audioBytes = Number(file.size) || 0;
     await ensureUploadTempDir();
     const ext = path.extname(file.name || '.wav') || '.wav';
     const audioPath = path.join(UPLOAD_TEMP_DIR, `${requestId}_align${ext}`);
@@ -12207,16 +12458,19 @@ async function handleLocalEditorSubtitleAlign(req, res) {
       const transcript = sentences.map((sentence) => sentence.text).join('').trim();
       if (!transcript) {
         const emptyElapsedMs = Date.now() - started;
+        const isSilenceFallback = fallbackCode === '20000003';
+        const emptyHttpStatus = isSilenceFallback ? 422 : 502;
+        const emptyMessage = isSilenceFallback ? '未检测到有效人声，请检查视频音轨是否为静音' : '字幕对齐没有识别到有效文本';
         usageStatsService.recordError({
           module: 'subtitle_align',
-          provider: asrEngine === 'volc' ? 'volcengine' : 'aliyun',
-          model: asrEngine === 'volc' ? VOLC_ASR_RESOURCE_ID : ALIYUN_SUBTITLE_MODEL,
+          provider: fallbackCode ? 'volcengine+aliyun' : (asrEngine === 'volc' ? 'volcengine' : 'aliyun'),
+          model: fallbackCode ? `${VOLC_ASR_RESOURCE_ID} -> ${ALIYUN_SUBTITLE_MODEL}` : (asrEngine === 'volc' ? VOLC_ASR_RESOURCE_ID : ALIYUN_SUBTITLE_MODEL),
           stage: '轻剪字幕对齐',
-          httpStatus: 502,
-          message: '字幕对齐没有识别到有效文本',
+          httpStatus: emptyHttpStatus,
+          message: emptyMessage,
           diagnostic: {
             requestId,
-            code: 'empty',
+            code: isSilenceFallback ? 'silence' : 'empty',
             stage: 'alignment',
             elapsedMs: emptyElapsedMs,
             ...(fallbackCode ? { fallbackCode } : {}),
@@ -12224,7 +12478,7 @@ async function handleLocalEditorSubtitleAlign(req, res) {
             ...(volcWaitMs > 0 ? { waitMs: volcWaitMs } : {}),
           },
         });
-        sendJson(res, 502, { ok: false, error: '字幕对齐没有识别到有效文本' });
+        sendJson(res, emptyHttpStatus, { ok: false, error: emptyMessage });
         return;
       }
       speechEvents.record({ resource: 'subtitle', source: 'editor', job: requestId, action: 'alignment',
@@ -12234,19 +12488,26 @@ async function handleLocalEditorSubtitleAlign(req, res) {
       await unlink(audioPath).catch(() => {});
     }
   } catch (error) {
-    const code = recognitionCode(error);
+    const rawCode = recognitionCode(error);
     const elapsedMs = Date.now() - started;
     const waitMs = Number(error?.waitMs) || 0;
-    const isTimeout = code === 'timeout';
+    const isTimeout = rawCode === 'timeout';
+    const isSilenceFallback = fallbackCode === '20000003' && !isTimeout;
+    const code = isSilenceFallback ? 'silence' : rawCode;
+    const httpStatus = isSilenceFallback ? 422 : (isTimeout ? 504 : 502);
+    const errorMessage = isSilenceFallback
+      ? '未检测到有效人声，请检查视频音轨是否为静音'
+      : (error?.message || '字幕对齐失败');
     speechEvents.record({ resource: 'subtitle', source: 'editor', job: requestId, action: 'alignment',
-      status: 'failed', asrEngine, fallbackCode, ...(fallbackDetail ? { fallbackDetail } : {}), code, ms: elapsedMs });
+      status: 'failed', asrEngine, fallbackCode, ...(fallbackDetail ? { fallbackDetail } : {}),
+      ...(audioBytes > 0 ? { audioBytes } : {}), code, ms: elapsedMs });
     usageStatsService.recordError({
       module: 'subtitle_align',
       provider: fallbackCode ? 'volcengine+aliyun' : 'aliyun',
       model: fallbackCode ? `${VOLC_ASR_RESOURCE_ID} -> ${ALIYUN_SUBTITLE_MODEL}` : ALIYUN_SUBTITLE_MODEL,
       stage: '轻剪字幕对齐',
-      httpStatus: isTimeout ? 504 : 502,
-      message: error?.message || '字幕对齐失败',
+      httpStatus,
+      message: errorMessage,
       diagnostic: {
         requestId,
         code,
@@ -12257,7 +12518,7 @@ async function handleLocalEditorSubtitleAlign(req, res) {
         ...(waitMs > 0 ? { waitMs } : {}),
       },
     });
-    sendJson(res, 502, { ok: false, error: error?.message || '字幕对齐失败' });
+    sendJson(res, httpStatus, { ok: false, error: errorMessage });
   }
 }
 
@@ -24044,6 +24305,23 @@ async function serveStatic(req, res, pathname) {
 const personReplacement = createPersonReplacementService({
   getDb: getCollectionDb,
   root: path.join(RUNTIME_STATE_DIR, 'person-replacement'),
+  resolveOssMediaUrl: async ({ job, name, filePath, asDownload }) => {
+    if (name !== 'result.mp4' || job.stage !== 'completed') return '';
+    const ossConfig = resolveOssPsdConfig();
+    if (!ossConfig) return '';
+    const objectKey = await ensureTempOssObject({
+      cacheKey: `person-replacement:${job.id}:${name}`,
+      filePath,
+      objectKey: `${ossConfig.prefix}/person-replacement/${job.id}-${name}`,
+      contentType: 'video/mp4',
+      logTag: 'person-replacement',
+    });
+    if (!objectKey) return '';
+    const downloadName = `${job.editVersion === 2 ? '视频编辑' : '人物替换'}-${String(job.sourceName || job.id).replace(/\.[^.]+$/, '')}.mp4`;
+    return asDownload
+      ? buildOssSignedDownloadUrl(ossConfig, objectKey, { filename: downloadName, fallbackFilename: `result-${job.id}.mp4` })
+      : buildOssSignedInlineUrl(ossConfig, objectKey, { ttlSeconds: 7200, quantizeSeconds: 3600 });
+  },
   probe: probeVideoMetadata,
   exec: execFileAsync,
   getConfig: () => ({ mediaKey: readValue(SERVER_CONFIG.mediakitApiKey), seedanceKey: readValue(SERVER_CONFIG.seedanceApiKey), mediaBase: MEDIAKIT_API_BASE_URL, wanKey: readValue(SERVER_CONFIG.dashscopeApiKey), wanBase: DASHSCOPE_VIDEO_BASE_URL, apimartKey: readValue(SERVER_CONFIG.gptImageApiKey), apimartBase: APIMART_API_BASE_URL }),

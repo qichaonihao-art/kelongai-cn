@@ -415,3 +415,33 @@ test('recordError preserves subtitle correction and alignment diagnostic fields'
   assert.equal(align.diagnostic.fallbackCode, 'timeout');
   assert.equal(align.diagnostic.waitMs, 1200);
 });
+
+test('normalizeErrorSignature classifies silent subtitle alignment separately from 502 gateway errors', () => {
+  const db = new DatabaseSync(':memory:');
+  const stats = createUsageStatsService({ getDb: () => db });
+  const now = Date.parse('2026-12-22T16:40:00+08:00');
+
+  stats.recordError({
+    createdAt: now,
+    module: 'subtitle_align',
+    provider: 'volcengine+aliyun',
+    model: 'volc.seedasr.auc -> paraformer-v2',
+    stage: '轻剪字幕对齐',
+    httpStatus: 422,
+    message: '未检测到有效人声，请检查视频音轨是否为静音',
+    diagnostic: {
+      requestId: 'subtitle_align_silence1',
+      code: 'silence',
+      stage: 'alignment',
+      elapsedMs: 4832,
+      fallbackCode: '20000003',
+    },
+  });
+
+  const errors = stats.getErrorStats({ range: 'today', nowMs: now + 1000 });
+  assert.equal(errors.summary.totalErrors, 1);
+  assert.equal(errors.recentErrors[0].signature, '音频无有效人声或静音');
+  assert.equal(errors.recentErrors[0].httpStatus, 422);
+  assert.equal(errors.recentErrors[0].diagnostic.code, 'silence');
+  assert.equal(errors.recentErrors[0].diagnostic.fallbackCode, '20000003');
+});

@@ -49,8 +49,39 @@ export function resolveOssPsdConfig(env = process.env) {
   };
 }
 
+export function resolveOssMediaConfig(env = process.env) {
+  if (trimValue(env.OSS_VIDEO_LIBRARY_PERMANENT) === '0') return null;
+  const base = resolveOssPsdConfig({
+    ...env,
+    OSS_BUCKET: trimValue(env.OSS_MEDIA_BUCKET) || trimValue(env.OSS_BUCKET),
+    OSS_PUBLIC_ENDPOINT: trimValue(env.OSS_MEDIA_PUBLIC_ENDPOINT) || trimValue(env.OSS_PUBLIC_ENDPOINT),
+    OSS_INTERNAL_ENDPOINT: trimValue(env.OSS_MEDIA_INTERNAL_ENDPOINT) || trimValue(env.OSS_INTERNAL_ENDPOINT),
+  });
+  if (!base) return null;
+  const prefix = trimValue(env.OSS_MEDIA_PREFIX || 'video-library').replace(/^\/+|\/+$/g, '');
+  return { ...base, prefix };
+}
+
 function signOssV1(secret, stringToSign) {
   return createHmac('sha1', secret).update(stringToSign, 'utf8').digest('base64');
+}
+
+export function buildOssSignedInlineUrl(config, objectKey, { nowMs = Date.now(), ttlSeconds, quantizeSeconds = 3600 } = {}) {
+  const key = String(objectKey || '').replace(/^\/+/, '');
+  const baseSec = Math.floor(nowMs / 1000);
+  const ttl = Math.max(300, Number(ttlSeconds) || config.ttlSeconds || 3600);
+  // Quantize expiry so repeated plays within the same window share an identical URL and hit browser cache.
+  const q = Math.max(1, Number(quantizeSeconds) || 1);
+  const expires = Math.ceil((baseSec + ttl) / q) * q;
+  const canonicalResource = `/${config.bucket}/${key}`;
+  const stringToSign = `GET\n\n\n${expires}\n${canonicalResource}`;
+  const signature = signOssV1(config.accessKeySecret, stringToSign);
+  const query = new URLSearchParams({
+    OSSAccessKeyId: config.accessKeyId,
+    Expires: String(expires),
+    Signature: signature,
+  });
+  return `${config.publicOrigin}/${key}?${query.toString()}`;
 }
 
 export function buildOssSignedDownloadUrl(config, objectKey, { filename = 'artwork.psd', fallbackFilename = '', nowMs = Date.now(), ttlSeconds } = {}) {
@@ -106,6 +137,67 @@ export async function uploadFileToOss(config, { filePath, objectKey, contentType
     // If running outside Aliyun VPC where -internal DNS cannot resolve, retry once via public endpoint.
     if (config.internalOrigin !== config.publicOrigin && !/HTTP \d{3}/.test(String(error?.message || ''))) {
       return await putToOrigin(config.publicOrigin);
+    }
+    throw error;
+  }
+}
+
+export async function headOssObject(config, objectKey, { fetchImpl = globalThis.fetch, timeoutMs = 30_000 } = {}) {
+  const key = String(objectKey || '').replace(/^\/+/, '');
+  const run = async (origin) => {
+    const date = new Date().toUTCString();
+    const stringToSign = `HEAD\n\n\n${date}\n/${config.bucket}/${key}`;
+    const signature = signOssV1(config.accessKeySecret, stringToSign);
+    const response = await fetchImpl(`${origin}/${key}`, {
+      method: 'HEAD',
+      headers: {
+        Date: date,
+        Authorization: `OSS ${config.accessKeyId}:${signature}`,
+      },
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (response.status === 404) return { exists: false, size: 0 };
+    if (!response.ok) throw new Error(`OSS 校验失败（HTTP ${response.status}）`);
+    return {
+      exists: true,
+      size: Number(response.headers.get('content-length')) || 0,
+      etag: String(response.headers.get('etag') || ''),
+    };
+  };
+  try {
+    return await run(config.internalOrigin);
+  } catch (error) {
+    if (config.internalOrigin !== config.publicOrigin && !/HTTP \d{3}/.test(String(error?.message || ''))) {
+      return await run(config.publicOrigin);
+    }
+    throw error;
+  }
+}
+
+export async function deleteOssObject(config, objectKey, { fetchImpl = globalThis.fetch, timeoutMs = 30_000 } = {}) {
+  const key = String(objectKey || '').replace(/^\/+/, '');
+  if (!key) return false;
+  const run = async (origin) => {
+    const date = new Date().toUTCString();
+    const stringToSign = `DELETE\n\n\n${date}\n/${config.bucket}/${key}`;
+    const signature = signOssV1(config.accessKeySecret, stringToSign);
+    const response = await fetchImpl(`${origin}/${key}`, {
+      method: 'DELETE',
+      headers: {
+        Date: date,
+        Authorization: `OSS ${config.accessKeyId}:${signature}`,
+      },
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (response.status === 404) return true;
+    if (!response.ok) throw new Error(`OSS 删除失败（HTTP ${response.status}）`);
+    return true;
+  };
+  try {
+    return await run(config.internalOrigin);
+  } catch (error) {
+    if (config.internalOrigin !== config.publicOrigin && !/HTTP \d{3}/.test(String(error?.message || ''))) {
+      return await run(config.publicOrigin);
     }
     throw error;
   }

@@ -270,7 +270,27 @@ export async function getImageTaskResultBlob(
   resultIndex: number,
   options?: { download?: boolean; onProgress?: (progress: DownloadProgress) => void }
 ): Promise<Blob> {
-  const query = options?.download ? '?download=1' : '';
+  if (options?.download) {
+    try {
+      const metaRes = await fetch(`/api/image/tasks/${taskId}/results/${resultIndex}?download=1&format=json`, {
+        credentials: 'include',
+      });
+      if (metaRes.ok) {
+        const meta = await metaRes.json().catch(() => null) as { storage?: string; url?: string } | null;
+        if (meta?.storage === 'oss' && typeof meta.url === 'string' && meta.url) {
+          try {
+            const ossRes = await fetch(meta.url, { credentials: 'omit' });
+            if (ossRes.ok) return readResponseBlobWithProgress(ossRes, options?.onProgress);
+          } catch {
+            // Fall back to direct server stream if OSS CORS or network fails.
+          }
+        }
+      }
+    } catch {
+      // Fall back to direct server stream.
+    }
+  }
+  const query = options?.download ? '?download=1&direct=1' : '';
   const response = await fetch(`/api/image/tasks/${taskId}/results/${resultIndex}${query}`, {
     credentials: 'include',
   });
