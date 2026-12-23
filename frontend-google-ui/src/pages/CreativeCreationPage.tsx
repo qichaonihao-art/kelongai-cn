@@ -91,6 +91,8 @@ import {
   extractRequestedVideoDurationFromText,
   getPaintingBatchResolutionOptions,
   getPaintingBatchDefaultResolution,
+  SEEDANCE_2_6_FLASH_MODEL,
+  getSeedance26FlashPromoStatus,
   SEEDANCE_BATCH_MODEL,
   SEEDANCE_BATCH_MODEL_OPTIONS,
   SEEDANCE_BATCH_RESOLUTION,
@@ -730,7 +732,7 @@ const WAN3_RESOLUTIONS = ['480p', '720p', '1080p'] as const;
 const SEEDANCE_DURATIONS = Array.from({ length: 12 }, (_, index) => index + 4);
 const SEEDANCE_DURATIONS_2_5 = Array.from({ length: 27 }, (_, index) => index + 4);
 const WAN3_DURATIONS = Array.from({ length: 29 }, (_, index) => index + 2);
-type SeedanceModelId = 'doubao-seedance-2-0-260128' | 'doubao-seedance-2-0-fast-260128' | 'doubao-seedance-2-0-mini-260615' | 'doubao-seedance-2-5-260628' | 'MiniMax-H3' | 'wan3.0-video' | 'apimart-wan3.0-video';
+type SeedanceModelId = 'doubao-seedance-2-0-260128' | 'doubao-seedance-2-0-fast-260128' | 'doubao-seedance-2-0-mini-260615' | 'doubao-seedance-2-5-260628' | 'doubao-seedance-2-6-flash-261215' | 'MiniMax-H3' | 'wan3.0-video' | 'apimart-wan3.0-video';
 function isMiniMaxModel(model: unknown): boolean {
   return model === 'MiniMax-H3';
 }
@@ -823,6 +825,7 @@ function getSeedanceModelLabel(model: SeedanceModelId) {
   if (model === 'MiniMax-H3') return 'MiniMax H3 试验版';
   if (model === 'apimart-wan3.0-video') return '万相3（第三方测试）';
   if (isWanVideoModel(model)) return '千问 Wan3.0 Video（官方）';
+  if (model === SEEDANCE_2_6_FLASH_MODEL) return 'Seedance 2.6 Flash';
   if (model === 'doubao-seedance-2-5-260628') return 'Seedance 2.5 测试版';
   if (model === 'doubao-seedance-2-0-mini-260615') return 'Seedance 2.0 mini';
   if (model === 'doubao-seedance-2-0-fast-260128') return 'Seedance 2.0 Fast';
@@ -833,7 +836,7 @@ function getSeedanceResolutions(model: SeedanceModelId) {
   if (model === 'MiniMax-H3') return MINIMAX_H3_RESOLUTIONS;
   if (isWanVideoModel(model)) return WAN3_RESOLUTIONS;
   if (model === 'doubao-seedance-2-5-260628') return SEEDANCE_RESOLUTIONS_2_5;
-  if (model === 'doubao-seedance-2-0-mini-260615' || model === 'doubao-seedance-2-0-fast-260128') return SEEDANCE_RESOLUTIONS_2_0_MINI;
+  if (model === SEEDANCE_2_6_FLASH_MODEL || model === 'doubao-seedance-2-0-mini-260615' || model === 'doubao-seedance-2-0-fast-260128') return SEEDANCE_RESOLUTIONS_2_0_MINI;
   return SEEDANCE_RESOLUTIONS_2_0;
 }
 
@@ -845,9 +848,8 @@ function getDefaultSeedanceResolution(model: SeedanceModelId): SeedanceResolutio
 function isSeedanceModelId(value: unknown): value is SeedanceModelId {
   return [
     'doubao-seedance-2-0-260128',
-    'doubao-seedance-2-0-fast-260128',
-    'doubao-seedance-2-0-mini-260615',
     'doubao-seedance-2-5-260628',
+    SEEDANCE_2_6_FLASH_MODEL,
     'wan3.0-video',
     'apimart-wan3.0-video',
   ].includes(String(value));
@@ -865,12 +867,15 @@ function loadSeedanceManualPreference(): SeedanceManualPreference {
   if (typeof window === 'undefined') return fallback;
   try {
     const parsed = JSON.parse(window.localStorage.getItem(SEEDANCE_MANUAL_PREFERENCE_STORAGE_KEY) || '{}');
-    if (!isSeedanceModelId(parsed?.model)) return fallback;
+    const rawModel = parsed?.model === 'doubao-seedance-2-0-fast-260128' || parsed?.model === 'doubao-seedance-2-0-mini-260615'
+      ? SEEDANCE_2_6_FLASH_MODEL
+      : parsed?.model;
+    if (!isSeedanceModelId(rawModel)) return fallback;
     const duration = Number(parsed?.duration);
     return {
-      model: parsed.model,
+      model: rawModel,
       // 每次进入创意创作页面始终默认 480P，不从历史缓存恢复 720P，除非用户当次手动切换。
-      resolution: getDefaultSeedanceResolution(parsed.model),
+      resolution: getDefaultSeedanceResolution(rawModel),
       ratio: SEEDANCE_RATIOS.includes(parsed?.ratio) ? parsed.ratio : fallback.ratio,
       duration: Number.isInteger(duration) && duration >= 2 && duration <= 30 ? duration : fallback.duration,
       generateAudio: typeof parsed?.generateAudio === 'boolean' ? parsed.generateAudio : fallback.generateAudio,
@@ -1339,7 +1344,7 @@ function loadSeedanceHistory() {
       .map((item) => ({
         ...item,
         // Records created before model switching were all Seedance 2.0.
-        model: item.model === 'doubao-seedance-2-5-260628' || item.model === 'doubao-seedance-2-0-fast-260128' || item.model === 'doubao-seedance-2-0-mini-260615' || isMiniMaxModel(item.model) || isWanVideoModel(item.model)
+        model: item.model === SEEDANCE_2_6_FLASH_MODEL || item.model === 'doubao-seedance-2-5-260628' || item.model === 'doubao-seedance-2-0-fast-260128' || item.model === 'doubao-seedance-2-0-mini-260615' || isMiniMaxModel(item.model) || isWanVideoModel(item.model)
           ? item.model as SeedanceModelId
           : 'doubao-seedance-2-0-260128' as SeedanceModelId,
         taskMode: item.taskMode === 'video-edit-painting'
@@ -8042,19 +8047,18 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
                         ? "border-sky-600 bg-sky-600 text-white shadow-[0_5px_14px_rgba(2,132,199,0.28)]"
                       : isWanVideoModel(seedanceModel)
                         ? "border-indigo-600 bg-indigo-600 text-white shadow-[0_5px_14px_rgba(79,70,229,0.28)]"
+                      : seedanceModel === SEEDANCE_2_6_FLASH_MODEL
+                        ? "border-cyan-600 bg-cyan-600 text-white shadow-[0_5px_14px_rgba(8,145,178,0.28)]"
                       : seedanceModel === 'doubao-seedance-2-5-260628'
                         ? "border-violet-600 bg-violet-600 text-white shadow-[0_5px_14px_rgba(124,58,237,0.28)]"
-                        : seedanceModel === 'doubao-seedance-2-0-fast-260128'
-                          ? "border-cyan-600 bg-cyan-600 text-white shadow-[0_5px_14px_rgba(8,145,178,0.28)]"
-                        : seedanceModel === 'doubao-seedance-2-0-mini-260615'
-                          ? "border-amber-600 bg-amber-600 text-white shadow-[0_5px_14px_rgba(217,119,6,0.28)]"
                           : "border-emerald-600 bg-emerald-600 text-white shadow-[0_5px_14px_rgba(5,150,105,0.28)]"
                     )}
                     aria-label="选择视频生成模型"
                   >
+                    <option className="bg-white text-slate-800" value="doubao-seedance-2-6-flash-261215">
+                      {getSeedance26FlashPromoStatus().active ? 'Seedance 2.6 Flash（8折至2027-01-31）' : 'Seedance 2.6 Flash（8折已到期）'}
+                    </option>
                     <option className="bg-white text-slate-800" value="doubao-seedance-2-0-260128">Seedance 2.0 稳定版</option>
-                    <option className="bg-white text-slate-800" value="doubao-seedance-2-0-fast-260128">Seedance 2.0 Fast</option>
-                    <option className="bg-white text-slate-800" value="doubao-seedance-2-0-mini-260615">Seedance 2.0 mini</option>
                     <option className="bg-white text-slate-800" value="doubao-seedance-2-5-260628">Seedance 2.5 测试版</option>
                     <option className="bg-white text-slate-800" value="wan3.0-video">千问 Wan3.0 Video（官方）</option>
                     <option className="bg-white text-slate-800" value="apimart-wan3.0-video">万相3（第三方测试）</option>
@@ -8091,6 +8095,23 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
                 </div>
               )}
 
+              {seedanceTaskMode === 'generate' && seedanceModel === SEEDANCE_2_6_FLASH_MODEL && (() => {
+                const promo = getSeedance26FlashPromoStatus();
+                return (
+                  <div className={cn(
+                    "mb-4 rounded-xl border px-3 py-2 text-[11px] font-semibold leading-5",
+                    promo.expired
+                      ? "border-rose-200 bg-rose-50 text-rose-700"
+                      : promo.expiringSoon
+                        ? "border-amber-200 bg-amber-50 text-amber-700"
+                        : "border-cyan-200 bg-cyan-50 text-cyan-700"
+                  )}>
+                    {promo.expired
+                      ? `⚠️ 提醒：Seedance 2.6 Flash 8 折优惠已于 ${promo.endDate} 到期，现已恢复原价（480P 约 ¥0.36/秒），请核对火山控制台最新价格。`
+                      : `Seedance 2.6 Flash 限时 8 折优惠至 ${promo.endDate}（480P 约 ¥0.29/秒，到期后恢复原价约 ¥0.36/秒${promo.expiringSoon ? `，仅剩 ${promo.daysRemaining} 天` : ''}）。`}
+                  </div>
+                );
+              })()}
               {seedanceTaskMode === 'generate' && isMiniMaxModel(seedanceModel) && (
                 <div className={cn(
                   "mb-4 rounded-xl border px-3 py-2 text-[11px] font-semibold leading-5",
@@ -9283,7 +9304,11 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
                   className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-xs font-bold text-slate-700 outline-none focus:border-rose-300 disabled:cursor-not-allowed disabled:bg-slate-50"
                 >
                   {SEEDANCE_BATCH_MODEL_OPTIONS.map((option) => (
-                    <option key={option.value} value={option.value}>{option.label}</option>
+                    <option key={option.value} value={option.value}>
+                      {option.value === SEEDANCE_2_6_FLASH_MODEL && getSeedance26FlashPromoStatus().expired
+                        ? 'Seedance 2.6 Flash（8折已到期）'
+                        : option.label}
+                    </option>
                   ))}
                 </select>
               </label>
@@ -9309,6 +9334,24 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
                 </select>
               </label>
             </div>
+
+            {paintingBatchModel === SEEDANCE_2_6_FLASH_MODEL && (() => {
+              const promo = getSeedance26FlashPromoStatus();
+              return (
+                <div className={cn(
+                  "mt-3 rounded-xl border px-3 py-2 text-[11px] font-semibold leading-5",
+                  promo.expired
+                    ? "border-rose-200 bg-rose-50 text-rose-700"
+                    : promo.expiringSoon
+                      ? "border-amber-200 bg-amber-50 text-amber-700"
+                      : "border-cyan-200 bg-cyan-50 text-cyan-700"
+                )}>
+                  {promo.expired
+                    ? `⚠️ 提醒：Seedance 2.6 Flash 8 折优惠已于 ${promo.endDate} 到期，现已恢复原价（480P 约 ¥0.36/秒），请核对火山控制台最新价格。`
+                    : `Seedance 2.6 Flash 限时 8 折优惠至 ${promo.endDate}（默认 480P 约 ¥0.29/秒，到期后恢复原价约 ¥0.36/秒${promo.expiringSoon ? `，仅剩 ${promo.daysRemaining} 天` : ''}）。`}
+                </div>
+              );
+            })()}
 
             {isWanVideoModel(paintingBatchModel) && <button type="button" disabled={paintingBatchCreating || paintingBatchConfirming} onClick={() => { setPaintingWanGenerateAudio(value => !value); batchCreationRequestIdRef.current = null; }} className="mt-3 w-full rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-3 text-sm font-bold text-indigo-700">千问3声音：{paintingWanGenerateAudio ? '开启' : '关闭'}（点击切换，默认关闭）</button>}
 

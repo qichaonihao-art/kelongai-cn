@@ -841,7 +841,7 @@ export async function sendCreativeMessage(options: {
 
 export async function createSeedanceTask(options: {
   productType?: PaintingProductType;
-  model: 'doubao-seedance-2-0-260128' | 'doubao-seedance-2-0-fast-260128' | 'doubao-seedance-2-0-mini-260615' | 'doubao-seedance-2-5-260628' | 'MiniMax-H3' | 'wan3.0-video' | 'apimart-wan3.0-video';
+  model: 'doubao-seedance-2-0-260128' | 'doubao-seedance-2-0-fast-260128' | 'doubao-seedance-2-0-mini-260615' | 'doubao-seedance-2-5-260628' | 'doubao-seedance-2-6-flash-261215' | 'MiniMax-H3' | 'wan3.0-video' | 'apimart-wan3.0-video';
   taskMode?: 'generate' | 'video_edit';
   prompt: string;
   resolution: '480p' | '720p' | '768p' | '1080p' | '4k';
@@ -1437,9 +1437,27 @@ export interface PaintingBatchRunEstimate {
 }
 
 // 全自动批量开放日常模型与第三方测试渠道；其他模型仍保留在手动视频生成入口。
+export const SEEDANCE_2_6_FLASH_MODEL = 'doubao-seedance-2-6-flash-261215';
+export const SEEDANCE_2_6_FLASH_PROMO_END_DATE = '2027-01-31';
+
+export function getSeedance26FlashPromoStatus(nowMs = Date.now()) {
+  const bjDate = new Date(nowMs + 8 * 3600 * 1000).toISOString().slice(0, 10);
+  const active = bjDate <= SEEDANCE_2_6_FLASH_PROMO_END_DATE;
+  const endMs = Date.parse(`${SEEDANCE_2_6_FLASH_PROMO_END_DATE}T23:59:59+08:00`);
+  const daysRemaining = active ? Math.max(0, Math.ceil((endMs - nowMs) / (24 * 3600 * 1000))) : 0;
+  return {
+    active,
+    expired: !active,
+    endDate: SEEDANCE_2_6_FLASH_PROMO_END_DATE,
+    daysRemaining,
+    expiringSoon: active && daysRemaining <= 7,
+  };
+}
+
 export const SEEDANCE_BATCH_MODEL = 'doubao-seedance-2-0-mini-260615';
 export const SEEDANCE_BATCH_RESOLUTION = '480p';
 export const SEEDANCE_BATCH_MODEL_OPTIONS = [
+  { value: 'doubao-seedance-2-6-flash-261215', label: 'Seedance 2.6 Flash（8折至2027-01-31）' },
   { value: 'wan3.0-video', label: '千问 Wan3.0 Video（官方）' },
   { value: 'apimart-wan3.0-video', label: '万相3（第三方测试）' },
   { value: 'doubao-seedance-2-0-mini-260615', label: 'Seedance 2.0 Mini' },
@@ -1453,9 +1471,15 @@ export function getPaintingBatchDefaultResolution(_model: string): '480p' | '720
 export const SEEDANCE_PRICING_NOTE = '费用按所选模型、分辨率与时长估算，实际以平台账单为准。';
 
 // 按秒估算单价（元/秒），与后端 getSeedanceRatePerSecond 保持一致。
-export function getSeedanceRatePerSecond(model: string, resolution = '720p'): number | null {
+export function getSeedanceRatePerSecond(model: string, resolution = '720p', nowMs = Date.now()): number | null {
   const res = String(resolution || '720p').toLowerCase();
   if (model === 'MiniMax-H3') return res === '768p' ? 0.5 : null;
+  if (model === SEEDANCE_2_6_FLASH_MODEL) {
+    const { active } = getSeedance26FlashPromoStatus(nowMs);
+    if (res === '480p') return active ? 0.29 : 0.363;
+    if (res === '720p') return active ? 0.62 : 0.78;
+    return null;
+  }
   if (model === 'doubao-seedance-2-0-mini-260615') return res === '480p' ? 0.1 : res === '720p' ? 0.2 : null;
   if (model === 'doubao-seedance-2-0-fast-260128') return res === '480p' ? 0.278 : res === '720p' ? 0.598 : null;
   if (model === 'doubao-seedance-2-0-260128') return res === '480p' ? 0.46 : res === '720p' ? 1.0 : null;
