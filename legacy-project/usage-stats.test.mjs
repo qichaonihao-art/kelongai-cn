@@ -445,3 +445,38 @@ test('normalizeErrorSignature classifies silent subtitle alignment separately fr
   assert.equal(errors.recentErrors[0].diagnostic.code, 'silence');
   assert.equal(errors.recentErrors[0].diagnostic.fallbackCode, '20000003');
 });
+
+test('normalizeErrorSignature classifies Aliyun TTS 404 download failures and preserves audio_download diagnostics', () => {
+  const db = new DatabaseSync(':memory:');
+  const stats = createUsageStatsService({ getDb: () => db });
+  const now = Date.parse('2026-12-23T10:10:48+08:00');
+
+  stats.recordError({
+    createdAt: now,
+    module: 'voice_clone',
+    provider: 'aliyun',
+    model: 'qwen-audio-3.1-tts-flash',
+    stage: 'tts_synthesize',
+    httpStatus: 502,
+    message: '配音已生成，但下载失败（404），请在百炼后台查看，避免重复生成。',
+    diagnostic: {
+      stage: 'audio_download',
+      upstreamStatus: 404,
+      transientRetries: 3,
+      elapsedMs: 1920,
+      resourceHost: 'dashscope-result.oss-cn-beijing.aliyuncs.com',
+      requestId: 'req-tts-404',
+    },
+  });
+
+  const errors = stats.getErrorStats({ range: 'today', nowMs: now + 1000 });
+  assert.equal(errors.summary.totalErrors, 1);
+  const item = errors.recentErrors[0];
+  assert.equal(item.signature, '请求资源不存在 (404)');
+  assert.equal(item.diagnostic.stage, 'audio_download');
+  assert.equal(item.diagnostic.upstreamStatus, 404);
+  assert.equal(item.diagnostic.transientRetries, 3);
+  assert.equal(item.diagnostic.resourceHost, 'dashscope-result.oss-cn-beijing.aliyuncs.com');
+  assert.equal(item.diagnostic.requestId, 'req-tts-404');
+  assert.match(item.diagnostic.hint, /404/);
+});

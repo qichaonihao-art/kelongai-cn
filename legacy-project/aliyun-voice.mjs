@@ -7,8 +7,8 @@ export const ALLOWED_ALIYUN_VOICE_MODELS = new Set([ALIYUN_VOICE_MODEL, ALIYUN_V
 export const LEGACY_ALIYUN_VOICE_MODEL = 'qwen3-tts-vc-realtime-2026-01-15';
 export const ALIYUN_VOICE_RECLONE_MESSAGE = '这个阿里云音色使用的旧模型已下线，请上传原音频，用新版重新克隆。原音色档案会保留。';
 
-function fail(message, statusCode = 502) {
-  return Object.assign(new Error(message), { statusCode });
+function fail(message, statusCode = 502, diagnostic = null) {
+  return Object.assign(new Error(message), { statusCode, ...(diagnostic ? { diagnostic } : {}) });
 }
 
 export function normalizeAliyunVoiceBase(value = 'https://dashscope.aliyuncs.com/api/v1') {
@@ -40,12 +40,14 @@ export function canReuseAliyunShotVoice(voice, fingerprint, model = ALIYUN_VOICE
 
 const CREATE_VOICE_TRANSIENT_STATUSES = new Set([500, 502, 503]);
 const DEFAULT_CREATE_VOICE_RETRY_DELAYS_MS = [2000, 4000];
+const DOWNLOAD_AUDIO_TRANSIENT_STATUSES = new Set([404, 429, 500, 502, 503, 504]);
+const DEFAULT_DOWNLOAD_AUDIO_RETRY_DELAYS_MS = [300, 600, 1000];
 
 function waitMs(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-export function createAliyunVoiceService({ apiBase, fetchImpl = (...args) => fetch(...args), publishSample, onUsage, enrollmentRequest = (_action, send) => send(), createRetryDelaysMs = DEFAULT_CREATE_VOICE_RETRY_DELAYS_MS }) {
+export function createAliyunVoiceService({ apiBase, fetchImpl = (...args) => fetch(...args), publishSample, onUsage, enrollmentRequest = (_action, send) => send(), createRetryDelaysMs = DEFAULT_CREATE_VOICE_RETRY_DELAYS_MS, downloadRetryDelaysMs = DEFAULT_DOWNLOAD_AUDIO_RETRY_DELAYS_MS }) {
   const base = () => normalizeAliyunVoiceBase(apiBase);
 
   // Local installations have no public /uploads URL. Use the same private,
@@ -166,8 +168,27 @@ export function createAliyunVoiceService({ apiBase, fetchImpl = (...args) => fet
       if (!['https:', 'http:'].includes(url.protocol) || !url.hostname.endsWith('.aliyuncs.com') || url.username || url.password) throw fail('阿里云返回的音频地址不正确。');
       // Official examples can return HTTP OSS URLs; download the same object over TLS.
       url.protocol = 'https:';
-      const response = await fetchImpl(url.href, { signal: AbortSignal.timeout(120_000), redirect: 'error' });
-      if (!response.ok) throw fail(`配音已生成，但下载失败（${response.status}），请在百炼后台查看，避免重复生成。`);
+      const downloadRetryDelays = Array.isArray(downloadRetryDelaysMs) ? downloadRetryDelaysMs : DEFAULT_DOWNLOAD_AUDIO_RETRY_DELAYS_MS;
+      const downloadStartedAt = Date.now();
+      let response;
+      for (let attempt = 0; ; attempt++) {
+        response = await fetchImpl(url.href, { signal: AbortSignal.timeout(120_000), redirect: 'error' });
+        if (response.ok) break;
+        const canRetry = DOWNLOAD_AUDIO_TRANSIENT_STATUSES.has(response.status) && attempt < downloadRetryDelays.length;
+        if (!canRetry) {
+          throw fail(`配音已生成，但下载失败（${response.status}），请在百炼后台查看，避免重复生成。`, 502, {
+            stage: 'audio_download',
+            upstreamStatus: response.status,
+            transientRetries: attempt,
+            elapsedMs: Date.now() - downloadStartedAt,
+            resourceHost: url.hostname,
+            ...(json.request_id ? { requestId: String(json.request_id) } : {}),
+          });
+        }
+        try { await response.body?.cancel?.(); } catch {}
+        const delay = Math.max(0, Number(downloadRetryDelays[attempt]) || 0);
+        if (delay > 0) await waitMs(delay);
+      }
       const chunks = [];
       let size = 0;
       for await (const chunk of response.body) {

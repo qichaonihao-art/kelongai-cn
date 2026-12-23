@@ -133,7 +133,7 @@ export function buildErrorDiagnostic(message, details = {}) {
   const out = {};
   for (const key of [
     'code', 'attempt', 'finishReason', 'outputChars', 'requestId', 'validationReason',
-    'deployPolls', 'transientRetries', 'upstreamStatus', 'operationId',
+    'deployPolls', 'transientRetries', 'upstreamStatus', 'operationId', 'resourceHost',
     'effort', 'elapsedMs', 'stage', 'upstreamCode', 'abortedBy', 'fallbackCode', 'fallbackDetail', 'waitMs',
   ]) {
     if (typeof details?.[key] === 'number' && Number.isFinite(details[key])) out[key] = details[key];
@@ -145,7 +145,7 @@ export function buildErrorDiagnostic(message, details = {}) {
   const url = /https?:\/\/[^\s]+/i.exec(text);
   if (url) { try { out.resourceHost = new URL(url[0]).hostname; } catch {} }
   if (/processing video/i.test(text) && /timeout|timed out/i.test(text)) out.hint = '上游报告视频处理超时；需核查地址可达性、文件大小及上游状态，具体原因未确认';
-  else if (/(?:status code[:：]?\s*|HTTP\s*)404/i.test(text)) out.hint = '资源读取返回404；地址是否失效或文件已清理尚待核查';
+  else if (/(?:status code[:：]?\s*|HTTP\s*|[（(])404(?:[）)]|\b)/i.test(text)) out.hint = '资源读取返回404；地址是否失效或文件已清理尚待核查';
   return out;
 }
 
@@ -157,7 +157,7 @@ export function normalizeErrorSignature(message, httpStatus = 0) {
   if (/原素材已过期|纯人声已过期|音轨已过期|预览已过期/.test(clean)) return '临时素材过期或不存在';
   if (/音色.*(?:准备中|准备超时|DEPLOYING)/i.test(clean)) return '音色尚未准备就绪';
   if (/processing video/i.test(clean) && /timeout|timed out/i.test(clean)) return '上游读取或处理视频超时';
-  if (/(?:status code[:：]?\s*|HTTP\s*)404/i.test(clean) || Number(httpStatus) === 404) return '请求资源不存在 (404)';
+  if (/(?:status code[:：]?\s*|HTTP\s*|[（(])404(?:[）)]|\b)/i.test(clean) || Number(httpStatus) === 404) return '请求资源不存在 (404)';
   if (/首包.*超时|等待响应.*超时|timeout|timed out|504/i.test(clean) || Number(httpStatus) === 504) {
     return '上游响应超时 (Timeout / 504)';
   }

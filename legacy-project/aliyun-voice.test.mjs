@@ -189,6 +189,60 @@ test('rejects invalid output and untrusted download URLs without extra synthesis
   }
 });
 
+test('synthesis retries transient 404 on audio download without re-running SpeechSynthesizer', async () => {
+  let synthCalls = 0;
+  let downloadCalls = 0;
+  const service = createAliyunVoiceService({
+    downloadRetryDelaysMs: [0, 0, 0],
+    fetchImpl: async (url) => {
+      if (String(url).endsWith('/customization')) return asJson({ output: { status: 'OK', target_model: ALIYUN_VOICE_MODEL } });
+      if (String(url).endsWith('/SpeechSynthesizer')) {
+        synthCalls++;
+        return asJson({ request_id: 'req-dl-retry-1', output: { audio: { url: 'https://result.oss-cn-beijing.aliyuncs.com/delayed.wav' } } });
+      }
+      downloadCalls++;
+      if (downloadCalls <= 2) return new Response('not ready yet', { status: 404 });
+      return new Response(wav);
+    },
+  });
+  const audio = await service.synthesize({ apiKey: 'test-key', model: ALIYUN_VOICE_MODEL, voice: 'new-voice', text: '测试延迟下载' });
+  assert.deepEqual(audio, wav);
+  assert.equal(synthCalls, 1, 'must never re-trigger paid synthesis on download retry');
+  assert.equal(downloadCalls, 3);
+});
+
+test('synthesis attaches audio_download diagnostic when download 404 persists after retries', async () => {
+  let synthCalls = 0;
+  let downloadCalls = 0;
+  const service = createAliyunVoiceService({
+    downloadRetryDelaysMs: [0, 0, 0],
+    fetchImpl: async (url) => {
+      if (String(url).endsWith('/customization')) return asJson({ output: { status: 'OK', target_model: ALIYUN_VOICE_MODEL } });
+      if (String(url).endsWith('/SpeechSynthesizer')) {
+        synthCalls++;
+        return asJson({ request_id: 'req-dl-404-2', output: { audio: { url: 'https://result.oss-cn-beijing.aliyuncs.com/missing.wav' } } });
+      }
+      downloadCalls++;
+      return new Response('missing', { status: 404 });
+    },
+  });
+  await assert.rejects(
+    () => service.synthesize({ apiKey: 'test-key', model: ALIYUN_VOICE_MODEL, voice: 'new-voice', text: '测试持续404' }),
+    (err) => {
+      assert.equal(err.statusCode, 502);
+      assert.match(err.message, /下载失败（404）/);
+      assert.equal(err.diagnostic?.stage, 'audio_download');
+      assert.equal(err.diagnostic?.upstreamStatus, 404);
+      assert.equal(err.diagnostic?.transientRetries, 3);
+      assert.equal(err.diagnostic?.resourceHost, 'result.oss-cn-beijing.aliyuncs.com');
+      assert.equal(err.diagnostic?.requestId, 'req-dl-404-2');
+      return true;
+    },
+  );
+  assert.equal(synthCalls, 1);
+  assert.equal(downloadCalls, 4);
+});
+
 test('shot voice reuse selects the current model without mutating old archives', () => {
   const old = { fingerprint: 'fingerprint', status: 'ready', engineModel: LEGACY_ALIYUN_VOICE_MODEL, remoteVoiceId: 'old' };
   const current = { ...old, engineModel: ALIYUN_VOICE_MODEL, remoteVoiceId: 'new' };
