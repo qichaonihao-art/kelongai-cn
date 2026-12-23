@@ -1,6 +1,6 @@
 import VideoLibraryThumbnail from '../components/VideoLibraryThumbnail';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, ArrowLeft, Check, CheckCheck, CheckCircle2, ChevronLeft, ChevronRight, Download, Film, Folder, FolderCog, FolderInput, FolderOpen, FolderPlus, Loader2, Pause, Pencil, Play, Plus, RefreshCw, RotateCw, Square, Tag, Trash2, Upload, Video, X } from 'lucide-react';
+import { ArrowLeft, Check, CheckCheck, CheckCircle2, ChevronLeft, ChevronRight, Download, Film, Folder, FolderCog, FolderInput, FolderOpen, FolderPlus, Loader2, Pause, Pencil, Play, Plus, RefreshCw, RotateCw, Square, Tag, Trash2, Upload, Video, X } from 'lucide-react';
 import { cn } from '@/src/lib/utils';
 import { type ModuleId } from '@/src/components/ModuleQuickNav';
 import ModuleTopBar from '@/src/components/ModuleTopBar';
@@ -636,18 +636,8 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
     <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
       {visibleFolders.map((folder) => {
         const folderCount = folderCounts.get(folder) || 0;
-        const isOverlimit = folder !== DEFAULT_FOLDER && folderCount >= 100;
         return (
-        <div key={folder} data-recent={recentFolders.has(folder) ? 'true' : undefined} data-overlimit={isOverlimit ? 'true' : undefined} className="vl-folder-card group relative flex aspect-[1.35] flex-col items-center justify-center rounded-2xl border border-slate-200 bg-white p-4 text-center shadow-sm transition-all hover:-translate-y-0.5 hover:border-sky-300 hover:shadow-md">
-          {isOverlimit && (
-            <span
-              className="vl-overlimit-pill pointer-events-none absolute left-2.5 top-2.5 truncate"
-              title={`该文件夹已有 ${folderCount} 个视频（达到 100 个警戒线），请及时清理以释放服务器空间`}
-            >
-              <AlertTriangle className="size-3 shrink-0 text-amber-600" aria-hidden="true" />
-              <span className="truncate">数量超标，请及时处理</span>
-            </span>
-          )}
+        <div key={folder} data-recent={recentFolders.has(folder) ? 'true' : undefined} className="vl-folder-card group relative flex aspect-[1.35] flex-col items-center justify-center rounded-2xl border border-slate-200 bg-white p-4 text-center shadow-sm transition-all hover:-translate-y-0.5 hover:border-sky-300 hover:shadow-md">
           {(folderUnreadCounts.get(folder) || 0) > 0 && (
             <span className="absolute right-3 top-3 flex min-w-6 h-6 items-center justify-center rounded-full bg-red-500 px-1.5 text-[10px] font-black text-white shadow-sm">
               {(folderUnreadCounts.get(folder) || 0) > 99 ? '99+' : folderUnreadCounts.get(folder)}
@@ -658,7 +648,7 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
               ? <Folder className="size-11 fill-current text-emerald-600 transition-colors group-hover:text-emerald-700" />
               : <FolderOpen className="size-11 text-sky-400 transition-colors group-hover:text-sky-500" />}
             <span className="mt-3 max-w-full truncate text-sm font-black text-slate-700">{folder}</span>
-            <span className={cn('mt-1 text-[11px] font-bold', isOverlimit ? 'text-amber-700' : 'text-slate-400')}>{folderCount} 个视频</span>
+            <span className="mt-1 text-[11px] font-bold text-slate-400">{folderCount} 个视频</span>
             {recentFolders.has(folder) && <span className="mt-1 text-[11px] font-bold text-emerald-700">近 7 天有新增</span>}
           </button>
           {folder !== DEFAULT_FOLDER && (
@@ -1682,15 +1672,6 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
                 </button>
               )}
               <span className="rounded-full bg-slate-200 px-2 py-0.5 text-[11px] font-black text-slate-500">{folderItems.length}</span>
-              {folder !== DEFAULT_FOLDER && (folderCounts.get(folder) || folderItems.length) >= 100 && (
-                <span
-                  className="vl-overlimit-pill"
-                  title="单个文件夹素材数量达到 100 个警戒线，请及时清理旧素材以释放服务器空间"
-                >
-                  <AlertTriangle className="size-3 shrink-0 text-amber-600" aria-hidden="true" />
-                  <span>数量超标，请及时处理</span>
-                </span>
-              )}
               {(folderUnreadCounts.get(folder) || 0) > 0 && <span className="rounded-full bg-red-50 px-2 py-0.5 text-[11px] font-black text-red-500">{folderUnreadCounts.get(folder)} 个未看</span>}
               <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
                 <label className="flex items-center gap-1 text-xs font-bold text-slate-600">
