@@ -183,30 +183,126 @@ export function createPersonReplacementService(deps) {
     return view(job);
   }
 
+  function readJpegExifOrientation(buf, start, length) {
+    if (length < 14 || buf.toString('ascii', start, start + 6) !== 'Exif\0\0') return 1;
+    const tiff = start + 6;
+    const le = buf.toString('ascii', tiff, tiff + 2) === 'II';
+    if (!le && buf.toString('ascii', tiff, tiff + 2) !== 'MM') return 1;
+    const u16 = (off) => le ? buf.readUInt16LE(off) : buf.readUInt16BE(off);
+    const u32 = (off) => le ? buf.readUInt32LE(off) : buf.readUInt32BE(off);
+    if (tiff + 8 > start + length || u16(tiff + 2) !== 42) return 1;
+    const ifd = tiff + u32(tiff + 4);
+    if (ifd + 2 > start + length) return 1;
+    const entries = u16(ifd);
+    for (let i = 0; i < entries; i++) {
+      const entry = ifd + 2 + i * 12;
+      if (entry + 12 > start + length) break;
+      if (u16(entry) === 0x0112) return u16(entry + 8);
+    }
+    return 1;
+  }
+
+  function readImageDimensions(buf) {
+    if (!Buffer.isBuffer(buf) || buf.length < 24) return null;
+    // PNG
+    if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
+      const width = buf.readUInt32BE(16);
+      const height = buf.readUInt32BE(20);
+      return width > 0 && height > 0 ? { width, height } : null;
+    }
+    // WebP
+    if (buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP' && buf.length >= 30) {
+      const chunk = buf.toString('ascii', 12, 16);
+      if (chunk === 'VP8X') {
+        const width = 1 + (buf[24] | (buf[25] << 8) | (buf[26] << 16));
+        const height = 1 + (buf[27] | (buf[28] << 8) | (buf[29] << 16));
+        return width > 0 && height > 0 ? { width, height } : null;
+      }
+      if (chunk === 'VP8 ' && buf[23] === 0x9d && buf[24] === 0x01 && buf[25] === 0x2a) {
+        const width = buf.readUInt16LE(26) & 0x3fff;
+        const height = buf.readUInt16LE(28) & 0x3fff;
+        return width > 0 && height > 0 ? { width, height } : null;
+      }
+      if (chunk === 'VP8L' && buf[20] === 0x2f) {
+        const bits = buf.readUInt32LE(21);
+        const width = (bits & 0x3fff) + 1;
+        const height = ((bits >> 14) & 0x3fff) + 1;
+        return width > 0 && height > 0 ? { width, height } : null;
+      }
+    }
+    // JPEG
+    if (buf[0] === 0xff && buf[1] === 0xd8) {
+      let orientation = 1;
+      let offset = 2;
+      while (offset + 4 <= buf.length) {
+        if (buf[offset] !== 0xff) break;
+        while (offset < buf.length && buf[offset] === 0xff) offset++;
+        if (offset >= buf.length) break;
+        const marker = buf[offset++];
+        if (marker === 0xd9 || marker === 0xda) break;
+        if (marker >= 0xd0 && marker <= 0xd8) continue;
+        if (offset + 2 > buf.length) break;
+        const segLen = buf.readUInt16BE(offset);
+        if (segLen < 2 || offset + segLen > buf.length) break;
+        if (marker === 0xe1) {
+          orientation = readJpegExifOrientation(buf, offset + 2, segLen - 2);
+        } else if ((marker >= 0xc0 && marker <= 0xc3) || (marker >= 0xc5 && marker <= 0xc7) || (marker >= 0xc9 && marker <= 0xcb) || (marker >= 0xcd && marker <= 0xcf)) {
+          if (segLen >= 7) {
+            const rawHeight = buf.readUInt16BE(offset + 3);
+            const rawWidth = buf.readUInt16BE(offset + 5);
+            if (rawWidth > 0 && rawHeight > 0) {
+              const rotated = orientation >= 5 && orientation <= 8;
+              return rotated ? { width: rawHeight, height: rawWidth } : { width: rawWidth, height: rawHeight };
+            }
+          }
+          break;
+        }
+        offset += segLen;
+      }
+    }
+    return null;
+  }
+
   async function prepareSeedanceEditImage(job) {
     const name = job.productImageName;
     const source = filePath(job, name);
     try {
-      const { stdout } = await exec('ffprobe', [
-        '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height:stream_side_data=rotation',
-        '-of', 'json', source,
-      ], { timeout: 30000 });
-      const { width, height, side_data_list: sideData } = JSON.parse(stdout).streams[0] || {};
-      if (!(width > 0 && height > 0)) throw new Error('图片尺寸无效');
-      const rotated = sideData?.some(item => Math.abs(item.rotation % 180) === 90);
-      const ratio = rotated ? height / width : width / height;
+      let dims = readImageDimensions(await readFile(source));
+      if (!dims) {
+        const { stdout } = await exec('ffprobe', [
+          '-v', 'error', '-select_streams', 'v:0', '-show_streams',
+          '-of', 'json', source,
+        ], { timeout: 30000 });
+        const stream = (JSON.parse(String(stdout || '{}')).streams || [])[0] || {};
+        const rawWidth = Number(stream.width || 0);
+        const rawHeight = Number(stream.height || 0);
+        if (!(rawWidth > 0 && rawHeight > 0)) throw new Error('图片尺寸无效');
+        const rotated = Array.isArray(stream.side_data_list)
+          && stream.side_data_list.some(item => Number.isFinite(Number(item?.rotation)) && Math.abs(Number(item.rotation) % 180) === 90);
+        dims = rotated ? { width: rawHeight, height: rawWidth } : { width: rawWidth, height: rawHeight };
+      }
+      const { width, height } = dims;
+      const ratio = width / height;
       if (ratio >= 0.39 && ratio <= 2.50) return name;
 
       // Pad the decoded image without scaling or cropping the product.
+      const targetW = Math.ceil(Math.max(width, height * 0.41));
+      const targetH = Math.ceil(Math.max(height, width / 2.45));
       const partial = filePath(job, 'product-padded.partial.png');
       await exec('ffmpeg', [
         '-y', '-i', source,
-        '-vf', 'format=rgba,pad=w=ceil(max(iw\\,ih*0.41)):h=ceil(max(ih\\,iw/2.45)):x=(ow-iw)/2:y=(oh-ih)/2:color=gray,setsar=1',
-        '-frames:v', '1', '-update', '1', partial,
+        '-vf', `format=rgba,pad=${targetW}:${targetH}:(ow-iw)/2:(oh-ih)/2:gray,setsar=1`,
+        '-frames:v', '1', partial,
       ], { timeout: 30000 });
       await rename(partial, filePath(job, 'product-padded.png'));
       return 'product-padded.png';
     } catch (error) {
+      console.warn('[person-replacement] prepare_seedance_image_failed', {
+        jobId: job.id,
+        name,
+        message: error?.message || String(error),
+        stderr: String(error?.stderr || '').slice(0, 300),
+      });
       throw new Error('装饰画参考图无法读取或调整比例，请重新上传清晰的 JPG、PNG 或 WebP 图片。', { cause: error });
     }
   }
