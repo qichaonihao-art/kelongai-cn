@@ -3095,6 +3095,23 @@ function formatPaintingSeedanceVideoLibraryName(createdAt, _directionNumber) {
   return formatSeedanceVideoLibraryName(createdAt);
 }
 
+function resolveVideoLibraryDirectPreviewUrl(row) {
+  const fallbackUrl = `/api/video-library/videos/${Number(row.id)}/file?preview=1`;
+  const permanentOssKey = readValue(row.oss_object_key);
+  const permanentPreviewKey = readValue(row.oss_preview_key);
+  if (!permanentOssKey && !permanentPreviewKey) return fallbackUrl;
+  const mediaConfig = resolveOssMediaConfig();
+  if (!mediaConfig) return fallbackUrl;
+  const sourceExt = path.extname(row.stored_name || '').toLowerCase();
+  const preferOriginal = Boolean(permanentOssKey && ['.mp4', '.m4v', '.webm'].includes(sourceExt));
+  const targetKey = preferOriginal ? permanentOssKey : (permanentPreviewKey || permanentOssKey);
+  try {
+    return buildOssSignedInlineUrl(mediaConfig, targetKey, { ttlSeconds: 7200, quantizeSeconds: 3600 });
+  } catch {
+    return fallbackUrl;
+  }
+}
+
 function normalizeVideoLibraryItem(row) {
   if (!row) return null;
   const enhancement = row.enhancement_id ? {
@@ -3122,7 +3139,7 @@ function normalizeVideoLibraryItem(row) {
     enhancement,
     createdAt: Number(row.created_at || 0),
     updatedAt: Number(row.updated_at || 0),
-    streamUrl: `/api/video-library/videos/${Number(row.id)}/file?preview=1`,
+    streamUrl: resolveVideoLibraryDirectPreviewUrl(row),
     downloadUrl: `/api/video-library/videos/${Number(row.id)}/file?download=1`,
     downloadName: getVideoLibraryDownloadName(row),
     thumbnailUrl: `/api/video-library/videos/${Number(row.id)}/thumbnail`,
@@ -4954,20 +4971,48 @@ async function offloadVideoLibraryOriginalToOss(itemId) {
 
   if (!nextOrigKey && existsSync(sourcePath) && (isBrowserNativeVideo || existsSync(previewPath) || nextPreviewKey)) {
     const localStat = await stat(sourcePath);
-    const objectKey = `${mediaConfig.prefix}/${row.stored_name}`;
-    const contentType = normalizeVideoLibraryMimeType(row.stored_name, row.mime_type) || 'video/mp4';
-    const uploaded = await uploadFileToOss(mediaConfig, { filePath: sourcePath, objectKey, contentType });
-    const verified = await headOssObject(mediaConfig, uploaded.objectKey);
-    if (!verified.exists || verified.size !== localStat.size) {
-      throw new Error(`OSS 原片校验不一致（本地 ${localStat.size}B，远端 ${verified.size}B）`);
-    }
-    nextOrigKey = uploaded.objectKey;
-    via = uploaded.via;
-    db.prepare('UPDATE video_library_items SET oss_object_key = ?, updated_at = unixepoch() WHERE id = ?')
-      .run(nextOrigKey, Number(row.id));
-    if (!hasActiveVideoEnhancementTask(row.id)) {
-      await unlink(sourcePath).catch(() => {});
-      freedBytes += localStat.size;
+    let uploadPath = sourcePath;
+    let uploadSize = localStat.size;
+    const faststartPath = ['.mp4', '.m4v'].includes(sourceExtension)
+      ? path.join(VIDEO_LIBRARY_DIR, `.faststart-${Number(row.id)}-${Date.now()}${sourceExtension}`)
+      : '';
+    try {
+      if (faststartPath) {
+        try {
+          await execFileAsync('ffmpeg', [
+            '-y',
+            '-i', sourcePath,
+            '-map', '0',
+            '-c', 'copy',
+            '-movflags', '+faststart',
+            faststartPath,
+          ], { timeout: 45 * 1000, killSignal: 'SIGKILL' });
+          const fsStat = await stat(faststartPath);
+          if (fsStat.size > 0) {
+            uploadPath = faststartPath;
+            uploadSize = fsStat.size;
+          }
+        } catch {
+          // 无损重封装失败时回退原文件直传，不影响上云
+        }
+      }
+      const objectKey = `${mediaConfig.prefix}/${row.stored_name}`;
+      const contentType = normalizeVideoLibraryMimeType(row.stored_name, row.mime_type) || 'video/mp4';
+      const uploaded = await uploadFileToOss(mediaConfig, { filePath: uploadPath, objectKey, contentType });
+      const verified = await headOssObject(mediaConfig, uploaded.objectKey);
+      if (!verified.exists || verified.size !== uploadSize) {
+        throw new Error(`OSS 原片校验不一致（本地 ${uploadSize}B，远端 ${verified.size}B）`);
+      }
+      nextOrigKey = uploaded.objectKey;
+      via = uploaded.via;
+      db.prepare('UPDATE video_library_items SET oss_object_key = ?, updated_at = unixepoch() WHERE id = ?')
+        .run(nextOrigKey, Number(row.id));
+      if (!hasActiveVideoEnhancementTask(row.id)) {
+        await unlink(sourcePath).catch(() => {});
+        freedBytes += localStat.size;
+      }
+    } finally {
+      if (faststartPath) await unlink(faststartPath).catch(() => {});
     }
   }
 

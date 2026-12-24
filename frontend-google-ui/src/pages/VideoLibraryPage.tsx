@@ -153,7 +153,7 @@ function groupVideosByDate(items: VideoLibraryItem[]) {
 
 export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPageProps) {
   const inputRef = useRef<HTMLInputElement>(null);
-  const previewWarmupRef = useRef<{ id: number; video: HTMLVideoElement } | null>(null);
+  const previewWarmupRef = useRef<{ id: number; video: HTMLVideoElement; mode: 'metadata' | 'auto' } | null>(null);
   const previewVideoRef = useRef<HTMLVideoElement | null>(null);
   const previewAutoAdvanceTimerRef = useRef<number | null>(null);
   const localDownloadControlRef = useRef<'running' | 'paused' | 'stopped'>('running');
@@ -433,7 +433,7 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
 
   useEffect(() => {
     if (!selectedItem || !nextPreviewItem) return;
-    warmVideoPreview(nextPreviewItem);
+    warmVideoPreview(nextPreviewItem, 'auto');
   }, [selectedItem?.id, nextPreviewItem?.id]);
 
   function toggleAutoAdvanceOnCheck() {
@@ -997,20 +997,26 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
     }
   }
 
-  function warmVideoPreview(item: VideoLibraryItem) {
-    if (previewWarmupRef.current?.id === item.id) return;
+  function warmVideoPreview(item: VideoLibraryItem, mode: 'metadata' | 'auto' = 'metadata') {
+    if (previewWarmupRef.current?.id === item.id) {
+      if (mode === 'auto' && previewWarmupRef.current.mode !== 'auto') {
+        previewWarmupRef.current.mode = 'auto';
+        previewWarmupRef.current.video.preload = 'auto';
+      }
+      return;
+    }
     const previous = previewWarmupRef.current?.video;
     if (previous) {
       previous.removeAttribute('src');
       previous.load();
     }
     const video = document.createElement('video');
-    video.preload = 'metadata';
+    video.preload = mode;
     video.muted = true;
     video.playsInline = true;
     video.src = item.streamUrl;
     video.load();
-    previewWarmupRef.current = { id: item.id, video };
+    previewWarmupRef.current = { id: item.id, video, mode };
   }
 
   function openVideoPreview(item: VideoLibraryItem) {
@@ -1991,6 +1997,14 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
                 autoPlay
                 playsInline
                 preload="auto"
+                onError={(event) => {
+                  const el = event.currentTarget;
+                  const fallback = `/api/video-library/videos/${selectedItem.id}/file?preview=1`;
+                  if (el.dataset.fallbackApplied === '1' || !/^https?:\/\//i.test(selectedItem.streamUrl)) return;
+                  el.dataset.fallbackApplied = '1';
+                  el.src = fallback;
+                  el.load();
+                }}
                 className="max-h-[60vh] w-full rounded-2xl bg-black"
               />
 
