@@ -84,7 +84,7 @@ export function isLikelyTestCopy(text, source = 'voice-clone') {
   const minLen = source === 'copy-transfer' ? 8 : 12;
   if (compact.length < minLen) return true;
   if (source !== 'copy-transfer' && compact.length < 40) {
-    const looksLikeTest = /(测试|试听|语音合成|音色效果|听起来怎么样|喂喂|一二三四|12345|hello|testing)/i.test(compact);
+    const looksLikeTest = /(测试|试听|试一下|听一下|试试音色|哪个音色|声音怎么样|专属AI语音助手|语音助手|AI语音|语音合成|音色效果|听起来怎么样|喂喂|一二三四|12345|hello|testing)/i.test(compact);
     const hasDomainHint = /(摆台|摆件|挂画|贴画|墙贴|卷轴|屏风|客厅|书房|书桌|玄关|寓意|画心|招财|山水|字画|相框|实木|包邮|下单)/.test(compact);
     if (looksLikeTest && !hasDomainHint) return true;
   }

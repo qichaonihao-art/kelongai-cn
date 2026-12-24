@@ -14,7 +14,7 @@ import { scheduleProtectedCleanup } from './media-lifetime.mjs';
 import { inspectCopyEditResponse } from './copy-edit-response.mjs';
 import { createUsageInsights } from './usage-insights.mjs';
 import { bindCandidate, textHash } from './learning-evidence.mjs';
-import { createModelLearning } from './model-learning.mjs';
+import { createModelLearning, isLikelyTestCopy } from './model-learning.mjs';
 import { createCreativeOpeningCollector } from './creative-opening-collector.mjs';
 import { createCreativeOpeningStore } from './creative-opening-store.mjs';
 import { createCopyTransferTemplateStore } from './copy-transfer-templates.mjs';
@@ -24660,8 +24660,14 @@ function captureCreativeOpening(input) {
 }
 
 function observeCloneCopy(req, res, body) {
-  if (shouldUseVoiceCloneMock(body) || String(req.url || '').startsWith('/api/local-editor/')) return;
+  if (
+    shouldUseVoiceCloneMock(body)
+    || body?.preview === true
+    || body?.isPreview === true
+    || String(req.url || '').startsWith('/api/local-editor/')
+  ) return;
   const text = String(body.text || body.input || '');
+  if (isLikelyTestCopy(text, 'voice-clone')) return;
   res.once?.('finish', () => {
     if (res.statusCode >= 200 && res.statusCode < 300) {
       modelLearning.capture({ source: 'voice-clone', text });

@@ -727,6 +727,7 @@ export default function VoiceCloningPage({ onBack, onNavigate }: VoiceCloningPag
         speechRate: supportsVoiceSpeechRate(voice.provider) ? DEFAULT_SPEECH_RATE : 1,
         credentials: buildCredentialsForPlatform(voice.provider, { zhipuApiKey, aliyunApiKey }),
         mockMode: configStatus.mockMode,
+        isPreview: true,
       });
 
       const player = new Audio(audio.audioUrl);

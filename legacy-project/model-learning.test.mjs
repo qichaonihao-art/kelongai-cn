@@ -179,6 +179,8 @@ test('retrieval never matches unrelated same-category products via JSON keys and
 
 test('filters test copies, preserves wording variants, supports playbook, product merge, batch ops, delete and conflict check', async t => {
   assert.equal(isLikelyTestCopy('测试一下音色效果怎么样', 'voice-clone'), true);
+  assert.equal(isLikelyTestCopy('你好，我是你的专属AI语音助手。', 'voice-clone'), true);
+  assert.equal(isLikelyTestCopy('你好我先试一下这个是哪个音色啊', 'voice-clone'), true);
   assert.equal(isLikelyTestCopy('短句', 'voice-clone'), true);
   assert.equal(isLikelyTestCopy('曾国藩摆台放在书桌上天天看真耐看', 'voice-clone'), false);
 

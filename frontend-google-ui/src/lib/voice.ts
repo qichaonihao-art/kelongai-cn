@@ -390,8 +390,9 @@ export async function generateSpeech(options: {
   speechRate?: number;
   credentials?: VoiceCredentials;
   mockMode?: boolean;
+  isPreview?: boolean;
 }): Promise<GeneratedAudio> {
-  const { voice, text, speechRate = 1, credentials, mockMode = false } = options;
+  const { voice, text, speechRate = 1, credentials, mockMode = false, isPreview = false } = options;
   if (!mockMode && isRetiredAliyunVoice(voice)) {
     throw new Error('这个阿里云音色使用的旧模型已下线，请上传原音频，用新版重新克隆。原音色档案会保留。');
   }
@@ -404,37 +405,40 @@ export async function generateSpeech(options: {
       : voice.provider === 'siliconflow'
         ? '/api/siliconflow/create-speech'
       : '/api/tts/volcengine';
-  const payload = voice.provider === 'zhipu'
-    ? {
-        apiKey: credentials?.apiKey || '',
-        voice: voice.remoteVoiceId,
-        text,
-        speechRate: effectiveSpeechRate,
-        mockMode,
-      }
-    : voice.provider === 'aliyun'
+  const payload = {
+    ...(voice.provider === 'zhipu'
       ? {
-        apiKey: credentials?.apiKey || '',
-        model: voice.engineModel,
-        voice: voice.remoteVoiceId,
-        text,
-        mockMode,
-      }
-      : voice.provider === 'siliconflow'
-        ? {
-          model: voice.engineModel || SILICONFLOW_VOICE_MODEL,
-          input: text,
+          apiKey: credentials?.apiKey || '',
           voice: voice.remoteVoiceId,
-          response_format: SILICONFLOW_RESPONSE_FORMAT,
+          text,
+          speechRate: effectiveSpeechRate,
           mockMode,
         }
-      : {
-        speakerId: voice.remoteVoiceId,
-        resourceId: voice.resourceId || VOLC_RESOURCE_ID,
-        text,
-        speechRate: effectiveSpeechRate,
-        mockMode,
-      };
+      : voice.provider === 'aliyun'
+        ? {
+          apiKey: credentials?.apiKey || '',
+          model: voice.engineModel,
+          voice: voice.remoteVoiceId,
+          text,
+          mockMode,
+        }
+        : voice.provider === 'siliconflow'
+          ? {
+            model: voice.engineModel || SILICONFLOW_VOICE_MODEL,
+            input: text,
+            voice: voice.remoteVoiceId,
+            response_format: SILICONFLOW_RESPONSE_FORMAT,
+            mockMode,
+          }
+        : {
+          speakerId: voice.remoteVoiceId,
+          resourceId: voice.resourceId || VOLC_RESOURCE_ID,
+          text,
+          speechRate: effectiveSpeechRate,
+          mockMode,
+        }),
+    ...(isPreview ? { preview: true } : {}),
+  };
 
   const response = await fetch(endpoint, {
     method: 'POST',
