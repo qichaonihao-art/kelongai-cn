@@ -128,12 +128,12 @@
   min-width: 3.75rem;
 }
 .usage-stats .stats-chart[data-density="medium"] > .group {
-  flex: 1 1 0;
-  min-width: 0;
+  flex: 1 0 3.25rem;
+  min-width: 3.25rem;
 }
 .usage-stats .stats-chart[data-density="compact"] > .group {
-  flex: 1 1 0;
-  min-width: 0;
+  flex: 1 0 2.9rem;
+  min-width: 2.9rem;
 }
 .usage-stats .stats-chart-bar {
   border-radius: 8px 8px 2px 2px;

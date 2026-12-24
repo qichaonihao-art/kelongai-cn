@@ -797,7 +797,6 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
           const dayCount = days.length;
           const density: 'wide' | 'medium' | 'compact' =
             dayCount <= 10 ? 'wide' : dayCount <= 18 ? 'medium' : 'compact';
-          const xStep = density === 'compact' ? Math.max(2, Math.ceil(dayCount / 8)) : 1;
           let peakIndex = -1;
           let peakValue = 0;
           days.forEach((d, idx) => {
@@ -821,27 +820,21 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
               </div>
               <div
                 data-density={density}
-                className={`stats-chart relative flex h-48 items-end pb-1 pt-7 ${
-                  density === 'wide' ? 'gap-2 overflow-x-auto' : 'gap-0.5 overflow-visible'
+                className={`stats-chart relative flex h-52 items-end overflow-x-auto pb-1 pt-9 ${
+                  density === 'wide' ? 'gap-2' : 'gap-1'
                 }`}
               >
                 {days.map((day, idx) => {
                   const heightPct = Math.max(day.totalCostCny > 0 ? 10 : 3, (day.totalCostCny / maxDailyCost) * 100);
                   const amountLabel = day.totalCostCny > 0 ? formatCny(day.totalCostCny) : '¥0';
-                  const showInlineAmount =
-                    density === 'wide' ||
-                    (density === 'medium' && day.totalCostCny > 0) ||
-                    (density === 'compact' && idx === peakIndex && day.totalCostCny > 0);
-                  const showDateLabel =
-                    density !== 'compact' ||
-                    idx === 0 ||
-                    idx === dayCount - 1 ||
-                    (idx % xStep === 0 && dayCount - 1 - idx >= Math.ceil(xStep / 2));
+                  const isPeak = idx === peakIndex && day.totalCostCny > 0;
+                  const showInlineAmount = true;
+                  const showDateLabel = true;
 
                   return (
                     <div key={day.date} className="group relative flex flex-col items-center gap-1.5">
-                      {/* 悬停精致浮窗气泡（特别是 30 天紧凑视图下，精准展示任意一天的完整数据） */}
-                      <div className="pointer-events-none absolute -top-7 left-1/2 z-30 hidden -translate-x-1/2 whitespace-nowrap rounded-lg border border-blue-200/90 bg-white/96 px-2.5 py-1 text-[11px] font-semibold text-[#102945] shadow-[0_8px_20px_-8px_rgba(16,94,198,0.35)] backdrop-blur-md group-hover:block group-focus-within:block">
+                      {/* 悬停精致浮窗气泡（精准展示任意一天的完整数据） */}
+                      <div className="pointer-events-none absolute -top-8 left-1/2 z-30 hidden -translate-x-1/2 whitespace-nowrap rounded-lg border border-blue-200/90 bg-white/96 px-2.5 py-1 text-[11px] font-semibold text-[#102945] shadow-[0_8px_20px_-8px_rgba(16,94,198,0.35)] backdrop-blur-md group-hover:block group-focus-within:block">
                         <span className="font-mono text-[#506985]">{day.date.slice(5)}</span>
                         <span className="mx-1.5 font-mono font-bold text-[#105ec6]">{amountLabel}</span>
                         <span className="text-[10px] font-medium text-[#506985]">
@@ -849,15 +842,17 @@ export default function UsageStatsPage({ onBack, onNavigate }: UsageStatsPagePro
                         </span>
                       </div>
 
-                      <div className="flex h-32 w-full flex-col items-center justify-end gap-1 border-b border-(--stats-line-subtle)">
+                      <div className="flex h-34 w-full flex-col items-center justify-end gap-1 border-b border-(--stats-line-subtle)">
                         <span
                           className={`shrink-0 whitespace-nowrap font-mono leading-none tabular-nums ${
                             density === 'wide' ? 'text-[11px]' : 'text-[10px]'
                           } ${
                             showInlineAmount
-                              ? day.totalCostCny > 0
-                                ? 'font-bold text-(--stats-ink)'
-                                : 'font-medium text-(--stats-muted)'
+                              ? isPeak
+                                ? 'font-extrabold text-(--stats-cyan)'
+                                : day.totalCostCny > 0
+                                  ? 'font-bold text-(--stats-ink)'
+                                  : 'font-medium text-(--stats-muted)'
                               : 'invisible select-none'
                           }`}
                         >
