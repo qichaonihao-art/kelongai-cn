@@ -1457,7 +1457,6 @@ export function getSeedance26FlashPromoStatus(nowMs = Date.now()) {
 export const SEEDANCE_BATCH_MODEL = 'doubao-seedance-2-0-mini-260615';
 export const SEEDANCE_BATCH_RESOLUTION = '480p';
 export const SEEDANCE_BATCH_MODEL_OPTIONS = [
-  { value: 'doubao-seedance-2-6-flash-261215', label: 'Seedance 2.6 Flash（8折至2027-01-31）' },
   { value: 'wan3.0-video', label: '千问 Wan3.0 Video（官方）' },
   { value: 'apimart-wan3.0-video', label: '万相3（第三方测试）' },
   { value: 'doubao-seedance-2-0-mini-260615', label: 'Seedance 2.0 Mini' },

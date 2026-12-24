@@ -1118,7 +1118,8 @@ export default function ClipExtractionPage({
       const sourceId = sourceRef.current?.sourceId;
       let file = new File([], result.fileName, { type: 'video/mp4', lastModified: Date.now() });
       if (mode === 'video-edit') {
-        const response = await fetch(result.url, { credentials: 'include' });
+        const directUrl = `${result.url}${result.url.includes('?') ? '&' : '?'}direct=1`;
+        const response = await fetch(directUrl, { credentials: 'include' });
         if (!response.ok) throw new Error('剪裁视频载入失败，请重试。');
         const blob = await response.blob();
         if (!blob.size) throw new Error('剪裁视频为空，请重新截取。');
@@ -1156,7 +1157,8 @@ export default function ClipExtractionPage({
       noteUsageAction('clips', 'clip_handoff');
       void cleanupTemporaryFiles(sourceId);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : '载入视频创作失败。');
+      const rawMessage = caught instanceof Error ? caught.message : '';
+      setError(!rawMessage || /^failed to fetch$/i.test(rawMessage.trim()) ? '剪裁视频载入失败，请重试。' : rawMessage);
       setShowModePicker(false);
     } finally {
       setPreparingCreative(false);

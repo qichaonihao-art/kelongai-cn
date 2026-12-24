@@ -565,6 +565,7 @@ export function createPersonReplacementService(deps) {
         req.method === 'GET'
         && typeof deps.resolveOssMediaUrl === 'function'
         && reqUrl.searchParams.get('direct') !== '1'
+        && String(req.headers['sec-fetch-mode'] || '').toLowerCase() !== 'cors'
       ) {
         const signedUrl = await deps.resolveOssMediaUrl({
           job,

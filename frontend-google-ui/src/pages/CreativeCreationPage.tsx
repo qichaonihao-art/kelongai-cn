@@ -2078,7 +2078,8 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
     });
     // 镜头截取结果使用服务器令牌秒开创作页；历史视频在后台补存真实文件，
     // 不等待下载完成，也不保存用于满足模型附件要求的辅助图片。
-    void fetch(previewUrl, { credentials: 'include' })
+    const historyPreviewUrl = `${previewUrl}${previewUrl.includes('?') ? '&' : '?'}direct=1`;
+    void fetch(historyPreviewUrl, { credentials: 'include' })
       .then(async (response) => {
         if (!response.ok) throw new Error('截取视频历史文件读取失败');
         const blob = await response.blob();
@@ -4981,9 +4982,12 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
       setPaintingImage({ kind: 'image', file, previewUrl, fileName: file.name });
       setPaintingUploadHistoryId(null);
       setPaintingProductType(getPaintingProductType(run.profile));
-      setPaintingBatchModel(run.model);
+      const restoredBatchModel = SEEDANCE_BATCH_MODEL_OPTIONS.some((option) => option.value === run.model)
+        ? run.model
+        : SEEDANCE_BATCH_MODEL;
+      setPaintingBatchModel(restoredBatchModel);
       setPaintingBatchResolution('480p');
-      paintingBatchPreferenceRef.current[getPaintingProductType(run.profile)] = { model: run.model, resolution: '480p' };
+      paintingBatchPreferenceRef.current[getPaintingProductType(run.profile)] = { model: restoredBatchModel, resolution: '480p' };
       if (run.profile.productType !== 'ornament') setPaintingProfile(run.profile);
       setPaintingPlan({ ...run.plan, newYearBaseStyle: run.plan.newYearBaseStyle || 'modern-minimal' });
       if (run.profile.productType === 'ornament') {
@@ -9305,9 +9309,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
                 >
                   {SEEDANCE_BATCH_MODEL_OPTIONS.map((option) => (
                     <option key={option.value} value={option.value}>
-                      {option.value === SEEDANCE_2_6_FLASH_MODEL && getSeedance26FlashPromoStatus().expired
-                        ? 'Seedance 2.6 Flash（8折已到期）'
-                        : option.label}
+                      {option.label}
                     </option>
                   ))}
                 </select>
@@ -9334,24 +9336,6 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
                 </select>
               </label>
             </div>
-
-            {paintingBatchModel === SEEDANCE_2_6_FLASH_MODEL && (() => {
-              const promo = getSeedance26FlashPromoStatus();
-              return (
-                <div className={cn(
-                  "mt-3 rounded-xl border px-3 py-2 text-[11px] font-semibold leading-5",
-                  promo.expired
-                    ? "border-rose-200 bg-rose-50 text-rose-700"
-                    : promo.expiringSoon
-                      ? "border-amber-200 bg-amber-50 text-amber-700"
-                      : "border-cyan-200 bg-cyan-50 text-cyan-700"
-                )}>
-                  {promo.expired
-                    ? `⚠️ 提醒：Seedance 2.6 Flash 8 折优惠已于 ${promo.endDate} 到期，现已恢复原价（480P 约 ¥0.36/秒），请核对火山控制台最新价格。`
-                    : `Seedance 2.6 Flash 限时 8 折优惠至 ${promo.endDate}（默认 480P 约 ¥0.29/秒，到期后恢复原价约 ¥0.36/秒${promo.expiringSoon ? `，仅剩 ${promo.daysRemaining} 天` : ''}）。`}
-                </div>
-              );
-            })()}
 
             {isWanVideoModel(paintingBatchModel) && <button type="button" disabled={paintingBatchCreating || paintingBatchConfirming} onClick={() => { setPaintingWanGenerateAudio(value => !value); batchCreationRequestIdRef.current = null; }} className="mt-3 w-full rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-3 text-sm font-bold text-indigo-700">千问3声音：{paintingWanGenerateAudio ? '开启' : '关闭'}（点击切换，默认关闭）</button>}
 

@@ -2020,6 +2020,7 @@ async function handlePublicMediaRequest(req, res, requestedFileName) {
       req.method === 'GET'
       && isBrowser
       && reqUrl.searchParams.get('direct') !== '1'
+      && String(req.headers['sec-fetch-mode'] || '').toLowerCase() !== 'cors'
       && info.size >= TEMP_MEDIA_OSS_MIN_BYTES
       && (ext === '.mp4' || contentType === 'video/mp4')
       && !safeFileName.includes('_align')
@@ -17898,12 +17899,11 @@ const SEEDANCE_2_6_FLASH_PROMO_END_DATE = '2027-01-31';
 const PAINTING_BATCH_MODEL = 'doubao-seedance-2-0-mini-260615';
 const PAINTING_BATCH_MODELS = new Set([
   'doubao-seedance-2-0-mini-260615',
-  SEEDANCE_2_6_FLASH_MODEL,
   'wan3.0-video',
   APIMART_WAN_MODEL,
 ]);
 const PAINTING_BATCH_RESOLUTIONS = new Set(['480p', '720p']);
-const PAINTING_BATCH_MODEL_REJECT_MESSAGE = '全自动批量生成仅支持 Seedance 2.6 Flash、Seedance 2.0 Mini、千问 Wan3.0 Video 或万相3（第三方测试）。';
+const PAINTING_BATCH_MODEL_REJECT_MESSAGE = '全自动批量生成仅支持 Seedance 2.0 Mini、千问 Wan3.0 Video 或万相3（第三方测试）。';
 
 function getPaintingBatchProviderLabel(model) {
   if (model === APIMART_WAN_MODEL) return '万相3（第三方测试）';
