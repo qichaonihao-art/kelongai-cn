@@ -12570,7 +12570,7 @@ async function handleLocalEditorSubtitleAlign(req, res) {
           console.warn('[subtitle align] volc_failed_falling_back', { requestId, reason: volcFallbackReason, fallbackDetail });
         }
       }
-      if (!sentences) {
+      if (!sentences && !(fallbackCode === '20000003' && !knownText)) {
         sentences = await transcribeAudioWithAliyunWordTimestamps({
           audioPath,
           contextText,
@@ -12578,10 +12578,32 @@ async function handleLocalEditorSubtitleAlign(req, res) {
           parentDeadlineAt: deadline
         });
       }
-      const transcript = sentences.map((sentence) => sentence.text).join('').trim();
+      const normalizedSentences = Array.isArray(sentences) ? sentences : [];
+      const transcript = normalizedSentences.map((sentence) => sentence.text).join('').trim();
       if (!transcript) {
         const emptyElapsedMs = Date.now() - started;
         const isSilenceFallback = fallbackCode === '20000003';
+        if (!knownText && (!fallbackCode || isSilenceFallback)) {
+          speechEvents.record({
+            resource: 'subtitle',
+            source: 'editor',
+            job: requestId,
+            action: 'alignment',
+            status: 'no_speech',
+            asrEngine: isSilenceFallback ? 'volc' : asrEngine,
+            ...(fallbackCode ? { fallbackCode } : {}),
+            ms: emptyElapsedMs,
+          });
+          sendJson(res, 200, {
+            ok: true,
+            transcript: '',
+            sentences: [],
+            noSpeech: true,
+            asrEngine: isSilenceFallback ? 'volc' : asrEngine,
+            volcFallbackReason,
+          });
+          return;
+        }
         const emptyHttpStatus = isSilenceFallback ? 422 : 502;
         const emptyMessage = isSilenceFallback ? '未检测到有效人声，请检查视频音轨是否为静音' : '字幕对齐没有识别到有效文本';
         usageStatsService.recordError({
@@ -12606,7 +12628,7 @@ async function handleLocalEditorSubtitleAlign(req, res) {
       }
       speechEvents.record({ resource: 'subtitle', source: 'editor', job: requestId, action: 'alignment',
         status: 'ok', asrEngine, fallbackCode, ...(fallbackDetail ? { fallbackDetail } : {}), ms: Date.now() - started });
-      sendJson(res, 200, { ok: true, transcript, sentences, asrEngine, volcFallbackReason });
+      sendJson(res, 200, { ok: true, transcript, sentences: normalizedSentences, asrEngine, volcFallbackReason });
       } finally {
         if (ossAudioConfig && ossAudioObjectKey) {
           void deleteOssObject(ossAudioConfig, ossAudioObjectKey).catch(() => {});
