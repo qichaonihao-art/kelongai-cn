@@ -25339,6 +25339,7 @@ async function handlePersonReplacement(req, res, url) {
   } catch (error) { sendJson(res, 400, { error: error.message || '人物替换处理失败' }); }
 }
 
+let dramaInstance;
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host}`);
   setCorsHeaders(req, res);
@@ -25347,6 +25348,23 @@ const server = createServer(async (req, res) => {
     res.writeHead(204);
     res.end();
     return;
+  }
+
+  if (url.pathname.startsWith('/api/drama/')) {
+    if (process.env.DRAMA_ENABLED === '0') return sendJson(res,404,{error:'剧情模块未开启'});
+    if (!url.pathname.startsWith('/api/drama/out/') && !isAuthenticated(req)) return sendJson(res,401,{error:'请先登录平台'});
+    if (!url.pathname.startsWith('/api/drama/out/') && req.headers.origin && req.headers.origin !== getConfiguredPublicBaseUrl()) return sendJson(res,403,{error:'来源与平台不符'});
+    try {
+      dramaInstance ||= import('./drama/service.mjs').then(({createDrama}) => createDrama({
+        root:RUNTIME_STATE_DIR, base:getConfiguredPublicBaseUrl(), keys:SERVER_CONFIG,
+        relayRuntime:apimartWanRuntime, relayBase:APIMART_API_BASE_URL, lite:DEFAULT_DOUBAO_LITE_MODEL,
+        nano:requestNanoImage, mediaBase:MEDIAKIT_API_BASE_URL, deep:DEEPSEEK_API_BASE_URL, wan:DASHSCOPE_VIDEO_BASE_URL,
+        asr:transcribeAudioWithVolcWordTimestamps, vision:DEFAULT_DOUBAO_MULTIMODAL_MODEL,
+        learn:profile=>modelLearning.creativeContext(profile),
+        busy:()=>videoReversals>0 || editorRecognitions>0,
+      }));
+      return await (await dramaInstance).handle(req,res,url);
+    } catch { return sendJson(res,503,{error:'剧情模块初始化失败'}); }
   }
 
   const isCpRoute = url.pathname.startsWith('/api/cp/');

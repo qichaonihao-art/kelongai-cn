@@ -1,0 +1,319 @@
+import {inspectSpeech} from './captions.mjs'
+import {statfsSync,readFileSync,writeFileSync,mkdirSync,renameSync,existsSync,createReadStream,statSync,rmSync} from 'node:fs'
+import {randomBytes,createHash} from 'node:crypto'
+import {join} from 'node:path'
+import {pipeline} from 'node:stream/promises'
+import {createWriteStream} from 'node:fs'
+import {Transform} from 'node:stream'
+import {check,validate,prepare} from './plan.mjs'
+import {providers,probe} from './providers.mjs'
+const uid=()=>randomBytes(16).toString('hex')
+const sha=s=>createHash('sha256').update(s).digest('hex')
+const asset=/^[a-f0-9]{32}\.(mp4|jpg|png|webp|mp3|wav|m4a|mov)$/
+const msg=e=>String(e.message).replace(/https?:\/\/\S+/g,'[地址]').slice(0,220)
+function limited(limit){return new Transform({transform(b,_,cb){limit-=b.length;cb(limit<0?Error('素材过大'):null,b)}})}
+export function createDrama(c){
+ const root=join(c.root,'drama-v1')
+ mkdirSync(root,{recursive:true,mode:0o700})
+ const state=join(root,'projects.json')
+ const db=existsSync(state)?JSON.parse(readFileSync(state,'utf8')):{projects:[],files:{},cache:{}}
+ function save(){
+   writeFileSync(state+'.tmp',JSON.stringify(db),{mode:0o600,flush:true})
+   renameSync(state+'.tmp',state)
+ }
+ function reserve(){
+   if(c.mock)return
+   const disk=statfsSync(root)
+   check(disk.bavail*disk.bsize>5*1024**3,'磁盘剩余不足5GB，已暂停新素材写入')
+ }
+ const pins=new Map()
+ const path=id=>{check(asset.test(id),'无效文件');return join(root,id)}
+ function publish(id){
+   check(c.base?.startsWith('https://'),'缺少 PUBLIC_BASE_URL')
+   const pin=uid();pins.set(pin,{id,expires:Date.now()+3600000})
+   return c.base+'/api/drama/out/'+pin
+ }
+ const ops=c.mock||providers(c,root,path,publish)
+ let analysis=Promise.resolve()
+ async function image(p,key,prompt){
+   const task=p.art[key]||={state:'new'}
+   if(task.id)return task.id
+   if(task.state==='new'){
+     reserve();task.state='submitting';save()
+     task.remote=await ops.draw(prompt,key==='scene'?p.ratio:'1:1')
+     check(task.remote,'请到供应商核实图片提交结果');save()
+   }
+   check(task.remote,'图片提交状态不明，禁止重复提交，请核对供应商后台')
+   for(let i=0;i<90;i++){
+     if(!c.mock)await new Promise(r=>setTimeout(r,8000))
+     const url=await ops.picture(task.remote)
+     if(!url)continue
+     const id=uid()+'.png'
+     if(c.mock)await ops.download(url,path(id))
+     else{
+       check(new URL(url).protocol==='https:','图片地址异常')
+       const r=await fetch(url,{signal:AbortSignal.timeout(90000)})
+       check(r.ok,'图片下载失败')
+       await pipeline(r.body,limited(20e6),createWriteStream(path(id)))
+     }
+     task.id=id;task.state='ready';db.files[id]={owner:p.owner};save();return id
+   }
+   throw Error('图片仍在生成，可稍后继续查询')
+ }
+ const pending=new Set()
+ function queue(p,work){
+   check(!pending.has(p.id),'任务处理中')
+   p.error='';pending.add(p.id);save()
+   analysis=analysis.then(work).catch(e=>{p.error=msg(e);if(p.phase==='分析中')p.phase='分析中断'}).finally(()=>{pending.delete(p.id);save()}).catch(e=>console.warn('剧情计划存储失败',msg(e)))
+ }
+ function launch(p){
+   p.phase='分析中'
+   queue(p,async()=>{
+     if(p.source){
+       const k=sha(p.owner+db.files[p.source].hash+'v1')
+       if(!db.cache[k]){
+         const a=await ops.analyze(p.source)
+         if(a.music)db.files[a.music]={owner:p.owner}
+         db.cache[k]=a;save()
+       }
+       Object.assign(p,db.cache[k])
+     }
+     const draft=p.draft||=await ops.plan(p)
+     p.cast=String(draft.cast||'')
+     p.plan=validate(p,draft)
+     if(p.art){
+       if(!p.actors.length){
+         const names=[...new Set(p.plan.groups.flatMap(g=>g.shots.filter(s=>s.text&&s.speaker!=='旁白').map(s=>s.speaker)))]
+         check(names.length<=3,'自动演员最多三位')
+         const people=[]
+         for(const [i,name] of names.entries()){
+           const imageId=await image(p,'person'+i,'只画一个虚构演员：'+name+'。正面半身真实生活照，完整发型与衣着，纯色背景，无字，无商品，无其他人。剧本设定：'+p.cast)
+           people.push({name,image:imageId,length:0})
+         }
+         p.actors=people
+       }
+       if(!p.scene)p.scene=await image(p,'scene','按以下设定生成主要场景单张实拍空镜，禁止人物、文字、商品、分屏。'+p.cast)
+       p.plan=validate(p,draft)
+     }
+     p.clips=p.plan.groups.map(()=>({versions:[],selected:-1,status:'待生成'}))
+     p.phase='待审稿'
+     if(p.auto&&p.plan.duration>p.limit)p.plan.warnings.push('超过自动生成秒数上限，请审稿')
+     if(p.auto&&!p.plan.warnings.length)enqueue(p,p.clips.map((_,i)=>i))
+   })
+ }
+ function enqueue(p,indices){
+   const refs=indices.map(i=>prepare(p,p.plan.groups[i]))
+   indices.forEach((i,j)=>Object.assign(p.clips[i],{status:'排队',attempt:uid(),ref:refs[j],task:'',issue:''}))
+   p.phase='分段生成';p.delivery=null;save()
+ }
+ async function inspect(p,g,clip,v){
+   if(g.shots.every(s=>!s.text)){v.rows=[];return}
+   v.rows=await ops.captions(v.id)
+   await inspectSpeech(p,g,v,ops)
+ }
+ function deliver(p){
+   const parts=p.clips.map(clip=>{
+     const v=clip.versions[clip.selected]
+     check(v&&Array.isArray(v.rows)&&(!v.warning||v.accepted),'请检查各段台词与版本')
+     return {id:v.id,rows:v.rows,edits:v.applyEdits?v.edits:[],seconds:v.seconds}
+   })
+   p.delivery={job:uid(),parts,bgm:p.bgm==='source'?p.music:p.track,sub:p.sub,state:'等待轻剪'}
+   p.phase='等待轻剪'
+ }
+ const busy=new Set()
+ async function processOne(p,i){
+   const clip=p.clips[i],g=p.plan.groups[i]
+   busy.add(clip)
+   try{
+     if(clip.status==='排队'){
+       try{reserve()}catch(e){clip.status='失败';clip.issue=msg(e);return}
+       clip.status='提交中';save()
+       clip.task=await ops.submit(p,g,clip.ref,clip.attempt)
+       clip.issue=''
+       check(clip.task,'未收到任务编号')
+       clip.status='生成中';save();return
+     }
+     const result=await ops.poll(p,clip.task)
+     clip.issue=''
+     if(['failed','error','cancelled','canceled','expired'].includes(result.status)){clip.status='失败';return}
+     if(!result.url){check(['queued','pending','running','in_queue','processing','submitted','waiting'].includes(result.status),'未获得有效结果，暂停查询');return}
+     reserve();const id=uid()+'.mp4'
+     if(c.mock)await ops.download(result.url,path(id))
+     else{
+       check(new URL(result.url).protocol==='https:','不支持的结果地址')
+       const r=await fetch(result.url,{signal:AbortSignal.timeout(180000)})
+       check(r.ok,'下载失败')
+       await pipeline(r.body,limited(220e6),createWriteStream(path(id)))
+     }
+     const seconds=await probe(path(id))
+     check(seconds>0,'成片不可读取')
+     db.files[id]={owner:p.owner}
+     const v={id,seconds,task:clip.task,group:structuredClone(g),ref:clip.ref}
+     clip.selected=clip.versions.push(v)-1;clip.status='核对中';save()
+     await inspect(p,g,clip,v)
+     clip.status='已完成'
+     if(p.auto&&p.clips.every(x=>x.status==='已完成')&&p.clips.every(x=>!x.versions[x.selected].warning))deliver(p)
+   }catch(e){
+     clip.issue=msg(e)
+     if(clip.status==='提交中'&&e.apimartCapacity){clip.status='排队';return}
+     if(clip.status==='提交中'&&(e.beforeSend||e.rejected)){clip.status='失败';return}
+     clip.status=clip.status==='提交中'?'结果未知':clip.status==='核对中'?'待核对':'查询暂停'
+   }finally{busy.delete(clip);save()}
+ }
+ for(const p of db.projects){
+   if(p.phase==='分析中')p.phase='分析中断'
+   for(const x of p.clips||[]){
+     if(x.status==='提交中')x.status='结果未知'
+     if(x.status==='核对中')x.status='待核对'
+   }
+ }
+ function tick(){
+   for(const [k,v] of pins)if(v.expires<Date.now())pins.delete(k)
+   const all=db.projects.flatMap(p=>(p.clips||[]).map((x,i)=>({x,p,i})))
+   let free=2-all.filter(({x})=>['提交中','生成中','查询暂停','结果未知','核对中'].includes(x.status)).length
+   for(const {x,p,i} of all){
+     if(busy.has(x)||pending.has(p.id))continue
+     if(x.status==='生成中'||(x.status==='排队'&&free>0&&!c.busy?.())){
+       if(x.status==='排队')free--
+       void processOne(p,i).catch(e=>console.warn('剧情任务存储失败',msg(e)))
+     }
+   }
+ }
+ if(!c.mock)setInterval(()=>{try{tick()}catch(e){console.warn('剧情队列暂停',msg(e))}},8000).unref()
+ const owns=(owner,id)=>asset.test(id)&&db.files[id]?.owner===owner
+ const preview=(res,id)=>{
+   const file=path(id)
+   res.writeHead(200,{'Content-Length':statSync(file).size,'Content-Type':({jpg:'image/jpeg',png:'image/png',webp:'image/webp',wav:'audio/wav',mp3:'audio/mpeg',m4a:'audio/mp4',mp4:'video/mp4',mov:'video/quicktime'})[id.split('.')[1]],'Cache-Control':'private,no-store','X-Content-Type-Options':'nosniff'})
+   createReadStream(file).on('error',()=>res.destroy()).pipe(res)
+ }
+ async function handle(req,res,url){
+  const op=url.pathname.slice('/api/drama/'.length)
+  const json=(o,code=200)=>{res.writeHead(code,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(o))}
+  try{
+    if(op.startsWith('out/')){
+      const token=pins.get(op.slice(4));check(token?.expires>Date.now()&&['GET','HEAD'].includes(req.method),'链接过期');return preview(res,token.id)
+    }
+    if(!op&&req.method==='GET'){res.writeHead(200,{'Content-Type':'text/html;charset=utf-8','Cache-Control':'no-store'});res.end(readFileSync(new URL('./index.html',import.meta.url)));return}
+    const device=req.headers['x-drama-device']
+    check(/^[a-f0-9]{32}$/.test(device),'请绑定本机轻剪')
+    const owner=sha(device)
+    const list=db.projects.filter(p=>p.owner===owner)
+    if(op==='file'){const id=url.searchParams.get('id');check(owns(owner,id),'文件不可用');return preview(res,id)}
+    if(op==='list')return json(list.map(p=>({...p,working:pending.has(p.id),delivery:p.delivery?{state:p.delivery.state,result:p.delivery.result}:null})))
+    check(req.method==='POST','不支持的请求')
+    if(op==='upload'){
+      reserve()
+      check(/^(jpg|png|webp|mp4|m4a|mov|wav|mp3)$/.test(url.searchParams.get('ext')),'不支持该素材格式');const id=uid()+'.'+url.searchParams.get('ext')
+      const file=path(id)
+      try{
+        const h=createHash('sha256')
+        const cap=limited(id.endsWith('.mp4')||id.endsWith('.mov')?180e6:15e6)
+        cap.on('data',b=>h.update(b))
+        await pipeline(req,cap,createWriteStream(file,{flags:'wx'}))
+        const fd=await import('node:fs/promises').then(fs=>fs.open(file))
+        const header=Buffer.alloc(24)
+        try{await fd.read(header)}finally{await fd.close()}
+        const kind=id.split('.')[1]
+        const sig=header.toString('hex'),tag=header.toString('latin1')
+        check(({jpg:sig.startsWith('ffd8ff'),png:sig.startsWith('89504e470d0a1a0a'),webp:tag.slice(8,12)==='WEBP',mp3:tag.startsWith('ID3')||sig.startsWith('ff'),wav:tag.slice(8,12)==='WAVE'})[kind]??tag.slice(4,8)==='ftyp','素材格式与扩展名不符')
+        const hash=h.digest('hex')
+        const old=Object.keys(db.files).find(k=>owns(owner,k)&&db.files[k].hash===hash)
+        if(old){rmSync(file);return json({id:old})}
+        db.files[id]={owner,hash};save();return json({id})
+      }catch(e){rmSync(file,{force:true});throw e}
+    }
+    let size=0,chunks=[]
+    for await(const b of req){size+=b.length;check(size<500000,'请求过大');chunks.push(b)}
+    const b=JSON.parse(Buffer.concat(chunks).toString()||'{}')
+    if(op==='new'){
+      reserve()
+      if(!c.mock){
+        check(c.base?.startsWith('https://'),'请先配置平台 PUBLIC_BASE_URL')
+        check(c.keys?.arkApiKey && c.keys.deepseekApiKey,'缺少豆包或 DeepSeek 配置，未提交分析')
+        check(b.kind!=='video'||c.keys.mediakitApiKey,'缺少人声分离配置')
+        check(!b.art||c.keys.gptImageApiKey,'缺少参考图生成配置')
+        check(({relay:c.keys.gptImageApiKey,wan:c.keys.dashscopeApiKey,seed:c.keys.seedanceApiKey})[b.provider],'所选视频渠道未配置')
+      }
+      check(b.product?.trim()&&owns(owner,b.productImage),'缺少商品或图片')
+      check(['video','idea','text'].includes(b.kind)&&['wan','seed','relay'].includes(b.provider)&&['9:16','16:9'].includes(b.ratio)&&['720p','1080p'].includes(b.res),'设置错误')
+      check(b.kind==='video'?owns(owner,b.source):b.text?.trim(),'缺少原片或稿件')
+      check(['none','source','custom'].includes(b.bgm)&&(b.bgm!=='custom'||owns(owner,b.track)),'请选择配乐')
+      check(!b.scene||owns(owner,b.scene),'场景图片不存在')
+      const actors=[]
+      check(/\.(jpg|png|webp)$/.test(b.productImage)&&(!b.scene||/\.(jpg|png|webp)$/.test(b.scene)),'请提供商品或场景图片')
+      for(const a of b.actors||[]){
+        check(/\.(jpg|png|webp)$/.test(a.image)&&a.name?.trim()&&owns(owner,a.image)&&(!a.voice||owns(owner,a.voice))&&actors.length<3&&!actors.some(x=>x.name===a.name),'演员信息无效')
+        const length=a.voice?await probe(path(a.voice)):0
+        check(!a.voice||(length>=1&&length<=15),'参考音频应在1–15秒')
+        actors.push({name:a.name,image:a.image,voice:a.voice,length})
+      }
+      const p={owner,id:uid(),actors,rev:0,rows:[],created:Date.now()}
+      for(const key of ['product','category','productImage','facts','tip','kind','scene','bgm','provider','ratio','res'])p[key]=String(b[key]||'')
+      if(b.kind==='video'){check(/\.(mov|mp4)$/.test(b.source),'原片格式异常');p.source=b.source}
+      if(b.kind==='text')p.rows=b.text.split(/\n+/).filter(s=>s.trim()).map(text=>({text}))
+      if(b.kind==='idea')p.idea=b.text
+      if(b.bgm==='custom')p.track=b.track
+      p.limit=Number(b.limit||120);check(Number.isInteger(p.limit)&&p.limit>=4&&p.limit<=360,'预算秒数不合法')
+      if(b.art===true)p.art={};p.auto=b.auto===true;p.sub=b.sub!==false
+      db.projects.unshift(p);launch(p);return json({id:p.id})
+    }
+    if(op==='claim'){
+      if(list.some(item=>item.delivery?.state==='合成中'&&item.delivery.until>Date.now()))return json({})
+      const p=list.find(p=>p.delivery?.state==='等待轻剪'||p.delivery?.state==='合成中'&&p.delivery.until<Date.now())
+      if(!p)return json({})
+      Object.assign(p.delivery,{state:'合成中',lease:uid(),until:Date.now()+90000})
+      p.phase='合成中';save();return json({id:p.id,...p.delivery})
+    }
+    const p=list.find(x=>x.id===b.id);check(p,'项目不存在')
+    const d=p.delivery
+    if(['beat','finish'].includes(op)){
+      check(d&&d.state==='合成中'&&d.job===b.job&&d.lease===b.lease,'任务已失效')
+      d.until=Date.now()+90000
+      if(op==='finish'){d.state=p.phase=b.error?'合成失败':'已交付';d.result=String(b.error||b.name).slice(0,180)}
+      save();return json({ok:true})
+    }
+    check(!pending.has(p.id)&&d?.state!=='合成中'&&b.rev===p.rev,'任务处理中或版本已更新，请刷新')
+    const i=b.index,x=p.clips?.[i]
+    if(op==='halt'&&p.clips){
+      p.auto=false
+      for(const x of p.clips)if(x.status==='排队')x.status=x.versions.length?'失败':'待生成'
+    }else if(op==='retryAnalysis'&&p.phase==='分析中断')launch(p)
+    else if(op==='save'&&p.plan){
+      check(p.clips.some(x=>x.status==='待生成'),'已生成段请使用单段重做')
+      const draft=validate(p,b.plan,true)
+      check(draft.groups.length===p.clips.length,'分组数量变化')
+      check(p.clips.every((x,i)=>x.status==='待生成'||JSON.stringify(draft.groups[i])===JSON.stringify(p.plan.groups[i])),'已生成段有改动，请选择该段重做，或先刷新')
+      p.plan=draft
+    }else if(op==='generate'){
+      check(!list.some(item=>item.clips?.some(x=>x.status==='结果未知')),'请先核对当前设备上未确认的付费任务')
+      const indices=p.clips.map((_,i)=>i).filter(i=>p.clips[i].status==='待生成').slice(0,b.trial?2:24)
+      check(indices.length,'无待生成分段');enqueue(p,indices)
+    }else if(op==='redo'&&x&&['已完成','失败','待核对'].includes(x.status)){
+      const draft=structuredClone(p.plan)
+      draft.groups[i]=b.group
+      const checked=validate(p,draft,true);prepare(p,checked.groups[i])
+      p.plan=checked;p.auto=false;enqueue(p,[i])
+    }else if(op==='resume'&&x?.status==='查询暂停'){x.status='生成中'}
+    else if(op==='confirmFailed'&&x?.status==='结果未知'&&b.confirmed===true){
+      if(p.provider==='relay')ops.channel.release(x.attempt)
+      x.status='失败';x.issue='已人工核对未受理，未自动重提';p.auto=false
+    }else if(op==='bind'&&x?.status==='结果未知'&&typeof b.task==='string'&&/^[\w-]{4,150}$/.test(b.task||'')){
+      if(p.provider==='relay')ops.channel.bind(x.attempt,b.task)
+      x.task=b.task;x.status='生成中'
+    }
+    else if(op==='inspect'&&x?.status==='待核对'){
+      queue(p,async()=>{await inspect(p,p.plan.groups[i],x,x.versions[x.selected]);x.status='已完成';x.issue=''})
+    }else if(op==='select'&&Number.isInteger(b.version)&&x?.versions[b.version]&&['已完成','待核对','失败'].includes(x.status)){
+      x.selected=b.version;p.delivery=null;p.auto=false
+      const v=x.versions[x.selected]
+      if(b.accept){v.accepted=true;v.applyEdits=Boolean(b.applyEdits&&v.edits?.length)}
+      p.plan.groups[i]=structuredClone(v.group);x.ref=v.ref;x.task=v.task;x.issue=''
+      p.plan=validate(p,p.plan,true)
+      x.status=v.rows?'已完成':'待核对';p.phase='分段生成'
+    }else if(op==='deliver'&&!['合成中','等待轻剪','已交付'].includes(p.phase)&&p.clips.every(x=>x.status==='已完成'))deliver(p)
+    else throw Error('当前状态不允许此操作')
+    p.rev++;save();json({ok:true})
+  }catch(e){if(!res.headersSent)json({error:msg(e)},400);else res.destroy()}
+ }
+ return {handle,tick}
+}

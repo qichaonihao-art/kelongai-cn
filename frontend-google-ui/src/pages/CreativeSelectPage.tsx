@@ -15,12 +15,14 @@ interface CreativeSelectPageProps {
   onSelectCopyTransfer?: () => void;
 }
 
+const dramaEnabled = (import.meta as ImportMeta & { env?: Record<string,string> }).env?.VITE_DRAMA_ENABLED !== '0';
 const tools = [
   { id: 'video' as const, tone: 'green' as const, title: '视频创作', icon: Video, surface: 'border-[#b6d2be] bg-[#dcecdf] hover:bg-[#d3e7d8]', iconColor: 'bg-[#add2b8] text-[#1d5033]', titleColor: 'text-[#214a32]', beamFrom: '#10946d', beamTo: '#62d9b4' },
   { id: 'clip' as const, tone: 'blue' as const, title: '镜头截取', icon: Scissors, surface: 'border-[#b8d3e2] bg-[#dfedf5] hover:bg-[#d5e7f1]', iconColor: 'bg-[#b4d5e6] text-[#275872]', titleColor: 'text-[#2c5267]', beamFrom: '#165cd4', beamTo: '#62b8ff' },
   { id: 'copy' as const, tone: 'amber' as const, title: '文案创作', icon: FileText, surface: 'border-[#ddcbb1] bg-[#f2e8d8] hover:bg-[#ecdfcc]', iconColor: 'bg-[#dfc69f] text-[#674624]', titleColor: 'text-[#62472d]', beamFrom: '#cf7a12', beamTo: '#f7c46c' },
   { id: 'voice-transfer' as const, tone: 'purple' as const, title: '音色转移', icon: AudioLines, surface: 'border-[#cfc1df] bg-[#ece5f4] hover:bg-[#e5daef]', iconColor: 'bg-[#cdb9df] text-[#50396d]', titleColor: 'text-[#55436a]', beamFrom: '#6b46c1', beamTo: '#b694f8' },
   { id: 'copy-transfer' as const, tone: 'teal' as const, title: '文案转移', icon: FileAudio, surface: 'border-[#b1d3ca] bg-[#dceee9] hover:bg-[#d1e7e0]', iconColor: 'bg-[#afd8cb] text-[#235d4e]', titleColor: 'text-[#25594d]', beamFrom: '#0b838a', beamTo: '#5ed6d8' },
+  ...(dramaEnabled ? [{ id: 'drama' as const, tone: 'teal' as const, title: '剧情剪辑（视频转移）', icon: Video, surface: 'border-[#b1d3ca] bg-[#dceee9] hover:bg-[#d1e7e0]', iconColor: 'bg-[#afd8cb] text-[#235d4e]', titleColor: 'text-[#25594d]', beamFrom: '#0b838a', beamTo: '#5ed6d8' }] : []),
 ];
 
 export default function CreativeSelectPage({
@@ -32,6 +34,7 @@ export default function CreativeSelectPage({
     copy: onSelectCopy,
     'voice-transfer': onSelectVoiceTransfer,
     'copy-transfer': onSelectCopyTransfer,
+    drama: () => window.open('/api/drama/', '_blank', 'noopener'),
   };
 
   return (
@@ -83,7 +86,7 @@ export default function CreativeSelectPage({
                   transition: { type: 'spring', stiffness: 300, damping: 20 },
                 }}
                 whileTap={{ scale: 0.985 }}
-                className={`glacier-entry-card group relative overflow-hidden flex min-h-[152px] cursor-pointer flex-col items-start justify-between rounded-[14px] border p-5 text-left shadow-[0_8px_18px_-14px_rgba(29,57,48,0.35)] transition-[background-color,border-color,box-shadow] duration-200 hover:shadow-[0_16px_28px_-18px_rgba(29,57,48,0.35)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1565be] focus-visible:ring-offset-2 sm:min-h-[164px] sm:p-6 ${index < 3 ? 'sm:col-span-2' : 'sm:col-span-3'} ${tool.surface}`}
+                className={`glacier-entry-card group relative overflow-hidden flex min-h-[152px] cursor-pointer flex-col items-start justify-between rounded-[14px] border p-5 text-left shadow-[0_8px_18px_-14px_rgba(29,57,48,0.35)] transition-[background-color,border-color,box-shadow] duration-200 hover:shadow-[0_16px_28px_-18px_rgba(29,57,48,0.35)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1565be] focus-visible:ring-offset-2 sm:min-h-[164px] sm:p-6 ${dramaEnabled || index < 3 ? 'sm:col-span-2' : 'sm:col-span-3'} ${tool.surface}`}
               >
                 <BorderBeam
                   trigger="hover"
