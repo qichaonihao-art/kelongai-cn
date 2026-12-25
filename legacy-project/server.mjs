@@ -4944,6 +4944,16 @@ function hasActiveVideoEnhancementTask(itemId) {
   return Boolean(row);
 }
 
+async function computeFileSha256(filePath) {
+  return new Promise((resolve, reject) => {
+    const hash = createHash('sha256');
+    const stream = createReadStream(filePath);
+    stream.on('data', (chunk) => hash.update(chunk));
+    stream.on('end', () => resolve(hash.digest('hex')));
+    stream.on('error', reject);
+  });
+}
+
 async function offloadVideoLibraryOriginalToOss(itemId) {
   const mediaConfig = resolveOssMediaConfig();
   if (!mediaConfig) return { offloaded: false, reason: 'not_configured' };
@@ -4973,6 +4983,7 @@ async function offloadVideoLibraryOriginalToOss(itemId) {
     const localStat = await stat(sourcePath);
     let uploadPath = sourcePath;
     let uploadSize = localStat.size;
+    let uploadSha256 = readValue(row.sha256);
     const faststartPath = ['.mp4', '.m4v'].includes(sourceExtension)
       ? path.join(VIDEO_LIBRARY_DIR, `.faststart-${Number(row.id)}-${Date.now()}${sourceExtension}`)
       : '';
@@ -4991,6 +5002,7 @@ async function offloadVideoLibraryOriginalToOss(itemId) {
           if (fsStat.size > 0) {
             uploadPath = faststartPath;
             uploadSize = fsStat.size;
+            uploadSha256 = await computeFileSha256(faststartPath);
           }
         } catch {
           // 无损重封装失败时回退原文件直传，不影响上云
@@ -5005,8 +5017,18 @@ async function offloadVideoLibraryOriginalToOss(itemId) {
       }
       nextOrigKey = uploaded.objectKey;
       via = uploaded.via;
-      db.prepare('UPDATE video_library_items SET oss_object_key = ?, updated_at = unixepoch() WHERE id = ?')
-        .run(nextOrigKey, Number(row.id));
+      const canUpdateSha = Boolean(
+        uploadSha256
+        && uploadSha256 !== row.sha256
+        && !db.prepare('SELECT id FROM video_library_items WHERE sha256 = ? AND id != ?').get(uploadSha256, Number(row.id))
+      );
+      if (canUpdateSha) {
+        db.prepare('UPDATE video_library_items SET oss_object_key = ?, file_size = ?, sha256 = ?, updated_at = unixepoch() WHERE id = ?')
+          .run(nextOrigKey, uploadSize, uploadSha256, Number(row.id));
+      } else {
+        db.prepare('UPDATE video_library_items SET oss_object_key = ?, file_size = ?, updated_at = unixepoch() WHERE id = ?')
+          .run(nextOrigKey, uploadSize, Number(row.id));
+      }
       if (!hasActiveVideoEnhancementTask(row.id)) {
         await unlink(sourcePath).catch(() => {});
         freedBytes += localStat.size;
@@ -5059,6 +5081,52 @@ function scheduleVideoLibraryOssOffload(itemId) {
         videoLibraryOssOffloadPending.delete(id);
       }
     });
+}
+
+async function reconcileVideoLibraryOssFileSizesOnStartup() {
+  const mediaConfig = resolveOssMediaConfig();
+  if (!mediaConfig) return { checked: 0, fixed: 0 };
+  const db = getCollectionDb();
+  const rows = db.prepare(`
+    SELECT id, original_name, file_size, oss_object_key
+    FROM video_library_items
+    WHERE oss_object_key != ''
+    ORDER BY id DESC
+  `).all();
+  let checked = 0;
+  let fixed = 0;
+  const concurrency = 6;
+  for (let i = 0; i < rows.length; i += concurrency) {
+    const batch = rows.slice(i, i + concurrency);
+    await Promise.all(batch.map(async (row) => {
+      try {
+        const verified = await headOssObject(mediaConfig, row.oss_object_key);
+        checked++;
+        if (verified.exists && verified.size > 0 && verified.size !== Number(row.file_size || 0)) {
+          db.prepare('UPDATE video_library_items SET file_size = ?, updated_at = unixepoch() WHERE id = ?')
+            .run(verified.size, Number(row.id));
+          fixed++;
+          console.log('[video-library] reconciled_oss_file_size', {
+            id: Number(row.id),
+            originalName: row.original_name,
+            oldSize: Number(row.file_size || 0),
+            newSize: verified.size,
+            objectKey: row.oss_object_key,
+          });
+        }
+      } catch (error) {
+        console.warn('[video-library] reconcile_oss_file_size_failed', {
+          id: Number(row.id),
+          objectKey: row.oss_object_key,
+          error: error?.message || String(error),
+        });
+      }
+    }));
+  }
+  if (fixed > 0) {
+    console.log('[video-library] oss_file_size_reconciled', { checked, fixed });
+  }
+  return { checked, fixed };
 }
 
 async function ensureVideoLibraryOssObject(row, filePath, etagBase, contentType) {
@@ -26501,6 +26569,9 @@ if (process.env.KELONG_SKIP_LISTEN !== '1') {
       if (count > 0) console.log(`[video enhancement] 已清理 ${count} 个完成增强后的480P原片`);
     }).catch((error) => {
       console.error('[video enhancement] source_cleanup_failed', { message: error?.message || '' });
+    });
+    reconcileVideoLibraryOssFileSizesOnStartup().catch((error) => {
+      console.error('[video-library] reconcile_oss_file_size_startup_failed', { message: error?.message || '' });
     });
     scheduleVideoEnhancementWorker(500);
     personReplacement.start();
