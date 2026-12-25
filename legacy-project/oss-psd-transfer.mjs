@@ -1,4 +1,4 @@
-import { createHmac } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { Readable, Transform } from 'node:stream';
@@ -162,6 +162,47 @@ export async function headOssObject(config, objectKey, { fetchImpl = globalThis.
       exists: true,
       size: Number(response.headers.get('content-length')) || 0,
       etag: String(response.headers.get('etag') || ''),
+    };
+  };
+  try {
+    return await run(config.internalOrigin);
+  } catch (error) {
+    if (config.internalOrigin !== config.publicOrigin && !/HTTP \d{3}/.test(String(error?.message || ''))) {
+      return await run(config.publicOrigin);
+    }
+    throw error;
+  }
+}
+
+export async function hashOssObject(config, objectKey, { fetchImpl = globalThis.fetch, timeoutMs = 120_000 } = {}) {
+  const key = String(objectKey || '').replace(/^\/+/, '');
+  const run = async (origin) => {
+    const date = new Date().toUTCString();
+    const stringToSign = `GET\n\n\n${date}\n/${config.bucket}/${key}`;
+    const signature = signOssV1(config.accessKeySecret, stringToSign);
+    const response = await fetchImpl(`${origin}/${key}`, {
+      method: 'GET',
+      headers: {
+        Date: date,
+        Authorization: `OSS ${config.accessKeyId}:${signature}`,
+      },
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (response.status === 404) return { exists: false, size: 0, sha256: '' };
+    if (!response.ok) throw new Error(`OSS 读取校验失败（HTTP ${response.status}）`);
+    const hash = createHash('sha256');
+    let size = 0;
+    if (response.body) {
+      for await (const chunk of response.body) {
+        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        size += buf.length;
+        hash.update(buf);
+      }
+    }
+    return {
+      exists: true,
+      size,
+      sha256: hash.digest('hex'),
     };
   };
   try {

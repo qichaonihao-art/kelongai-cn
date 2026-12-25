@@ -21,7 +21,7 @@ import { createCopyTransferTemplateStore } from './copy-transfer-templates.mjs';
 import { createRenderQueue, createSpeechCoordinator, speechLog } from './speech-coordination.mjs';
 import { createUsageStatsService, estimateTokensFromText } from './usage-stats.mjs';
 import { replacementProductFromPrompt, validateReplacementPrompt, replacementStructureRule } from './product-replacement.mjs';
-import { buildOssSignedDownloadUrl, buildOssSignedInlineUrl, createBandwidthThrottle, deleteOssObject, headOssObject, parseByteRange, resolveOssMediaConfig, resolveOssPsdConfig, uploadFileToOss } from './oss-psd-transfer.mjs';
+import { buildOssSignedDownloadUrl, buildOssSignedInlineUrl, createBandwidthThrottle, deleteOssObject, hashOssObject, headOssObject, parseByteRange, resolveOssMediaConfig, resolveOssPsdConfig, uploadFileToOss } from './oss-psd-transfer.mjs';
 import { createServer } from 'node:http';
 import { execFile, spawn } from 'node:child_process';
 import { createReadStream, createWriteStream, existsSync, readFileSync } from 'node:fs';
@@ -5087,33 +5087,56 @@ async function reconcileVideoLibraryOssFileSizesOnStartup() {
   const mediaConfig = resolveOssMediaConfig();
   if (!mediaConfig) return { checked: 0, fixed: 0 };
   const db = getCollectionDb();
+  // 2026-12-24 00:00:00+08:00：faststart 重封装上线时间点，该时间之后的记录一并核对 sha256。
+  const faststartCutoffSec = Math.floor(Date.parse('2026-12-24T00:00:00+08:00') / 1000);
   const rows = db.prepare(`
-    SELECT id, original_name, file_size, oss_object_key
+    SELECT id, original_name, file_size, sha256, oss_object_key, created_at, updated_at
     FROM video_library_items
     WHERE oss_object_key != ''
     ORDER BY id DESC
   `).all();
   let checked = 0;
   let fixed = 0;
-  const concurrency = 6;
+  const concurrency = 4;
   for (let i = 0; i < rows.length; i += concurrency) {
     const batch = rows.slice(i, i + concurrency);
     await Promise.all(batch.map(async (row) => {
       try {
         const verified = await headOssObject(mediaConfig, row.oss_object_key);
         checked++;
-        if (verified.exists && verified.size > 0 && verified.size !== Number(row.file_size || 0)) {
+        if (!verified.exists || verified.size <= 0) return;
+        const sizeMismatch = verified.size !== Number(row.file_size || 0);
+        const recentFaststartWindow = Number(row.created_at || 0) >= faststartCutoffSec || Number(row.updated_at || 0) >= faststartCutoffSec;
+        if (!sizeMismatch && !recentFaststartWindow) return;
+
+        const hashed = await hashOssObject(mediaConfig, row.oss_object_key);
+        if (!hashed.exists || hashed.size <= 0) return;
+        const nextSize = hashed.size;
+        const nextSha = hashed.sha256;
+        const shaChanged = Boolean(nextSha && nextSha !== row.sha256);
+        const finalSizeChanged = nextSize !== Number(row.file_size || 0);
+        if (!finalSizeChanged && !shaChanged) return;
+
+        const canUpdateSha = Boolean(
+          shaChanged
+          && !db.prepare('SELECT id FROM video_library_items WHERE sha256 = ? AND id != ?').get(nextSha, Number(row.id))
+        );
+        if (canUpdateSha) {
+          db.prepare('UPDATE video_library_items SET file_size = ?, sha256 = ?, updated_at = unixepoch() WHERE id = ?')
+            .run(nextSize, nextSha, Number(row.id));
+        } else if (finalSizeChanged) {
           db.prepare('UPDATE video_library_items SET file_size = ?, updated_at = unixepoch() WHERE id = ?')
-            .run(verified.size, Number(row.id));
-          fixed++;
-          console.log('[video-library] reconciled_oss_file_size', {
-            id: Number(row.id),
-            originalName: row.original_name,
-            oldSize: Number(row.file_size || 0),
-            newSize: verified.size,
-            objectKey: row.oss_object_key,
-          });
+            .run(nextSize, Number(row.id));
         }
+        fixed++;
+        console.log('[video-library] reconciled_oss_file_meta', {
+          id: Number(row.id),
+          originalName: row.original_name,
+          oldSize: Number(row.file_size || 0),
+          newSize: nextSize,
+          shaUpdated: canUpdateSha,
+          objectKey: row.oss_object_key,
+        });
       } catch (error) {
         console.warn('[video-library] reconcile_oss_file_size_failed', {
           id: Number(row.id),

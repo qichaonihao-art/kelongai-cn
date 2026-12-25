@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -9,6 +10,7 @@ import {
   buildOssSignedInlineUrl,
   createBandwidthThrottle,
   deleteOssObject,
+  hashOssObject,
   headOssObject,
   parseByteRange,
   resolveOssMediaConfig,
@@ -232,4 +234,23 @@ test('person-replacement pruneExpiredMedia cleans intermediates at 3d and full f
   assert.equal(existsSync(path.join(dir, 'mid-done', 'source.mp4')), true, '3d+ source.mp4 must stay');
   assert.equal(existsSync(path.join(dir, 'fresh-done', 'masked.mp4')), true, 'recent job must not be touched');
   assert.equal(existsSync(path.join(dir, 'active-old', 'masked.mp4')), true, 'active job must never be pruned');
+});
+
+test('hashOssObject streams object over internal endpoint and returns exact size and sha256', async () => {
+  const cfg = resolveOssMediaConfig({
+    OSS_ACCESS_KEY_ID: 'ak',
+    OSS_ACCESS_KEY_SECRET: 'secret',
+    OSS_BUCKET: 'kelongai-psd-temp',
+    OSS_REGION: 'oss-cn-wulanchabu',
+  });
+  const payload = Buffer.from('faststart-remuxed-video-bytes-1234567890');
+  const expectedSha = createHash('sha256').update(payload).digest('hex');
+  const result = await hashOssObject(cfg, 'video-library/sample.mp4', {
+    fetchImpl: async (url, init) => {
+      assert.match(String(url), /-internal\.aliyuncs\.com\/video-library\/sample\.mp4$/);
+      assert.equal(init.method, 'GET');
+      return new Response(payload, { status: 200 });
+    },
+  });
+  assert.deepEqual(result, { exists: true, size: payload.length, sha256: expectedSha });
 });
