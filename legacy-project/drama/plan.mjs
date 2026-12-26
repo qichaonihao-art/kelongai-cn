@@ -89,6 +89,7 @@ export function prepare(p,g){
   check(!issue,issue)
   const refs=productRefs(p)
   const images=refs.map(([,id])=>id),audio=[],map=refs.map(([label],i)=>'图'+(i+1)+'：同一商品「'+p.product+'」'+label)
+  if(p.quality)map.push('忽略所有参考图的界面、关闭叉、播放键、进度条、字幕与马赛克。商品相对手掌及家具的比例全片稳定，按实情尺寸，不虚构底座、悬空支脚或额外结构。')
   const room=p.rooms?.find(r=>r.id===g.room)
   if(room){
     if(room.image){
@@ -123,7 +124,7 @@ export function instructions(p){
  '非原创输入只提交针对商品名称、属性、展示动作和必要关联词的最小替换 patches，禁止润色无关原话；保留原有立意、关系、镜头节奏和旁白形式，学习资料仅用于替换处。'+
  (p.extract?'同一 speakerId 的台词对应同一角色，不同说话人必须分镜。结合视觉与原句判断角色，不要按演员列表顺序猜测。':'')+
  '按原句索引从0开始，每句恰好引用一次，顺序不变。原创模式才可以自行写text，此时lines为空。'+
- '适配家庭剧情、单人口播、创意互动；全片统一服装、站位、音色，每段4到15整数秒、1至4镜，动作在段内完成，每镜最多一个说话者，姓名严格用演员名或旁白。每镜约每秒3到4字，允许无声特写。各镜时长合计必须等于段时长。事实和表现方式不冲突，不凭空承诺。仅输出JSON，结构如下',
+ '适配家庭剧情、单人口播、创意互动；原片若展示摆放地点，台词说到具体位置时同步展示能辨认的环境物，保持对应插镜。原片纯口播提及地点时不另造房间。连续展示同一商品时不要每段都伸手扶正，已完成的动作不重演，保持原片确有的重复。全片统一服装、站位、音色，每段4到15整数秒、1至4镜，动作在段内完成，每镜最多一个说话者，姓名严格用演员名或旁白。每镜约每秒3到4字，允许无声特写。各镜时长合计必须等于段时长。事实和表现方式不冲突，不凭空承诺。仅输出JSON，结构如下',
  JSON.stringify({...(p.adaptive?{strategy:'talk|dialogue|drama|scenes|product 只选一个',reason:'原片人物、切镜与台词依据',inserts:[]}:{}),cast:'人物及空间固定描述',patches:[{line:0,from:'红布',to:'摆台'}],groups:[{seconds:12,start:'初始状态',end:'结束状态',shots:[{seconds:12,speaker:'婆婆',lines:[0],text:'',action:'镜头、人物动作与表情，不写台词'}]}]}),
  JSON.stringify({kind:p.kind,idea:p.idea,source:p.rows,visual:p.visual,product:p.product,facts:p.facts,actors:p.actors.map(a=>a.name),adjust:p.tip,examples:p.learning})].join('\n')
 }

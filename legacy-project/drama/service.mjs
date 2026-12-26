@@ -12,6 +12,7 @@ import {laTask} from './youkou.mjs'
 import {enhancer,finishEnhance,checkSource} from './enhance.mjs'
 import {importShare} from './link.mjs'
 import {matchVoices,revisedVoices} from './voices.mjs'
+import {compareCast,subtitleRows} from './finish.mjs'
 import {inspectSpeech} from './captions.mjs'
 import {statfsSync,readFileSync,writeFileSync,mkdirSync,renameSync,existsSync,createReadStream,statSync,rmSync} from 'node:fs'
 import {randomBytes,createHash} from 'node:crypto'
@@ -277,11 +278,17 @@ export function createDrama(c){
    p.phase='分段生成';p.delivery=null;save()
  }
  async function inspect(p,g,clip,v){
-   if(g.shots.every(s=>!s.text)){v.rows=[];return}
+   if(p.visualCheck&&!v.visualDone){
+     try{v.visualIssue=await ops.checkFrames(p,g,v);v.visualDone=true}
+     catch{v.visualIssue='抽检未完成，请手动预览'}
+   }
+   const picture=v.visualIssue?'画面抽检 · '+v.visualIssue:''
+   if(g.shots.every(s=>!s.text)){v.rows=[];v.warning=picture;return}
    v.rows=await ops.captions(v.id)
    await inspectSpeech(p,g,v,ops)
    if(!p.quality)return
    const warn=m=>{v.warning=[v.warning,m].filter(Boolean).join(' · ')}
+   if(picture)warn(picture)
    if(v.seconds-v.rows.at(-1)?.end<.12)warn('末尾几乎无停顿，请试听尾字是否完整')
    const shots=g.shots.filter(s=>s.text)
    const name=shots[0].speaker
@@ -289,7 +296,7 @@ export function createDrama(c){
    const ref=p.bindings?.find(r=>r.name===name)??p.actors.find(a=>a.name===name)
    try{
      const tone=v.tone=await ops.tone(v.id)
-     const base=ref?.voice?await ops.tone(ref.voice):p.clips.map(x=>x.versions[x.selected]).find(x=>x&&x!==v&&x.tone&&x.group.shots.filter(s=>s.text).every(s=>s.speaker===name))?.tone
+     const base=ref?.voice?await ops.tone(ref.voice):null
      const delta=deviation(tone,base)
      if(delta==='unknown'||delta==='ok')return
      warn('音高或音色与参考差异较大，请试听')
@@ -303,18 +310,19 @@ export function createDrama(c){
        const fixed={...v,id,repaired:true,accepted:false,applyEdits:false,rows:await ops.captions(id),tone:await ops.tone(id)}
        await inspectSpeech(p,g,fixed,ops)
        if(fixed.warning||fixed.seconds-fixed.rows.at(-1)?.end<.15||deviation(fixed.tone,base)!=='ok')throw Error('未通过复核')
-       fixed.warning='已生成统一音色候选，请试听后确认。上一版保留原声'
+       fixed.warning=['已生成统一音色候选，请试听后确认。上一版保留原声',picture].filter(Boolean).join(' · ')
        db.files[id]={owner:p.owner}
        clip.selected=clip.versions.push(fixed)-1
      }catch{rmSync(path(id),{force:true});warn('音色修复未通过或服务不可用，已保留原声，不自动重试')}
    }catch{warn('声音检测未完成，请试听原声')}
  }
  function deliver(p){
+   compareCast(p)
    const parts=p.clips.map(clip=>{
      const v=clip.versions[clip.selected]
      check(p.res!=='480p'||v?.enhanced===true,'必须先完成 1080P 增强')
      check(v&&Array.isArray(v.rows)&&(!v.warning||v.accepted),'请检查各段台词与版本')
-     return {id:v.id,rows:v.rows,edits:v.applyEdits?v.edits:[],seconds:v.seconds}
+     return {id:v.id,rows:v.customRows||v.rows,edits:!v.customRows&&v.applyEdits?v.edits:[],seconds:v.seconds}
    })
    const count=p.plan.layout?.mainCount??parts.length
    const inserts=parts.splice(count).map((part,i)=>({id:part.id,at:p.plan.groups[count+i].at,seconds:p.plan.groups[count+i].seconds}))
@@ -411,6 +419,7 @@ export function createDrama(c){
      if(source){try{rmSync(path(source),{force:true})}catch{}}
      await inspect(p,g,clip,v)
      clip.status='已完成'
+     compareCast(p)
      if(p.auto&&p.clips.every(x=>x.status==='已完成')&&p.clips.every(x=>!x.versions[x.selected].warning))deliver(p)
    }catch(e){
      if(partial){try{rmSync(partial,{force:true})}catch{}}
@@ -689,7 +698,7 @@ export function createDrama(c){
         const length=voiceMode==='upload'?await measure(voice):0
         actors.push({name:a.name,image:a.image,voiceMode,voice,length})
       }
-      const p={quality:b.quality===true,repair:b.quality===true&&b.repair===true,owner,id:uid(),actors,views,rev:0,rows:[],created:Date.now(),timing:{steps:[]}}
+      const p={visualCheck:b.quality===true&&b.visualCheck===true,quality:b.quality===true,repair:b.quality===true&&b.repair===true,owner,id:uid(),actors,views,rev:0,rows:[],created:Date.now(),timing:{steps:[]}}
       for(const key of ['product','category','productImage','facts','tip','kind','scene','bgm','provider','ratio','res'])p[key]=String(b[key]||'')
       if(p.kind==='video'&&p.quality&&['auto','manual','free'].includes(b.roomMode)){
         p.roomMode=b.roomMode
@@ -822,14 +831,15 @@ export function createDrama(c){
       x.task=p.provider==='la'?laTask(b.task):b.task;x.status='生成中'
     }
     else if(op==='inspect'&&x?.status==='待核对'){
-      queue(p,async()=>{await inspect(p,p.plan.groups[i],x,x.versions[x.selected]);x.status='已完成';x.issue=''})
+      queue(p,async()=>{await inspect(p,p.plan.groups[i],x,x.versions[x.selected]);x.status='已完成';x.issue='';compareCast(p)})
     }else if(op==='select'&&Number.isInteger(b.version)&&x?.versions[b.version]&&['已完成','待核对','失败'].includes(x.status)){
+      const custom=b.accept&&b.texts!=null?subtitleRows(x.versions[b.version].rows,b.texts):null
       x.selected=b.version;p.delivery=null;p.auto=false
       const v=x.versions[x.selected]
-      if(b.accept){v.accepted=true;v.applyEdits=Boolean(b.applyEdits&&v.edits?.length)}
+      if(b.accept){v.customRows=custom;v.accepted=true;v.applyEdits=Boolean(b.applyEdits&&v.edits?.length)}
       p.plan.groups[i]=structuredClone(v.group);x.ref=v.ref;x.task=v.task;x.issue=''
       p.plan=validate(p,p.plan,true)
-      x.status=v.rows?'已完成':'待核对';p.phase='分段生成'
+      x.status=v.rows?'已完成':'待核对';p.phase='分段生成';compareCast(p)
     }else if(op==='deliver'&&!['合成中','等待轻剪','已交付'].includes(p.phase)&&p.clips.every(x=>x.status==='已完成'))deliver(p)
     else throw Error('当前状态不允许此操作')
     p.timing??={steps:[],partial:true}

@@ -8,7 +8,7 @@ const ff=(...args)=>exec('ffmpeg',['-nostdin','-v','error','-threads','1','-prot
 const median=a=>a.sort((x,y)=>x-y)[Math.floor(a.length/2)]
 // Coarse acoustic warning, not speaker identification. Discard quiet/unvoiced frames.
 export function profile(samples){
- const pitch=[],brightness=[]
+ const pitch=[],brightness=[],levels=[]
  for(let i=0;i+400<=samples.length;i+=320){
    let energy=0,diff=0
    for(let j=i+1;j<i+320;j++){energy+=samples[j]**2;diff+=(samples[j]-samples[j-1])**2}
@@ -23,10 +23,10 @@ export function profile(samples){
      const score=a/Math.sqrt(b*c)-lag*.001
      if(score>best){best=score;period=lag}
    }
-   if(period){pitch.push(8000/period);brightness.push(diff/energy)}
+   if(period){levels.push(10*Math.log10(energy/320));pitch.push(8000/period);brightness.push(diff/energy)}
  }
  if(pitch.length<12)return null
- return {pitch:median(pitch),brightness:median(brightness)}
+ return {level:median(levels),pitch:median(pitch),brightness:median(brightness)}
 }
 export async function measureTone(path){
  const {stdout}=await ff('-i',path,'-vn','-t','30','-ar','8000','-ac','1','-af','highpass=f=85','-f','s16le','pipe:1')
