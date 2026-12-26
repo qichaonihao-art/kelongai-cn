@@ -37,6 +37,13 @@ test('历史按绑定隔离、去重，原片和图片提供私有封面，不�
  db.files['b'.repeat(32)+'.mp4']={...item,importedAt:Date.now()-90000000}
  writeFileSync(dbFile,JSON.stringify(db))
  app=createDrama({root,mock:{}})
+ const visual=Object.keys(db.files).filter(id=>/\.(jpg|png|webp|mp4)$/.test(id)&&!db.files[id].importedAt)
+ const batch=await Promise.all([...visual,...visual].map(id=>call('poster?id='+id)))
+ for(const r of batch){
+   assert.equal(r.status,200)
+   assert.equal(Buffer.from(await r.arrayBuffer()).readUInt16BE(),0xffd8)
+ }
+ assert.ok(!(await call('poster?id='+visual[0],null,'b')).ok)
  const history=await (await call('history')).json()
  assert.equal(history.length,5)
  assert.ok(history.every(x=>x.name==='测试素材'&&!x.hash&&!x.owner))

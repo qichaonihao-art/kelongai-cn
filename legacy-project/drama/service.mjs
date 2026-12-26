@@ -442,13 +442,25 @@ export function createDrama(c){
  if(!c.mock)setInterval(()=>{try{tick()}catch(e){console.warn('剧情队列暂停',msg(e))}},8000).unref()
  const owns=(owner,id)=>asset.test(id)&&db.files[id]?.owner===owner
  const posters=new Map()
+ const pendingPosters=new Map(),posterWaiters=[]
  let rendering=0
  async function poster(id,res){
    check(/\.(mp4|mov|jpg|png|webp)$/.test(id),'该文件没有封面')
-   let frame=posters.get(id)
+   const key=id
+   let frame=posters.get(key)
    if(!frame){
-     check(rendering<2,'封面加载繁忙，请重试')
-     rendering++
+     if(!pendingPosters.has(key)){
+       check(posterWaiters.length<32,'封面加载繁忙，请重试')
+       pendingPosters.set(key,renderPoster(id).finally(()=>pendingPosters.delete(key)))
+     }
+     frame=await pendingPosters.get(key)
+   }
+   res.writeHead(200,{'Content-Type':'image/jpeg','Cache-Control':'private,no-store','X-Content-Type-Options':'nosniff'})
+   res.end(frame)
+ }
+ async function renderPoster(id){
+     if(rendering>=2)await new Promise(resolve=>posterWaiters.push(resolve))
+     else rendering++
      try{
        const video=/\.(mp4|mov)$/.test(id)
        const {stdout}=await runPoster(process.env.DRAMA_FFMPEG||'ffmpeg',[
@@ -457,13 +469,14 @@ export function createDrama(c){
          '-vf','scale=480:480:force_original_aspect_ratio=decrease','-threads','1','-c:v','mjpeg','-f','image2pipe','pipe:1'
        ],{timeout:10000,maxBuffer:512*1024,encoding:'buffer'})
        check(stdout.length,'缺少封面')
-       frame=stdout
        if(posters.size>=40)posters.delete(posters.keys().next().value)
-       posters.set(id,frame)
-     }catch{throw Error('封面暂不可用')}finally{rendering--}
-   }
-   res.writeHead(200,{'Content-Type':'image/jpeg','Cache-Control':'private,no-store','X-Content-Type-Options':'nosniff'})
-   res.end(frame)
+       posters.set(id,stdout)
+       return stdout
+     }catch{throw Error('封面暂不可用')}finally{
+       const next=posterWaiters.shift()
+       if(next)next()
+       else rendering--
+     }
  }
  function history(owner,list){
    const usage=new Map()

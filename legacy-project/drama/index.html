@@ -50,7 +50,11 @@ button,summary,select,input[type=file]{cursor:pointer}button,summary{font-weight
 #linkPreview .mediaTile{margin-top:12px;background:linear-gradient(130deg,#112948,#224a74);color:white}
 #linkPreview .mediaTile :is(img,video){height:225px;background:transparent}
 #linkPreview .mediaTile span{color:#d2eaff}
-#viewer,#historyDialog{width:min(92vw,820px);padding:20px;max-height:91dvh}
+#factsList{overflow:auto;max-height:53dvh}
+#factsList p{white-space:pre-wrap;overflow-wrap:anywhere;color:inherit;line-height:1.7}
+#factsList strong{overflow-wrap:anywhere}
+#factsHistory{padding:5px 12px;font-size:13px}
+#viewer,#factsDialog,#historyDialog{width:min(92vw,820px);padding:20px;max-height:91dvh}
 .dialogTop{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px}
 .dialogTop h3{margin:0;overflow-wrap:anywhere}.dialogTop button{flex:none}
 #stageMedia{text-align:center}#stageMedia :is(img,video,audio){margin:0 auto;max-width:100%;max-height:72dvh}#stageMedia audio{width:100%}
@@ -119,7 +123,7 @@ article .mediaTile{margin:0}input[type=file].picked{font-size:0}input.picked::fi
  <input id="closeup" type="file" accept=".jpg,.jpeg,.png,.webp" aria-label="商品细节图">
  <span class="viewBox"><img hidden id="closeupThumb" alt="商品细节图预览"><span id="closeupHint">＋ 添加</span></span></label>
  <button type=button onclick="historyFor($('closeup'))">历史</button><button type=button hidden id="closeupZoom" onclick="inspectMedia($('closeup').files[0]||remote(savedViews.closeup),'image',$('closeupThumb').alt)">放大</button><button type="button" hidden id="closeupClear" onclick="clearView('closeup')" aria-label="移除细节图">移除</button></div></div><p id="viewTip" aria-live="polite">只有正面图时，镜头限定在商品正面。</p>
-<label for=facts>商品实情</label><textarea id=facts rows=3 required placeholder="尺寸、材质、用途、图案和不能改动的细节"></textarea>
+<div class=dialogTop><label for=facts>商品实情</label><button type=button id=factsHistory>文字历史</button></div><textarea id=facts rows=3 required placeholder="尺寸、材质、用途、图案和不能改动的细节"></textarea>
 <label for=tip>额外调整 <small>选填</small></label><textarea id=tip rows=3 placeholder="保留立意、人物关系和节奏，只调整商品及相关动作"></textarea></section>
 <section><h3><b>02</b>角色与制作</h3>
 <label for=actors>人物库</label><div class=row><select id=actors><option value="">上传新演员</option></select><button type=button onclick="addActor()">＋ 添加演员</button></div><div id=cast></div>
@@ -139,6 +143,9 @@ article .mediaTile{margin:0}input[type=file].picked{font-size:0}input.picked::fi
 <p id=mode>先审稿，再试前两段。请使用有权处理的素材。</p>
 <button id=start class=blue>开始分析与转移</button></section></div></form>
 <div id=detail></div></main>
+<dialog id=factsDialog aria-labelledby=factsTitle><div class=dialogTop><h3 id=factsTitle>商品实情历史</h3><button type=button onclick="$('factsDialog').close()">关闭</button></div>
+<input id=factsSearch type=search placeholder="搜索商品名称或实情内容" aria-label="搜索商品实情" autofocus>
+<p>只填入文字，保留当前图片和商品名称。已提交的项目可复用，未提交的内容在本浏览器按绑定设备保留最近 50 条。</p><div id=factsList></div></dialog>
 <dialog id=historyDialog aria-labelledby=historyTitle><div class=dialogTop><h3 id=historyTitle>素材历史</h3><button onclick="$('historyDialog').close()">关闭</button></div>
 <input type=search id=filter aria-label="搜索历史" placeholder="搜索文件名、商品或用途" oninput="historyPage(0)">
 <p id=historyNote></p><div id=historyList></div><div class=row><small id=count></small><button id=prev onclick="historyPage(-1)">上一页</button><button id=next onclick="historyPage(1)">下一页</button></div></dialog>
@@ -155,7 +162,85 @@ const selected=new WeakMap(),uploaded=new WeakMap(),pool=new Map()
 const mediaType=el=>el=== $('src')?'video':el.accept.includes('wav')?'audio':'image'
 const chosen=el=>el.files[0]||selected.get(el)
 const remote=id=>({id})
-let queued=Promise.resolve()
+// Completed projects already carry their own facts. Only keep unsent edits locally.
+const factKey=()=>'drama.facts.v1.'+token
+function drafts(){
+ try{
+   const data=JSON.parse(localStorage.getItem(factKey())||'[]')
+   return Array.isArray(data)?data.filter(r=>typeof r?.facts==='string'&&typeof r.product==='string'):[]
+ }catch{return []}
+}
+let factsEdited=false
+function rememberFacts(){
+ const facts=$('facts').value.trim()
+ if(!token||!factsEdited||!facts)return
+ const product=value('product')
+ try{
+   const recent=drafts().filter(r=>r.facts!==facts||r.product!==product)
+   localStorage.setItem(factKey(),JSON.stringify([{facts,product,created:Date.now()},...recent].slice(0,50)))
+   factsEdited=false
+ }catch{$('msg').textContent='浏览器无法保存草稿，已提交的项目仍可从历史复用。'}
+}
+$('facts').oninput=()=>{factsEdited=true}
+$('facts').onblur=rememberFacts
+window.addEventListener('pagehide',rememberFacts)
+function showFacts(){
+ const box=$('factsList'),q=value('factsSearch').toLowerCase(),seen=new Set()
+ const rows=[...list,...drafts()].filter(r=>r.facts?.trim()).sort((a,b)=>b.created-a.created)
+ box.replaceChildren()
+ for(const r of rows){
+   const text=r.facts.trim(),key=JSON.stringify([r.product,text])
+   if(seen.has(key)||!(r.product+' '+text).toLowerCase().includes(q))continue
+   seen.add(key)
+   const card=document.createElement('article'),head=document.createElement('strong'),detail=document.createElement('p'),use=document.createElement('button')
+   head.textContent=(r.product||'未命名商品')+' · '+new Date(r.created).toLocaleString()
+   detail.textContent=text
+   use.type='button';use.className='blue';use.textContent='使用这段文字'
+   use.onclick=()=>{
+     if(value('facts')&&value('facts')!==text&&!confirm('替换当前商品实情？商品名称和图片会保持不变。'))return
+     $('facts').value=text;factsEdited=false;$('factsDialog').close();$('facts').focus()
+   }
+   card.append(head,detail,use);box.append(card)
+ }
+ if(!seen.size)box.textContent=q?'没有匹配的商品实情':'暂无历史。填写后离开输入框即可自动记录。'
+ box.scrollTop=0
+}
+$('factsHistory').onclick=()=>{
+ rememberFacts();$('factsSearch').value='';showFacts();$('factsDialog').showModal()
+}
+$('factsSearch').oninput=showFacts
+// Two fetches match the renderer budget. Recheck visibility when a queued job starts.
+const thumbs=new Map(),loadingThumbs=new Map(),waitingThumbs=[]
+let activeThumbs=0
+function pumpThumbs(){
+ while(activeThumbs<2&&waitingThumbs.length){
+   const job=waitingThumbs.shift()
+   if(!job.live.some(fn=>fn())||job.device!==token){
+     loadingThumbs.delete(job.key);job.resolve(null);continue
+   }
+   activeThumbs++
+   api('poster?id='+encodeURIComponent(job.id)).then(blob=>{
+     if(thumbs.size>=48)thumbs.delete(thumbs.keys().next().value)
+     thumbs.set(job.key,blob);job.resolve(blob)
+   },job.reject).finally(()=>{activeThumbs--;loadingThumbs.delete(job.key);pumpThumbs()})
+ }
+}
+function thumbnail(id,live,priority=false){
+ const key=token+':'+id
+ if(thumbs.has(key))return Promise.resolve(thumbs.get(key))
+ let job=loadingThumbs.get(key)
+ if(!job){
+   job={key,id,device:token,live:[]}
+   job.promise=new Promise((resolve,reject)=>Object.assign(job,{resolve,reject}))
+   loadingThumbs.set(key,job);waitingThumbs.push(job)
+ }
+ job.live.push(live)
+ const i=waitingThumbs.indexOf(job)
+ if(priority&&i>0)waitingThumbs.unshift(...waitingThumbs.splice(i,1))
+ pumpThumbs()
+ return job.promise
+}
+
 function release(box){
  if(!box)return
  box.querySelectorAll('[data-blob]').forEach(x=>URL.revokeObjectURL(x.dataset.blob))
@@ -186,10 +271,8 @@ function display(box,source,type,title){
    v.onerror=()=>{action.textContent='浏览器无法预览，请检查编码'}
    im.replaceWith(v);attach(v,source)
   }
- }else queued=queued.then(async()=>{
-  if(!b.isConnected)return
-  const blob=await api('poster?id='+encodeURIComponent(source.id))
-  if(b.isConnected)attach(im,blob)
+ }else thumbnail(source.id,()=>b.isConnected).then(blob=>{
+  if(blob&&b.isConnected)attach(im,blob)
  }).catch(()=>{im.hidden=true;action.textContent=type==='video'?'▶ 加载原片':'查看原图'})
 }
 let inspecting=0
@@ -241,7 +324,7 @@ function remember(el){
  pool.set(f,{file:f,name:f.name,time:Date.now(),type:mediaType(el),role:'本页已选'})
  if(pool.size>30)pool.delete(pool.keys().next().value)
 }
-let target,records=[],page=0,histSeq=0
+let historyCache, target,records=[],page=0,histSeq=0
 async function historyFor(el){
  if(loadingLink||sending)return
  target=el;page=0;records=[]
@@ -251,7 +334,16 @@ async function historyFor(el){
  release($('historyList'));$('historyNote').textContent='正在读取历史…'
  $('prev').disabled=$('next').disabled=true
  let data=[],note=''
- try{if(token)data=await api('history')}catch(e){note=e.message}
+ try{
+   if(token){
+     if(historyCache?.device===token&&Date.now()-historyCache.time<15000)data=historyCache.data
+     else{
+       data=await api('history')
+       if(seq===histSeq)historyCache={data,device:token,time:Date.now()}
+     }
+     data=data.filter(x=>!x.expires||x.expires>Date.now())
+   }
+ }catch(e){note=e.message}
  if(seq!==histSeq)return
  records=[...[...pool.values()].reverse().filter(r=>!data.some(x=>x.id===uploaded.get(r.file))),...data].filter(r=>r.type===mediaType(el))
  $('historyNote').textContent=note||'未上传的文件仅在本页保留。已上传的素材可在当前绑定设备上复用。'
@@ -489,7 +581,7 @@ async function upload(el){
   }
   request.send(f)
  })
- uploaded.set(f,id)
+ historyCache=null;uploaded.set(f,id)
  banner('正在提交','正在核对素材与模型设置','running')
  return id
 }
@@ -532,7 +624,7 @@ async function previewView(k){
  viewHint()
  if(!hasView(k))return
  try{
-  const blob=$(k).files[0]||await api('file?id='+encodeURIComponent(savedViews[k]))
+  const blob=$(k).files[0]||await thumbnail(savedViews[k],()=>seq===thumbEpoch[k],true)
   if(seq!==thumbEpoch[k])return
   img.onerror=()=>{if(seq===thumbEpoch[k]){img.hidden=true;hint.textContent='无法预览，点此替换'}}
   img.src=thumbUrls[k]=URL.createObjectURL(blob);img.hidden=false;hint.textContent='点击替换'
@@ -554,6 +646,7 @@ for(const k of Object.keys(angles))$(k).addEventListener('change',()=>{
  delete savedViews[k];previewView(k)
 })
 function reuse(id){
+ rememberFacts();factsEdited=false
  libraryId=id;const a=list.find(x=>x.id===id)
  for(const k of ['product','category','facts'])$(k).value=a?.[k]||(k==='category'?'摆台':'')
  for(const [k,key] of Object.entries(angles)){
@@ -622,7 +715,7 @@ async function loadShare(){
      if(done)break
    }
    if(!info?.id)throw Error('载入中断，请重试')
-   linked=info.id;$('src').value=''
+   historyCache=null;linked=info.id;$('src').value=''
    state.className='ready'
    state.textContent='已选用 · '+info.title+' · '+info.duration.toFixed(1)+' 秒 · '+(info.size/1e6).toFixed(1)+' MB · 未建项目保留 24 小时'
    display($('linkPreview'),info,'video',info.title||'链接原片')
@@ -645,6 +738,7 @@ function addActor(){
 $('newForm').onsubmit=e=>{e.preventDefault();if(!token)return bind()
  if(!value('facts')||!value('product'))return alert('请填写商品名称与实情');if(value('kind')!=='video'&&!value('text'))return alert('请填写参考内容');if(loadingLink)return;if(value('kind')==='video'&&!linked&&!$('src').files.length)return alert(value('shareText')?'请先点击「解析视频」':'请粘贴分享链接或上传参考视频');if(!hasView('photo'))return alert('请提供商品正面图');if(!confirm((value('provider')==='la'?'选择 LA 渠道，生成时会上传所需参考图和参考声音。':'')+($('auto').checked&&value('res')==='480p'?'每段 480P 生成后自动增强至 1080P，增强另计费。':'')+($('art').checked?'启用付费参考图，最多4张。':'')+($('auto').checked?'将调用付费分析及整片视频生成，上限 '+value('limit')+' 秒（含辅助画面）。确认按供应商计费？':'将调用付费分析模型。视频生成需另行确认。')))return
  run(async()=>{
+ rememberFacts()
  const b={quality:true,repair:$('repair').checked&&$('voiceConsent').checked,art:$('art').checked,limit:+value('limit'),sub:$('sub').checked,auto:$('auto').checked,actors:[]}
  for(const k of ['kind','category','product','facts','text','tip','provider','res','ratio','bgm'])b[k]=value(k)
  if(b.kind==='video')b.source=linked||await upload($('src'))
@@ -660,7 +754,7 @@ $('newForm').onsubmit=e=>{e.preventDefault();if(!token)return bind()
    b.actors.push({name:el.querySelector('input').value.trim(),image:el.actor?.image||await upload(el.querySelector('.look')),
      voiceMode:mode==='existing'?'upload':mode,voice:mode==='existing'?el.actor.voice:mode==='upload'?await upload(el.querySelector('.voiceFile')):undefined})
  }
- current=(await api('new',b)).id
+ current=(await api('new',b)).id;historyCache=null
  })}
 function cost(seconds){
  return '按 LA 480P 参考单价 0.126 点/秒，预计 '+(seconds*.126).toFixed(3)+' 点（不含增强、语音和审核，实际以服务商为准）。'
