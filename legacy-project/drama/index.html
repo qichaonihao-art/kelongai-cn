@@ -79,6 +79,13 @@ article .mediaTile{margin:0}input[type=file].picked{font-size:0}input.picked::fi
 #journey .wait{background:#e6f1ff;color:#184c94}
 #journey .stop{background:#fff1e0;color:#923609}
 @media(max-width:680px){#totalTime{font-size:16px}#journey{padding:10px}.trailHead span:last-child{margin:0}#journey li{flex:1 1 135px}.taskCount progress{width:60px}.taskCount{font-size:11px}}
+#detail .shot textarea{field-sizing:content;white-space:pre-wrap;overflow-wrap:anywhere;resize:none;overflow:hidden;min-height:calc(2lh + 20px);line-height:1.65;margin-top:5px;font-weight:400}
+#detail .shot textarea.speaker{min-height:calc(1lh + 20px)}
+#detail .shot .action{min-height:calc(3lh + 45px)}
+#detail .shot label{margin:0;color:#244c76}
+#detail .shot:first-of-type{margin-top:12px}
+#detail .shot:has(> [hidden]){grid-template-columns:1fr}
+@media(max-width:790px){#detail .shot{gap:10px}#detail .shot .action{min-height:calc(2lh + 20px)}}
 .shot.mismatch{outline:2px solid #db6526;outline-offset:4px;background:#fff5e8;border-radius:10px;scroll-margin:160px 0}
 .shot.mismatch input,.shot.mismatch textarea{border-color:#dc8038}
 #reviewHint{background:#eef6ff;border-radius:10px;padding:10px 14px;color:#174f88}
@@ -678,6 +685,30 @@ function send(op,b={},paid=false){
  if(op==='redo'||op==='generate')banner('正在核对分镜','修改过的画面和台词需先通过审核，通过后才会提交视频','running')
  return api(op,{...b,id:p.id,rev:p.rev})
 })}
+function reviewField(id,label,text,kind=''){
+ return '<textarea rows="1" wrap="soft" class="'+kind+'" id="'+id+'" aria-label="'+esc(label)+'">'+esc(text)+'</textarea>'
+}
+// Older browsers lack field-sizing. Resize only review fields, without redrawing the form.
+const nativeSizing=window.CSS?.supports('field-sizing','content')
+function fitReview(fields){
+ if(nativeSizing)return
+ const visible=Array.from(fields).filter(el=>el.clientWidth)
+ for(const el of visible)el.style.height='auto'
+ const heights=visible.map(el=>el.scrollHeight+el.offsetHeight-el.clientHeight)
+ visible.forEach((el,i)=>el.style.height=heights[i]+'px')
+}
+function fitAllShots(){fitReview($('detail').querySelectorAll('.shot textarea'))}
+if(!nativeSizing){
+ $('detail').addEventListener('input',event=>{
+   if(event.target.matches('.shot textarea'))fitReview([event.target])
+ })
+ let width=-1
+ new ResizeObserver(([entry])=>{
+   if(width===entry.contentRect.width)return
+   width=entry.contentRect.width;fitAllShots()
+ }).observe($('detail'))
+ document.fonts?.ready.then(fitAllShots)
+}
 function edit(i){const g=structuredClone(p.plan.groups[i]);if(g.at!=null)g.at=$('b'+i).valueAsNumber;g.start=$('o'+i).value;g.end=$('e'+i).value;g.shots.forEach((s,j)=>{s.action=value('a'+i+'-'+j);s.text=value('t'+i+'-'+j);s.speaker=value('s'+i+'-'+j)});return g}
 function voiceReview(){
  if(!p.bindings?.length)return ''
@@ -740,9 +771,13 @@ function draw(poll=false){
  html+='<details><summary>原稿、局部替换与学习资料</summary>'+p.rows.map((r,i)=>'<p>'+(i+1)+'　'+esc(r.text)+' '+p.plan.patches.filter(x=>x.line===i).map(x=>'<mark>'+esc(x.from)+' → '+esc(x.to)+'</mark>').join(' ')+'</p>').join('')+'<pre>'+esc(p.learning)+'</pre></details>'
  html+=p.plan.groups.map((g,i)=>{
  const x=p.clips[i],v=x.versions[x.selected],k='{index:'+i+'}'
- let s='<article><h3>第 '+(i+1)+' 段'+'　'+g.seconds+' 秒　·　'+x.status+'</h3><div class="grid shot"><label>开场画面<input id=o'+i+' value="'+esc(g.start)+'"></label><label>结束画面<input id=e'+i+' value="'+esc(g.end)+'"></label></div>'
+ let s='<article><h3>第 '+(i+1)+' 段'+'　'+g.seconds+' 秒　·　'+x.status+'</h3><div class="grid shot"><label>开场画面'+reviewField('o'+i,'开场画面',g.start)+'</label><label>结束画面'+reviewField('e'+i,'结束画面',g.end)+'</label></div>'
  if(g.at!=null)s+='<label>辅助画面 · 覆盖 '+g.at+'–'+(g.at+g.seconds)+' 秒，无独立台词。开始时间（秒）<input id=b'+i+' type=number step=0.1 min=0 max="'+(p.plan.duration-g.seconds)+'" value="'+g.at+'"></label>'
- s+=g.shots.map((r,j)=>{const id=i+'-'+j;return '<div class="grid shot"><div>'+r.seconds+' 秒 · 动作<input id=a'+id+' value="'+esc(r.action)+'"></div><div '+(g.at!=null?'hidden':'')+'>说话人及台词<input id=s'+id+' value="'+esc(r.speaker)+'"><textarea id=t'+id+'>'+esc(r.text)+'</textarea></div></div>'}).join('')
+ s+=g.shots.map((r,j)=>{
+   const id=i+'-'+j
+   return '<div class="grid shot"><label>镜头 '+(j+1)+' · '+r.seconds+' 秒 · 画面与动作'+reviewField('a'+id,'画面与动作',r.action,'action')+'</label>'+
+     '<div '+(g.at!=null?'hidden':'')+'><label>说话人及台词'+reviewField('s'+id,'说话人',r.speaker,'speaker')+'</label>'+reviewField('t'+id,'台词',r.text)+'</div></div>'
+ }).join('')
  s+='<p class=warn>'+esc(x.issue)+'</p>'
  if(x.status==='增强暂停')s+=btn('继续增强原任务',"send('resumeEnhance',"+k+")")
  if(x.status==='增强结果未知')s+=btn('绑定已受理的增强任务',"resumeHD("+i+",true)")
@@ -765,7 +800,7 @@ function draw(poll=false){
  return s+'</article>'}).join('')
  html+='<div class=actions>'+(p.clips.some(x=>x.status==='排队')?btn('停止后续排队',"send('halt')"):'')+(p.clips.some(x=>x.status==='待生成')?btn(p.bindings?.length?'核对并保存音色与分镜':'核对并保存修改','save()'):'')+(clean?btn('试前两段',"send('generate',{trial:true},true)"):'')+(p.clips.some(x=>x.status==='待生成')?btn('生成全部待处理段',"send('generate',{},true)"):'')+(p.clips.every(x=>x.status==='已完成')&&!['合成中','等待轻剪','已交付'].includes(p.phase)?btn('交付轻剪',"send('deliver')"):'')+'</div><p>生成使用已保存稿。生成后修改请选单段重做。'+esc(p.delivery?.result)+'</p>'
  }
- release($('detail'));$('detail').innerHTML=html+'</section>';$('detail').querySelectorAll('input[type=file]').forEach(makeSlot);if(open&&document.querySelector('details'))document.querySelector('details').open=true
+ release($('detail'));$('detail').innerHTML=html+'</section>';fitAllShots();$('detail').querySelectorAll('input[type=file]').forEach(makeSlot);if(open&&document.querySelector('details'))document.querySelector('details').open=true
 }
 function defaultModel(){$('provider').value='la';resolutionHint()}
 makeSlot($('scene'));makeSlot($('music'));defaultModel();toggle();refresh()
