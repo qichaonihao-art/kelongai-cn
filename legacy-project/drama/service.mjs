@@ -1,3 +1,4 @@
+import {enhancer,finishEnhance,checkSource} from './enhance.mjs'
 import {importShare} from './link.mjs'
 import {matchVoices,revisedVoices} from './voices.mjs'
 import {inspectSpeech} from './captions.mjs'
@@ -36,6 +37,9 @@ export function createDrama(c){
    return c.base+'/api/drama/out/'+pin
  }
  const ops=c.mock||providers(c,root,path,publish)
+ const hd=c.mock||enhancer(c)
+ const stoppedHD=x=>['增强失败','增强暂停','增强结果未知'].includes(x.status)
+ const runningHD=x=>['待增强','提交增强中','增强中'].includes(x.status)
  let analysis=Promise.resolve()
  async function image(p,key,prompt){
    const task=p.art[key]||={state:'new'}
@@ -143,7 +147,7 @@ export function createDrama(c){
    })
  }
  const uncertain=p=>p.clips?.some(x=>['结果未知','查询暂停'].includes(x.status))
- const blocked=p=>uncertain(p)||p.clips?.some(x=>x.status==='待核对')
+ const blocked=p=>uncertain(p)||p.clips?.some(stoppedHD)||p.clips?.some(x=>x.status==='待核对')
  function hold(p){
    p.auto=false
    p.phase='已暂停'
@@ -155,7 +159,8 @@ export function createDrama(c){
    }
  }
  function enqueue(p,indices){
-   check(!uncertain(p),'请先处理本项目中未确认的分段')
+   check(!uncertain(p)&&!p.clips.some(stoppedHD),'请先处理本项目中未确认的分段或增强任务')
+   check(p.res!=='480p'||c.mock||c.keys?.mediakitApiKey,'缺少 MediaKit 增强配置，尚未生成')
    const refs=indices.map(i=>prepare(p,p.plan.groups[i]))
    indices.forEach((i,j)=>Object.assign(p.clips[i],{status:'排队',retries:0,retryAt:0,lookupAt:0,attempt:uid(),ref:refs[j],task:'',issue:''}))
    p.phase='分段生成';p.delivery=null;save()
@@ -168,11 +173,19 @@ export function createDrama(c){
  function deliver(p){
    const parts=p.clips.map(clip=>{
      const v=clip.versions[clip.selected]
+     check(p.res!=='480p'||v?.enhanced===true,'必须先完成 1080P 增强')
      check(v&&Array.isArray(v.rows)&&(!v.warning||v.accepted),'请检查各段台词与版本')
      return {id:v.id,rows:v.rows,edits:v.applyEdits?v.edits:[],seconds:v.seconds}
    })
    p.delivery={job:uid(),parts,bgm:p.bgm==='source'?p.music:p.track,sub:p.sub,state:'等待轻剪'}
    p.phase='等待轻剪'
+ }
+ async function downloadVideo(url,file){
+   if(c.mock)return ops.download(url,file)
+   check(new URL(url).protocol==='https:','不支持的结果地址')
+   const r=await fetch(url,{signal:AbortSignal.timeout(180000)})
+   check(r.ok,'下载失败')
+   await pipeline(r.body,limited(220e6),createWriteStream(file,{flags:'wx'}))
  }
  const busy=new Set()
  async function processOne(p,i){
@@ -188,29 +201,66 @@ export function createDrama(c){
        check(clip.task,'未收到任务编号')
        clip.status='生成中';save();return
      }
-     const result=await ops.poll(p,clip.task)
-     clip.issue=''
-     if(['failed','error','cancelled','canceled','expired'].includes(result.status)){clip.status='失败';return}
-     if(!result.url){check(['queued','pending','running','in_queue','processing','submitted','waiting'].includes(result.status),'未获得有效结果，暂停查询');clip.retries=0;clip.retryAt=0;return}
-     reserve();const id=uid()+'.mp4';partial=path(id)
-     if(c.mock)await ops.download(result.url,path(id))
-     else{
-       check(new URL(result.url).protocol==='https:','不支持的结果地址')
-       const r=await fetch(result.url,{signal:AbortSignal.timeout(180000)})
-       check(r.ok,'下载失败')
-       await pipeline(r.body,limited(220e6),createWriteStream(path(id)))
+     let id,seconds,enhanced=false
+     if(clip.enhance){
+       const job=clip.enhance
+       if(!job.task){
+         reserve()
+         const uri=await hd.uploadSource(path(job.source))
+         clip.status='提交增强中';save()
+         job.task=await hd.submitEnhance(uri)
+         check(job.task,'未获得增强任务编号')
+         clip.status='增强中';clip.issue='';clip.retries=0;save();return
+       }
+       const result=await hd.pollEnhance(job.task)
+       if(result.failed){clip.status='增强失败';clip.issue=msg(Error(result.message));return}
+       if(!result.url){clip.retries=0;return}
+       reserve()
+       const cloud=path(uid()+'.mp4')
+       id=uid()+'.mp4';partial=path(id)
+       try{
+         await downloadVideo(result.url,cloud)
+         seconds=await finishEnhance(path(job.source),cloud,partial,p.ratio)
+       }finally{rmSync(cloud,{force:true})}
+       enhanced=true
+     }else{
+       const result=await ops.poll(p,clip.task)
+       clip.issue=''
+       if(['failed','error','cancelled','canceled','expired'].includes(result.status)){clip.status='失败';return}
+       if(!result.url){check(['queued','pending','running','in_queue','processing','submitted','waiting'].includes(result.status),'未获得有效结果，暂停查询');clip.retries=0;clip.retryAt=0;return}
+       reserve();id=uid()+'.mp4';partial=path(id)
+       await downloadVideo(result.url,partial)
+       seconds=await probe(partial)
+       check(seconds>0,'成片不可读取')
+       if(p.res==='480p'){
+         try{await checkSource(partial,p.ratio)}catch(e){
+           clip.status='失败';clip.issue=msg(e);rmSync(partial,{force:true});return
+         }
+         clip.enhance={source:id};partial=null;clip.retryAt=0;clip.retries=0
+         clip.status='待增强';save();return
+       }
      }
-     const seconds=await probe(path(id))
-     check(seconds>0,'成片不可读取')
-     db.files[id]={owner:p.owner};partial=null;clip.retryAt=0;clip.retries=0
+     db.files[id]={owner:p.owner};partial=null;clip.retryAt=0;clip.retries=0;clip.issue=''
      const v={id,seconds,task:clip.task,group:structuredClone(g),ref:clip.ref}
+     const source=clip.enhance?.source
+     if(enhanced){v.enhanced=true;v.enhanceTask=clip.enhance.task;delete clip.enhance}
      clip.selected=clip.versions.push(v)-1;clip.status='核对中';save()
+     if(source){try{rmSync(path(source),{force:true})}catch{}}
      await inspect(p,g,clip,v)
      clip.status='已完成'
      if(p.auto&&p.clips.every(x=>x.status==='已完成')&&p.clips.every(x=>!x.versions[x.selected].warning))deliver(p)
    }catch(e){
      if(partial){try{rmSync(partial,{force:true})}catch{}}
      clip.issue=msg(e)
+     if(clip.enhance){
+       if(clip.status==='提交增强中')clip.status=e.rejected?'增强失败':'增强结果未知'
+       else{
+         clip.retries=(clip.retries||0)+1
+         if(clip.retries<=3)clip.retryAt=Date.now()+15000*2**(clip.retries-1)
+         else clip.status='增强暂停'
+       }
+       return
+     }
      if(clip.status==='提交中'&&e.apimartCapacity){
        clip.status=p.phase==='已暂停'?(clip.versions.length?'失败':'待生成'):'排队'
        return
@@ -222,18 +272,19 @@ export function createDrama(c){
        clip.retryAt=clip.retries<=3?Date.now()+15000*2**(clip.retries-1):0
      }
    }finally{
-     if(['结果未知','查询暂停','失败','待核对'].includes(clip.status))hold(p)
+     if(stoppedHD(clip)||['结果未知','查询暂停','失败','待核对'].includes(clip.status))hold(p)
      busy.delete(clip);save()
    }
  }
  for(const p of db.projects){
    if(p.phase==='分析中')p.phase='分析中断'
    for(const x of p.clips||[]){
+     if(x.status==='提交增强中')x.status='增强结果未知'
      if(x.status==='提交中')x.status='结果未知'
      if(x.status==='核对中')x.status='待核对'
      if(x.status==='查询暂停'&&x.task&&x.retryAt==null)x.retryAt=Date.now()+15000
    }
-   if(uncertain(p)||(p.clips?.some(x=>x.status==='排队')&&p.clips.some(x=>['待核对','失败'].includes(x.status))))hold(p)
+   if(uncertain(p)||p.clips?.some(stoppedHD)||(p.clips?.some(x=>x.status==='排队')&&p.clips.some(x=>['待核对','失败'].includes(x.status))))hold(p)
  }
  // Recover only a recorded task belonging to this exact attempt, never a new POST.
  function recover(p,x){
@@ -253,7 +304,7 @@ export function createDrama(c){
    const used=new Map()
    let free=2,updated=false
    for(const {x,p} of all){
-     if(busy.has(x)||['提交中','生成中','核对中'].includes(x.status))free--
+     if(busy.has(x)||runningHD(x)||['提交中','生成中','核对中'].includes(x.status))free--
      if(p.provider==='relay'&&x.status==='结果未知'&&!busy.has(x)&&(x.lookupAt||0)<=Date.now()){
        x.lookupAt=Date.now()+60000
        if(recover(p,x)){updated=true;free--}
@@ -261,7 +312,7 @@ export function createDrama(c){
      if(['提交中','生成中','查询暂停','结果未知'].includes(x.status))used.set(p.provider,(used.get(p.provider)||0)+1)
    }
    if(updated)save()
-   const queries=all.filter(({x})=>x.status==='生成中'||(x.status==='查询暂停'&&x.task&&x.retryAt&&Date.now()>=x.retryAt))
+   const queries=all.filter(({x})=>x.status==='生成中'||(runningHD(x)&&(!x.retryAt||Date.now()>=x.retryAt))||(x.status==='查询暂停'&&x.task&&x.retryAt&&Date.now()>=x.retryAt))
    queries.sort((a,b)=>(polled.get(a.x)||0)-(polled.get(b.x)||0))
    for(const {x,p,i} of queries){
      if(busy.size>=2)break
@@ -270,7 +321,7 @@ export function createDrama(c){
        x.status='生成中';x.retryAt=0;free--
      }
      polled.set(x,++order)
-     if(x.status==='生成中')void processOne(p,i).catch(e=>console.warn('剧情查询失败',msg(e)))
+     if(x.status==='生成中'||runningHD(x))void processOne(p,i).catch(e=>console.warn('剧情查询失败',msg(e)))
    }
    for(const {x,p,i} of all){
      if(free<=0||busy.size>=2||c.busy?.())break
@@ -369,6 +420,8 @@ export function createDrama(c){
     }
     if(op==='new'){
       reserve()
+      b.res??='480p'
+      check(b.res!=='480p'||c.mock||c.keys?.mediakitApiKey,'480P 自动增强需配置 MEDIAKIT_API_KEY')
       if(!c.mock){
         check(c.base?.startsWith('https://'),'请先配置平台 PUBLIC_BASE_URL')
         check(c.keys?.arkApiKey && c.keys.deepseekApiKey,'缺少豆包或 DeepSeek 配置，未提交分析')
@@ -377,7 +430,7 @@ export function createDrama(c){
         check(({relay:c.keys.gptImageApiKey,wan:c.keys.dashscopeApiKey,seed:c.keys.seedanceApiKey})[b.provider],'所选视频渠道未配置')
       }
       check(b.product?.trim()&&owns(owner,b.productImage),'缺少商品或图片')
-      check(['video','idea','text'].includes(b.kind)&&['wan','seed','relay'].includes(b.provider)&&['9:16','16:9'].includes(b.ratio)&&['720p','1080p'].includes(b.res),'设置错误')
+      check(['video','idea','text'].includes(b.kind)&&['wan','seed','relay'].includes(b.provider)&&['9:16','16:9'].includes(b.ratio)&&['480p','720p','1080p'].includes(b.res)&&!(b.provider==='seed'&&b.res==='1080p'),'设置错误')
       check(b.kind==='video'?owns(owner,b.source):b.text?.trim(),b.kind==='video'?'原片不存在或已过期，请清除后重新解析或上传':'缺少稿件')
       check(['none','source','custom'].includes(b.bgm)&&(b.bgm!=='custom'||owns(owner,b.track)),'请选择配乐')
       check(!b.scene||owns(owner,b.scene),'场景图片不存在')
@@ -447,11 +500,23 @@ export function createDrama(c){
       const indices=p.clips.map((_,i)=>i).filter(i=>p.clips[i].status==='待生成').slice(0,b.trial?2:24)
       check(indices.length,'无待生成分段');enqueue(p,indices)
     }else if(op==='redo'&&x&&['已完成','失败','待核对'].includes(x.status)){
-      check(!uncertain(p),'请先核对原任务')
+      check(!uncertain(p)&&!p.clips.some(stoppedHD),'请先核对原任务')
       const draft=structuredClone(p.plan)
       draft.groups[i]=b.group
       const checked=validate(p,draft,true);prepare(p,checked.groups[i])
       p.plan=checked;p.auto=false;enqueue(p,[i])
+    }else if(op==='resumeEnhance'&&x?.enhance&&stoppedHD(x)&&!busy.has(x)){
+      const job=x.enhance
+      if(x.status==='增强结果未知'&&b.task){
+        check(typeof b.task==='string'&&/^[a-zA-Z0-9_-]{4,160}$/.test(b.task),'请核对增强任务编号')
+        job.task=b.task
+      }else if(x.status!=='增强暂停'||(b.confirmed===true&&job.task)){
+        check(b.confirmed===true,'请先核实增强失败或未受理')
+        delete job.task
+      }
+      x.status=job.task?'增强中':'待增强';x.retryAt=0;x.retries=0;x.issue=''
+      p.auto=false
+      if(!p.clips.some(stoppedHD)&&!uncertain(p))p.phase='分段生成'
     }else if(op==='resume'&&x?.status==='查询暂停'){x.status='生成中'}
     else if(op==='confirmFailed'&&x?.status==='结果未知'&&b.confirmed===true){
       if(p.provider==='relay')ops.channel.release(x.attempt)

@@ -1,0 +1,109 @@
+import {createReadStream,statSync} from 'node:fs'
+import {promisify} from 'node:util'
+import {execFile} from 'node:child_process'
+import {check} from './plan.mjs'
+const exec=promisify(execFile)
+const first=(...values)=>values.find(v=>typeof v==='string'&&v.trim())?.trim()
+function outputUrl(data){
+ const queue=[data.result,data.output,data.data,data]
+ for(let i=0;i<queue.length&&i<100;i++){
+   const obj=queue[i]
+   if(!obj||typeof obj!=='object')continue
+   const url=first(obj.video_url,obj.videoUrl,obj.url,obj.output_url,obj.outputUrl)
+   if(url)return url
+   for(const val of Object.values(obj))if(val&&typeof val==='object'&&val!==data.result&&val!==data.output&&val!==data.data)queue.push(val)
+ }
+}
+function uploadHeaders(raw){
+ if(!Array.isArray(raw))return raw||{}
+ const headers={}
+ for(const h of raw){
+   const name=first(h?.key,h?.name,h?.header,h?.header_name)
+   const value=first(h?.value,h?.header_value)
+   if(name&&value)headers[name]=value
+ }
+ return headers
+}
+
+// Match the library's MediaKit AIGC settings, but keep all task IDs and files in drama.
+export function enhancer({keys,mediaBase}){
+ async function api(route,body){
+   const key=keys?.mediakitApiKey
+   check(key&&mediaBase,'未配置 MediaKit 增强服务')
+   const r=await fetch(mediaBase+'/api/v1/'+route,{
+     headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},
+     method:body?'POST':'GET',body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(60000)})
+   const data=await r.json().catch(()=>null)
+   if(!r.ok||!data||data.success===false){
+     const error=Error(first(data?.error?.message,data?.message)||'增强接口异常 HTTP '+r.status)
+     error.rejected=[400,401,403,404,413,422].includes(r.status)
+     throw error
+   }
+   return data
+ }
+ return {
+   async uploadSource(file){
+     const data=await api('tools-sync/request-media-upload-url',{})
+     const obj=data.result||data.data?.result||data.data
+     const uri=first(obj?.file_id,obj?.fileId),url=first(obj?.upload_url,obj?.uploadUrl)
+     check(uri&&url&&new URL(url).protocol==='https:','未获得增强上传地址')
+     const r=await fetch(url,{method:(obj.method||'PUT').toUpperCase(),headers:{
+       ...uploadHeaders(obj.upload_headers||obj.uploadHeaders),'Content-Type':'video/mp4','Content-Length':String(statSync(file).size)
+     },body:createReadStream(file),duplex:'half',signal:AbortSignal.timeout(300000)})
+     await r.body?.cancel().catch(()=>{})
+     check(r.ok,'增强原片上传失败 HTTP '+r.status)
+     return uri
+   },
+   async submitEnhance(uri){
+     const obj=await api('tools/enhance-video',{video_url:uri,scene:'aigc',tool_version:'standard',resolution:'1080p'})
+     const task=first(obj.task_id,obj.taskId,obj.data?.task_id,obj.data?.taskId)
+     check(task,'增强未返回任务编号，请核对服务商记录')
+     return task
+   },
+   async pollEnhance(task){
+     const data=await api('tasks/'+encodeURIComponent(task))
+     const status=first(data.status,data.data?.status,data.result?.status)?.toLowerCase()
+     if(['failed','error','expired','cancelled','canceled'].includes(status)){
+       return {failed:true,message:first(data.error?.message,data.message,data.result?.message)||'服务商返回增强失败'}
+     }
+     if(['completed','succeeded','success','done'].includes(status)){
+       const url=outputUrl(data)
+       check(url,'增强结果缺少下载地址')
+       return {url}
+     }
+     check(status,'增强查询未返回状态')
+     return {}
+   }
+ }
+}
+const input=file=>['-protocol_whitelist','file,pipe','-threads','1','-i',file]
+async function tracks(file){
+ const r=await exec('ffprobe',['-v','error','-protocol_whitelist','file,pipe','-show_entries','stream=codec_type,codec_name,width,height,duration,start_time:format=duration','-of','json',file],{timeout:30000})
+ const {streams,format}=JSON.parse(r.stdout)
+ const video=streams.find(s=>s.codec_type==='video'),audio=streams.find(s=>s.codec_type==='audio')
+ const duration=Number(video?.duration||format.duration)
+ check(video?.width&&video.height&&duration>0,'视频画面或时长无效')
+ return {video,audio,duration}
+}
+export async function checkSource(file,ratio){
+ const {video,audio,duration}=await tracks(file)
+ check(audio,'生成的视频没有音轨，未提交增强')
+ check(Math.abs(duration-Number(audio.duration))<=.2&&Math.abs(Number(video.start_time||0)-Number(audio.start_time||0))<=.1,'生成视频的音画时间不符，未提交增强')
+ check(Math.abs((video.width/video.height)/(ratio==='9:16'?9/16:16/9)-1)<.05,'生成视频的画幅不符，未提交增强')
+}
+// Keep generated dialogue even when MediaKit drops or re-encodes the soundtrack.
+export async function finishEnhance(source,cloud,target,ratio){
+ const original=await tracks(source)
+ const {video,duration}=await tracks(cloud)
+ const [w,h]=ratio==='9:16'?[1080,1920]:[1920,1080]
+ check(original.audio,'生成的视频没有音轨，请核对原任务')
+ check(Math.abs(original.duration-duration)<=.2,'增强后画面时长有偏差')
+ check(video.width>=w*.96&&video.height>=h*.96&&Math.abs((video.width/video.height)/(w/h)-1)<.035,'增强画面未达到 1080P 或方向不符')
+ const copy=video.width===w&&video.height===h&&video.codec_name==='h264'
+ const picture=copy?['-c:v','copy']:['-vf','scale='+w+':'+h+':force_original_aspect_ratio=increase,crop='+w+':'+h+',setsar=1','-c:v','libx264','-preset','veryfast','-crf','17','-pix_fmt','yuv420p','-threads','1']
+ const sound=original.audio.codec_name==='aac'?['-c:a','copy']:['-c:a','aac','-b:a','192k']
+ await exec('ffmpeg',['-nostdin','-v','error','-filter_threads','1',...input(cloud),...input(source),'-map','0:v:0','-map','1:a:0',...picture,...sound,'-movflags','+faststart',target],{timeout:600000,killSignal:'SIGKILL'})
+ const out=await tracks(target)
+ check(out.video.width===w&&out.video.height===h&&out.audio&&Math.abs(out.duration-Number(out.audio.duration))<=.2&&Math.abs(Number(out.video.start_time||0)-Number(out.audio.start_time||0))<=.1,'增强成片音画校验未通过')
+ return out.duration
+}

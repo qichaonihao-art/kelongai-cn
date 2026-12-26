@@ -156,3 +156,65 @@ test('原片真实切音，按人匹配，排除重叠、过短及静音',async 
  }
  assert.deepEqual(await samplesFor(asRows(rows.slice(4)),wav,file),[])
 })
+
+test('默认480P，增强异常不重复生成，重启可续查，只有带原声的1080P进入交付',async t=>{
+ const {execFileSync}=await import('node:child_process')
+ const dir=mkdtempSync(join(tmpdir(),'drama-hd-'))
+ t.after(()=>rmSync(dir,{recursive:true,force:true}))
+ const make=(size,sound,rate=24)=>execFileSync('ffmpeg',['-v','error','-f','lavfi','-i','color=blue:r='+rate+':s='+size+':d=4',...(sound?['-f','lavfi','-i','sine=f=360:d=4','-c:a','aac']:[]),'-c:v','libx264','-threads','1','-f','mp4','-movflags','frag_keyframe+empty_moov','pipe:1'])
+ const {checkSource}=await import('./enhance.mjs')
+ const mismatch=join(dir,'mismatch.mp4')
+ writeFileSync(mismatch,make('480x854',true,6))
+ await assert.rejects(checkSource(mismatch,'9:16'),/音画时间/)
+ const raw=make('480x854',true),cloud=make('1080x1920',false)
+ let posts=0,uploads=0,captions=0,done=false
+ const a=setup(t,{
+   plan:()=>({groups:[draft().groups[0]]}),
+   submit:async p=>{assert.equal(p.res,'480p');posts++;return 'generation'},
+   poll:async()=>({url:'raw'}),
+   download:async(url,path)=>writeFileSync(path,url==='raw'?raw:cloud),
+   uploadSource:async path=>{assert.deepEqual(readFileSync(path),raw);return 'uri'},
+   submitEnhance:async()=>{if(++uploads===1)throw Error('timeout');return 'second'},
+   pollEnhance:async task=>task==='first'?{failed:true,message:'增强失败'}:done?{url:'hd'}:{},
+   captions:async()=>{captions++;return [{text:'甲',start:0,end:1}]}
+ })
+ const wait=async status=>{
+   for(let i=0;i<150;i++){
+     const p=await a.state()
+     if(p.clips[0].status===status)return p
+     await new Promise(r=>setTimeout(r,20))
+   }
+   throw Error(JSON.stringify((await a.state()).clips))
+ }
+ await a.create('a','relay',{text:'甲',res:undefined})
+ await a.tick();await a.tick();await wait('待增强')
+ await a.tick();let p=await wait('增强结果未知')
+ assert.equal(captions,0);assert.equal(p.clips[0].versions.length,0)
+ a.restart();await a.tick()
+ assert.equal(uploads,1)
+ assert.ok((await a.call('deliver',p)).error)
+ assert.ok((await a.call('resumeEnhance',{...p,index:0,task:'first'})).ok)
+ await a.tick();p=await wait('增强失败')
+ assert.ok((await a.call('resumeEnhance',{...p,index:0,confirmed:true})).ok)
+ await a.tick();await wait('增强中');a.restart();await a.tick()
+ assert.equal(captions,0);assert.equal(uploads,2)
+ done=true;await a.tick();p=await wait('已完成')
+ assert.equal(posts,1);assert.equal(uploads,2);assert.equal(captions,1)
+ const v=p.clips[0].versions[0]
+ assert.equal(v.enhanced,true)
+ assert.ok((await a.call('deliver',p)).ok)
+ assert.equal((await a.call('claim',{})).parts[0].id,v.id)
+})
+test('拒绝低清增强结果，横版编码偏差标准化并保留生成原声',async t=>{
+ const {finishEnhance}=await import('./enhance.mjs')
+ const {execFileSync}=await import('node:child_process')
+ const dir=mkdtempSync(join(tmpdir(),'drama-hd-check-'))
+ t.after(()=>rmSync(dir,{recursive:true,force:true}))
+ const [src,cloud,out]=['src','hd','out'].map(s=>join(dir,s+'.mp4'))
+ const make=(file,size,hz)=>execFileSync('ffmpeg',['-v','error','-f','lavfi','-i','color=blue:r=6:s='+size+':d=2','-f','lavfi','-i','sine=f='+hz+':d=2','-c:a','aac','-c:v','libx264','-threads','1',file])
+ make(src,'854x480',310);make(cloud,'1918x1080',740)
+ await assert.rejects(finishEnhance(src,src,out,'16:9'),/1080P/)
+ await finishEnhance(src,cloud,out,'16:9')
+ const audio=file=>execFileSync('ffmpeg',['-v','error','-i',file,'-map','0:a:0','-c','copy','-f','adts','pipe:1'])
+ assert.deepEqual(audio(src),audio(out))
+})

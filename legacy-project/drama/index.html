@@ -43,7 +43,8 @@ button,summary,select,input[type=file]{cursor:pointer}button,summary{font-weight
 <p>可在审稿时试听、调整角色音色。每段参考音频合计最多 15 秒，成片使用新生成的人声。提取不确定时暂停生成。</p>
 <label for=scene>固定场景 <small>选填</small></label><input id=scene type=file accept=".jpg,.jpeg,.png,.webp">
 <label><input type=checkbox id=art>用 Nano 3 补齐空人物库和场景图（最多 4 张，另计费）</label>
-<label for=provider>视频模型与规格</label><div class=row><select id=provider><option value=relay>第三方万相 3.0</option><option value=wan>官方万相 3.0</option><option value=seed>Seedance 2.5</option></select><select id=ratio aria-label="画面比例"><option>9:16</option><option>16:9</option></select><select id=res aria-label="分辨率"><option>720p</option><option>1080p</option></select></div>
+<label for=provider>视频模型与规格</label><div class=row><select id=provider onchange="resolutionHint()"><option value=relay>第三方万相 3.0</option><option value=wan>官方万相 3.0</option><option value=seed>Seedance 2.5</option></select><select id=ratio aria-label="画面比例"><option>9:16</option><option>16:9</option></select><select id=res aria-label="生成分辨率" onchange="resolutionHint()"><option value=480p selected>480P → 增强至 1080P</option><option value=720p>720P 直出</option><option value=1080p>1080P 直出</option></select></div>
+<small id=resolutionHint></small>
 <label for=bgm>背景音乐</label><select id=bgm onchange="toggle()"><option value=source>沿用原片配乐</option><option value=none>无配乐</option><option value=custom>自选音乐</option></select><input id=music type=file aria-label="自选音乐" accept=".wav,.mp3,.m4a" style="display:none">
 <label><input type=checkbox id=sub checked>按实说内容生成字幕，差异处提供纠错建议</label>
 <label><input type=checkbox id=auto onchange="toggle()">全自动生成并交付（异常时暂停）</label>
@@ -87,6 +88,12 @@ $('pairForm').onsubmit=async e=>{
  }catch(err){token=old;$('pairError').textContent=err.message}
 }
 window.addEventListener('beforeunload',e=>{if(dirty||sending||loadingLink){e.preventDefault();e.returnValue=''}})
+function resolutionHint(){
+ const seed=value('provider')==='seed'
+ $('res').options[2].disabled=seed
+ if(seed&&value('res')==='1080p')$('res').value='480p'
+ $('resolutionHint').textContent=value('res')==='480p'?'每段先生成 480P，再用 MediaKit 增强至 1080P。增强另计费，通过校验后才会交付轻剪。':'按所选分辨率直接生成，不进行画质增强。'
+}
 function updateMode(){
  const v=value('kind')
  $('text').required=v!=='video'
@@ -212,7 +219,7 @@ function addActor(){
  $('cast').append(el);voiceFields()
 }
 $('newForm').onsubmit=e=>{e.preventDefault();if(!token)return bind()
- if(!value('facts')||!value('product'))return alert('请填写商品名称与实情');if(value('kind')!=='video'&&!value('text'))return alert('请填写参考内容');if(loadingLink)return;if(value('kind')==='video'&&!linked&&!$('src').files.length)return alert(value('shareText')?'请先点击「解析视频」':'请粘贴分享链接或上传参考视频');if(!libraryId&&!$('photo').files.length)return alert('请提供商品参考图');if(!confirm(($('art').checked?'启用付费参考图，最多4张。':'')+($('auto').checked?'将调用付费分析及整片视频生成，上限 '+value('limit')+' 秒。确认按供应商计费？':'将调用付费分析模型。视频生成需另行确认。')))return
+ if(!value('facts')||!value('product'))return alert('请填写商品名称与实情');if(value('kind')!=='video'&&!value('text'))return alert('请填写参考内容');if(loadingLink)return;if(value('kind')==='video'&&!linked&&!$('src').files.length)return alert(value('shareText')?'请先点击「解析视频」':'请粘贴分享链接或上传参考视频');if(!libraryId&&!$('photo').files.length)return alert('请提供商品参考图');if(!confirm(($('auto').checked&&value('res')==='480p'?'每段 480P 生成后自动增强至 1080P，增强另计费。':'')+($('art').checked?'启用付费参考图，最多4张。':'')+($('auto').checked?'将调用付费分析及整片视频生成，上限 '+value('limit')+' 秒。确认按供应商计费？':'将调用付费分析模型。视频生成需另行确认。')))return
  run(async()=>{
  const b={art:$('art').checked,limit:+value('limit'),sub:$('sub').checked,auto:$('auto').checked,actors:[]}
  for(const k of ['kind','category','product','facts','text','tip','provider','res','ratio','bgm'])b[k]=value(k)
@@ -230,7 +237,16 @@ $('newForm').onsubmit=e=>{e.preventDefault();if(!token)return bind()
  current=(await api('new',b)).id
  })}
 const btn=(label,act)=>'<button class="'+(['交付轻剪','试前两段','仅纠正字幕'].includes(label)?'blue':'')+'" onclick="'+act+'">'+label+'</button>'
+function resumeHD(index,bind){
+ if(bind){
+   const task=prompt('请填写该分段的 MediaKit 增强任务编号')
+   if(task?.trim())send('resumeEnhance',{index,task:task.trim()})
+ }else if(confirm('请先核实原增强任务已失败、未受理或结果无法使用。将用已生成的原片重新提交增强，可能产生增强费用，不会重新生成视频。')){
+   send('resumeEnhance',{index,confirmed:true})
+ }
+}
 function send(op,b={},paid=false){
+ if(['generate','redo'].includes(op)&&p.clips.some(x=>['增强暂停','增强失败','增强结果未知'].includes(x.status)))return alert('请先处理暂停或失败的增强任务')
  if(dirty&&op==='redo'&&[...changed].some(i=>i!==b.index))return alert('还有其他分段未保存，请先处理其他分段，以免修改丢失。')
  if(['generate','redo'].includes(op)&&p.clips.some(x=>['结果未知','查询暂停'].includes(x.status)))return alert('请先核对本项目的原任务，不会自动重发。')
  if(op==='generate'&&p.clips.some(x=>x.status==='待核对'))return alert('请先处理待核对的语音。')
@@ -240,7 +256,7 @@ function send(op,b={},paid=false){
  }
  if(dirty&&!['save','redo'].includes(op))return alert('请先保存修改或刷新放弃编辑');if(paid){
  const clips=op==='generate'?p.plan.groups.filter((g,i)=>p.clips[i].status==='待生成').slice(0,b.trial?2:24):op==='redo'?[b.group]:[]
- const summary=clips.length?'将生成 '+clips.length+' 段，共 '+clips.reduce((a,g)=>a+g.seconds,0)+' 秒。':''
+ const summary=clips.length?(p.res==='480p'?'按 480P 生成，逐段增强至 1080P，增强另计费。':p.res+' 直出。')+'将生成 '+clips.length+' 段，共 '+clips.reduce((a,g)=>a+g.seconds,0)+' 秒。':''
  if(!confirm(summary+'本次操作会产生模型费用，确认提交？'))return
 }run(()=>api(op,{...b,id:p.id,rev:p.rev}))}
 function edit(i){const g=structuredClone(p.plan.groups[i]);g.shots.forEach((s,j)=>{s.action=value('a'+i+'-'+j);s.text=value('t'+i+'-'+j);s.speaker=value('s'+i+'-'+j)});return g}
@@ -295,7 +311,7 @@ function draw(poll=false){
  const complete=p.clips.filter(x=>x.status==='已完成').length
  html+='<div class=row><progress value="'+complete+'" max="'+p.clips.length+'"></progress>已完成 '+complete+' / '+p.clips.length+' 段　'+(p.clips.some(x=>x.status==='结果未知')?'请先查供应商记录，系统不会自动重发':'')+'</div>'
 
- html+='<p>'+({relay:'第三方万相 3.0',wan:'官方万相 3.0',seed:'Seedance 2.5'}[p.provider])+' · '+p.ratio+' · '+p.res+' · '+p.plan.duration+' 秒　'+p.plan.groups.length+' 段</p><p class=warn>'+esc(p.plan.warnings.join(' / '))+'</p>'+esc(p.cast)
+ html+='<p>'+({relay:'第三方万相 3.0',wan:'官方万相 3.0',seed:'Seedance 2.5'}[p.provider])+' · '+p.ratio+' · '+(p.res==='480p'?'480P 生成 → 1080P 增强':p.res+' 直出')+' · '+p.plan.duration+' 秒　'+p.plan.groups.length+' 段</p><p class=warn>'+esc(p.plan.warnings.join(' / '))+'</p>'+esc(p.cast)
  html+='<div class=row>'+[{name:'商品',image:p.productImage},...p.actors,{name:'主场景',image:p.scene}].filter(a=>a.image).map(a=>btn(esc(a.name),"showPhoto('"+a.image+"',this)")).join('')+'</div>'
  if(p.source)html+=btn('原片',"play('"+p.source+"',this)")
  if(p.music)html+=btn('试听分离配乐',"play('"+p.music+"',this)")
@@ -306,7 +322,11 @@ function draw(poll=false){
  let s='<article><h3>第 '+(i+1)+' 段'+'　'+g.seconds+' 秒　·　'+x.status+'</h3><p>'+esc(g.start)+' → '+esc(g.end)+'</p>'
  s+=g.shots.map((r,j)=>{const id=i+'-'+j;return '<div class="grid shot"><div>'+r.seconds+' 秒 · 动作<input id=a'+id+' value="'+esc(r.action)+'"></div><div>说话人及台词<input id=s'+id+' value="'+esc(r.speaker)+'"><textarea id=t'+id+'>'+esc(r.text)+'</textarea></div></div>'}).join('')
  s+='<p class=warn>'+esc(x.issue)+'</p>'
- if(v){s+=btn('预览 V'+(x.selected+1),"play('"+v.id+"',this)")+' '+x.versions.map((_,j)=>j===x.selected?'':btn('选 V'+(j+1),"send('select',{index:"+i+",version:"+j+"})")).join('')
+ if(x.status==='增强暂停')s+=btn('继续增强原任务',"send('resumeEnhance',"+k+")")
+ if(x.status==='增强结果未知')s+=btn('绑定已受理的增强任务',"resumeHD("+i+",true)")
+ if(['增强失败','增强结果未知'].includes(x.status)||(x.status==='增强暂停'&&x.enhance?.task))s+=btn('仅重试增强',"resumeHD("+i+",false)")
+ if(['待增强','增强中','提交增强中'].includes(x.status))s+='<small>保留生成时的人声，增强完成后自动核对音画。'+(x.retryAt?'正在等待重试。':'')+'</small>'
+ if(v){s+=btn((v.enhanced?'预览增强版 V':'预览 V')+(x.selected+1),"play('"+v.id+"',this)")+' '+x.versions.map((_,j)=>j===x.selected?'':btn('选 V'+(j+1),"send('select',{index:"+i+",version:"+j+"})")).join('')
  if(v.warning){
   const accept=use=>"send('select',{index:"+i+",version:"+x.selected+",accept:true,applyEdits:"+use+"})"
   s+='<p class=warn>'+esc(v.warning)+'　'+esc(v.rows.map(r=>r.text).join(''))+'</p>'
@@ -325,6 +345,6 @@ function draw(poll=false){
  }
  $('detail').innerHTML=html+'</section>';if(open&&document.querySelector('details'))document.querySelector('details').open=true
 }
-toggle();refresh()
-setInterval(()=>{if(p&&!dirty&&!sending&&(p.working||['分析中','等待轻剪','合成中'].includes(p.phase)||p.clips?.some(x=>['排队','提交中','生成中','核对中'].includes(x.status)||x.status==='查询暂停'&&x.retryAt||x.status==='结果未知'&&p.provider==='relay'))&&!$('detail').querySelector('video,audio')&&!document.activeElement.matches('input,textarea'))refresh(true)},6500)
+resolutionHint();toggle();refresh()
+setInterval(()=>{if(p&&!dirty&&!sending&&(p.working||['分析中','等待轻剪','合成中'].includes(p.phase)||p.clips?.some(x=>['排队','提交中','生成中','待增强','提交增强中','增强中','核对中'].includes(x.status)||x.status==='查询暂停'&&x.retryAt||x.status==='结果未知'&&p.provider==='relay'))&&!$('detail').querySelector('video,audio')&&!document.activeElement.matches('input,textarea'))refresh(true)},6500)
 </script></html>
