@@ -47,18 +47,28 @@ export function createLA(file,key,request=fetch){
      // Published names may appear alongside stable mdl_ IDs. Never match display labels or other Wan channels.
      const named=rows.filter(m=>[m?.model,m?.id,m?.name].includes(model))
      check(named.length,'LA 目录返回 '+rows.length+' 个模型，未找到调用名 '+model+'，请核对服务商当前目录及密钥所属站点')
-     const path='/v1/videos'
-     const videos=named.filter(m=>m.endpoint===path||Array.isArray(m.endpoints)&&m.endpoints.includes(path)||m.parameters?.[path]?.fields)
+     const paths=['/v1/videos','/videos']
+     const videos=named.filter(m=>paths.some(path=>m.endpoint===path||Array.isArray(m.endpoints)&&m.endpoints.includes(path)||m.parameters?.[path]?.fields))
      check(videos.length,'LA 目录中有 '+model+'，但未列出 /v1/videos 视频生成接口')
      check(videos.length===1,'LA 目录有多条同名视频记录，请核对服务商目录')
      const item=videos[0]
      check(item.api_status!=='temporarily_delisted','LA 模型暂时下架，请稍后重试')
      check(item.available!==false,'LA 目录标记此模型暂不可用，请核对服务商状态')
-     const field=item.parameters?.[path]?.fields?.resolution
-     check(!field?.status||field.status==='supported','LA 目录未确认分辨率参数可用，未提交')
-     const options=item.resolutions??field?.allowed_values??field?.enum
-     check(Array.isArray(options),'LA 目录没有提供可核对的分辨率列表，未提交')
-     check(options.includes('480P'),'LA 目录未列出 480P，已停止，不切换其他规格')
+     // The endpoint contract lists allowed resolution strings under fields.resolution.values.
+     // Never infer support from pricing, input limits, or another channel.
+     const fields=paths.map(path=>item.parameters?.[path]?.fields?.resolution).filter(Boolean)
+     const lists=[]
+     for(const field of fields){
+       check(field.status===undefined||field.status==='supported','LA 目录未确认分辨率参数可用，未提交')
+       const options=[field.values,field.enum,field.allowed_values].find(Array.isArray)
+       if(options)lists.push(options)
+     }
+     if(!lists.length&&Array.isArray(item.resolutions))lists.push(item.resolutions)
+     if(!lists.length){
+       const keys=Object.keys(fields[0]||{}).filter(k=>/^[a-z_]{1,32}$/.test(k)).slice(0,10)
+       throw Error('LA 目录缺少分辨率列表，未提交。resolution 字段：'+(keys.join('、')||'无'))
+     }
+     check(lists.every(options=>options.includes('480P')),'LA 目录未列出 480P，已停止，不切换其他规格')
      validUntil=Date.now()+300000
    })().finally(()=>{checking=null})
    return checking

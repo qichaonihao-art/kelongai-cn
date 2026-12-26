@@ -86,3 +86,29 @@ test('LA 目录兼容公开调用名、稳定编号和多端点，严格检查48
  await assert.rejects(ready({...item,resolutions:['720P']}),/480P/)
  await assert.rejects(ready(item,item),/多条同名/)
 })
+test('LA 从视频端点 resolution.values 校验，预检只查目录，建单锁定 480P',async()=>{
+ for(const path of ['/v1/videos','/videos']){
+  const requests=[]
+  const row={id:'mdl_example',name:'Wan3.0-Video',endpoints:[path],parameters:{[path]:{fields:{resolution:{status:'supported',values:['480P','720P','1080P'],default:'480P'}}}}}
+  const api=createLA(null,'test',async(url,opts)=>{
+   requests.push(url)
+   if(url===base+'/catalog')return Response.json({data:[row]})
+   assert.equal(url,base+'/videos')
+   assert.equal(JSON.parse(opts.body).resolution,'480P')
+   return Response.json({id:'123'},{status:202})
+  })
+  await api.ready()
+  assert.deepEqual(requests,[base+'/catalog'])
+  await api.submit(p,g,{...ref,images:[]},'sample01')
+  assert.deepEqual(requests,[base+'/catalog',base+'/videos'])
+ }
+})
+test('LA 不依据默认值、价格或其他模型的分辨率提交，也不忽略端点禁用',async()=>{
+ const check=resolution=>createLA(null,'test',async()=>Response.json({data:[{
+  name:'Wan3.0-Video',endpoints:['/v1/videos'],pricing:{resolution:'480P'},
+  parameters:{'/v1/videos':{fields:{resolution}}}
+ }]})).ready()
+ await assert.rejects(check({status:'supported',values:['720P'],default:'480P'}),/未列出 480P/)
+ await assert.rejects(check({status:'unsynced',values:['480P']}),/未确认/)
+ await assert.rejects(check({status:'supported',default:'480P'}),/缺少分辨率列表/)
+})
