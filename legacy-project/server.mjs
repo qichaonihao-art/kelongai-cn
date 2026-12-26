@@ -25362,8 +25362,9 @@ const server = createServer(async (req, res) => {
         nano:requestNanoImage, mediaBase:MEDIAKIT_API_BASE_URL, deep:DEEPSEEK_API_BASE_URL, wan:DASHSCOPE_VIDEO_BASE_URL,
         asr:transcribeAudioWithVolcWordTimestamps, vision:DEFAULT_DOUBAO_MULTIMODAL_MODEL,
         learn:profile=>modelLearning.creativeContext(profile),
+        usage:entry=>usageStatsService.recordUsage(entry),
         busy:()=>videoReversals>0 || editorRecognitions>0,
-      }));
+      })).catch(err=>{ dramaInstance = null; throw err; });
       return await (await dramaInstance).handle(req,res,url);
     } catch { return sendJson(res,503,{error:'剧情模块初始化失败'}); }
   }

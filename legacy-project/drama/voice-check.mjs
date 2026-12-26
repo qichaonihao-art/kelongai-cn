@@ -35,8 +35,8 @@ export async function measureTone(path){
 export function deviation(a,b){
  if(!a||!b)return 'unknown'
  const pitch=Math.abs(Math.log2(a.pitch/b.pitch)),color=Math.abs(Math.log2(a.brightness/b.brightness))
- if(pitch>.32&&color>.65)return 'strong'
- return pitch>.27||color>1?'suspect':'ok'
+ if(pitch>.25&&color>.55)return 'strong'
+ return pitch>.18||color>.85?'suspect':'ok'
 }
 export function makeRepair(keys,file,probe,service=createAliyunVoiceService({apiBase:process.env.ALIYUN_VOICE_API_BASE_URL||process.env.DASHSCOPE_API_BASE_URL||undefined,createRetryDelaysMs:[]})){
  const inflight=new Map()
@@ -68,7 +68,7 @@ export function makeRepair(keys,file,probe,service=createAliyunVoiceService({api
    const tmp=file(target)+'.wav'
    try{
      await writeFile(tmp,wav,{flag:'wx',mode:0o600})
-     const start=Math.min(.25,v.rows[0].start)
+     const start=Math.min(.25,v.rows[0]?.start??0)
      const span=v.seconds-start-.4
      const speed=Math.max(.9,await probe(tmp)/span)
      if(!Number.isFinite(speed)||speed>1.12)throw Error('语速不适合')

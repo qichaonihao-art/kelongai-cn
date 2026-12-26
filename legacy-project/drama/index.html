@@ -245,7 +245,7 @@ html{scroll-padding-top:170px}
 <small id=resolutionHint></small>
 <label for=bgm>背景音乐</label><select id=bgm onchange="toggle()"><option value=source>沿用原片配乐</option><option value=none>无配乐</option><option value=custom>自选音乐</option></select><input id=music type=file aria-label="自选音乐" accept=".wav,.mp3,.m4a" style="display:none">
 <label><input type=checkbox id=sub checked>按实说内容生成字幕，差异处提供纠错建议</label>
-<label><input type=checkbox id=visualCheck>生成后抽检画面 <small>每段另计一次视觉模型费用</small></label>
+<label><input type=checkbox id=visualCheck checked>生成后抽检画面 <small>每段另计一次视觉模型费用</small></label>
 <small id=visualNote>抽查首、中、尾画面和商品图，提示界面残留、商品或场景异常。不会自动重做。</small>
 <label><input type=checkbox id=auto onchange="toggle()">全自动生成并交付（异常时暂停）</label>
 <div id=budget hidden><small id=estimate></small><label for=limit>全自动上限（含辅助画面，额外最多30%）</label><input type=number id=limit min=4 max=360 value=120></div>
@@ -778,7 +778,7 @@ async function refresh(poll=false){
  try{const incoming=await api('list');if(seq!==epoch)return
  for(const x of incoming)received.set(x,(x.serverNow||Date.now())-performance.now())
  if(poll)statusFor(incoming.find(x=>x.id===current))
- if(poll&&(dirty||sending||$('historyDialog').open||$('proof').open||document.activeElement.closest('input,textarea,details')||$('detail').querySelector('video,audio')))return;list=incoming;$('projects').innerHTML='<option value="">＋ 新建项目</option>'+list.map(x=>'<option value="'+x.id+'">'+esc(x.product)+' · '+new Date(x.created).toLocaleString()+' · '+esc(x.phase)+'</option>').join('');$('projects').value=current
+ if(poll&&(dirty||sending||$('historyDialog').open||$('proof').open||document.activeElement.closest('input,textarea,details')||Array.from($('detail').querySelectorAll('video,audio')).some(m=>!m.paused)))return;list=incoming;$('projects').innerHTML='<option value="">＋ 新建项目</option>'+list.map(x=>'<option value="'+x.id+'">'+esc(x.product)+' · '+new Date(x.created).toLocaleString()+' · '+esc(x.phase)+'</option>').join('');$('projects').value=current
  actors=list.flatMap(x=>x.actors).filter((x,i,a)=>a.findIndex(y=>x.image===y.image&&x.voice===y.voice)===i)
  $('actors').innerHTML='<option value="">上传新演员</option>'+actors.map((a,i)=>'<option value="'+i+'">'+esc(a.name)+'</option>').join('')
  $('library').innerHTML='<option value="">新商品</option>'+list.map(x=>'<option value="'+x.id+'">'+esc(x.product)+' · '+(1+Object.keys(x.views||{}).length)+' 张 · '+new Date(x.created).toLocaleDateString()+'</option>').join('');$('library').value=libraryId;draw(poll)}catch(e){if(seq===epoch){statusFor(p);$('msg').textContent=e.message}}
@@ -946,6 +946,10 @@ $('provider').addEventListener('change',estimate)
 $('auto').addEventListener('change',estimate)
 estimate()
 const btn=(label,act)=>'<button class="'+(['交付轻剪','试前两段','仅纠正字幕'].includes(label)?'blue':'')+'" onclick="'+act+'">'+label+'</button>'
+function bindTask(index){
+ const task=prompt('原任务ID')
+ if(task?.trim())send('bind',{index,task:task.trim()})
+}
 function resumeHD(index,bind){
  if(bind){
    const task=prompt('请填写该分段的 MediaKit 增强任务编号')
@@ -1111,7 +1115,7 @@ function draw(poll=false){
  if(x.status==='查询暂停')s+=(x.retryAt?'<p>稍后自动核对原任务，不会重新提交。</p>':'')+btn('仅恢复查询',"send('resume',"+k+")")
  if(x.status==='待核对')s+=btn('重试语音核对',"send('inspect',"+k+",true)")
  if(x.status==='结果未知')s+=btn('已核实未受理',"if(confirm('仅在供应商后台确认没有受理、没有扣费时继续。不会自动重发。'))send('confirmFailed',{index:"+i+",confirmed:true})")+
- btn('绑定已确认的供应商任务',"send('bind',{index:"+i+",task:prompt('原任务ID')})")
+ btn('绑定已确认的供应商任务',"bindTask("+i+")")
  return s+'</article>'}).join('')
  html+='<div class=actions>'+(p.clips.some(x=>x.status==='排队')?btn('停止后续排队',"send('halt')"):'')+(p.clips.some(x=>x.status==='待生成')?btn(p.bindings?.length?'核对并保存音色与分镜':'核对并保存修改','save()'):'')+(clean?btn('试前两段',"send('generate',{trial:true},true)"):'')+(p.clips.some(x=>x.status==='待生成')?btn('生成全部待处理段',"send('generate',{},true)"):'')+(p.clips.every(x=>x.status==='已完成')&&!['合成中','等待轻剪','已交付'].includes(p.phase)?btn('交付轻剪',"send('deliver')"):'')+'</div><p>生成使用已保存稿。生成后修改请选单段重做。'+esc(p.delivery?.result)+'</p>'
  }

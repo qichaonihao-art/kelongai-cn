@@ -19,27 +19,30 @@ function rate(v){
 }
 export function compareCast(p){
  if(!p.quality)return
- const first=new Map()
+ const first=new Map(),prev=new Map()
  for(const [i,x] of p.clips.entries()){
    const v=x.versions[x.selected]
    if(!v?.rows||x.status!=='已完成')continue
    const names=new Set(v.group.shots.filter(s=>s.text).map(s=>s.speaker))
    if(names.size!==1)continue
    const name=[...names][0]
-   const base=first.get(name)
+   const base=first.get(name),last=prev.get(name)
    const issues=[]
+   let ref=base
    if(base){
      if(['suspect','strong'].includes(deviation(v.tone,base.v.tone)))issues.push('声线')
+     else if(last&&last!==base&&['suspect','strong'].includes(deviation(v.tone,last.v.tone))){issues.push('声线');ref=last}
      const a=rate(v),b=rate(base.v)
      if(a&&b&&Math.max(a/b,b/a)>1.38)issues.push('语速')
      const db=Math.abs(v.tone?.level-base.v.tone?.level)
      if(db>7)issues.push('响度')
    }else if(v.tone)first.set(name,{v,i})
-   const note=issues.length?name+'与第'+(base.i+1)+'段的'+issues.join('、')+'差异较大，请对比试听':''
-   const key=note?base.v.id+note:''
+   if(v.tone)prev.set(name,{v,i})
+   const note=issues.length?name+'与第'+(ref.i+1)+'段的'+issues.join('、')+'差异较大，请对比试听':''
+   const key=note?ref.v.id+note:''
    if((v.compareKey||'')===key)continue
    const prior=(v.warning||'').split(' · ').filter(s=>s&&s!==v.compareNote)
-   v.compareNote=note;v.compareKey=key;v.compareIndex=note?base.i:null
+   v.compareNote=note;v.compareKey=key;v.compareIndex=note?ref.i:null
    v.warning=[...prior,note].filter(Boolean).join(' · ')
    if(note)v.accepted=false
  }

@@ -16,9 +16,12 @@ test('历史按绑定隔离、去重，原片和图片提供私有封面，不�
  t.after(()=>{server.close();rmSync(root,{force:true,recursive:true})})
  const call=(op,body,owner='a')=>fetch('http://127.0.0.1:'+server.address().port+'/api/drama/'+op,{method:body?'POST':'GET',body,headers:{'X-Drama-Device':owner.repeat(32),'X-Drama-Name':encodeURIComponent('测试素材')}})
  const ff=process.env.DRAMA_FFMPEG||'ffmpeg'
+ // Minimal valid 1x1 lossless WebP so tests do not require ffmpeg libwebp encoder.
+ const tinyWebp=Buffer.from('UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=','base64')
  for(const ext of ['mp4','jpg','png','webp','wav']){
   const path=join(root,'clip.'+ext)
-  execFileSync(ff,['-nostdin','-v','error','-f','lavfi','-i',ext==='wav'?'sine=d=1':'color=red:s=90x160:d=1',...(['jpg','png','webp'].includes(ext)?['-frames:v','1']:[]),path])
+  if(ext==='webp')writeFileSync(path,tinyWebp)
+  else execFileSync(ff,['-nostdin','-v','error','-f','lavfi','-i',ext==='wav'?'sine=d=1':'color=red:s=90x160:d=1',...(['jpg','png'].includes(ext)?['-frames:v','1']:[]),path])
   const put=async()=> (await call('upload?ext='+ext,readFileSync(path))).json()
   const {id}=await put()
   assert.ok(id);assert.equal((await put()).id,id)

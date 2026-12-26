@@ -74,7 +74,9 @@ export function createDrama(c){
        check(r.ok,'图片下载失败')
        await pipeline(r.body,limited(20e6),createWriteStream(path(id)))
      }
-     task.id=id;task.state='ready';db.files[id]={owner:p.owner};save();return id
+     task.id=id;task.state='ready';db.files[id]={owner:p.owner};save()
+     c.usage?.({eventKey:'drama:image:'+task.remote,category:'image',subType:'drama_'+key,provider:'apimart',model:'gemini-nano-banana-3',status:'succeeded',quantity:1,unit:'count'})
+     return id
    }
    throw Error('图片仍在生成，可稍后继续查询')
  }
@@ -135,7 +137,28 @@ export function createDrama(c){
      p.plan.warnings.push('请核对场景库和各段对应地点，缺图可上传或选择仅按描述')
    }
  }
- // Only expire abandoned link previews. Never remove uploaded media or project assets.
+ // Only expire abandoned link previews and delivered intermediate clips (>7d). Never remove uploaded media or reusable assets.
+ function referencedFile(id,skip){
+   return db.projects.some(p=>p!==skip&&(p.source===id||p.productImage===id||p.scene===id||p.track===id||p.music===id||
+     Object.values(p.views||{}).includes(id)||p.actors?.some(a=>a.image===id||a.voice===id)||
+     p.rooms?.some(r=>r.image===id)||p.bindings?.some(b=>b.voice===id)||p.samples?.some(s=>s.voice===id)||
+     p.clips?.some(x=>x.enhance?.source===id||x.versions?.some(v=>v.id===id))))
+ }
+ function cleanupDelivered(now=Date.now()){
+   let changed=false
+   for(const p of db.projects){
+     const doneAt=p.timing?.finishedAt||p.delivery?.finishedAt||0
+     if(p.phase!=='已交付'||p.cleaned||!doneAt||now-doneAt<7*86400000)continue
+     for(const x of p.clips||[]){
+       if(x.enhance?.source&&!referencedFile(x.enhance.source,p)){rmSync(path(x.enhance.source),{force:true});delete db.files[x.enhance.source]}
+       for(const v of x.versions||[]){
+         if(v.id&&!referencedFile(v.id,p)){rmSync(path(v.id),{force:true});delete db.files[v.id]}
+       }
+     }
+     p.cleaned=now;changed=true
+   }
+   if(changed)save()
+ }
  function expirePreviews(){
    let changed=false
    for(const [id,meta] of Object.entries(db.files)){
@@ -144,7 +167,8 @@ export function createDrama(c){
    }
    if(changed)save()
  }
- if(!c.mock)setInterval(()=>{try{expirePreviews()}catch(e){console.warn('剧情预览清理失败',msg(e))}},3600000).unref()
+ if(!c.mock)setInterval(()=>{try{expirePreviews();cleanupDelivered()}catch(e){console.warn('剧情预览清理失败',msg(e))}},3600000).unref()
+ const leases=new Map()
  const stages=new Map()
  function stage(p,label){
    stages.set(p.id,label)
@@ -300,8 +324,11 @@ export function createDrama(c){
      const delta=deviation(tone,base)
      if(delta==='unknown'||delta==='ok')return
      warn('音高或音色与参考差异较大，请试听')
+     const norm=s=>String(s||'').replace(/[\s\p{P}]/gu,'')
+     const expLen=norm(shots.map(s=>s.text).join('')).length,gotLen=norm(v.rows.map(r=>r.text).join('')).length
+     const majorMismatch=expLen>0&&(gotLen===0||Math.abs(gotLen-expLen)>Math.max(4,Math.ceil(expLen*.2)))
      if(delta!=='strong'||!p.repair||!p.voiceConsent||ref?.mode!=='source'||!ref.voice||!ops.repair||
-       v.repairAttempt||v.repaired||shots.some(s=>!s.offscreen&&s.speaker!=='旁白')||v.warning.includes('实说'))return
+       v.repairAttempt||v.repaired||shots.some(s=>!s.offscreen&&s.speaker!=='旁白')||majorMismatch)return
      reserve()
      v.repairAttempt=true;save()
      const id=uid()+'.mp4'
@@ -393,6 +420,7 @@ export function createDrama(c){
          await downloadVideo(result.url,cloud)
          seconds=await finishEnhance(path(job.source),cloud,partial,p.ratio,g.at!=null)
        }finally{rmSync(cloud,{force:true})}
+       c.usage?.({eventKey:'drama:enhance:'+job.task,category:'media',subType:'drama_enhance',provider:'volcengine',model:'mediakit-enhance-video',status:'succeeded',durationSeconds:seconds,unit:'second'})
        enhanced=true
      }else{
        const result=await ops.poll(p,clip.task)
@@ -403,6 +431,8 @@ export function createDrama(c){
        await downloadVideo(result.url,partial,p.provider==='la'?clip.task:null)
        seconds=await probe(partial)
        check(seconds>0,'成片不可读取')
+       const vModel=({la:'la-wan3.0-video',relay:'apimart-wan3.0-video',wan:'wan3.0-video',seed:'doubao-seedance-2-5-260628'})[p.provider]||p.provider
+       c.usage?.({eventKey:'drama:video:'+p.provider+':'+clip.task,category:'video',subType:'drama',provider:p.provider,model:vModel,status:'succeeded',durationSeconds:g.seconds,resolution:p.res,unit:'second'})
        if(p.res==='480p'){
          try{await checkSource(partial,p.ratio,g.at!=null)}catch(e){
            clip.status='失败';clip.issue=msg(e);rmSync(partial,{force:true});return
@@ -708,7 +738,9 @@ export function createDrama(c){
       p.defaultVoice=!actors.length&&b.defaultVoice==='source'?'source':'free'
       p.extract=p.defaultVoice==='source'||actors.some(a=>a.voiceMode==='source')
       if(p.provider==='la'&&!c.mock){
-        const fields=await ops.la.ready({ratio:p.ratio,images:1+Object.keys(views).length+actors.length+Number(!!p.scene),audios:actors.some(a=>a.voice)?1:0})
+        const plannedImages=1+Object.keys(views).length+actors.length+Number(Boolean(p.scene||['auto','free'].includes(p.roomMode)))
+        const plannedAudios=Number(Boolean(p.extract||actors.some(a=>a.voice)))
+        const fields=await ops.la.ready({ratio:p.ratio,images:plannedImages,audios:plannedAudios})
         if(p.kind==='video'){
           const d=fields.duration_seconds??fields.seconds
           const values=d?.values??d?.enum??d?.allowed_values
@@ -729,10 +761,13 @@ export function createDrama(c){
       db.projects.unshift(p);launch(p);return json({id:p.id})
     }
     if(op==='claim'){
-      if(list.some(item=>item.delivery?.state==='合成中'&&item.delivery.until>Date.now()))return json({})
-      const p=list.find(p=>(!p.delivery?.inserts?.length||b.overlayVersion===1)&&(p.delivery?.state==='等待轻剪'||p.delivery?.state==='合成中'&&p.delivery.until<Date.now()))
+      const untilOf=item=>Math.max(item.delivery?.until||0,leases.get(item.id)||0)
+      if(list.some(item=>item.delivery?.state==='合成中'&&untilOf(item)>Date.now()))return json({})
+      const p=list.find(p=>(!p.delivery?.inserts?.length||b.overlayVersion===1)&&(p.delivery?.state==='等待轻剪'||p.delivery?.state==='合成中'&&untilOf(p)<Date.now()))
       if(!p)return json({})
-      Object.assign(p.delivery,{state:'合成中',lease:uid(),until:Date.now()+90000})
+      const until=Date.now()+90000
+      Object.assign(p.delivery,{state:'合成中',lease:uid(),until})
+      leases.set(p.id,until)
       p.timing??={steps:[],partial:true}
       p.phase='合成中';save();return json({id:p.id,...p.delivery})
     }
@@ -740,9 +775,17 @@ export function createDrama(c){
     const d=p.delivery
     if(['beat','finish'].includes(op)){
       check(d&&d.state==='合成中'&&d.job===b.job&&d.lease===b.lease,'任务已失效')
-      d.until=Date.now()+90000
-      if(op==='finish'){p.timing??={steps:[],partial:true};d.state=p.phase=b.error?'合成失败':'已交付';d.result=String(b.error||b.name).slice(0,180)}
-      save();return json({ok:true})
+      const until=Date.now()+90000
+      d.until=until;leases.set(p.id,until)
+      if(op==='finish'){
+        leases.delete(p.id)
+        p.timing??={steps:[],partial:true}
+        d.state=p.phase=b.error?'合成失败':'已交付'
+        if(!b.error)d.finishedAt=Date.now()
+        d.result=String(b.error||b.name).slice(0,180)
+        save()
+      }
+      return json({ok:true})
     }
     check(!reviewing.has(p.id)&&!pending.has(p.id)&&d?.state!=='合成中'&&b.rev===p.rev,'任务处理中或版本已更新，请刷新')
     const i=b.index,x=p.clips?.[i]
@@ -846,5 +889,5 @@ export function createDrama(c){
     p.rev++;save();json({ok:true})
   }catch(e){if(!res.headersSent)json({error:msg(e),conflict:e.conflict},400);else res.destroy()}
  }
- return {handle,tick}
+ return {handle,tick,cleanupDelivered}
 }
