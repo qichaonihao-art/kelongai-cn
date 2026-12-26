@@ -67,7 +67,7 @@ button,summary,select,input[type=file]{cursor:pointer}button,summary{font-weight
 <p>可在审稿时试听、调整角色音色。每段参考音频合计最多 15 秒，成片使用新生成的人声。提取不确定时暂停生成。</p>
 <label for=scene>固定场景 <small>选填</small></label><input id=scene type=file accept=".jpg,.jpeg,.png,.webp">
 <label><input type=checkbox id=art>用 Nano 3 补齐空人物库和场景图（最多 4 张，另计费）</label>
-<label for=provider>视频模型与规格</label><div class=row><select id=provider onchange="resolutionHint()"><option value=relay>第三方万相 3.0</option><option value=la>万相 3.0 · LA（480P）</option><option value=wan>官方万相 3.0</option><option value=seed>Seedance 2.5</option></select><select id=ratio aria-label="画面比例"><option>9:16</option><option>16:9</option></select><select id=res aria-label="生成分辨率" onchange="resolutionHint()"><option value=480p selected>480P → 增强至 1080P</option><option value=720p>720P 直出</option><option value=1080p>1080P 直出</option></select></div>
+<label for=provider>视频模型与规格</label><div class=row><select id=provider onchange="resolutionHint()"><option value=la selected>万相 3.0 · LA（480P 增强）</option><option value=relay>第三方万相 3.0</option><option value=wan>官方万相 3.0</option><option value=seed>Seedance 2.5</option></select><select id=ratio aria-label="画面比例"><option>9:16</option><option>16:9</option></select><select id=res aria-label="生成分辨率" onchange="resolutionHint()"><option value=480p selected>480P → 增强至 1080P</option><option value=720p>720P 直出</option><option value=1080p>1080P 直出</option></select></div>
 <small id=resolutionHint></small>
 <label for=bgm>背景音乐</label><select id=bgm onchange="toggle()"><option value=source>沿用原片配乐</option><option value=none>无配乐</option><option value=custom>自选音乐</option></select><input id=music type=file aria-label="自选音乐" accept=".wav,.mp3,.m4a" style="display:none">
 <label><input type=checkbox id=sub checked>按实说内容生成字幕，差异处提供纠错建议</label>
@@ -89,7 +89,7 @@ function toggle(){if(value('kind')!=='video')$('linkPreview').querySelector('vid
 function switchProject(){
  epoch++
  if(sending||dirty&&!confirm('切换项目将放弃尚未保存的分镜修改，继续吗？')){$('projects').value=current;return}
- current=value('projects');$('msg').textContent='';draw()
+ current=value('projects');if(!current)defaultModel();$('msg').textContent='';draw()
 }
 function manualRefresh(){
  if(!sending&&(!dirty||confirm('刷新将放弃尚未保存的分镜修改，继续吗？')))refresh()
@@ -428,6 +428,7 @@ function draw(poll=false){
  }
  $('detail').innerHTML=html+'</section>';if(open&&document.querySelector('details'))document.querySelector('details').open=true
 }
-resolutionHint();toggle();refresh()
+function defaultModel(){$('provider').value='la';resolutionHint()}
+defaultModel();toggle();refresh()
 setInterval(()=>{if(p&&!dirty&&!sending&&(p.working||['分析中','等待轻剪','合成中'].includes(p.phase)||p.clips?.some(x=>['排队','提交中','生成中','待增强','提交增强中','增强中','核对中'].includes(x.status)||x.status==='查询暂停'&&x.retryAt||x.status==='结果未知'&&p.provider==='relay'))&&!$('detail').querySelector('video,audio')&&!document.activeElement.matches('input,textarea'))refresh(true)},6500)
 </script></html>
