@@ -1,3 +1,7 @@
+import {execFile} from 'node:child_process'
+import {promisify} from 'node:util'
+const runPoster=promisify(execFile)
+const cleanName=v=>String(v||'').replace(/[\/\\\x00-\x1f]/g,' ').trim().slice(0,160)
 import {laTask} from './youkou.mjs'
 import {enhancer,finishEnhance,checkSource} from './enhance.mjs'
 import {importShare} from './link.mjs'
@@ -77,17 +81,20 @@ export function createDrama(c){
    if(changed)save()
  }
  if(!c.mock)setInterval(()=>{try{expirePreviews()}catch(e){console.warn('剧情预览清理失败',msg(e))}},3600000).unref()
+ const stages=new Map()
  const imports=new Set()
  const pending=new Set()
  function queue(p,work){
    check(!pending.has(p.id),'任务处理中')
    p.error='';pending.add(p.id);save()
-   analysis=analysis.then(work).catch(e=>{p.error=msg(e);if(p.phase==='分析中')p.phase='分析中断'}).finally(()=>{pending.delete(p.id);save()}).catch(e=>console.warn('剧情计划存储失败',msg(e)))
+   analysis=analysis.then(work).catch(e=>{p.error=msg(e);if(p.phase==='分析中')p.phase='分析中断'}).finally(()=>{pending.delete(p.id);stages.delete(p.id);save()}).catch(e=>console.warn('剧情计划存储失败',msg(e)))
  }
  function launch(p){
+   stages.set(p.id,'等待分析')
    p.phase='分析中'
    queue(p,async()=>{
      if(p.source){
+       stages.set(p.id,'解析原片、识别台词与镜头')
        const k=sha(p.owner+db.files[p.source].hash+(p.extract?'voice-v1':'v1'))
        if(!db.cache[k]){
          const a=await ops.analyze(p.source,p.extract)
@@ -111,6 +118,7 @@ export function createDrama(c){
      if(p.draft){try{acceptDraft(p.draft)}catch{/* This retry replaces the invalid legacy draft. */}}
      if(!p.draft){
        let next
+       stages.set(p.id,'识别商品、编排分镜')
        try{next=await ops.plan(p)}catch(e){
          if(e instanceof SyntaxError)p.planError='输出不是有效 JSON，请检查格式与结尾是否完整'
          throw e
@@ -119,6 +127,7 @@ export function createDrama(c){
      }
      const draft=p.draft
      if(p.art){
+       stages.set(p.id,'补齐演员与场景')
        if(!p.actors.length){
          const names=[...new Set(p.plan.groups.flatMap(g=>g.shots.filter(s=>s.text&&s.speaker!=='旁白').map(s=>s.speaker)))]
          check(names.length<=3,'自动演员最多三位')
@@ -133,6 +142,7 @@ export function createDrama(c){
        p.plan=validate(p,draft)
      }
      if(p.extract){
+       stages.set(p.id,'匹配角色音色')
        p.samples??=[]
        p.bindings=matchVoices(p)
        if(p.bindings.some(a=>a.mode==='pending'))p.plan.warnings.push('部分角色无法可靠匹配，请在角色音色中试听并选择')
@@ -335,6 +345,47 @@ export function createDrama(c){
  }
  if(!c.mock)setInterval(()=>{try{tick()}catch(e){console.warn('剧情队列暂停',msg(e))}},8000).unref()
  const owns=(owner,id)=>asset.test(id)&&db.files[id]?.owner===owner
+ const posters=new Map()
+ let rendering=0
+ async function poster(id,res){
+   check(/\.(mp4|mov|jpg|png|webp)$/.test(id),'该文件没有封面')
+   let frame=posters.get(id)
+   if(!frame){
+     check(rendering<2,'封面加载繁忙，请重试')
+     rendering++
+     try{
+       const video=/\.(mp4|mov)$/.test(id)
+       const {stdout}=await runPoster(process.env.DRAMA_FFMPEG||'ffmpeg',[
+         '-nostdin','-v','error','-threads','1','-filter_threads','1','-protocol_whitelist','file,pipe',
+         '-f',video?'mov':'image2pipe',...(video?['-ss','0.3']:[]),'-i',path(id),'-frames:v','1','-an',
+         '-vf','scale=480:480:force_original_aspect_ratio=decrease','-threads','1','-c:v','mjpeg','-f','image2pipe','pipe:1'
+       ],{timeout:10000,maxBuffer:512*1024,encoding:'buffer'})
+       check(stdout.length,'缺少封面')
+       frame=stdout
+       if(posters.size>=40)posters.delete(posters.keys().next().value)
+       posters.set(id,frame)
+     }catch{throw Error('封面暂不可用')}finally{rendering--}
+   }
+   res.writeHead(200,{'Content-Type':'image/jpeg','Cache-Control':'private,no-store','X-Content-Type-Options':'nosniff'})
+   res.end(frame)
+ }
+ function history(owner,list){
+   const usage=new Map()
+   const add=(p,id,role)=>{if(id&&!usage.has(id))usage.set(id,{role,product:p.product,created:p.created})}
+   for(const p of list){
+     add(p,p.source,'原片');add(p,p.productImage,'正面');add(p,p.views?.side,'侧面');add(p,p.views?.back,'背面');add(p,p.views?.detail,'细节')
+     add(p,p.scene,'场景');add(p,p.track,'配乐')
+     for(const a of p.actors){add(p,a.image,'造型 · '+a.name);add(p,a.voice,'音色 · '+a.name)}
+     for(const a of p.bindings||[])if(a.mode==='upload')add(p,a.voice,'音色 · '+a.name)
+   }
+   return Object.entries(db.files).reverse().flatMap(([id,f])=>{
+     if(f.owner!==owner||!f.hash||f.sample||!asset.test(id))return []
+     const u=usage.get(id),expires=f.importedAt?f.importedAt+86400000:0
+     if(expires&&expires<=Date.now())return []
+     const type=/\.(mov|mp4)$/.test(id)?'video':/\.(wav|mp3|m4a)$/.test(id)?'audio':'image'
+     return [{id,type,name:f.title||u?.product||'历史素材 '+id.slice(0,6),role:u?.role||'',product:u?.product||'',time:f.uploaded||f.importedAt||u?.created||0,expires}]
+   }).sort((a,b)=>b.time-a.time)
+ }
  const preview=(res,id)=>{
    const file=path(id)
    res.writeHead(200,{'Content-Length':statSync(file).size,'Content-Type':({jpg:'image/jpeg',png:'image/png',webp:'image/webp',wav:'audio/wav',mp3:'audio/mpeg',m4a:'audio/mp4',mp4:'video/mp4',mov:'video/quicktime'})[id.split('.')[1]],'Cache-Control':'private,no-store','X-Content-Type-Options':'nosniff'})
@@ -352,8 +403,14 @@ export function createDrama(c){
     check(/^[a-f0-9]{32}$/.test(device),'请绑定本机轻剪')
     const owner=sha(device)
     const list=db.projects.filter(p=>p.owner===owner)
+    if(op==='history'&&req.method==='GET')return json(history(owner,list))
+    if(op==='poster'&&req.method==='GET'){
+      const id=url.searchParams.get('id')
+      check(owns(owner,id),'素材不可用')
+      return await poster(id,res)
+    }
     if(op==='file'){const id=url.searchParams.get('id');check(owns(owner,id),'文件不可用');return preview(res,id)}
-    if(op==='list')return json(list.map(p=>({...p,working:pending.has(p.id),delivery:p.delivery?{state:p.delivery.state,result:p.delivery.result}:null})))
+    if(op==='list')return json(list.map(p=>({...p,stage:stages.get(p.id),working:pending.has(p.id),delivery:p.delivery?{state:p.delivery.state,result:p.delivery.result}:null})))
     check(req.method==='POST','不支持的请求')
     if(op==='upload'){
       reserve()
@@ -370,14 +427,17 @@ export function createDrama(c){
         const kind=id.split('.')[1]
         const sig=header.toString('hex'),tag=header.toString('latin1')
         check(({jpg:sig.startsWith('ffd8ff'),png:sig.startsWith('89504e470d0a1a0a'),webp:tag.slice(8,12)==='WEBP',mp3:tag.startsWith('ID3')||sig.startsWith('ff'),wav:tag.slice(8,12)==='WAVE'})[kind]??tag.slice(4,8)==='ftyp','素材格式与扩展名不符')
+        let title=''
+        try{title=cleanName(decodeURIComponent(req.headers['x-drama-name']||''))}catch{}
         const hash=h.digest('hex')
         const old=Object.keys(db.files).find(k=>owns(owner,k)&&db.files[k].hash===hash)
         if(old){
           rmSync(file)
-          if(db.files[old].importedAt){delete db.files[old].importedAt;save()}
+          delete db.files[old].importedAt
+          db.files[old].uploaded=Date.now();db.files[old].title||=title;save()
           return json({id:old})
         }
-        db.files[id]={owner,hash};save();return json({id})
+        db.files[id]={owner,hash,title,uploaded:Date.now()};save();return json({id})
       }catch(e){rmSync(file,{force:true});throw e}
     }
     let size=0,chunks=[]
@@ -400,7 +460,7 @@ export function createDrama(c){
         cancel.signal.throwIfAborted()
         const old=Object.keys(db.files).find(k=>owns(owner,k)&&/\.(mp4|mov)$/.test(k)&&db.files[k].hash===hash&&existsSync(path(k)))
         if(old)rmSync(file,{force:true})
-        else db.files[id]={owner,hash,importedAt:Date.now()}
+        else db.files[id]={owner,hash,title:cleanName(info.title),importedAt:Date.now()}
         if(old&&db.files[old].importedAt)db.files[old].importedAt=Date.now()
         save()
         emit({type:'done',id:old||id,...info})
@@ -461,7 +521,7 @@ export function createDrama(c){
       p.extract=p.defaultVoice==='source'||actors.some(a=>a.voiceMode==='source')
       check(!p.extract||(p.kind==='video'&&b.voiceConsent===true),'提取音色需要参考视频和声音使用授权确认')
       if(p.extract)p.voiceConsent=true
-      if(b.kind==='video'){check(/\.(mov|mp4)$/.test(b.source),'原片格式异常');p.source=b.source}
+      if(b.kind==='video'){check(/\.(mov|mp4)$/.test(b.source),'原片格式异常');p.source=b.source;p.sourceTitle=db.files[b.source].title||''}
       if(b.kind==='text')p.rows=b.text.split(/\n+/).filter(s=>s.trim()).map(text=>({text}))
       if(b.kind==='idea')p.idea=b.text
       if(b.bgm==='custom')p.track=b.track
