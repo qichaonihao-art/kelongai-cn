@@ -437,6 +437,14 @@ export function createDrama(c){
       check(b.kind==='video'?owns(owner,b.source):b.text?.trim(),b.kind==='video'?'原片不存在或已过期，请清除后重新解析或上传':'缺少稿件')
       check(['none','source','custom'].includes(b.bgm)&&(b.bgm!=='custom'||owns(owner,b.track)),'请选择配乐')
       check(!b.scene||owns(owner,b.scene),'场景图片不存在')
+      const views=b.views===undefined?{}:b.views
+      check(views&&typeof views==='object'&&!Array.isArray(views),'商品角度格式错误')
+      const seenImages=new Set([b.productImage])
+      for(const [key,id] of Object.entries(views)){
+        check(['side','back','detail'].includes(key)&&typeof id==='string'&&/\.(jpg|png|webp)$/.test(id)&&owns(owner,id),'商品参考图无效或不可用')
+        check(!seenImages.has(id),'不同角度不能复用同一张商品图')
+        seenImages.add(id)
+      }
       const actors=[]
       check(/\.(jpg|png|webp)$/.test(b.productImage)&&(!b.scene||/\.(jpg|png|webp)$/.test(b.scene)),'请提供商品或场景图片')
       for(const a of b.actors||[]){
@@ -447,7 +455,7 @@ export function createDrama(c){
         const length=voiceMode==='upload'?await measure(voice):0
         actors.push({name:a.name,image:a.image,voiceMode,voice,length})
       }
-      const p={owner,id:uid(),actors,rev:0,rows:[],created:Date.now()}
+      const p={owner,id:uid(),actors,views,rev:0,rows:[],created:Date.now()}
       for(const key of ['product','category','productImage','facts','tip','kind','scene','bgm','provider','ratio','res'])p[key]=String(b[key]||'')
       p.defaultVoice=!actors.length&&b.defaultVoice==='source'?'source':'free'
       p.extract=p.defaultVoice==='source'||actors.some(a=>a.voiceMode==='source')
