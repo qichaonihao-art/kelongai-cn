@@ -1,3 +1,5 @@
+import {identity,fitSpeech} from './continuity.mjs'
+import {deviation} from './voice-check.mjs'
 import {reviewEdits} from './consistency.mjs'
 import {track,stepFor} from './timeline.mjs'
 import {arrange} from './strategy.mjs'
@@ -127,6 +129,10 @@ export function createDrama(c){
      function acceptDraft(draft){
        try{
          if(p.adaptive&&!draft.layout)draft=arrange(p,draft)
+         if(p.quality&&!p.adaptive){
+           const copy=structuredClone(draft)
+           identity(p,copy);fitSpeech(p,copy);draft=copy
+         }
          const plan=validate(p,draft)
          p.cast=String(draft.cast||'')
          p.plan=plan;p.draft=draft;delete p.planError
@@ -175,7 +181,14 @@ export function createDrama(c){
      p.clips=p.plan.groups.map(()=>({versions:[],selected:-1,status:'待生成'}))
      p.phase='待审稿'
      if(p.auto&&(p.plan.billable??p.plan.duration)>p.limit)p.plan.warnings.push('超过自动生成秒数上限，请审稿')
-     if(p.auto&&!p.plan.warnings.length)enqueue(p,p.clips.map((_,i)=>i))
+     if(p.auto&&!p.plan.warnings.length){
+       if(p.quality){
+         stage(p,'审核全片连续性')
+         try{p.reviewHash=await reviewEdits(p,p.plan,ops)}
+         catch(e){p.plan.warnings.push(msg(e));p.auto=false;return}
+       }
+       enqueue(p,p.clips.map((_,i)=>i))
+     }
    })
  }
  const uncertain=p=>p.clips?.some(x=>['结果未知','查询暂停'].includes(x.status))
@@ -201,6 +214,34 @@ export function createDrama(c){
    if(g.shots.every(s=>!s.text)){v.rows=[];return}
    v.rows=await ops.captions(v.id)
    await inspectSpeech(p,g,v,ops)
+   if(!p.quality)return
+   const warn=m=>{v.warning=[v.warning,m].filter(Boolean).join(' · ')}
+   if(v.seconds-v.rows.at(-1)?.end<.12)warn('末尾几乎无停顿，请试听尾字是否完整')
+   const shots=g.shots.filter(s=>s.text)
+   const name=shots[0].speaker
+   if(!ops.tone||shots.some(s=>s.speaker!==name))return
+   const ref=p.bindings?.find(r=>r.name===name)??p.actors.find(a=>a.name===name)
+   try{
+     const tone=v.tone=await ops.tone(v.id)
+     const base=ref?.voice?await ops.tone(ref.voice):p.clips.map(x=>x.versions[x.selected]).find(x=>x&&x!==v&&x.tone&&x.group.shots.filter(s=>s.text).every(s=>s.speaker===name))?.tone
+     const delta=deviation(tone,base)
+     if(delta==='unknown'||delta==='ok')return
+     warn('音高或音色与参考差异较大，请试听')
+     if(delta!=='strong'||!p.repair||!p.voiceConsent||ref?.mode!=='source'||!ref.voice||!ops.repair||
+       v.repairAttempt||v.repaired||shots.some(s=>!s.offscreen&&s.speaker!=='旁白')||v.warning.includes('实说'))return
+     reserve()
+     v.repairAttempt=true;save()
+     const id=uid()+'.mp4'
+     try{
+       await ops.repair(p,ref,v,id,shots.map(s=>s.text).join(''),save)
+       const fixed={...v,id,repaired:true,accepted:false,applyEdits:false,rows:await ops.captions(id),tone:await ops.tone(id)}
+       await inspectSpeech(p,g,fixed,ops)
+       if(fixed.warning||fixed.seconds-fixed.rows.at(-1)?.end<.15||deviation(fixed.tone,base)!=='ok')throw Error('未通过复核')
+       fixed.warning='已生成统一音色候选，请试听后确认。上一版保留原声'
+       db.files[id]={owner:p.owner}
+       clip.selected=clip.versions.push(fixed)-1
+     }catch{rmSync(path(id),{force:true});warn('音色修复未通过或服务不可用，已保留原声，不自动重试')}
+   }catch{warn('声音检测未完成，请试听原声')}
  }
  function deliver(p){
    const parts=p.clips.map(clip=>{
@@ -465,7 +506,7 @@ export function createDrama(c){
       return await poster(id,res)
     }
     if(op==='file'){const id=url.searchParams.get('id');check(owns(owner,id),'文件不可用');return preview(res,id)}
-    if(op==='list')return json(list.map(p=>({...p,serverNow:Date.now(),currentStep:stepFor(p,stages.get(p.id)),stage:stages.get(p.id),working:pending.has(p.id),delivery:p.delivery?{state:p.delivery.state,result:p.delivery.result}:null})))
+    if(op==='list')return json(list.map(p=>({...p,dramaVoices:undefined,enrolling:undefined,serverNow:Date.now(),currentStep:stepFor(p,stages.get(p.id)),stage:stages.get(p.id),working:pending.has(p.id),delivery:p.delivery?{state:p.delivery.state,result:p.delivery.result}:null})))
     check(req.method==='POST','不支持的请求')
     if(op==='upload'){
       reserve()
@@ -569,7 +610,7 @@ export function createDrama(c){
         const length=voiceMode==='upload'?await measure(voice):0
         actors.push({name:a.name,image:a.image,voiceMode,voice,length})
       }
-      const p={owner,id:uid(),actors,views,rev:0,rows:[],created:Date.now(),timing:{steps:[]}}
+      const p={quality:b.quality===true,repair:b.quality===true&&b.repair===true,owner,id:uid(),actors,views,rev:0,rows:[],created:Date.now(),timing:{steps:[]}}
       for(const key of ['product','category','productImage','facts','tip','kind','scene','bgm','provider','ratio','res'])p[key]=String(b[key]||'')
       p.defaultVoice=!actors.length&&b.defaultVoice==='source'?'source':'free'
       p.extract=p.defaultVoice==='source'||actors.some(a=>a.voiceMode==='source')

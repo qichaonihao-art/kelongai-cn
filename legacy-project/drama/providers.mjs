@@ -1,3 +1,4 @@
+import {measureTone,makeRepair} from './voice-check.mjs'
 import {createLA} from './youkou.mjs'
 import {samplesFor} from './voices.mjs'
 import {relay} from './relay.mjs'
@@ -33,8 +34,8 @@ export function providers(c,root,file,publish){
  const channel=relay(c)
  const la=createLA(file,process.env.DRAMA_YOUKOU_API_KEY?.trim())
  return {
- channel,la,
- suggest:(rows,product)=>suggest(rows,product,keys,c.lite),
+ channel,la,tone:id=>measureTone(file(id)),repair:makeRepair(keys,file,probe),
+ suggest:(rows,product,expected)=>suggest(rows,product,keys,c.lite,fetch,expected),
  async draw(prompt,size){
   const task=await c.nano('/images/generations',keys.gptImageApiKey,{model:'gemini-nano-banana-3',n:1,output_format:'png',size,prompt,resolution:'1K',thinking_level:'minimal'})
   return task?.task_id
@@ -110,7 +111,12 @@ export function providers(c,root,file,publish){
  async captions(video){
    const audio=randomBytes(16).toString('hex')+'.wav'
    try{await run('-i',file(video),'-vn','-ar','16000','-ac','1',file(audio))
-    return normalizeCopySentences(await speech(publish(audio)),await probe(file(video)))
+    const raw=await speech(publish(audio))
+    const rows=normalizeCopySentences(raw,await probe(file(video)))
+    return rows.map(row=>{
+      const match=raw.find(s=>Number(s.begin_time)/1000===row.start&&s.text.trim()===row.text)
+      return {...row,words:match?.words||[]}
+    })
    }finally{await rm(file(audio),{force:true})}
  }
  }

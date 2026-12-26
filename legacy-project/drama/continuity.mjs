@@ -1,0 +1,80 @@
+// Identity belongs to the speaker. Off-screen is a camera choice.
+export function identity(p,draft){
+ const shots=draft.groups.flatMap(g=>g.shots).filter(s=>s.lines?.length)
+ const owners=new Map()
+ for(const s of shots){
+   if(!s.speaker||s.speaker==='旁白')continue
+   for(const i of s.lines){
+     const r=p.rows[i]
+     if(!r||r.unknownSpeaker||r.speakerId==null)continue
+     if(!owners.has(r.speakerId))owners.set(r.speakerId,new Set())
+     owners.get(r.speakerId).add(s.speaker)
+   }
+ }
+ for(const s of shots){
+   if(s.speaker!=='旁白')continue
+   const ids=new Set(s.lines.map(i=>p.rows[i]?.unknownSpeaker?null:p.rows[i]?.speakerId))
+   const names=owners.get([...ids][0])
+   if(ids.size===1&&names?.size===1&&(p.extract||draft.strategy==='talk')){
+     s.speaker=[...names][0];s.offscreen=true
+   }
+ }
+}
+export const places={bed:'卧室床头柜，清楚可见床头、床头灯',desk:'书房书桌，可见书本、笔筒',entry:'入户玄关柜，可见入户门',other:'按本段描述的独立环境拍摄',detail:'商品局部特写，环境虚化'}
+export function scene(g){
+ if(Object.hasOwn(places,g.scene))return g.scene
+ if(g.scene==='main')return 'main'
+ const action=g.shots.map(s=>s.action).join(' ')
+ if(/床头柜|卧室/.test(action))return 'bed'
+ if(/书桌|书房/.test(action))return 'desk'
+ if(/玄关|入户/.test(action))return 'entry'
+ if(/商品特写|摆台特写/.test(action))return 'detail'
+ return 'main'
+}
+export function context(p,g){
+ const groups=p.plan?.groups||[],index=groups.indexOf(g)
+ const prev=groups[index-1],next=groups[index+1]
+ return [
+  places[scene(g)]||'主场景，保持人物、机位、光线与背景一致',
+  prev&&prev.at==null&&scene(prev)===scene(g)?'承接上一段结束状态，不重复已完成的动作：'+prev.end:'',
+  next&&next.at==null&&scene(next)===scene(g)?'收尾衔接下一段开场，保留左右手、朝向与商品位置：'+next.start:'',
+  '同一角色无论出镜或画外音，年龄感、声线、音量、语速和口音不变。语句完整，自然换气，最后一句提前0.4秒说完，留安静尾帧。'
+ ].filter(Boolean)
+}
+const length=s=>Array.from(String(s).replace(/[\s\p{P}]/gu,'')).length
+export function fitSpeech(p,draft){
+ const texts=p.rows.map(x=>x.text)
+ for(const x of draft.patches||[])if(texts[x.line])texts[x.line]=texts[x.line].replace(x.from,()=>x.to)
+ let offset=0
+ for(const g of draft.groups){
+   const needs=g.shots.map(s=>length(s.lines?.map(i=>texts[i]).join('')||s.text||'')/4.35)
+   const extra=needs.map((n,i)=>n?Math.max(0,n+(i===needs.length-1 ? 0.4 : 0)-g.shots[i].seconds):0)
+   const wanted=g.seconds+Math.ceil(extra.reduce((a,b)=>a+b,0))
+   const max=Math.min(15,p.segmentMax||15)
+   const size=(p.allowedSeconds||Array.from({length:15},(_,i)=>i+1)).find(n=>n>=wanted&&n<=max)
+   if(size>g.seconds){
+     const delta=size-g.seconds
+     for(const x of draft.inserts||[])if(x.at>=offset+g.seconds)x.at+=delta
+     let left=delta
+     for(const [i,s] of g.shots.entries()){
+       const add=i===g.shots.length-1?left:Math.floor(extra[i]*10)/10
+       s.seconds+=add;left-=add
+     }
+     g.seconds=size
+   }
+   offset+=g.seconds
+ }
+}
+export function budget(p,main,inserts,notes){
+ const duration=main.reduce((n,g)=>n+g.seconds,0)
+ let left=Math.floor(duration*.3)
+ const out=[]
+ for(const x of inserts){
+   if(!Number.isFinite(x.at)||!Number.isInteger(x.seconds)||x.seconds<2)throw Error('请核对辅助镜头起点和时长')
+   const n=Math.min(left,x.seconds,15,Math.floor(duration-x.at))
+   const size=p.allowedSeconds?Math.max(0,...p.allowedSeconds.filter(v=>v<=n)):n
+   if(size!==x.seconds)notes.push('辅助画面已根据可用时长及主线30%上限调整，请核对切点')
+   if(size>=2&&out.length+main.length<24){out.push({...x,seconds:size});left-=size}
+ }
+ return out
+}

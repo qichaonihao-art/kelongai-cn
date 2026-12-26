@@ -126,14 +126,16 @@ article .mediaTile{margin:0}input[type=file].picked{font-size:0}input.picked::fi
 <div id=defaultBox><label for=defaultVoice>未指定演员时的音色来源</label><select id=defaultVoice onchange="voiceFields()"><option value=source>自动提取原视频角色音色</option><option value=free>模型自由生成</option></select></div>
 <label id=consentBox><input type=checkbox id=voiceConsent>我已取得原片人物的声音使用授权，可用于本次视频生成</label>
 <p>可在审稿时试听、调整角色音色。每段参考音频合计最多 15 秒，成片使用新生成的人声。提取不确定时暂停生成。</p>
-<label for=scene>固定场景 <small>选填</small></label><input id=scene type=file accept=".jpg,.jpeg,.png,.webp">
+<label id=repairBox><input type=checkbox id=repair checked>检测到明显差异时，尝试修复单人画外音</label>
+<small id=repairNote>仅对已授权的原片音色使用阿里云克隆和重配，另计费。保留原版，修复后先试听。露脸对白仅提醒。</small>
+<label for=scene>主场景 <small>选填</small></label><input id=scene type=file accept=".jpg,.jpeg,.png,.webp">
 <label><input type=checkbox id=art>用 Nano 3 补齐空人物库和场景图（最多 4 张，另计费）</label>
 <label for=provider>视频模型与规格</label><div class=row><select id=provider onchange="resolutionHint()"><option value=la selected>万相 3.0 · LA（480P 增强）</option><option value=relay>第三方万相 3.0</option><option value=wan>官方万相 3.0</option><option value=seed>Seedance 2.5</option></select><select id=ratio aria-label="画面比例"><option>9:16</option><option>16:9</option></select><select id=res aria-label="生成分辨率" onchange="resolutionHint()"><option value=480p selected>480P → 增强至 1080P</option><option value=720p>720P 直出</option><option value=1080p>1080P 直出</option></select></div>
 <small id=resolutionHint></small>
 <label for=bgm>背景音乐</label><select id=bgm onchange="toggle()"><option value=source>沿用原片配乐</option><option value=none>无配乐</option><option value=custom>自选音乐</option></select><input id=music type=file aria-label="自选音乐" accept=".wav,.mp3,.m4a" style="display:none">
 <label><input type=checkbox id=sub checked>按实说内容生成字幕，差异处提供纠错建议</label>
 <label><input type=checkbox id=auto onchange="toggle()">全自动生成并交付（异常时暂停）</label>
-<div id=budget hidden><label for=limit>全自动生成上限（秒，含辅助画面）</label><input type=number id=limit min=4 max=360 value=120></div>
+<div id=budget hidden><small id=estimate></small><label for=limit>全自动上限（含辅助画面，额外最多30%）</label><input type=number id=limit min=4 max=360 value=120></div>
 <p id=mode>先审稿，再试前两段。请使用有权处理的素材。</p>
 <button id=start class=blue>开始分析与转移</button></section></div></form>
 <div id=detail></div></main>
@@ -572,6 +574,7 @@ function voiceFields(){
    extract ||= mode.value==='source'
  }
  $('voiceConsent').required=video&&extract
+ $('repairBox').hidden=$('repairNote').hidden=!$('voiceConsent').required
  $('consentBox').hidden=!$('voiceConsent').required
  if(!video||!extract)$('voiceConsent').checked=false
 }
@@ -642,7 +645,7 @@ function addActor(){
 $('newForm').onsubmit=e=>{e.preventDefault();if(!token)return bind()
  if(!value('facts')||!value('product'))return alert('请填写商品名称与实情');if(value('kind')!=='video'&&!value('text'))return alert('请填写参考内容');if(loadingLink)return;if(value('kind')==='video'&&!linked&&!$('src').files.length)return alert(value('shareText')?'请先点击「解析视频」':'请粘贴分享链接或上传参考视频');if(!hasView('photo'))return alert('请提供商品正面图');if(!confirm((value('provider')==='la'?'选择 LA 渠道，生成时会上传所需参考图和参考声音。':'')+($('auto').checked&&value('res')==='480p'?'每段 480P 生成后自动增强至 1080P，增强另计费。':'')+($('art').checked?'启用付费参考图，最多4张。':'')+($('auto').checked?'将调用付费分析及整片视频生成，上限 '+value('limit')+' 秒（含辅助画面）。确认按供应商计费？':'将调用付费分析模型。视频生成需另行确认。')))return
  run(async()=>{
- const b={art:$('art').checked,limit:+value('limit'),sub:$('sub').checked,auto:$('auto').checked,actors:[]}
+ const b={quality:true,repair:$('repair').checked&&$('voiceConsent').checked,art:$('art').checked,limit:+value('limit'),sub:$('sub').checked,auto:$('auto').checked,actors:[]}
  for(const k of ['kind','category','product','facts','text','tip','provider','res','ratio','bgm'])b[k]=value(k)
  if(b.kind==='video')b.source=linked||await upload($('src'))
  b.productImage=await upload($('photo'))||savedViews.photo
@@ -659,6 +662,16 @@ $('newForm').onsubmit=e=>{e.preventDefault();if(!token)return bind()
  }
  current=(await api('new',b)).id
  })}
+function cost(seconds){
+ return '按 LA 480P 参考单价 0.126 点/秒，预计 '+(seconds*.126).toFixed(3)+' 点（不含增强、语音和审核，实际以服务商为准）。'
+}
+function estimate(){
+ $('estimate').textContent=value('provider')==='la'?cost(+value('limit')||0):''
+}
+$('limit').addEventListener('input',estimate)
+$('provider').addEventListener('change',estimate)
+$('auto').addEventListener('change',estimate)
+estimate()
 const btn=(label,act)=>'<button class="'+(['交付轻剪','试前两段','仅纠正字幕'].includes(label)?'blue':'')+'" onclick="'+act+'">'+label+'</button>'
 function resumeHD(index,bind){
  if(bind){
@@ -680,7 +693,7 @@ function send(op,b={},paid=false){
  if(dirty&&!['save','redo'].includes(op))return alert('请先保存修改或刷新放弃编辑');if(paid){
  const clips=op==='generate'?p.plan.groups.filter((g,i)=>p.clips[i].status==='待生成').slice(0,b.trial?2:24):op==='redo'?[b.group]:[]
  const summary=clips.length?(p.res==='480p'?'按 480P 生成，逐段增强至 1080P，增强另计费。':p.res+' 直出。')+'将生成 '+clips.length+' 段，共 '+clips.reduce((a,g)=>a+g.seconds,0)+' 秒。':''
- if(!confirm((clips.length&&p.provider==='la'?'将向 LA 上传分段参考图及声音。':'')+summary+'本次操作会产生模型费用，确认提交？'))return
+ if(!confirm((clips.length&&p.provider==='la'?'将向 LA 上传分段参考图及声音。':'')+summary+(clips.length&&p.provider==='la'?cost(clips.reduce((n,g)=>n+g.seconds,0)):'')+'本次操作会产生模型费用，确认提交？'))return
 }run(()=>{
  if(op==='redo'||op==='generate')banner('正在核对分镜','修改过的画面和台词需先通过审核，通过后才会提交视频','running')
  return api(op,{...b,id:p.id,rev:p.rev})
@@ -709,7 +722,7 @@ if(!nativeSizing){
  }).observe($('detail'))
  document.fonts?.ready.then(fitAllShots)
 }
-function edit(i){const g=structuredClone(p.plan.groups[i]);if(g.at!=null)g.at=$('b'+i).valueAsNumber;g.start=$('o'+i).value;g.end=$('e'+i).value;g.shots.forEach((s,j)=>{s.action=value('a'+i+'-'+j);s.text=value('t'+i+'-'+j);s.speaker=value('s'+i+'-'+j)});return g}
+function edit(i){const g=structuredClone(p.plan.groups[i]);if(g.at!=null)g.at=$('b'+i).valueAsNumber;if(p.quality)g.scene=value('c'+i);g.start=$('o'+i).value;g.end=$('e'+i).value;g.shots.forEach((s,j)=>{s.action=value('a'+i+'-'+j);s.text=value('t'+i+'-'+j);s.speaker=value('s'+i+'-'+j);if(p.quality)s.offscreen=$('f'+i+'-'+j).checked});return g}
 function voiceReview(){
  if(!p.bindings?.length)return ''
  const lock=!p.clips.some(x=>x.status==='待生成')
@@ -766,17 +779,19 @@ function draw(poll=false){
   html+='<div class="strategy"><b>自动判断 · '+esc(l.label)+'</b><p>'+esc(l.reason)+'</p><strong>预计成片 '+p.plan.duration+' 秒　·　计费生成 '+p.plan.billable+' 秒</strong><p>主线 '+l.mainCount+' 段，辅助画面 '+extra+' 段。'+(extra?'辅助画面只覆盖画面，保留主线人声与字幕。请用已更新的 Mac 轻剪合成。':'')+'</p></div>'
  }
  if(p.music)html+=btn('试听分离配乐',"play('"+p.music+"',this)")
+ if(p.provider==='la')html+='<p>'+cost(p.plan.billable??p.plan.duration)+'</p>'
  html+=voiceReview()
- html+='<p id=reviewHint>修改画面、说话人或台词后，保存或单段重做时会调用文字模型核对，可能产生文字费用。发现冲突会标出镜头，保留编辑内容，暂停本次提交。</p>'
+ html+='<p id=reviewHint>首次生成或修改分镜后，会核对全片台词、场景与动作衔接，可能产生文字费用。发现冲突会标出镜头，保留编辑内容，暂停本次提交。</p>'
  html+='<details><summary>原稿、局部替换与学习资料</summary>'+p.rows.map((r,i)=>'<p>'+(i+1)+'　'+esc(r.text)+' '+p.plan.patches.filter(x=>x.line===i).map(x=>'<mark>'+esc(x.from)+' → '+esc(x.to)+'</mark>').join(' ')+'</p>').join('')+'<pre>'+esc(p.learning)+'</pre></details>'
  html+=p.plan.groups.map((g,i)=>{
  const x=p.clips[i],v=x.versions[x.selected],k='{index:'+i+'}'
  let s='<article><h3>第 '+(i+1)+' 段'+'　'+g.seconds+' 秒　·　'+x.status+'</h3><div class="grid shot"><label>开场画面'+reviewField('o'+i,'开场画面',g.start)+'</label><label>结束画面'+reviewField('e'+i,'结束画面',g.end)+'</label></div>'
+ if(p.quality)s+='<label>拍摄环境<select id=c'+i+'>'+Object.entries({main:'主场景',bed:'卧室床头柜',desk:'书房书桌',entry:'入户玄关',detail:'商品特写',other:'其他独立环境'}).map(([key,title])=>'<option value="'+key+'" '+(g.scene===key?'selected':'')+'>'+title+'</option>').join('')+'</select></label>'
  if(g.at!=null)s+='<label>辅助画面 · 覆盖 '+g.at+'–'+(g.at+g.seconds)+' 秒，无独立台词。开始时间（秒）<input id=b'+i+' type=number step=0.1 min=0 max="'+(p.plan.duration-g.seconds)+'" value="'+g.at+'"></label>'
  s+=g.shots.map((r,j)=>{
    const id=i+'-'+j
    return '<div class="grid shot"><label>镜头 '+(j+1)+' · '+r.seconds+' 秒 · 画面与动作'+reviewField('a'+id,'画面与动作',r.action,'action')+'</label>'+
-     '<div '+(g.at!=null?'hidden':'')+'><label>说话人及台词'+reviewField('s'+id,'说话人',r.speaker,'speaker')+'</label>'+reviewField('t'+id,'台词',r.text)+'</div></div>'
+     '<div '+(g.at!=null?'hidden':'')+'><label>说话人及台词'+reviewField('s'+id,'说话人',r.speaker,'speaker')+'</label>'+(p.quality?'<label><input type=checkbox id=f'+id+' '+(r.offscreen?'checked':'')+'>本人画外音（保留姓名，画面中不开口）</label>':'')+reviewField('t'+id,'台词',r.text)+'</div></div>'
  }).join('')
  s+='<p class=warn>'+esc(x.issue)+'</p>'
  if(x.status==='增强暂停')s+=btn('继续增强原任务',"send('resumeEnhance',"+k+")")
@@ -784,6 +799,7 @@ function draw(poll=false){
  if(['增强失败','增强结果未知'].includes(x.status)||(x.status==='增强暂停'&&x.enhance?.task))s+=btn('仅重试增强',"resumeHD("+i+",false)")
  if(['待增强','增强中','提交增强中'].includes(x.status))s+='<small>保留生成时的人声，增强完成后自动核对音画。'+(x.retryAt?'正在等待重试。':'')+'</small>'
  if(v){s+=btn((v.enhanced?'预览增强版 V':'预览 V')+(x.selected+1),"play('"+v.id+"',this)")+' '+x.versions.map((_,j)=>j===x.selected?'':btn('选 V'+(j+1),"send('select',{index:"+i+",version:"+j+"})")).join('')
+ if(v.repaired)s+='<p>统一音色候选 · 可切换上一版对比原声</p>'
  if(v.warning){
   const accept=use=>"send('select',{index:"+i+",version:"+x.selected+",accept:true,applyEdits:"+use+"})"
   s+='<p class=warn>'+esc(v.warning)+'　'+esc(v.rows.map(r=>r.text).join(''))+'</p>'
