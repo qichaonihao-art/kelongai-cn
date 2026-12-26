@@ -98,3 +98,61 @@ test('供应商明确失败也停止后续排队，只有人工重做时恢复�
  assert.ok((await a.call('redo',{id:p.id,rev:p.rev,index:0,group:p.plan.groups[0]})).ok)
  await a.tick();assert.equal(posts,3)
 })
+
+test('原片按原句绑定两人，试听后交换并持久化，同设备复用分析',async t=>{
+ let calls=0
+ const samples=['A','B'].map((speakerId,i)=>({speakerId,voice:String(i).repeat(32)+'.wav',length:3}))
+ const a=setup(t,{analyze:async(id,extract)=>{
+   assert.equal(extract,true);calls++
+   return {samples,rows:['A','B','A','B'].map(speakerId=>({speakerId,text:'好'}))}
+ },plan:()=>{const d=draft();for(const i of [1,3])d.groups[i].shots[0].speaker='孙女';return d}})
+ const src=await a.call('upload?ext=mp4',Buffer.from('1234ftyp0000'))
+ const config={kind:'video',source:src.id,actors:[],defaultVoice:'source',auto:false,voiceConsent:true}
+ await a.create('a','wan',config)
+ let p=await a.state()
+ assert.deepEqual(p.bindings.map(b=>b.voice),samples.map(s=>s.voice))
+ const save=bindings=>a.call('save',{id:p.id,rev:p.rev,plan:p.plan,bindings})
+ assert.match((await save(p.bindings.map(b=>({...b,voice:samples[0].voice})))).error,/重复/)
+ assert.match((await save(p.bindings.map(b=>({...b,voice:'bad'})))).error,/无效/)
+ assert.ok((await save(p.bindings.map((b,i)=>({...b,voice:samples[1-i].voice})))).ok)
+ a.restart();p=await a.state()
+ assert.ok((await a.call('generate',{id:p.id,rev:p.rev,trial:true})).ok)
+ assert.deepEqual((await a.state()).clips.slice(0,2).map(x=>x.ref.audio[0]),[samples[1].voice,samples[0].voice])
+ await a.create('a','wan',config);assert.equal(calls,1)
+ assert.equal((await a.call('list',null,'b')).length,0)
+})
+test('无授权不提取，识别不确定暂停，选择自由生成后允许继续',async t=>{
+ const a=setup(t,{analyze:async()=>({samples:[],rows:Array.from({length:4},()=>({text:'嗯',speakerId:'0',unknownSpeaker:true}))})})
+ const src=await a.call('upload?ext=mp4',Buffer.from('1234ftyp0000'))
+ const pic=await a.call('upload?ext=jpg',Buffer.from([255,216,255,217]))
+ const cfg={kind:'video',source:src.id,actors:[{name:'奶奶',image:pic.id,voiceMode:'source'}]}
+ assert.match((await a.call('new',{...cfg,product:'摆件',productImage:pic.id,bgm:'none',provider:'seed',ratio:'9:16',res:'720p'})).error,/授权/)
+ await a.create('a','seed',{...cfg,voiceConsent:true})
+ const p=await a.state()
+ assert.equal(p.phase,'待审稿')
+ assert.equal(p.bindings[0].mode,'pending')
+ assert.match((await a.call('generate',p)).error,/确认音色/)
+ assert.ok((await a.call('save',{id:p.id,rev:p.rev,plan:p.plan,bindings:[{name:'奶奶',mode:'free'}]})).ok)
+ assert.ok((await a.call('generate',await a.state())).ok)
+ assert.deepEqual((await a.state()).clips[0].ref.audio,[])
+})
+test('原片真实切音，按人匹配，排除重叠、过短及静音',async t=>{
+ const {samplesFor}=await import('./voices.mjs')
+ const {execFileSync}=await import('node:child_process')
+ const dir=mkdtempSync(join(tmpdir(),'voice-cut-'))
+ t.after(()=>rmSync(dir,{recursive:true,force:true}))
+ const file=id=>join(dir,id)
+ const wav=file('input.wav')
+ execFileSync('ffmpeg',['-v','error','-f','lavfi','-i','sine=f=310:d=3:r=24000','-f','lavfi','-i','sine=f=710:d=3:r=24000','-f','lavfi','-i','anullsrc=r=24000:cl=mono:d=4','-filter_complex','[0:a][1:a][2:a]concat=n=3:v=0:a=1',wav])
+ const rows=[['a',0,2],['b',3,5],['c',6,9],['d',2,2.9],['e',0,1.9],['f',0,2]]
+ const asRows=arr=>arr.map(([speakerId,start,end])=>({speakerId,start,end,text:speakerId}))
+ const samples=await samplesFor(asRows(rows.slice(0,4)),wav,file)
+ assert.deepEqual(samples.map(s=>s.speakerId),['a','b'])
+ for(const [i,s] of samples.entries()){
+   const pcm=execFileSync('ffmpeg',['-v','error','-i',file(s.voice),'-f','s16le','-'])
+   let crossings=0
+   for(let k=2;k<pcm.length;k+=2)if(pcm.readInt16LE(k-2)<=0&&pcm.readInt16LE(k)>0)crossings++
+   assert.ok(Math.abs(crossings/s.length-[310,710][i])<1)
+ }
+ assert.deepEqual(await samplesFor(asRows(rows.slice(4)),wav,file),[])
+})

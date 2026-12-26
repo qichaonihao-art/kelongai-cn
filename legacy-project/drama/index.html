@@ -12,6 +12,9 @@ button,summary,select,input[type=file]{cursor:pointer}button,summary{font-weight
 @keyframes rise{from{opacity:0;transform:translateY(16px) scale(.99);filter:blur(3px)}}
 @media(max-width:790px){.grid{grid-template-columns:1fr}main,nav{padding-inline:14px}section{padding:16px}.headline{margin:18px 0}h1{font-size:23px}.headline .row{width:100%}#projects{flex:1}#provider{flex-basis:100%}.actions{bottom:4px}nav{font-size:13px}.row{gap:7px}}
 @media(prefers-reduced-motion:reduce){*,*:before{animation:none!important;transition:none!important}}
+#voiceReview{margin:18px 0;background:#f2f8ff;border:1px solid var(--line);padding:16px;border-radius:16px}
+#voiceReview select{min-width:0;max-width:100%}#voiceReview .row{margin:8px 0}#voiceReview audio{height:36px;max-width:100%}
+#voiceReview [hidden],#newForm [hidden]{display:none!important}
 </style>
 <header><nav><button onclick="location.href='/'">‹　返回平台</button><div class=row><small id=device></small><button onclick="bind()">绑定轻剪</button></div></nav></header>
 <main><div class=headline><h1>剧情剪辑 <small>（视频转移）</small></h1><div class=row><select id=projects aria-label="切换项目" onchange="switchProject()"><option value="">＋ 新建项目</option></select><button onclick="manualRefresh()">刷新进度</button></div></div>
@@ -26,7 +29,9 @@ button,summary,select,input[type=file]{cursor:pointer}button,summary{font-weight
 <label for=tip>额外调整 <small>选填</small></label><textarea id=tip rows=3 placeholder="保留立意、人物关系和节奏，只调整商品及相关动作"></textarea></section>
 <section><h3><b>02</b>角色与制作</h3>
 <label for=actors>人物库</label><div class=row><select id=actors><option value="">上传新演员</option></select><button type=button onclick="addActor()">＋ 添加演员</button></div><div id=cast></div>
-<p>每人一张造型图，可配参考声音。每段参考音频合计最多 15 秒，成片使用新生成的人声。</p>
+<div id=defaultBox><label for=defaultVoice>未指定演员时的音色来源</label><select id=defaultVoice onchange="voiceFields()"><option value=source>自动提取原视频角色音色</option><option value=free>模型自由生成</option></select></div>
+<label id=consentBox><input type=checkbox id=voiceConsent>我已取得原片人物的声音使用授权，可用于本次视频生成</label>
+<p>可在审稿时试听、调整角色音色。每段参考音频合计最多 15 秒，成片使用新生成的人声。提取不确定时暂停生成。</p>
 <label for=scene>固定场景 <small>选填</small></label><input id=scene type=file accept=".jpg,.jpeg,.png,.webp">
 <label><input type=checkbox id=art>用 Nano 3 补齐空人物库和场景图（最多 4 张，另计费）</label>
 <label for=provider>视频模型与规格</label><div class=row><select id=provider><option value=relay>第三方万相 3.0</option><option value=wan>官方万相 3.0</option><option value=seed>Seedance 2.5</option></select><select id=ratio aria-label="画面比例"><option>9:16</option><option>16:9</option></select><select id=res aria-label="分辨率"><option>720p</option><option>1080p</option></select></div>
@@ -42,10 +47,10 @@ button,summary,select,input[type=file]{cursor:pointer}button,summary{font-weight
 
 const $=id=>document.getElementById(id),value=id=>$(id).value.trim(),esc=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 let dirty=false,changed=new Set()
-$('detail').oninput=e=>{dirty=true;changed.add(Number(e.target.id.slice(1).split('-')[0]))}
+$('detail').oninput=e=>{dirty=true;changed.add(e.target.closest('#voiceReview')?-1:Number(e.target.id.slice(1).split('-')[0]))}
 
 let token=localStorage.dramaDevice||'',list=[],current='',libraryId='',actors=[],sending=false,p,urls=[]
-function toggle(){updateMode();const v=value('kind')==='video';$('src').style.display=v?'block':'none';$('text').hidden=v;$('text').style.display=v?'none':'block';$('bgm').options[0].disabled=!v;if(!v&&value('bgm')==='source')$('bgm').value='none';$('music').style.display=value('bgm')==='custom'?'block':'none'}
+function toggle(){updateMode();voiceFields();const v=value('kind')==='video';$('src').style.display=v?'block':'none';$('text').hidden=v;$('text').style.display=v?'none':'block';$('bgm').options[0].disabled=!v;if(!v&&value('bgm')==='source')$('bgm').value='none';$('music').style.display=value('bgm')==='custom'?'block':'none'}
 
 function switchProject(){
  epoch++
@@ -102,16 +107,38 @@ async function refresh(poll=false){
 
  if(!token){$('device').textContent='未绑定';return}
  $('device').classList.add('online');$('device').textContent='已绑定 · '+token.slice(-5)
- try{const incoming=await api('list');if(seq!==epoch||poll&&(dirty||sending||document.activeElement.closest('input,textarea,details')||document.querySelector('video')))return;list=incoming;$('projects').innerHTML='<option value="">＋ 新建项目</option>'+list.map(x=>'<option value="'+x.id+'">'+esc(x.product)+' · '+new Date(x.created).toLocaleString()+' · '+esc(x.phase)+'</option>').join('');$('projects').value=current
+ try{const incoming=await api('list');if(seq!==epoch||poll&&(dirty||sending||document.activeElement.closest('input,textarea,details')||document.querySelector('video,audio')))return;list=incoming;$('projects').innerHTML='<option value="">＋ 新建项目</option>'+list.map(x=>'<option value="'+x.id+'">'+esc(x.product)+' · '+new Date(x.created).toLocaleString()+' · '+esc(x.phase)+'</option>').join('');$('projects').value=current
  actors=list.flatMap(x=>x.actors).filter((x,i,a)=>a.findIndex(y=>x.image===y.image&&x.voice===y.voice)===i)
  $('actors').innerHTML='<option value="">上传新演员</option>'+actors.map((a,i)=>'<option value="'+i+'">'+esc(a.name)+'</option>').join('')
  $('library').innerHTML='<option value="">新商品</option>'+list.map(x=>'<option value="'+x.id+'">'+esc(x.product)+'</option>').join('');$('library').value=libraryId;draw(poll)}catch(e){$('msg').textContent=e.message}
 }
 function reuse(id){libraryId=id;const a=list.find(x=>x.id===id);for(const k of ['product','category','facts'])$(k).value=a?.[k]||(k==='category'?'摆台':'');$('photo').value=''}
+function voiceFields(){
+ const video=value('kind')==='video',cards=[...$('cast').children]
+ $('defaultBox').hidden=!video||!!cards.length
+ let extract=!cards.length&&value('defaultVoice')==='source'
+ for(const card of cards){
+   const mode=card.querySelector('select'),file=card.querySelector('.voiceFile')
+   mode.options[0].disabled=!video
+   if(!video&&mode.value==='source'){mode.value='free';mode.restore=true}
+   if(video&&mode.restore){mode.value='source';mode.restore=false}
+   file.hidden=file.disabled=mode.value!=='upload'
+   file.required=!file.hidden
+   extract ||= mode.value==='source'
+ }
+ $('voiceConsent').required=video&&extract
+ $('consentBox').hidden=!$('voiceConsent').required
+ if(!video||!extract)$('voiceConsent').checked=false
+}
+$('src').addEventListener('change',()=>{$('voiceConsent').checked=false})
 function addActor(){
  if($('cast').children.length>=3)return alert('最多3位')
  const a=actors[value('actors')],el=document.createElement('article');el.actor=a
- el.innerHTML='<input placeholder="演员名，如婆婆" required value="'+esc(a?.name)+'">'+(a?'已绑定造型与参考资料':'造型<input required type=file accept=".jpg,.jpeg,.png,.webp">声音<input type=file accept=".wav,.mp3,.m4a">')+'<button type=button onclick="this.parentNode.remove()">移除</button>';$('cast').append(el)
+ el.innerHTML='<input placeholder="演员名，如婆婆" required value="'+esc(a?.name)+'">'+(a?'已绑定造型':'造型<input class=look required type=file accept=".jpg,.jpeg,.png,.webp">')+
+ '<label>音色来源<select onchange="this.restore=false;voiceFields()"><option value=source>自动提取原视频角色音色</option>'+(a?.voice?'<option value=existing>沿用人物库音色</option>':'')+'<option value=upload>手动上传参考音频</option><option value=free>模型自由生成</option></select></label><input class=voiceFile type=file accept=".wav,.mp3,.m4a" aria-label="参考声音">'+
+ '<button type=button onclick="this.parentNode.remove();voiceFields()">移除</button>'
+ if(value('kind')!=='video')el.querySelector('select').value=a?.voice?'existing':'free'
+ $('cast').append(el);voiceFields()
 }
 $('newForm').onsubmit=e=>{e.preventDefault();if(!token)return bind()
  if(!value('facts')||!value('product'))return alert('请填写商品名称与实情');if(value('kind')!=='video'&&!value('text'))return alert('请填写参考内容');if(value('kind')==='video'&&!$('src').files.length)return alert('请先选择参考视频');if(!libraryId&&!$('photo').files.length)return alert('请提供商品参考图');if(!confirm(($('art').checked?'启用付费参考图，最多4张。':'')+($('auto').checked?'将调用付费分析及整片视频生成，上限 '+value('limit')+' 秒。确认按供应商计费？':'将调用付费分析模型。视频生成需另行确认。')))return
@@ -122,7 +149,13 @@ $('newForm').onsubmit=e=>{e.preventDefault();if(!token)return bind()
  b.productImage=await upload($('photo'))||list.find(x=>x.id===libraryId)?.productImage
  b.scene=await upload($('scene'))
  if(b.bgm==='custom')b.track=await upload($('music'))
- for(const el of $('cast').children){const [n,i,v]=el.querySelectorAll('input');b.actors.push({...el.actor,name:n.value,image:i?await upload(i):el.actor.image,voice:v?await upload(v):el.actor.voice})}
+ b.defaultVoice=b.kind==='video'?value('defaultVoice'):'free'
+ b.voiceConsent=$('voiceConsent').checked
+ for(const el of $('cast').children){
+   const mode=el.querySelector('select').value
+   b.actors.push({name:el.querySelector('input').value.trim(),image:el.actor?.image||await upload(el.querySelector('.look')),
+     voiceMode:mode==='existing'?'upload':mode,voice:mode==='existing'?el.actor.voice:mode==='upload'?await upload(el.querySelector('.voiceFile')):undefined})
+ }
  current=(await api('new',b)).id
  })}
 const btn=(label,act)=>'<button class="'+(['交付轻剪','试前两段','仅纠正字幕'].includes(label)?'blue':'')+'" onclick="'+act+'">'+label+'</button>'
@@ -140,9 +173,35 @@ function send(op,b={},paid=false){
  if(!confirm(summary+'本次操作会产生模型费用，确认提交？'))return
 }run(()=>api(op,{...b,id:p.id,rev:p.rev}))}
 function edit(i){const g=structuredClone(p.plan.groups[i]);g.shots.forEach((s,j)=>{s.action=value('a'+i+'-'+j);s.text=value('t'+i+'-'+j);s.speaker=value('s'+i+'-'+j)});return g}
-function save(){send('save',{plan:{...p.plan,groups:p.plan.groups.map((_,i)=>edit(i))}})}
+function voiceReview(){
+ if(!p.bindings?.length)return ''
+ const lock=!p.clips.some(x=>x.status==='待生成')
+ let html='<div id=voiceReview><h3>角色音色</h3><p>'+(lock?'当前项目已提交的音色设置':'试听后可更换对应角色，修改请点「保存音色与分镜」。仅影响待生成段。')+'</p>'
+ if(!p.samples.length)html+='<p class=warn>没有提取到清晰的独立声音，请手动上传或选择模型自由生成。</p>'
+ html+=p.samples.map((s,i)=>'<div class=row>'+btn('试听声音 '+(i+1),"play('"+s.voice+"',this)")+'<small>'+s.length.toFixed(1)+' 秒 · '+esc(s.text)+'</small></div>').join('')
+ html+=p.bindings.map((a,i)=>'<label for="v'+i+'">'+esc(a.name)+'</label><select id="v'+i+'" '+(lock?'disabled':'')+' onchange="this.nextElementSibling.hidden=this.value!==&quot;upload&quot;">'+
+ [['pending','请选择音色'],...p.samples.map((s,j)=>[s.voice,'原片声音 '+(j+1)+' · '+s.text]),...(a.mode==='upload'?[['keep','保留已上传声音']]:[]),['upload','手动上传参考音频'],['free','模型自由生成']].map(([v,t])=>'<option value="'+v+'" '+(v===(a.mode==='source'?a.voice:a.mode==='upload'?'keep':a.mode)?'selected':'')+(v==='pending'?' disabled':'')+'>'+esc(t)+'</option>').join('')+
+ '</select><input hidden id="u'+i+'" type=file accept=".wav,.mp3,.m4a" aria-label="补传参考声音">'+(a.mode==='upload'?btn('试听上传声音',"play('"+a.voice+"',this)"):'')).join('')
+ return html+'</div>'
+}
+function save(){
+ run(async()=>{
+   const body={id:p.id,rev:p.rev,plan:{...p.plan,groups:p.plan.groups.map((_,i)=>edit(i))}}
+   if(p.bindings?.length){
+     body.bindings=[]
+     for(const [i,a] of p.bindings.entries()){
+       const v=value('v'+i)
+       if(v==='pending')throw Error('请为'+a.name+'选择音色')
+       const voice=v==='upload'?await upload($('u'+i)):v==='keep'?a.voice:v
+       if(!voice)throw Error('请上传'+a.name+'的参考声音')
+       body.bindings.push({name:a.name,mode:v==='free'?'free':['upload','keep'].includes(v)?'upload':'source',voice})
+     }
+   }
+   await api('save',body)
+ })
+}
 async function showPhoto(id,el){try{const u=URL.createObjectURL(await api('file?id='+id));urls.push(u);const im=new Image();im.width=180;im.src=u;el.replaceWith(im)}catch(e){alert(e.message)}}
-async function play(id,el){try{const u=URL.createObjectURL(await api('file?id='+id));urls.push(u);const v=document.createElement('video');v.controls=true;const close=document.createElement('button');close.textContent='关闭预览';close.onclick=()=>{v.pause();v.replaceWith(el);close.remove();URL.revokeObjectURL(u)};el.replaceWith(v,close);v.src=u;v.play().catch(()=>{})}catch(e){alert(e.message)}}
+async function play(id,el){try{const u=URL.createObjectURL(await api('file?id='+id));urls.push(u);const v=document.createElement(/\.(wav|mp3|m4a)$/.test(id)?'audio':'video');v.controls=true;const close=document.createElement('button');close.textContent='关闭预览';close.onclick=()=>{v.pause();v.replaceWith(el);close.remove();URL.revokeObjectURL(u)};el.replaceWith(v,close);v.src=u;v.play().catch(()=>{})}catch(e){alert(e.message)}}
 function draw(poll=false){
  const open=poll&&document.querySelector('details[open]')
  $('detail').classList.toggle('poll',poll)
@@ -168,6 +227,7 @@ function draw(poll=false){
  html+='<div class=row>'+[{name:'商品',image:p.productImage},...p.actors,{name:'主场景',image:p.scene}].filter(a=>a.image).map(a=>btn(esc(a.name),"showPhoto('"+a.image+"',this)")).join('')+'</div>'
  if(p.source)html+=btn('原片',"play('"+p.source+"',this)")
  if(p.music)html+=btn('试听分离配乐',"play('"+p.music+"',this)")
+ html+=voiceReview()
  html+='<details><summary>原稿、局部替换与学习资料</summary>'+p.rows.map((r,i)=>'<p>'+(i+1)+'　'+esc(r.text)+' '+p.plan.patches.filter(x=>x.line===i).map(x=>'<mark>'+esc(x.from)+' → '+esc(x.to)+'</mark>').join(' ')+'</p>').join('')+'<pre>'+esc(p.learning)+'</pre></details>'
  html+=p.plan.groups.map((g,i)=>{
  const x=p.clips[i],v=x.versions[x.selected],k='{index:'+i+'}'
@@ -189,10 +249,10 @@ function draw(poll=false){
  if(x.status==='结果未知')s+=btn('已核实未受理',"if(confirm('仅在供应商后台确认没有受理、没有扣费时继续。不会自动重发。'))send('confirmFailed',{index:"+i+",confirmed:true})")+
  btn('绑定已确认的供应商任务',"send('bind',{index:"+i+",task:prompt('原任务ID')})")
  return s+'</article>'}).join('')
- html+='<div class=actions>'+(p.clips.some(x=>x.status==='排队')?btn('停止后续排队',"send('halt')"):'')+(p.clips.some(x=>x.status==='待生成')?btn('保存待生成段修改','save()'):'')+(clean?btn('试前两段',"send('generate',{trial:true},true)"):'')+(p.clips.some(x=>x.status==='待生成')?btn('生成全部待处理段',"send('generate',{},true)"):'')+(p.clips.every(x=>x.status==='已完成')&&!['合成中','等待轻剪','已交付'].includes(p.phase)?btn('交付轻剪',"send('deliver')"):'')+'</div><p>生成使用已保存稿。生成后修改请选单段重做。'+esc(p.delivery?.result)+'</p>'
+ html+='<div class=actions>'+(p.clips.some(x=>x.status==='排队')?btn('停止后续排队',"send('halt')"):'')+(p.clips.some(x=>x.status==='待生成')?btn(p.bindings?.length?'保存音色与分镜':'保存待生成段修改','save()'):'')+(clean?btn('试前两段',"send('generate',{trial:true},true)"):'')+(p.clips.some(x=>x.status==='待生成')?btn('生成全部待处理段',"send('generate',{},true)"):'')+(p.clips.every(x=>x.status==='已完成')&&!['合成中','等待轻剪','已交付'].includes(p.phase)?btn('交付轻剪',"send('deliver')"):'')+'</div><p>生成使用已保存稿。生成后修改请选单段重做。'+esc(p.delivery?.result)+'</p>'
  }
  $('detail').innerHTML=html+'</section>';if(open&&document.querySelector('details'))document.querySelector('details').open=true
 }
 toggle();refresh()
-setInterval(()=>{if(p&&!dirty&&!sending&&(p.working||['分析中','等待轻剪','合成中'].includes(p.phase)||p.clips?.some(x=>['排队','提交中','生成中','核对中'].includes(x.status)||x.status==='查询暂停'&&x.retryAt||x.status==='结果未知'&&p.provider==='relay'))&&!document.querySelector('video')&&!document.activeElement.matches('input,textarea'))refresh(true)},6500)
+setInterval(()=>{if(p&&!dirty&&!sending&&(p.working||['分析中','等待轻剪','合成中'].includes(p.phase)||p.clips?.some(x=>['排队','提交中','生成中','核对中'].includes(x.status)||x.status==='查询暂停'&&x.retryAt||x.status==='结果未知'&&p.provider==='relay'))&&!document.querySelector('video,audio')&&!document.activeElement.matches('input,textarea'))refresh(true)},6500)
 </script></html>

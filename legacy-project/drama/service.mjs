@@ -1,3 +1,4 @@
+import {matchVoices,revisedVoices} from './voices.mjs'
 import {inspectSpeech} from './captions.mjs'
 import {statfsSync,readFileSync,writeFileSync,mkdirSync,renameSync,existsSync,createReadStream,statSync,rmSync} from 'node:fs'
 import {randomBytes,createHash} from 'node:crypto'
@@ -70,9 +71,10 @@ export function createDrama(c){
    p.phase='分析中'
    queue(p,async()=>{
      if(p.source){
-       const k=sha(p.owner+db.files[p.source].hash+'v1')
+       const k=sha(p.owner+db.files[p.source].hash+(p.extract?'voice-v1':'v1'))
        if(!db.cache[k]){
-         const a=await ops.analyze(p.source)
+         const a=await ops.analyze(p.source,p.extract)
+         for(const sample of a.samples||[])db.files[sample.voice]={owner:p.owner,sample:true}
          if(a.music)db.files[a.music]={owner:p.owner}
          db.cache[k]=a;save()
        }
@@ -112,6 +114,15 @@ export function createDrama(c){
        }
        if(!p.scene)p.scene=await image(p,'scene','按以下设定生成主要场景单张实拍空镜，禁止人物、文字、商品、分屏。'+p.cast)
        p.plan=validate(p,draft)
+     }
+     if(p.extract){
+       p.samples??=[]
+       p.bindings=matchVoices(p)
+       if(p.bindings.some(a=>a.mode==='pending'))p.plan.warnings.push('部分角色无法可靠匹配，请在角色音色中试听并选择')
+       if(!p.bindings.length)p.plan.warnings.push('没有找到需要提取音色的对白，请核对说话人')
+       try{for(const g of p.plan.groups)prepare(p,g)}catch(e){
+         if(!p.bindings.some(a=>a.mode==='pending'))p.plan.warnings.push(msg(e))
+       }
      }
      p.clips=p.plan.groups.map(()=>({versions:[],selected:-1,status:'待生成'}))
      p.phase='待审稿'
@@ -304,6 +315,12 @@ export function createDrama(c){
     let size=0,chunks=[]
     for await(const b of req){size+=b.length;check(size<500000,'请求过大');chunks.push(b)}
     const b=JSON.parse(Buffer.concat(chunks).toString()||'{}')
+    async function measure(id){
+      check(owns(owner,id)&&!db.files[id].sample&&/\.(mp3|m4a|wav)$/.test(id),'请上传有效的参考音频')
+      const length=await probe(path(id))
+      check(length>=1&&length<=15,'参考音频应在1–15秒')
+      return length
+    }
     if(op==='new'){
       reserve()
       if(!c.mock){
@@ -322,12 +339,18 @@ export function createDrama(c){
       check(/\.(jpg|png|webp)$/.test(b.productImage)&&(!b.scene||/\.(jpg|png|webp)$/.test(b.scene)),'请提供商品或场景图片')
       for(const a of b.actors||[]){
         check(/\.(jpg|png|webp)$/.test(a.image)&&a.name?.trim()&&owns(owner,a.image)&&(!a.voice||owns(owner,a.voice))&&actors.length<3&&!actors.some(x=>x.name===a.name),'演员信息无效')
-        const length=a.voice?await probe(path(a.voice)):0
-        check(!a.voice||(length>=1&&length<=15),'参考音频应在1–15秒')
-        actors.push({name:a.name,image:a.image,voice:a.voice,length})
+        const voiceMode=a.voiceMode??(a.voice?'upload':'free')
+        check(['source','upload','free'].includes(voiceMode),'音色来源无效')
+        const voice=voiceMode==='upload'?a.voice:undefined
+        const length=voiceMode==='upload'?await measure(voice):0
+        actors.push({name:a.name,image:a.image,voiceMode,voice,length})
       }
       const p={owner,id:uid(),actors,rev:0,rows:[],created:Date.now()}
       for(const key of ['product','category','productImage','facts','tip','kind','scene','bgm','provider','ratio','res'])p[key]=String(b[key]||'')
+      p.defaultVoice=!actors.length&&b.defaultVoice==='source'?'source':'free'
+      p.extract=p.defaultVoice==='source'||actors.some(a=>a.voiceMode==='source')
+      check(!p.extract||(p.kind==='video'&&b.voiceConsent===true),'提取音色需要参考视频和声音使用授权确认')
+      if(p.extract)p.voiceConsent=true
       if(b.kind==='video'){check(/\.(mov|mp4)$/.test(b.source),'原片格式异常');p.source=b.source}
       if(b.kind==='text')p.rows=b.text.split(/\n+/).filter(s=>s.trim()).map(text=>({text}))
       if(b.kind==='idea')p.idea=b.text
@@ -364,6 +387,13 @@ export function createDrama(c){
       const draft=validate(p,b.plan,true)
       check(draft.groups.length===p.clips.length,'分组数量变化')
       check(p.clips.every((x,i)=>x.status==='待生成'||JSON.stringify(draft.groups[i])===JSON.stringify(p.plan.groups[i])),'已生成段有改动，请选择该段重做，或先刷新')
+      if(b.bindings){
+        const rev=p.rev
+        const bindings=await revisedVoices(p,b.bindings,measure)
+        check(rev===p.rev&&!pending.has(p.id),'项目已更新，请刷新')
+        for(const [i,g] of draft.groups.entries())if(p.clips[i].status==='待生成')prepare({...p,bindings},g)
+        p.bindings=bindings
+      }
       p.plan=draft
     }else if(op==='generate'){
       check(!blocked(p),'请先核对当前项目的异常分段')
