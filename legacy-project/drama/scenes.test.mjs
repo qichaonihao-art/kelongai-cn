@@ -38,7 +38,7 @@ test('真实抽帧、五张上限、旧项目复用、按张确认、设备隔�
  async function call(op,body,user='a'){
    const req=Readable.from([Buffer.isBuffer(body)?body:Buffer.from(JSON.stringify(body||{}))])
    req.method='POST';req.headers={'x-drama-device':user.repeat(32)}
-   const res={writeHead(){},end(s){this.result=JSON.parse(s)}}
+   const res={writeHead(){},end(s){this.result=Buffer.isBuffer(s)?s:JSON.parse(s)}}
    await app.handle(req,res,new URL('http://localhost/api/drama/'+op))
    return res.result
  }
@@ -69,4 +69,24 @@ test('真实抽帧、五张上限、旧项目复用、按张确认、设备隔�
  assert.equal(p.rooms[5].image,pic)
  assert.deepEqual(await call('list',null,'b'),[])
  assert.equal(readdirSync(join(root,'drama-v1')).filter(x=>x.endsWith('.jpg')).length,1)
+ // Switching an existing reviewed project to a real screenshot is free.
+ const at={id:p.id,rev:p.rev,time:0.4}
+ const jpeg=await call('still',at)
+ assert.equal(jpeg.readUInt16BE(),0xffd8)
+ assert.ok((await call('still',at,'b')).error)
+ assert.ok((await call('still',{...at,time:2})).error)
+ const frame=(await call('upload?ext=jpg',jpeg)).id
+ await room({file:frame,frameAt:0.4,masked:true});p=await state()
+ assert.match(p.rooms[5].message,/已打码/)
+ assert.equal(prepare(p,p.plan.groups[5]).images[1],frame)
+ await call('new',{...body,roomMode:'frame'});p=await state()
+ assert.equal(draws,6)
+ assert.ok(p.rooms.every(r=>r.frameAt===r.times[0]&&r.image&&!r.generated))
+ assert.deepEqual(readFileSync(join(root,'drama-v1',p.rooms[2].image)),jpeg)
+ assert.equal(prepare(p,p.plan.groups[6]).images[1],p.rooms[0].image)
+ assert.match(prepare(p,p.plan.groups[6]).prompt,/原片截图/)
+ await call('new',{...body,roomMode:'frame',scene:pic});p=await state()
+ assert.equal(p.rooms[0].image,pic)
+ assert.ok(p.rooms[1].frameAt>0)
+ assert.equal(draws,6)
 })

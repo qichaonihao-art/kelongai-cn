@@ -96,6 +96,7 @@ export function prepare(p,g){
     if(room.image){
       images.push(room.image)
       map.push('图'+images.length+'：本镜环境。保留背景布局、陈设和光线，按动作描述调整取景，不复制环境图里的商品或人物。')
+      if(Number.isFinite(room.frameAt))map.push('原片截图仅锁定真实环境、空间比例、家具、透视和光线，不重新设计场地。忽略截图中人物、原商品、文字、马赛克及界面元素，主角和新商品以各自独立参考为准。')
     }
     map.push('当前地点：'+room.name+'。'+(room.manual?'以上传环境图为准':room.description))
     map.push('按分镜还原原片构图、动作时序、表情和运镜。只改变新商品所需的互动，不添加新剧情。')

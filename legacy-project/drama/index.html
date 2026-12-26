@@ -199,6 +199,11 @@ input[type=checkbox]{align-self:flex-start;margin-top:4px}
 html{scroll-padding-top:170px}
 @media(max-height:760px){header{position:static}#notice{top:0}html{scroll-padding-top:100px}}
 @media(max-width:790px){html{scroll-padding-top:90px}}
+#grabDialog{width:min(94vw,760px);max-height:94dvh}
+#grabDialog .row{justify-content:flex-start;margin-top:10px}
+#grabDialog label{margin:0}#frameAt{width:115px}
+#frameCanvas{max-width:100%;max-height:49dvh;touch-action:none;cursor:crosshair;margin:auto}
+#frameCanvas:not([hidden]){display:block}
 </style>
 <header><nav><button onclick="location.href='/'">‹　返回平台</button><div class=row><small id=device></small><button onclick="bind()">绑定轻剪</button></div></nav></header>
 <main><div class=headline><h1>剧情剪辑 <small>（视频转移）</small></h1><div class=row><select id=projects aria-label="切换项目" onchange="switchProject()"><option value="">＋ 新建项目</option></select><button onclick="manualRefresh()">刷新进度</button></div></div>
@@ -238,7 +243,7 @@ html{scroll-padding-top:170px}
 <p>审稿时可试听和调整音色。每段最多参考 15 秒音频，成片使用新生成人声。音色匹配不确定时会暂停。</p>
 <label id=repairBox><input type=checkbox id=repair checked>自动修复明显偏离的单人画外音</label>
 <small id=repairNote>仅用已授权的原片音色。阿里云克隆和重配另计费，保留原版供试听。露脸对白只提醒。</small>
-<div id=roomControls><label for=roomMode>场景来源</label><select id=roomMode onchange="sceneOptions()"><option value=auto>自动复刻原视频场景</option><option value=manual>手动指定场景</option><option value=free>自由生成场景</option></select><p id=roomNote></p></div>
+<div id=roomControls><label for=roomMode>场景来源</label><select id=roomMode onchange="sceneOptions()"><option value=frame>原片直接截图（默认）</option><option value=auto>参考原片重绘空景 · Nano 3</option><option value=manual>手动指定场景</option><option value=free>自由生成场景</option></select><p id=roomNote></p></div>
 <div id=sceneField><label for=scene>主场景 <small>选填</small></label><input id=scene type=file accept=".jpg,.jpeg,.png,.webp"></div>
 <label><input type=checkbox id=art><span id=artText></span></label>
 <label for=provider>视频模型与规格</label><div class=specs><select id=provider onchange="resolutionHint()"><option value=la selected>万相 3.0 · LA（480P 增强）</option><option value=relay>第三方万相 3.0</option><option value=wan>官方万相 3.0</option><option value=seed>Seedance 2.5</option></select><select id=ratio aria-label="画面比例"><option>9:16</option><option>16:9</option></select><select id=res aria-label="生成分辨率" onchange="resolutionHint()"><option value=480p selected>480P → 增强至 1080P</option><option value=720p>720P 直出</option><option value=1080p>1080P 直出</option></select></div>
@@ -252,6 +257,13 @@ html{scroll-padding-top:170px}
 <p id=mode>先审稿，再试前两段。请使用有权处理的素材。</p>
 <button id=start class=blue>开始分析与转移</button></section></div></form>
 <div id=detail></div></main>
+<dialog id=grabDialog aria-labelledby=grabTitle>
+<div class=dialogTop><h3 id=grabTitle>从原片取图</h3><button onclick="$('grabDialog').close()">取消</button></div>
+<div class=row id=frameChoices></div>
+<div class=row><label for=frameAt>原片秒数</label><input id=frameAt type=number min=0 step=0.01><button onclick="loadStill($('frameAt').valueAsNumber)">查看此帧</button></div>
+<p id=frameNote role=status></p><canvas hidden id=frameCanvas></canvas>
+<p>请检查人脸、旧商品及字幕。应用后，使用这个场景的所有分段都会引用这张图。</p>
+<div class=row><button id=undoBox>撤销打码</button><button class=blue id=useFrame>使用当前截图</button></div></dialog>
 <dialog id=replaceRoom><div class=dialogTop><h3>替换场景图</h3><button onclick="$('replaceRoom').close()">关闭</button></div><input type=file id=roomFile accept=".jpg,.jpeg,.png,.webp"><button class=blue onclick="applyRoom()">应用到该场景</button></dialog>
 <dialog id=factsDialog aria-labelledby=factsTitle><div class=dialogTop><h3 id=factsTitle>商品实情历史</h3><button type=button onclick="$('factsDialog').close()">关闭</button></div>
 <input id=factsSearch type=search placeholder="搜索商品名称或实情内容" aria-label="搜索商品实情" autofocus>
@@ -663,7 +675,7 @@ function sceneOptions(){
  const video=value('kind')==='video',mode=value('roomMode')
  $('roomControls').hidden=!video
  $('sceneField').hidden=video&&mode==='free'
- $('roomNote').textContent=mode==='auto'?'每处提取 1–3 帧，Nano 3 最多生成 5 张无人场景图。\n1K 约 0.18 元/张，以实际扣费为准。可上传主场景替换第一处。请确保有权使用原片。':mode==='manual'?'请指定主场景，其余地点可在审稿时上传，不自动生成场景图。':'Nano 3 按分镜设计环境，最多自动生成 5 张，另计费。'
+ $('roomNote').textContent=mode==='frame'?'每个地点直接截取原视频画面，不重绘、不收场景生图费。可在审稿时换帧、框选打码，或上传主场景覆盖第一处。截图会作为参考图发送给视频模型，请确认有权使用。':mode==='auto'?'每处提取 1–3 帧，Nano 3 最多生成 5 张无人场景图。\n1K 约 0.18 元/张，以实际扣费为准。可上传主场景替换第一处。请确保有权使用原片。':mode==='manual'?'请指定主场景，其余地点可在审稿时上传，不自动生成场景图。':'Nano 3 按分镜设计环境，最多自动生成 5 张，另计费。'
  $('artText').textContent=video?'补齐空人物库（Nano 3 最多 3 张，另计费）':'补齐空人物库和场景图（Nano 3 最多 4 张，另计费）'
 }
 let replaceIndex
@@ -685,6 +697,90 @@ function syncRoomParts(){
    $('roomParts'+i).textContent=rows.length?'第 '+rows.join('、')+' 段':'未使用'
  })
 }
+let grab,serial=0
+const screenShot=$('frameCanvas'),pen=screenShot.getContext('2d')
+function paintFrame(){
+ if(!grab?.bitmap)return
+ pen.drawImage(grab.bitmap,0,0)
+ for(const [x,y,w,h] of grab.boxes){
+   const tile=document.createElement('canvas')
+   tile.width=Math.max(1,Math.floor(w/22));tile.height=Math.max(1,Math.floor(h/22))
+   tile.getContext('2d').drawImage(grab.bitmap,x,y,w,h,0,0,tile.width,tile.height)
+   pen.imageSmoothingEnabled=false
+   pen.drawImage(tile,x,y,w,h)
+ }
+ $('undoBox').disabled=!grab.boxes.length
+}
+function point(e){
+ const r=screenShot.getBoundingClientRect()
+ return [Math.round(Math.max(0,Math.min(1,(e.clientX-r.left)/r.width))*screenShot.width),
+         Math.round(Math.max(0,Math.min(1,(e.clientY-r.top)/r.height))*screenShot.height)]
+}
+function region(e){
+ const [x,y]=point(e),[a,b]=grab.origin
+ return [Math.min(x,a),Math.min(y,b),Math.abs(x-a),Math.abs(y-b)]
+}
+screenShot.onpointerdown=e=>{
+ if(!grab?.bitmap||!e.isPrimary||e.button!==0)return
+ screenShot.setPointerCapture(e.pointerId);grab.origin=point(e)
+}
+screenShot.onpointermove=e=>{
+ if(!grab?.origin||!e.isPrimary)return
+ paintFrame();pen.strokeStyle='#00eaff';pen.lineWidth=4;pen.strokeRect(...region(e))
+}
+screenShot.onpointerup=e=>{
+ if(!grab?.origin||!e.isPrimary)return
+ const box=region(e);grab.origin=null
+ if(box[2]>3&&box[3]>3)grab.boxes.push(box)
+ paintFrame()
+}
+screenShot.onpointercancel=()=>{if(grab){grab.origin=null;paintFrame()}}
+$('undoBox').onclick=()=>{grab.boxes.pop();paintFrame()}
+$('grabDialog').onclose=()=>{serial++;grab?.bitmap?.close();grab=null;screenShot.width=1}
+function openGrab(i){
+ if(dirty)return alert('请先保存分镜修改')
+ const room=p.rooms[i]
+ grab={id:p.id,rev:p.rev,roomIndex:i,boxes:[]}
+ $('grabTitle').textContent=room.name+' · 从原片取图'
+ $('frameChoices').replaceChildren()
+ for(const t of room.times){
+   const b=document.createElement('button');b.textContent=t+' 秒';b.onclick=()=>loadStill(t);$('frameChoices').append(b)
+ }
+ $('grabDialog').showModal()
+ loadStill(room.frameAt??room.times[0]??0)
+}
+async function loadStill(time){
+ if(!Number.isFinite(time)||time<0||time>=p.duration)return $('frameNote').textContent='请输入 0 至 '+p.duration+' 秒以内的时间'
+ if(grab.boxes.length&&!confirm('更换时间将清除当前打码，继续吗？'))return
+ const seq=++serial
+ $('frameAt').value=time
+ $('frameNote').textContent='正在读取原片…'
+ $('useFrame').disabled=$('undoBox').disabled=true
+ screenShot.hidden=true;grab.bitmap?.close();grab.bitmap=null;grab.boxes=[];grab.origin=null
+ try{
+   const blob=await api('still',{id:grab.id,rev:grab.rev,time})
+   const bitmap=await createImageBitmap(blob)
+   if(seq!==serial){bitmap.close();return}
+   Object.assign(grab,{bitmap,blob,time})
+   screenShot.width=bitmap.width;screenShot.height=bitmap.height;screenShot.hidden=false
+   paintFrame();$('useFrame').disabled=false
+   $('frameNote').textContent='当前画面 '+time+' 秒。拖框打码，可多次框选。'
+ }catch(e){if(seq===serial)$('frameNote').textContent=e.message}
+}
+$('useFrame').onclick=()=>{
+ const {id,rev,roomIndex,time,boxes,blob}=grab
+ const masked=boxes.length>0
+ paintFrame()
+ const encoded=masked?new Promise(resolve=>screenShot.toBlob(resolve,'image/jpeg',.95)):Promise.resolve(blob)
+ $('grabDialog').close()
+ run(async()=>{
+   const data=await encoded
+   if(!data)throw Error('截图保存失败')
+   const file=await upload({files:[new File([data],'场景-'+time+'秒.jpg',{type:'image/jpeg'})]})
+   return api('room',{id,rev,roomIndex,file,frameAt:time,masked})
+ })
+}
+
 function roomLibrary(clean){
  if(!p.rooms)return ''
  const locked=!clean||p.working||p.phase!=='待审稿'
@@ -692,11 +788,12 @@ function roomLibrary(clean){
  p.rooms.forEach((r,i)=>{
    const parts=p.plan.groups.flatMap((g,j)=>g.room===r.id?[j+1]:[])
    html+='<div class=roomCard><b>'+esc(r.name)+'</b><small id=roomParts'+i+'>'+(parts.length?'第 '+parts.join('、')+' 段':'未使用')+'</small><div id=roomPic'+i+'></div><small>'+esc(r.message||(r.image?'已就绪':'未生成'))+'</small><p>'+esc(r.description)+'</p>'
-   if(r.times.length&&p.roomMode==='auto')html+='<small>原片参考 · '+r.times.map(t=>Number(t.toFixed(2))+' 秒').join(' / ')+'</small>'
+   if(r.times.length&&['auto','frame'].includes(p.roomMode))html+='<small>原片参考 · '+r.times.map(t=>Number(t.toFixed(2))+' 秒').join(' / ')+'</small>'
    if(r.error)html+='<div class=warn>'+esc(r.error)+'</div>'
    if(!locked){
+     if(p.source)html+=btn('从原片取图','openGrab('+i+')')
      html+=btn('上传替换','replaceRoom('+i+')')
-     if(p.roomMode!=='manual'&&(r.times.length||p.roomMode==='free')){
+     if(p.roomMode==='auto'&&r.times.length||p.roomMode==='free'){
        if(r.job?.remote&&!r.job.id)html+=btn('继续查询',"send('room',{roomIndex:"+i+",resume:true})")
        html+=btn(r.image||r.job?'重新生成一张':'生成一张','drawRoom('+i+')')
      }
@@ -730,7 +827,7 @@ $('newForm').addEventListener('change',e=>{
 })
 async function api(op,data){
  const r=await fetch('/api/drama/'+op,{headers:{'X-Drama-Device':token},method:data?'POST':'GET',body:data instanceof File?data:data?JSON.stringify(data):undefined})
- if((op.startsWith('file?')||op.startsWith('poster?'))&&r.ok)return r.blob()
+ if((op==='still'||op.startsWith('file?')||op.startsWith('poster?'))&&r.ok)return r.blob()
  const d=await r.json();if(!r.ok)throw Object.assign(Error(r.status===401?'登录已过期，请返回平台登录':d.error||'请检查登录'),{conflict:d.conflict});return d
 }
 async function upload(el){
@@ -778,7 +875,7 @@ async function refresh(poll=false){
  try{const incoming=await api('list');if(seq!==epoch)return
  for(const x of incoming)received.set(x,(x.serverNow||Date.now())-performance.now())
  if(poll)statusFor(incoming.find(x=>x.id===current))
- if(poll&&(dirty||sending||$('historyDialog').open||$('proof').open||document.activeElement.closest('input,textarea,details')||Array.from($('detail').querySelectorAll('video,audio')).some(m=>!m.paused)))return;list=incoming;$('projects').innerHTML='<option value="">＋ 新建项目</option>'+list.map(x=>'<option value="'+x.id+'">'+esc(x.product)+' · '+new Date(x.created).toLocaleString()+' · '+esc(x.phase)+'</option>').join('');$('projects').value=current
+ if(poll&&($('grabDialog').open||dirty||sending||$('historyDialog').open||$('proof').open||document.activeElement.closest('input,textarea,details')||Array.from($('detail').querySelectorAll('video,audio')).some(m=>!m.paused)))return;list=incoming;$('projects').innerHTML='<option value="">＋ 新建项目</option>'+list.map(x=>'<option value="'+x.id+'">'+esc(x.product)+' · '+new Date(x.created).toLocaleString()+' · '+esc(x.phase)+'</option>').join('');$('projects').value=current
  actors=list.flatMap(x=>x.actors).filter((x,i,a)=>a.findIndex(y=>x.image===y.image&&x.voice===y.voice)===i)
  $('actors').innerHTML='<option value="">上传新演员</option>'+actors.map((a,i)=>'<option value="'+i+'">'+esc(a.name)+'</option>').join('')
  $('library').innerHTML='<option value="">新商品</option>'+list.map(x=>'<option value="'+x.id+'">'+esc(x.product)+' · '+(1+Object.keys(x.views||{}).length)+' 张 · '+new Date(x.created).toLocaleDateString()+'</option>').join('');$('library').value=libraryId;draw(poll)}catch(e){if(seq===epoch){statusFor(p);$('msg').textContent=e.message}}
@@ -913,7 +1010,7 @@ function addActor(){
  makeSlot(el.querySelector('.voiceFile'));voiceFields()
 }
 $('newForm').onsubmit=e=>{e.preventDefault();if(!token)return bind()
- if(!value('facts')||!value('product'))return alert('请填写商品名称与实情');if(value('kind')!=='video'&&!value('text'))return alert('请填写参考内容');if(loadingLink)return;if(value('kind')==='video'&&!linked&&!$('src').files.length)return alert(value('shareText')?'请先点击「解析视频」':'请粘贴分享链接或上传参考视频');if(!hasView('photo'))return alert('请提供商品正面图');if(!confirm((value('provider')==='la'?'选择 LA 渠道，生成时会上传所需参考图和参考声音。':'')+($('auto').checked&&value('res')==='480p'?'每段 480P 生成后自动增强至 1080P，增强另计费。':'')+($('art').checked?'启用付费参考图，最多4张。':'')+($('auto').checked?'将调用付费分析及整片视频生成，上限 '+value('limit')+' 秒（含辅助画面）。确认按供应商计费？':'将调用付费分析模型。视频生成需另行确认。')))return
+ if(!value('facts')||!value('product'))return alert('请填写商品名称与实情');if(value('kind')!=='video'&&!value('text'))return alert('请填写参考内容');if(loadingLink)return;if(value('kind')==='video'&&!linked&&!$('src').files.length)return alert(value('shareText')?'请先点击「解析视频」':'请粘贴分享链接或上传参考视频');if(!hasView('photo'))return alert('请提供商品正面图');if(!confirm((value('kind')==='video'&&value('roomMode')==='frame'&&$('auto').checked?'全自动会直接把原片截图发给视频模型，可能含人脸、字幕或旧商品。需要打码请取消并关闭全自动。':'')+(value('provider')==='la'?'选择 LA 渠道，生成时会上传所需参考图和参考声音。':'')+($('auto').checked&&value('res')==='480p'?'每段 480P 生成后自动增强至 1080P，增强另计费。':'')+($('art').checked?'启用付费参考图，最多4张。':'')+($('auto').checked?'将调用付费分析及整片视频生成，上限 '+value('limit')+' 秒（含辅助画面）。确认按供应商计费？':'将调用付费分析模型。视频生成需另行确认。')))return
  run(async()=>{
  if(value('kind')==='video'&&value('roomMode')==='manual'&&!chosen($('scene')))throw Error('请先上传主场景图')
  rememberFacts()
@@ -985,7 +1082,7 @@ function send(op,b={},paid=false){
  if(dirty&&!['save','redo'].includes(op))return alert('请先保存修改或刷新放弃编辑');if(paid){
  const clips=op==='generate'?p.plan.groups.filter((g,i)=>p.clips[i].status==='待生成').slice(0,b.trial?2:24):op==='redo'?[b.group]:[]
  const summary=clips.length?(p.res==='480p'?'按 480P 生成，逐段增强至 1080P，增强另计费。':p.res+' 直出。')+'将生成 '+clips.length+' 段，共 '+clips.reduce((a,g)=>a+g.seconds,0)+' 秒。':''
- if(!confirm((clips.length&&p.provider==='la'?'将向 LA 上传分段参考图及声音。':'')+summary+(clips.length&&p.visualCheck?'每段另计一次视觉抽检费用。':'')+(clips.length&&p.provider==='la'?cost(clips.reduce((n,g)=>n+g.seconds,0)):'')+'本次操作会产生模型费用，确认提交？'))return
+ if(!confirm((clips.length&&p.provider==='la'?'将向 LA 上传分段参考图及声音。':'')+summary+(clips.length&&p.rooms?.some(r=>Number.isFinite(r.frameAt))?'将发送所选原片截图，请先确认人脸和原商品遮挡。':'')+(clips.length&&p.visualCheck?'每段另计一次视觉抽检费用。':'')+(clips.length&&p.provider==='la'?cost(clips.reduce((n,g)=>n+g.seconds,0)):'')+'本次操作会产生模型费用，确认提交？'))return
 }run(()=>{
  if(op==='redo'||op==='generate')banner('正在核对分镜','修改过的画面和台词需先通过审核，通过后才会提交视频','running')
  return api(op,{...b,id:p.id,rev:p.rev})
