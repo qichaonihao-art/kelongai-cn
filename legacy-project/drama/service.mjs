@@ -1,3 +1,4 @@
+import {importShare} from './link.mjs'
 import {matchVoices,revisedVoices} from './voices.mjs'
 import {inspectSpeech} from './captions.mjs'
 import {statfsSync,readFileSync,writeFileSync,mkdirSync,renameSync,existsSync,createReadStream,statSync,rmSync} from 'node:fs'
@@ -61,6 +62,17 @@ export function createDrama(c){
    }
    throw Error('图片仍在生成，可稍后继续查询')
  }
+ // Only expire abandoned link previews. Never remove uploaded media or project assets.
+ function expirePreviews(){
+   let changed=false
+   for(const [id,meta] of Object.entries(db.files)){
+     if(!meta.importedAt||Date.now()-meta.importedAt<86400000||db.projects.some(p=>p.source===id))continue
+     rmSync(path(id),{force:true});delete db.files[id];changed=true
+   }
+   if(changed)save()
+ }
+ if(!c.mock)setInterval(()=>{try{expirePreviews()}catch(e){console.warn('剧情预览清理失败',msg(e))}},3600000).unref()
+ const imports=new Set()
  const pending=new Set()
  function queue(p,work){
    check(!pending.has(p.id),'任务处理中')
@@ -308,13 +320,47 @@ export function createDrama(c){
         check(({jpg:sig.startsWith('ffd8ff'),png:sig.startsWith('89504e470d0a1a0a'),webp:tag.slice(8,12)==='WEBP',mp3:tag.startsWith('ID3')||sig.startsWith('ff'),wav:tag.slice(8,12)==='WAVE'})[kind]??tag.slice(4,8)==='ftyp','素材格式与扩展名不符')
         const hash=h.digest('hex')
         const old=Object.keys(db.files).find(k=>owns(owner,k)&&db.files[k].hash===hash)
-        if(old){rmSync(file);return json({id:old})}
+        if(old){
+          rmSync(file)
+          if(db.files[old].importedAt){delete db.files[old].importedAt;save()}
+          return json({id:old})
+        }
         db.files[id]={owner,hash};save();return json({id})
       }catch(e){rmSync(file,{force:true});throw e}
     }
     let size=0,chunks=[]
     for await(const b of req){size+=b.length;check(size<500000,'请求过大');chunks.push(b)}
     const b=JSON.parse(Buffer.concat(chunks).toString()||'{}')
+    if(op==='import-link'){
+      reserve()
+      check(!imports.has(owner)&&imports.size<2,'已有视频正在载入，请稍后重试')
+      const id=uid()+'.mp4',file=path(id)
+      const cancel=new AbortController()
+      res.writeHead(200,{'Content-Type':'application/x-ndjson; charset=utf-8','Cache-Control':'no-store','X-Accel-Buffering':'no'})
+      const emit=item=>{if(!res.destroyed&&!res.writableEnded)res.write(JSON.stringify(item)+'\n')}
+      const progress=message=>emit({type:'progress',message})
+      const heartbeat=setInterval(()=>emit({type:'ping'}),10000)
+      res.once('close',()=>cancel.abort())
+      imports.add(owner)
+      try{
+        const {hash,...info}=await importShare({text:b.text,root:c.root,file,signal:cancel.signal,progress,
+          resolve:c.mock?.resolveShare,open:c.mock?.openMedia})
+        cancel.signal.throwIfAborted()
+        const old=Object.keys(db.files).find(k=>owns(owner,k)&&/\.(mp4|mov)$/.test(k)&&db.files[k].hash===hash&&existsSync(path(k)))
+        if(old)rmSync(file,{force:true})
+        else db.files[id]={owner,hash,importedAt:Date.now()}
+        if(old&&db.files[old].importedAt)db.files[old].importedAt=Date.now()
+        save()
+        emit({type:'done',id:old||id,...info})
+      }catch(e){
+        delete db.files[id];rmSync(file,{force:true})
+        emit({type:'error',message:msg(e)})
+      }finally{
+        clearInterval(heartbeat);imports.delete(owner)
+        if(!res.destroyed&&!res.writableEnded)res.end()
+      }
+      return
+    }
     async function measure(id){
       check(owns(owner,id)&&!db.files[id].sample&&/\.(mp3|m4a|wav)$/.test(id),'请上传有效的参考音频')
       const length=await probe(path(id))
@@ -332,7 +378,7 @@ export function createDrama(c){
       }
       check(b.product?.trim()&&owns(owner,b.productImage),'缺少商品或图片')
       check(['video','idea','text'].includes(b.kind)&&['wan','seed','relay'].includes(b.provider)&&['9:16','16:9'].includes(b.ratio)&&['720p','1080p'].includes(b.res),'设置错误')
-      check(b.kind==='video'?owns(owner,b.source):b.text?.trim(),'缺少原片或稿件')
+      check(b.kind==='video'?owns(owner,b.source):b.text?.trim(),b.kind==='video'?'原片不存在或已过期，请清除后重新解析或上传':'缺少稿件')
       check(['none','source','custom'].includes(b.bgm)&&(b.bgm!=='custom'||owns(owner,b.track)),'请选择配乐')
       check(!b.scene||owns(owner,b.scene),'场景图片不存在')
       const actors=[]
@@ -357,6 +403,7 @@ export function createDrama(c){
       if(b.bgm==='custom')p.track=b.track
       p.limit=Number(b.limit||120);check(Number.isInteger(p.limit)&&p.limit>=4&&p.limit<=360,'预算秒数不合法')
       if(b.art===true)p.art={};p.auto=b.auto===true;p.sub=b.sub!==false
+      if(p.source)delete db.files[p.source].importedAt
       db.projects.unshift(p);launch(p);return json({id:p.id})
     }
     if(op==='claim'){

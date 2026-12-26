@@ -15,6 +15,10 @@ button,summary,select,input[type=file]{cursor:pointer}button,summary{font-weight
 #voiceReview{margin:18px 0;background:#f2f8ff;border:1px solid var(--line);padding:16px;border-radius:16px}
 #voiceReview select{min-width:0;max-width:100%}#voiceReview .row{margin:8px 0}#voiceReview audio{height:36px;max-width:100%}
 #voiceReview [hidden],#newForm [hidden]{display:none!important}
+#linkBox{padding:12px;margin:12px 0;background:#edf6ff;border-radius:14px;border:1px solid var(--line)}
+#linkBox .row{margin-top:8px}#linkBox video{max-height:350px;max-width:100%;margin-top:8px}
+#linkState{overflow-wrap:anywhere;flex:1 1 160px}#linkState.ready{color:#136457}
+#videoSources label{margin-top:8px}
 </style>
 <header><nav><button onclick="location.href='/'">‹　返回平台</button><div class=row><small id=device></small><button onclick="bind()">绑定轻剪</button></div></nav></header>
 <main><div class=headline><h1>剧情剪辑 <small>（视频转移）</small></h1><div class=row><select id=projects aria-label="切换项目" onchange="switchProject()"><option value="">＋ 新建项目</option></select><button onclick="manualRefresh()">刷新进度</button></div></div>
@@ -22,7 +26,12 @@ button,summary,select,input[type=file]{cursor:pointer}button,summary{font-weight
 <form id=newForm><div class=grid>
 <section><h3><b>01</b>参考与商品</h3>
 <label for=kind>创意来源</label><select id=kind onchange="toggle()"><option value=video>参考视频</option><option value=text>逐字稿 · 每句一行</option><option value=idea>原创想法</option></select>
-<input id=src type=file accept=".mp4,.mov" aria-label="参考视频"><textarea hidden id=text rows=5 aria-label="文案内容"></textarea><small id=hint>MP4 或 MOV，最长 3 分钟，最大 180 MB</small>
+<div id=videoSources>
+<div id=linkBox><label for=shareText>分享链接</label>
+<textarea id=shareText rows=2 maxlength=6000 placeholder="粘贴一条视频链接，或包含链接的完整分享文字"></textarea>
+<div class=row><button type=button id=resolveVideo class=blue onclick="loadShare()">解析视频</button><button type=button id=clearVideo hidden onclick="clearShare()">清除</button><small role=status id=linkState>每次一条，解析后直接用作原片</small></div>
+<div id=linkPreview></div></div>
+<label for=src>或上传本地视频</label><input id=src type=file accept=".mp4,.mov" aria-label="参考视频"></div><textarea hidden id=text rows=5 aria-label="文案内容"></textarea><small id=hint>MP4 或 MOV，最长 3 分钟，最大 180 MB</small>
 <label for=library>商品资料</label><div class=row><select id=library onchange="reuse(this.value)"><option value="">新商品</option></select><select id=category aria-label="商品类型"><option>摆台</option><option>贴画</option><option>挂画</option></select></div>
 <label for=product>商品名称</label><input id=product placeholder="例如，锦鲤聚财摆台" required maxlength=100><input id=photo type=file accept=".jpg,.jpeg,.png,.webp" aria-label="商品图片">
 <label for=facts>商品实情</label><textarea id=facts rows=3 required placeholder="尺寸、材质、用途、图案和不能改动的细节"></textarea>
@@ -50,7 +59,7 @@ let dirty=false,changed=new Set()
 $('detail').oninput=e=>{dirty=true;changed.add(e.target.closest('#voiceReview')?-1:Number(e.target.id.slice(1).split('-')[0]))}
 
 let token=localStorage.dramaDevice||'',list=[],current='',libraryId='',actors=[],sending=false,p,urls=[]
-function toggle(){updateMode();voiceFields();const v=value('kind')==='video';$('src').style.display=v?'block':'none';$('text').hidden=v;$('text').style.display=v?'none':'block';$('bgm').options[0].disabled=!v;if(!v&&value('bgm')==='source')$('bgm').value='none';$('music').style.display=value('bgm')==='custom'?'block':'none'}
+function toggle(){if(value('kind')!=='video')$('linkPreview').querySelector('video')?.pause();$('videoSources').hidden=value('kind')!=='video';updateMode();voiceFields();const v=value('kind')==='video';$('src').style.display=v?'block':'none';$('text').hidden=v;$('text').style.display=v?'none':'block';$('bgm').options[0].disabled=!v;if(!v&&value('bgm')==='source')$('bgm').value='none';$('music').style.display=value('bgm')==='custom'?'block':'none'}
 
 function switchProject(){
  epoch++
@@ -61,7 +70,7 @@ function manualRefresh(){
  if(!sending&&(!dirty||confirm('刷新将放弃尚未保存的分镜修改，继续吗？')))refresh()
 }
 function bind(){
- if(sending)return
+ if(sending||loadingLink)return
  $('pairError').textContent='';$('code').value='';$('pair').showModal()
 }
 $('pairForm').onsubmit=async e=>{
@@ -77,7 +86,7 @@ $('pairForm').onsubmit=async e=>{
    await refresh()
  }catch(err){token=old;$('pairError').textContent=err.message}
 }
-window.addEventListener('beforeunload',e=>{if(dirty||sending){e.preventDefault();e.returnValue=''}})
+window.addEventListener('beforeunload',e=>{if(dirty||sending||loadingLink){e.preventDefault();e.returnValue=''}})
 function updateMode(){
  const v=value('kind')
  $('text').required=v!=='video'
@@ -107,7 +116,7 @@ async function refresh(poll=false){
 
  if(!token){$('device').textContent='未绑定';return}
  $('device').classList.add('online');$('device').textContent='已绑定 · '+token.slice(-5)
- try{const incoming=await api('list');if(seq!==epoch||poll&&(dirty||sending||document.activeElement.closest('input,textarea,details')||document.querySelector('video,audio')))return;list=incoming;$('projects').innerHTML='<option value="">＋ 新建项目</option>'+list.map(x=>'<option value="'+x.id+'">'+esc(x.product)+' · '+new Date(x.created).toLocaleString()+' · '+esc(x.phase)+'</option>').join('');$('projects').value=current
+ try{const incoming=await api('list');if(seq!==epoch||poll&&(dirty||sending||document.activeElement.closest('input,textarea,details')||$('detail').querySelector('video,audio')))return;list=incoming;$('projects').innerHTML='<option value="">＋ 新建项目</option>'+list.map(x=>'<option value="'+x.id+'">'+esc(x.product)+' · '+new Date(x.created).toLocaleString()+' · '+esc(x.phase)+'</option>').join('');$('projects').value=current
  actors=list.flatMap(x=>x.actors).filter((x,i,a)=>a.findIndex(y=>x.image===y.image&&x.voice===y.voice)===i)
  $('actors').innerHTML='<option value="">上传新演员</option>'+actors.map((a,i)=>'<option value="'+i+'">'+esc(a.name)+'</option>').join('')
  $('library').innerHTML='<option value="">新商品</option>'+list.map(x=>'<option value="'+x.id+'">'+esc(x.product)+'</option>').join('');$('library').value=libraryId;draw(poll)}catch(e){$('msg').textContent=e.message}
@@ -130,7 +139,69 @@ function voiceFields(){
  $('consentBox').hidden=!$('voiceConsent').required
  if(!video||!extract)$('voiceConsent').checked=false
 }
-$('src').addEventListener('change',()=>{$('voiceConsent').checked=false})
+let linked='',loadingLink=false,linkPreviewUrl=''
+function resetLink(){
+ linked='';$('voiceConsent').checked=false
+ $('linkPreview').replaceChildren()
+ if(linkPreviewUrl)URL.revokeObjectURL(linkPreviewUrl)
+ linkPreviewUrl=''
+ $('linkState').className=''
+ $('linkState').textContent='每次一条，解析后直接用作原片'
+ $('clearVideo').hidden=!value('shareText')
+ $('resolveVideo').disabled=false
+}
+function clearShare(){$('shareText').value='';resetLink()}
+$('src').addEventListener('change',()=>{if($('src').files.length)clearShare()})
+$('shareText').addEventListener('input',()=>{resetLink();if(value('shareText'))$('src').value=''})
+$('shareText').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();loadShare()}})
+async function loadShare(){
+ if(loadingLink||linked||sending)return
+ if(!token)return bind()
+ const text=value('shareText'),state=$('linkState')
+ if(!text){state.textContent='请先粘贴分享链接';$('shareText').focus();return}
+ loadingLink=true
+ const controls=['shareText','resolveVideo','clearVideo','src','kind','start','projects']
+ for(const id of controls)$(id).disabled=true
+ state.textContent='正在连接解析服务…';state.className=''
+ try{
+   const r=await fetch('/api/drama/import-link',{method:'POST',headers:{'Content-Type':'application/json','X-Drama-Device':token},body:JSON.stringify({text})})
+   if(!r.ok){const data=await r.json().catch(()=>({}));throw Error(data.error||'解析服务暂不可用，请重试')}
+   const reader=r.body.getReader(),decoder=new TextDecoder()
+   let buffer='',info
+   for(;;){
+     const {done,value:bytes}=await reader.read()
+     buffer+=decoder.decode(bytes,{stream:!done})
+     const lines=buffer.split('\n');buffer=done?'':lines.pop()
+     for(const line of lines){
+       if(!line.trim())continue
+       const event=JSON.parse(line)
+       if(event.type==='error')throw Error(event.message)
+       if(event.type==='progress')state.textContent=event.message
+       if(event.type==='done')info=event
+     }
+     if(done)break
+   }
+   if(!info?.id)throw Error('载入中断，请重试')
+   linked=info.id;$('src').value=''
+   state.className='ready'
+   state.textContent='已选用 · '+info.title+' · '+info.duration.toFixed(1)+' 秒 · '+(info.size/1e6).toFixed(1)+' MB · 未建项目保留 24 小时'
+   const button=document.createElement('button')
+   button.type='button';button.textContent='预览原片'
+   button.onclick=async()=>{
+     button.disabled=true
+     try{
+       const blob=await api('file?id='+info.id)
+       if(!button.isConnected)return
+       const player=document.createElement('video')
+       player.controls=true;player.playsInline=true
+       player.src=linkPreviewUrl=URL.createObjectURL(blob)
+       button.replaceWith(player);player.play().catch(()=>{})
+     }catch(e){button.disabled=false;alert(e.message)}
+   }
+   $('linkPreview').replaceChildren(button)
+ }catch(e){state.className='warn';state.textContent=e instanceof SyntaxError?'解析响应异常，请刷新后重试':e.message}
+ finally{loadingLink=false;for(const id of controls)$(id).disabled=false;$('resolveVideo').disabled=!!linked}
+}
 function addActor(){
  if($('cast').children.length>=3)return alert('最多3位')
  const a=actors[value('actors')],el=document.createElement('article');el.actor=a
@@ -141,11 +212,11 @@ function addActor(){
  $('cast').append(el);voiceFields()
 }
 $('newForm').onsubmit=e=>{e.preventDefault();if(!token)return bind()
- if(!value('facts')||!value('product'))return alert('请填写商品名称与实情');if(value('kind')!=='video'&&!value('text'))return alert('请填写参考内容');if(value('kind')==='video'&&!$('src').files.length)return alert('请先选择参考视频');if(!libraryId&&!$('photo').files.length)return alert('请提供商品参考图');if(!confirm(($('art').checked?'启用付费参考图，最多4张。':'')+($('auto').checked?'将调用付费分析及整片视频生成，上限 '+value('limit')+' 秒。确认按供应商计费？':'将调用付费分析模型。视频生成需另行确认。')))return
+ if(!value('facts')||!value('product'))return alert('请填写商品名称与实情');if(value('kind')!=='video'&&!value('text'))return alert('请填写参考内容');if(loadingLink)return;if(value('kind')==='video'&&!linked&&!$('src').files.length)return alert(value('shareText')?'请先点击「解析视频」':'请粘贴分享链接或上传参考视频');if(!libraryId&&!$('photo').files.length)return alert('请提供商品参考图');if(!confirm(($('art').checked?'启用付费参考图，最多4张。':'')+($('auto').checked?'将调用付费分析及整片视频生成，上限 '+value('limit')+' 秒。确认按供应商计费？':'将调用付费分析模型。视频生成需另行确认。')))return
  run(async()=>{
  const b={art:$('art').checked,limit:+value('limit'),sub:$('sub').checked,auto:$('auto').checked,actors:[]}
  for(const k of ['kind','category','product','facts','text','tip','provider','res','ratio','bgm'])b[k]=value(k)
- if(b.kind==='video')b.source=await upload($('src'))
+ if(b.kind==='video')b.source=linked||await upload($('src'))
  b.productImage=await upload($('photo'))||list.find(x=>x.id===libraryId)?.productImage
  b.scene=await upload($('scene'))
  if(b.bgm==='custom')b.track=await upload($('music'))
@@ -210,6 +281,7 @@ function draw(poll=false){
  urls.forEach(u=>URL.revokeObjectURL(u));urls=[]
  p=list.find(x=>x.id===current);$('newForm').hidden=!!p
  if(!p){$('detail').innerHTML='';return}
+ $('linkPreview').querySelector('video')?.pause()
  const clean=p.clips?.every(x=>x.status==='待生成')
  let html='<section><h3>'+esc(p.product)+'　·　'+esc(p.phase)+'</h3><p>'+esc(p.tip)+'</p><div class=warn>'+esc(p.error)+'</div>'
  if(p.phase==='分析中')html+='<p>正在分析参考内容并规划分镜，可稍后回到此项目。</p>'
@@ -254,5 +326,5 @@ function draw(poll=false){
  $('detail').innerHTML=html+'</section>';if(open&&document.querySelector('details'))document.querySelector('details').open=true
 }
 toggle();refresh()
-setInterval(()=>{if(p&&!dirty&&!sending&&(p.working||['分析中','等待轻剪','合成中'].includes(p.phase)||p.clips?.some(x=>['排队','提交中','生成中','核对中'].includes(x.status)||x.status==='查询暂停'&&x.retryAt||x.status==='结果未知'&&p.provider==='relay'))&&!document.querySelector('video,audio')&&!document.activeElement.matches('input,textarea'))refresh(true)},6500)
+setInterval(()=>{if(p&&!dirty&&!sending&&(p.working||['分析中','等待轻剪','合成中'].includes(p.phase)||p.clips?.some(x=>['排队','提交中','生成中','核对中'].includes(x.status)||x.status==='查询暂停'&&x.retryAt||x.status==='结果未知'&&p.provider==='relay'))&&!$('detail').querySelector('video,audio')&&!document.activeElement.matches('input,textarea'))refresh(true)},6500)
 </script></html>
