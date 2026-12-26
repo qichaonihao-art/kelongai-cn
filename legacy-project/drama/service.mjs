@@ -1,3 +1,4 @@
+import {catalog,frames,cleanPrompt} from './scenes.mjs'
 import {identity,fitSpeech} from './continuity.mjs'
 import {deviation} from './voice-check.mjs'
 import {reviewEdits} from './consistency.mjs'
@@ -52,12 +53,11 @@ export function createDrama(c){
  const stoppedHD=x=>['增强失败','增强暂停','增强结果未知'].includes(x.status)
  const runningHD=x=>['待增强','提交增强中','增强中'].includes(x.status)
  let analysis=Promise.resolve()
- async function image(p,key,prompt){
-   const task=p.art[key]||={state:'new'}
+ async function image(p,key,prompt,task=(p.art[key]||={state:'new'})){
    if(task.id)return task.id
    if(task.state==='new'){
      reserve();task.state='submitting';save()
-     task.remote=await ops.draw(prompt,key==='scene'?p.ratio:'1:1')
+     task.remote=await ops.draw(prompt,key==='scene'||key==='room'?p.ratio:'1:1',task.refs)
      check(task.remote,'请到供应商核实图片提交结果');save()
    }
    check(task.remote,'图片提交状态不明，禁止重复提交，请核对供应商后台')
@@ -76,6 +76,63 @@ export function createDrama(c){
      task.id=id;task.state='ready';db.files[id]={owner:p.owner};save();return id
    }
    throw Error('图片仍在生成，可稍后继续查询')
+ }
+ async function makeRoom(p,r){
+   const task=r.job??={state:'new'}
+   const auto=p.roomMode==='auto'
+   if(auto&&!r.times.length)throw Error('没有可靠的原片时间，请上传场景图或改用分镜描述')
+   if(auto&&task.state==='new'&&!task.refs){
+     reserve()
+     task.refs=await (ops.frames||frames)(p.source,r.times,path)
+     save()
+   }
+   let id
+   try{id=await image(p,'room',cleanPrompt(r,auto),task)}
+   finally{
+     // A resumed task polls its existing remote ID. Never resubmit frames on recovery.
+     for(const ref of task.refs||[])rmSync(path(ref),{force:true})
+     delete task.refs
+   }
+   r.image=id;r.manual=false;r.generated=true;r.message='已生成';r.skip=false
+   delete r.error
+   save()
+ }
+ async function buildRooms(p){
+   const used=p.rooms.filter(r=>p.plan.groups.some(g=>g.room===r.id))
+   let done=0
+   const jobs=[]
+   for(const r of used){
+     if(r.image||r.skip)continue
+     if(p.roomMode==='manual'){r.skip=true;r.message='按分镜描述，可上传替换';continue}
+     if(p.roomMode==='auto'&&!r.job){
+       const match=db.projects.find(x=>x!==p&&x.owner===p.owner&&x.source===p.source&&x.ratio===p.ratio&&x.roomMode==='auto'&&
+         x.rooms?.some(prev=>sameRoom(prev,r)))
+       function sameRoom(prev){
+         return prev.generated&&prev.image&&existsSync(path(prev.image))&&prev.name===r.name&&
+           prev.times.some(t=>r.times.some(u=>Math.abs(t-u)<1))
+       }
+       if(match){
+         r.image=match.rooms.find(prev=>sameRoom(prev)).image
+         r.message='已复用同一原片场景';continue
+       }
+     }
+     if(jobs.length>=5){r.error='超过自动生成上限，请单独确认或上传';continue}
+     jobs.push(r)
+   }
+   const total=jobs.length
+   async function worker(){
+     while(jobs.length){
+       const r=jobs.shift()
+       stage(p,'准备场景图 '+done+' / '+total+' · '+r.name)
+       try{await makeRoom(p,r)}catch(e){r.error=msg(e)}
+       done++;save()
+     }
+   }
+   await Promise.all([worker(),worker()])
+   if(used.some(r=>!r.image&&!r.skip)||p.roomReview){
+     p.auto=false
+     p.plan.warnings.push('请核对场景库和各段对应地点，缺图可上传或选择仅按描述')
+   }
  }
  // Only expire abandoned link previews. Never remove uploaded media or project assets.
  function expirePreviews(){
@@ -115,7 +172,7 @@ export function createDrama(c){
    p.phase='分析中'
    queue(p,async()=>{
      if(p.source){
-       const k=sha(p.owner+db.files[p.source].hash+(p.extract?'voice-v1':'v1'))
+       const k=sha(p.owner+db.files[p.source].hash+(p.roomMode?'rooms-v1':'')+(p.extract?'voice-v1':'v1'))
        stage(p,db.cache[k]?'复用原片分析':'解析原片、识别台词与镜头')
        if(!db.cache[k]){
          const a=await ops.analyze(p.source,p.extract)
@@ -128,6 +185,10 @@ export function createDrama(c){
      // Accept old saved drafts only if valid. A failed retry must not reuse a rejected draft.
      function acceptDraft(draft){
        try{
+         if(p.roomMode&&!p.rooms){
+           p.rooms=catalog(p,draft)
+           if(p.scene)Object.assign(p.rooms[0],{image:p.scene,manual:true,message:'已指定主场景'})
+         }
          if(p.adaptive&&!draft.layout)draft=arrange(p,draft)
          if(p.quality&&!p.adaptive){
            const copy=structuredClone(draft)
@@ -137,7 +198,7 @@ export function createDrama(c){
          p.cast=String(draft.cast||'')
          p.plan=plan;p.draft=draft;delete p.planError
        }catch(e){
-         delete p.draft;delete p.plan;p.planError=msg(e)
+         delete p.draft;delete p.plan;delete p.rooms;delete p.roomReview;p.planError=msg(e)
          throw e
        }
      }
@@ -165,9 +226,10 @@ export function createDrama(c){
          }
          p.actors=people
        }
-       if(!p.scene)p.scene=await image(p,'scene','按以下设定生成主要场景单张实拍空镜，禁止人物、文字、商品、分屏。'+p.cast)
+       if(!p.roomMode&&!p.scene)p.scene=await image(p,'scene','按以下设定生成主要场景单张实拍空镜，禁止人物、文字、商品、分屏。'+p.cast)
        p.plan=validate(p,draft)
      }
+     if(p.roomMode)await buildRooms(p)
      if(p.extract){
        stage(p,'匹配角色音色')
        p.samples??=[]
@@ -206,6 +268,10 @@ export function createDrama(c){
  function enqueue(p,indices){
    check(!uncertain(p)&&!p.clips.some(stoppedHD),'请先处理本项目中未确认的分段或增强任务')
    check(p.res!=='480p'||c.mock||c.keys?.mediakitApiKey,'缺少 MediaKit 增强配置，尚未生成')
+   if(p.roomMode)for(const i of indices){
+     const r=p.rooms.find(r=>r.id===p.plan.groups[i].room)
+     check(r&&(r.image||r.skip),'请先处理第'+(i+1)+'段的场景图')
+   }
    const refs=indices.map(i=>prepare(p,p.plan.groups[i]))
    indices.forEach((i,j)=>Object.assign(p.clips[i],{status:'排队',retries:0,retryAt:0,lookupAt:0,attempt:uid(),ref:refs[j],task:'',issue:''}))
    p.phase='分段生成';p.delivery=null;save()
@@ -597,7 +663,7 @@ export function createDrama(c){
         check(c.base?.startsWith('https://'),'请先配置平台 PUBLIC_BASE_URL')
         check(c.keys?.arkApiKey && c.keys.deepseekApiKey,'缺少豆包或 DeepSeek 配置，未提交分析')
         check(b.kind!=='video'||c.keys.mediakitApiKey,'缺少人声分离配置')
-        check(!b.art||c.keys.gptImageApiKey,'缺少参考图生成配置')
+        check(!(b.art||b.kind==='video'&&['auto','free'].includes(b.roomMode))||c.keys.gptImageApiKey,'缺少参考图生成配置')
         if(b.provider!=='la')check(({relay:c.keys.gptImageApiKey,wan:c.keys.dashscopeApiKey,seed:c.keys.seedanceApiKey})[b.provider],'所选视频渠道未配置')
       }
       check(b.product?.trim()&&owns(owner,b.productImage),'缺少商品或图片')
@@ -625,6 +691,11 @@ export function createDrama(c){
       }
       const p={quality:b.quality===true,repair:b.quality===true&&b.repair===true,owner,id:uid(),actors,views,rev:0,rows:[],created:Date.now(),timing:{steps:[]}}
       for(const key of ['product','category','productImage','facts','tip','kind','scene','bgm','provider','ratio','res'])p[key]=String(b[key]||'')
+      if(p.kind==='video'&&p.quality&&['auto','manual','free'].includes(b.roomMode)){
+        p.roomMode=b.roomMode
+        if(p.roomMode==='free')p.scene=''
+        if(p.roomMode==='manual')check(p.scene,'请上传指定的主场景图片')
+      }
       p.defaultVoice=!actors.length&&b.defaultVoice==='source'?'source':'free'
       p.extract=p.defaultVoice==='source'||actors.some(a=>a.voiceMode==='source')
       if(p.provider==='la'&&!c.mock){
@@ -669,7 +740,29 @@ export function createDrama(c){
     if((op==='bind'||op==='confirmFailed')&&x&&recover(p,x)){
       save();throw Error('已找到原任务，正在查询，请刷新')
     }
-    if(op==='halt'&&p.clips?.some(x=>x.status==='排队')){
+    if(op==='room'){
+      const r=Number.isInteger(b.roomIndex)&&p.rooms?.[b.roomIndex]
+      check(r&&p.clips?.every(c=>c.status==='待生成')&&p.phase==='待审稿','请在视频生成前处理场景')
+      if(b.file){
+        check(owns(owner,b.file)&&/\.(jpg|webp|png)$/.test(b.file),'请上传本设备的场景图片')
+        Object.assign(r,{image:b.file,manual:true,generated:false,message:'手动替换',skip:false})
+        delete r.error
+      }else if(b.skip===true){
+        delete r.image;delete r.error
+        Object.assign(r,{manual:false,generated:false,skip:true,message:'仅按分镜描述'})
+      }else{
+        check(p.roomMode!=='manual','手动模式请上传图片')
+        check(p.roomMode!=='auto'||r.times.length,'请上传该地点的参考图')
+        if(b.resume)check(r.job?.remote&&!r.job.id,'无可恢复的场景任务')
+        else{check(b.confirmed===true,'请确认单张生成费用');delete r.job}
+        queue(p,async()=>{
+          try{await makeRoom(p,r)}catch(e){r.error=msg(e)}
+        })
+      }
+      if(!p.roomReview&&p.plan.groups.every(g=>p.rooms.some(r=>r.id===g.room&&(r.image||r.skip))))
+        p.plan.warnings=p.plan.warnings.filter(s=>!s.startsWith('请核对场景库'))
+      delete p.reviewHash;p.auto=false
+    }else if(op==='halt'&&p.clips?.some(x=>x.status==='排队')){
       hold(p)
     }else if(op==='retryAnalysis'&&p.phase==='分析中断')launch(p)
     else if(op==='save'&&p.plan){

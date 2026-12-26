@@ -35,9 +35,9 @@ export function context(p,g){
  const groups=p.plan?.groups||[],index=groups.indexOf(g)
  const prev=groups[index-1],next=groups[index+1]
  return [
-  places[scene(g)]||'主场景，保持人物、机位、光线与背景一致',
-  prev&&prev.at==null&&scene(prev)===scene(g)?'承接上一段结束状态，不重复已完成的动作：'+prev.end:'',
-  next&&next.at==null&&scene(next)===scene(g)?'收尾衔接下一段开场，保留左右手、朝向与商品位置：'+next.start:'',
+  p.roomMode?'':places[scene(g)]||'主场景，保持人物、机位、光线与背景一致',
+  prev&&prev.at==null&&prev.room===g.room&&scene(prev)===scene(g)?'承接上一段结束状态，不重复已完成的动作：'+prev.end:'',
+  next&&next.at==null&&next.room===g.room&&scene(next)===scene(g)?'收尾衔接下一段开场，保留左右手、朝向与商品位置：'+next.start:'',
   '同一角色无论出镜或画外音，年龄感、声线、音量、语速和口音不变。语句完整，自然换气，最后一句提前0.4秒说完，留安静尾帧。'
  ].filter(Boolean)
 }

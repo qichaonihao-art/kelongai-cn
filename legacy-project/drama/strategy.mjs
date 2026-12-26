@@ -29,13 +29,13 @@ function combine(p,groups,max,inserts){
   for(let j=i;j<groups.length;j++){
    const seconds=times[j+1]-times[i]
    shots.push(...groups[j].shots)
-   if(p.quality&&scene(groups[i])!==scene(groups[j]))break
+   if(p.quality&&(scene(groups[i])!==scene(groups[j])||groups[i].room!==groups[j].room))break
    if(seconds>max||shots.length>4)break
    if(p.allowedSeconds&&!p.allowedSeconds.includes(seconds))continue
    const score=best[i].score+20+Math.max(0,Math.min(max,12)-seconds)*.4-
     (j+1===groups.length?0:boundaryScore(p,groups[j],times[j+1],inserts,scale))
    if(!best[j+1]||score<best[j+1].score)best[j+1]={score,groups:[...best[i].groups,
-    {seconds,...(p.quality?{scene:scene(groups[i])}:{}),start:groups[i].start,end:groups[j].end,shots:[...shots]}]}
+    {seconds,...(p.quality?{scene:scene(groups[i]),...(p.roomMode?{room:groups[i].room}:{})}:{}),start:groups[i].start,end:groups[j].end,shots:[...shots]}]}
   }
  }
  return best[groups.length]?.groups||groups
@@ -63,7 +63,7 @@ export function arrange(p,draft){
  const mainCount=groups.length
  for(const x of inserts){
   if(typeof x.action!=='string'||!x.action.trim())throw Error('辅助镜头缺少动作')
-  groups.push({at:x.at,seconds:x.seconds,start:'按参考图构图',end:'完成展示',shots:[{seconds:x.seconds,lines:[],speaker:'',text:'',action:x.action}]})
+  groups.push({...(p.roomMode?{room:x.room}:{}),at:x.at,seconds:x.seconds,start:'按参考图构图',end:'完成展示',shots:[{seconds:x.seconds,lines:[],speaker:'',text:'',action:x.action}]})
  }
  return {...draft,groups,layout:{style,label:styles[style],max,mainCount,notes,reason:String(draft.reason||'').slice(0,150)}}
 }
