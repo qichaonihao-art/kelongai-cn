@@ -1140,7 +1140,33 @@ function save(){
    await api('save',body)
  })
 }
-async function play(id,el){try{const u=URL.createObjectURL(await api('file?id='+id));urls.push(u);const v=document.createElement(/\.(wav|mp3|m4a)$/.test(id)?'audio':'video');v.controls=true;const close=document.createElement('button');close.textContent='关闭预览';close.onclick=()=>{v.pause();v.replaceWith(el);close.remove();URL.revokeObjectURL(u)};el.replaceWith(v,close);v.src=u;v.play().catch(()=>{})}catch(e){alert(e.message)}}
+async function play(id,el){
+ const video=id.endsWith('.mp4'),v=document.createElement(video?'video':'audio')
+ const close=document.createElement('button')
+ let blob='',closed=false
+ v.controls=true
+ close.textContent='关闭预览'
+ close.onclick=()=>{
+   closed=true;v.onerror=null;v.pause();v.removeAttribute('src');v.load()
+   v.replaceWith(el);close.remove()
+   if(blob)URL.revokeObjectURL(blob)
+ }
+ el.replaceWith(v,close)
+ async function fallback(){
+   v.onerror=null
+   try{
+     const data=await api('file?id='+id)
+     if(closed||!v.isConnected)return
+     blob=URL.createObjectURL(data);urls.push(blob);v.src=blob
+     v.play().catch(()=>{})
+   }catch(e){if(!closed){close.click();alert(e.message)}}
+ }
+ const fast=video&&await api('fast?id='+id).catch(()=>null)
+ if(closed||!v.isConnected)return
+ if(!fast?.url?.startsWith('https://'))return fallback()
+ v.onerror=fallback;v.src=fast.url;v.play().catch(()=>{})
+}
+
 function draw(poll=false){
  const open=poll&&document.querySelector('details[open]')
  $('detail').classList.toggle('poll',poll)

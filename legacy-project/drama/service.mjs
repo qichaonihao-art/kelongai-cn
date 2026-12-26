@@ -1,3 +1,4 @@
+import {dramaTransfer} from './transfer.mjs'
 import {expandLines} from './line-order.mjs'
 import {catalog,frames,cleanPrompt,still} from './scenes.mjs'
 import {identity,fitSpeech} from './continuity.mjs'
@@ -46,6 +47,7 @@ export function createDrama(c){
  const taking=new Set()
  const pins=new Map()
  const path=id=>{check(asset.test(id),'无效文件');return join(root,id)}
+ const transfer=dramaTransfer({db,path,save,disabled:c.mock})
  function publish(id){
    check(c.base?.startsWith('https://'),'缺少 PUBLIC_BASE_URL')
    const pin=uid();pins.set(pin,{id,expires:Date.now()+3600000})
@@ -181,7 +183,7 @@ export function createDrama(c){
    }
    if(changed)save()
  }
- if(!c.mock)setInterval(()=>{try{expirePreviews();cleanupDelivered()}catch(e){console.warn('剧情预览清理失败',msg(e))}},3600000).unref()
+ if(!c.mock)setInterval(()=>{try{expirePreviews();cleanupDelivered();void transfer.cleanup()}catch(e){console.warn('剧情预览清理失败',msg(e))}},3600000).unref()
  const leases=new Map()
  const stages=new Map()
  function stage(p,label){
@@ -364,6 +366,7 @@ export function createDrama(c){
      const v=clip.versions[clip.selected]
      check(p.res!=='480p'||v?.enhanced===true,'必须先完成 1080P 增强')
      check(v&&Array.isArray(v.rows)&&(!v.warning||v.accepted),'请检查各段台词与版本')
+     if(v.enhanced)transfer.warm(v.id)
      return {id:v.id,rows:v.customRows||v.rows,edits:!v.customRows&&v.applyEdits?v.edits:[],seconds:v.seconds}
    })
    const count=p.plan.layout?.mainCount??parts.length
@@ -461,6 +464,7 @@ export function createDrama(c){
      const source=clip.enhance?.source
      if(enhanced){v.enhanced=true;v.enhanceTask=clip.enhance.task;delete clip.enhance}
      clip.selected=clip.versions.push(v)-1;clip.status='核对中';save()
+     if(v.enhanced)transfer.warm(id)
      if(source){try{rmSync(path(source),{force:true})}catch{}}
      await inspect(p,g,clip,v)
      clip.status='已完成'
@@ -637,6 +641,12 @@ export function createDrama(c){
       const id=url.searchParams.get('id')
       check(owns(owner,id),'素材不可用')
       return await poster(id,res)
+    }
+    if(op==='fast'&&req.method==='GET'){
+      const id=url.searchParams.get('id')
+      check(owns(owner,id),'文件不可用')
+      const enhanced=list.some(p=>p.clips?.some(x=>x.versions?.some(v=>v.id===id&&v.enhanced===true)))
+      return json(enhanced?await transfer.link(id):{})
     }
     if(op==='file'){const id=url.searchParams.get('id');check(owns(owner,id),'文件不可用');return preview(res,id)}
     if(op==='list')return json(list.map(p=>({...p,dramaVoices:undefined,enrolling:undefined,serverNow:Date.now(),currentStep:stepFor(p,stages.get(p.id)),stage:stages.get(p.id),working:pending.has(p.id),delivery:p.delivery?{state:p.delivery.state,result:p.delivery.result}:null})))
