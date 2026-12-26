@@ -1,3 +1,4 @@
+import {expandLines} from './line-order.mjs'
 import {catalog,frames,cleanPrompt} from './scenes.mjs'
 import {identity,fitSpeech} from './continuity.mjs'
 import {deviation} from './voice-check.mjs'
@@ -210,6 +211,7 @@ export function createDrama(c){
      // Accept old saved drafts only if valid. A failed retry must not reuse a rejected draft.
      function acceptDraft(draft){
        try{
+         draft=expandLines(p,draft)
          if(p.roomMode&&!p.rooms){
            p.rooms=catalog(p,draft)
            if(p.scene)Object.assign(p.rooms[0],{image:p.scene,manual:true,message:'已指定主场景'})

@@ -65,7 +65,9 @@ test('分镜校验失败后仅重跑分镜，旧版本错误草稿也能恢复',
  const a=setup(t,{analyze:async()=>{analysis++;return {rows:['甲','乙','丙','丁'].map(text=>({text}))}},plan:p=>{
    if(++plans===1)return {groups:draft().groups.slice(0,1)}
    assert.match(p.planError,/遗漏/)
-   return draft()
+   const next=draft()
+   next.groups.forEach(({shots:[shot]},i)=>{delete shot.lines;shot.endLine=i})
+   return next
  }})
  const source=(await a.call('upload?ext=mp4',Buffer.from('0000ftypisom'))).id
  await a.create('a','wan',{kind:'video',source,auto:false})
@@ -87,7 +89,7 @@ test('商品图与学习资料只读一次，错误信息进入修正提示',asy
    return Response.json({choices:[{message:{content:b.model==='vision'?'摆件':'{}'}}]})
  })
  const ops=providers({keys:{deepseekApiKey:'test',arkApiKey:'test'},vision:'vision',deep:'https://mock.invalid',learn:()=>{learning++;return 'example'}},dir,id=>join(dir,id),()=>assert.fail('识别商品无需外链'))
- const p={actors:[],productImage:'test.ppm'}
+ const p={kind:'video',rows:[{text:'摆件'}],actors:[],productImage:'test.ppm'}
  await ops.plan(p);p.planError='原句有遗漏';await ops.plan(p)
  assert.deepEqual([vision,learning,plans],[1,1,2])
 })
