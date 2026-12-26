@@ -25357,6 +25357,7 @@ const server = createServer(async (req, res) => {
     try {
       dramaInstance ||= import('./drama/service.mjs').then(({createDrama}) => createDrama({
         root:RUNTIME_STATE_DIR, base:getConfiguredPublicBaseUrl(), keys:SERVER_CONFIG,
+        lookupDramaTask:attempt=>getCollectionDb().prepare('SELECT task_id FROM apimart_wan_admissions WHERE owner=?').get('drama:'+attempt)?.task_id,
         relayRuntime:apimartWanRuntime, relayBase:APIMART_API_BASE_URL, lite:DEFAULT_DOUBAO_LITE_MODEL,
         nano:requestNanoImage, mediaBase:MEDIAKIT_API_BASE_URL, deep:DEEPSEEK_API_BASE_URL, wan:DASHSCOPE_VIDEO_BASE_URL,
         asr:transcribeAudioWithVolcWordTimestamps, vision:DEFAULT_DOUBAO_MULTIMODAL_MODEL,

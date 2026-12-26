@@ -128,6 +128,8 @@ $('newForm').onsubmit=e=>{e.preventDefault();if(!token)return bind()
 const btn=(label,act)=>'<button class="'+(['交付轻剪','试前两段','仅纠正字幕'].includes(label)?'blue':'')+'" onclick="'+act+'">'+label+'</button>'
 function send(op,b={},paid=false){
  if(dirty&&op==='redo'&&[...changed].some(i=>i!==b.index))return alert('还有其他分段未保存，请先处理其他分段，以免修改丢失。')
+ if(['generate','redo'].includes(op)&&p.clips.some(x=>['结果未知','查询暂停'].includes(x.status)))return alert('请先核对本项目的原任务，不会自动重发。')
+ if(op==='generate'&&p.clips.some(x=>x.status==='待核对'))return alert('请先处理待核对的语音。')
  if(op==='deliver'){
  const n=p.clips.findIndex(x=>x.versions[x.selected]?.warning&&!x.versions[x.selected].accepted)
  if(n>=0){$('detail').querySelectorAll('article')[n]?.scrollIntoView({block:'center'});$('msg').textContent='请先试听第 '+(n+1)+' 段并确认字幕';return}
@@ -152,8 +154,9 @@ function draw(poll=false){
  const clean=p.clips?.every(x=>x.status==='待生成')
  let html='<section><h3>'+esc(p.product)+'　·　'+esc(p.phase)+'</h3><p>'+esc(p.tip)+'</p><div class=warn>'+esc(p.error)+'</div>'
  if(p.phase==='分析中')html+='<p>正在分析参考内容并规划分镜，可稍后回到此项目。</p>'
- if(p.phase==='分析中断')html+=btn('重新分析','send(\'retryAnalysis\',{},true)')
+ if(p.phase==='分析中断')html+=btn(p.planError?'重新生成分镜':'重新分析','send(\'retryAnalysis\',{},true)')
  if(p.plan&&p.clips){
+ if(p.phase==='已暂停')html+='<p class=warn>后续提交已暂停。已受理的任务继续查询，请核对异常分段后手动继续。</p>'
  if(p.phase==='等待轻剪')html+='<p>请在已绑定的电脑打开轻剪的「剧情剪辑」，等待接单。</p>'
  if(p.phase==='合成中')html+='<p>轻剪正在本机下载并合成视频。</p>'
  if(p.phase==='已交付')html+='<p>已保存至本机。在轻剪的「剧情剪辑」中点击「打开成片目录」。</p>'
@@ -181,7 +184,7 @@ function draw(poll=false){
   if(v.edits?.length&&!v.applyEdits)s+=btn('已试听，仅纠正字幕',accept(true))
  }}
  if(['已完成','失败','待核对'].includes(x.status))s+=btn('按当前编辑重做本段',"send('redo',{index:"+i+",group:edit("+i+")},true)")
- if(x.status==='查询暂停')s+=btn('仅恢复查询',"send('resume',"+k+")")
+ if(x.status==='查询暂停')s+=(x.retryAt?'<p>稍后自动核对原任务，不会重新提交。</p>':'')+btn('仅恢复查询',"send('resume',"+k+")")
  if(x.status==='待核对')s+=btn('重试语音核对',"send('inspect',"+k+",true)")
  if(x.status==='结果未知')s+=btn('已核实未受理',"if(confirm('仅在供应商后台确认没有受理、没有扣费时继续。不会自动重发。'))send('confirmFailed',{index:"+i+",confirmed:true})")+
  btn('绑定已确认的供应商任务',"send('bind',{index:"+i+",task:prompt('原任务ID')})")
@@ -191,5 +194,5 @@ function draw(poll=false){
  $('detail').innerHTML=html+'</section>';if(open&&document.querySelector('details'))document.querySelector('details').open=true
 }
 toggle();refresh()
-setInterval(()=>{if(p&&!dirty&&!sending&&(p.working||['分析中','等待轻剪','合成中'].includes(p.phase)||p.clips?.some(x=>['排队','提交中','生成中','核对中'].includes(x.status)))&&!document.querySelector('video')&&!document.activeElement.matches('input,textarea'))refresh(true)},6500)
+setInterval(()=>{if(p&&!dirty&&!sending&&(p.working||['分析中','等待轻剪','合成中'].includes(p.phase)||p.clips?.some(x=>['排队','提交中','生成中','核对中'].includes(x.status)||x.status==='查询暂停'&&x.retryAt||x.status==='结果未知'&&p.provider==='relay'))&&!document.querySelector('video')&&!document.activeElement.matches('input,textarea'))refresh(true)},6500)
 </script></html>

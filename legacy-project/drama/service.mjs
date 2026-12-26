@@ -78,9 +78,27 @@ export function createDrama(c){
        }
        Object.assign(p,db.cache[k])
      }
-     const draft=p.draft||=await ops.plan(p)
-     p.cast=String(draft.cast||'')
-     p.plan=validate(p,draft)
+     // Accept old saved drafts only if valid. A failed retry must not reuse a rejected draft.
+     function acceptDraft(draft){
+       try{
+         const plan=validate(p,draft)
+         p.cast=String(draft.cast||'')
+         p.plan=plan;p.draft=draft;delete p.planError
+       }catch(e){
+         delete p.draft;delete p.plan;p.planError=msg(e)
+         throw e
+       }
+     }
+     if(p.draft){try{acceptDraft(p.draft)}catch{/* This retry replaces the invalid legacy draft. */}}
+     if(!p.draft){
+       let next
+       try{next=await ops.plan(p)}catch(e){
+         if(e instanceof SyntaxError)p.planError='输出不是有效 JSON，请检查格式与结尾是否完整'
+         throw e
+       }
+       acceptDraft(next)
+     }
+     const draft=p.draft
      if(p.art){
        if(!p.actors.length){
          const names=[...new Set(p.plan.groups.flatMap(g=>g.shots.filter(s=>s.text&&s.speaker!=='旁白').map(s=>s.speaker)))]
@@ -101,9 +119,22 @@ export function createDrama(c){
      if(p.auto&&!p.plan.warnings.length)enqueue(p,p.clips.map((_,i)=>i))
    })
  }
+ const uncertain=p=>p.clips?.some(x=>['结果未知','查询暂停'].includes(x.status))
+ const blocked=p=>uncertain(p)||p.clips?.some(x=>x.status==='待核对')
+ function hold(p){
+   p.auto=false
+   p.phase='已暂停'
+   for(const x of p.clips){
+     if(x.status==='排队'){
+       x.status=x.versions.length?'失败':'待生成'
+       x.issue='未提交，需手动继续'
+     }
+   }
+ }
  function enqueue(p,indices){
+   check(!uncertain(p),'请先处理本项目中未确认的分段')
    const refs=indices.map(i=>prepare(p,p.plan.groups[i]))
-   indices.forEach((i,j)=>Object.assign(p.clips[i],{status:'排队',attempt:uid(),ref:refs[j],task:'',issue:''}))
+   indices.forEach((i,j)=>Object.assign(p.clips[i],{status:'排队',retries:0,retryAt:0,lookupAt:0,attempt:uid(),ref:refs[j],task:'',issue:''}))
    p.phase='分段生成';p.delivery=null;save()
  }
  async function inspect(p,g,clip,v){
@@ -124,6 +155,7 @@ export function createDrama(c){
  async function processOne(p,i){
    const clip=p.clips[i],g=p.plan.groups[i]
    busy.add(clip)
+   let partial
    try{
      if(clip.status==='排队'){
        try{reserve()}catch(e){clip.status='失败';clip.issue=msg(e);return}
@@ -136,8 +168,8 @@ export function createDrama(c){
      const result=await ops.poll(p,clip.task)
      clip.issue=''
      if(['failed','error','cancelled','canceled','expired'].includes(result.status)){clip.status='失败';return}
-     if(!result.url){check(['queued','pending','running','in_queue','processing','submitted','waiting'].includes(result.status),'未获得有效结果，暂停查询');return}
-     reserve();const id=uid()+'.mp4'
+     if(!result.url){check(['queued','pending','running','in_queue','processing','submitted','waiting'].includes(result.status),'未获得有效结果，暂停查询');clip.retries=0;clip.retryAt=0;return}
+     reserve();const id=uid()+'.mp4';partial=path(id)
      if(c.mock)await ops.download(result.url,path(id))
      else{
        check(new URL(result.url).protocol==='https:','不支持的结果地址')
@@ -147,36 +179,83 @@ export function createDrama(c){
      }
      const seconds=await probe(path(id))
      check(seconds>0,'成片不可读取')
-     db.files[id]={owner:p.owner}
+     db.files[id]={owner:p.owner};partial=null;clip.retryAt=0;clip.retries=0
      const v={id,seconds,task:clip.task,group:structuredClone(g),ref:clip.ref}
      clip.selected=clip.versions.push(v)-1;clip.status='核对中';save()
      await inspect(p,g,clip,v)
      clip.status='已完成'
      if(p.auto&&p.clips.every(x=>x.status==='已完成')&&p.clips.every(x=>!x.versions[x.selected].warning))deliver(p)
    }catch(e){
+     if(partial){try{rmSync(partial,{force:true})}catch{}}
      clip.issue=msg(e)
-     if(clip.status==='提交中'&&e.apimartCapacity){clip.status='排队';return}
+     if(clip.status==='提交中'&&e.apimartCapacity){
+       clip.status=p.phase==='已暂停'?(clip.versions.length?'失败':'待生成'):'排队'
+       return
+     }
      if(clip.status==='提交中'&&(e.beforeSend||e.rejected)){clip.status='失败';return}
      clip.status=clip.status==='提交中'?'结果未知':clip.status==='核对中'?'待核对':'查询暂停'
-   }finally{busy.delete(clip);save()}
+     if(clip.status==='查询暂停'&&clip.task){
+       clip.retries=(clip.retries||0)+1
+       clip.retryAt=clip.retries<=3?Date.now()+15000*2**(clip.retries-1):0
+     }
+   }finally{
+     if(['结果未知','查询暂停','失败','待核对'].includes(clip.status))hold(p)
+     busy.delete(clip);save()
+   }
  }
  for(const p of db.projects){
    if(p.phase==='分析中')p.phase='分析中断'
    for(const x of p.clips||[]){
      if(x.status==='提交中')x.status='结果未知'
      if(x.status==='核对中')x.status='待核对'
+     if(x.status==='查询暂停'&&x.task&&x.retryAt==null)x.retryAt=Date.now()+15000
    }
+   if(uncertain(p)||(p.clips?.some(x=>x.status==='排队')&&p.clips.some(x=>['待核对','失败'].includes(x.status))))hold(p)
  }
+ // Recover only a recorded task belonging to this exact attempt, never a new POST.
+ function recover(p,x){
+   if(x.status!=='结果未知'||p.provider!=='relay'||!c.lookupDramaTask||!x.attempt)return false
+   let id
+   try{id=c.lookupDramaTask(x.attempt)}catch{return false}
+   if(typeof id!=='string'||!/^[-a-zA-Z0-9_]+$/.test(id))return false
+   x.task=id;x.status='生成中';x.issue='已找回原任务，正在核对';x.retries=0
+   return true
+ }
+ const polled=new WeakMap()
+ let order=0
  function tick(){
    for(const [k,v] of pins)if(v.expires<Date.now())pins.delete(k)
    const all=db.projects.flatMap(p=>(p.clips||[]).map((x,i)=>({x,p,i})))
-   let free=2-all.filter(({x})=>['提交中','生成中','查询暂停','结果未知','核对中'].includes(x.status)).length
-   for(const {x,p,i} of all){
-     if(busy.has(x)||pending.has(p.id))continue
-     if(x.status==='生成中'||(x.status==='排队'&&free>0&&!c.busy?.())){
-       if(x.status==='排队')free--
-       void processOne(p,i).catch(e=>console.warn('剧情任务存储失败',msg(e)))
+   // Keep two local active workers. Uncertain remote orders hold only their own provider's quota.
+   const used=new Map()
+   let free=2,updated=false
+   for(const {x,p} of all){
+     if(busy.has(x)||['提交中','生成中','核对中'].includes(x.status))free--
+     if(p.provider==='relay'&&x.status==='结果未知'&&!busy.has(x)&&(x.lookupAt||0)<=Date.now()){
+       x.lookupAt=Date.now()+60000
+       if(recover(p,x)){updated=true;free--}
      }
+     if(['提交中','生成中','查询暂停','结果未知'].includes(x.status))used.set(p.provider,(used.get(p.provider)||0)+1)
+   }
+   if(updated)save()
+   const queries=all.filter(({x})=>x.status==='生成中'||(x.status==='查询暂停'&&x.task&&x.retryAt&&Date.now()>=x.retryAt))
+   queries.sort((a,b)=>(polled.get(a.x)||0)-(polled.get(b.x)||0))
+   for(const {x,p,i} of queries){
+     if(busy.size>=2)break
+     if(busy.has(x)||pending.has(p.id))continue
+     if(x.status==='查询暂停'&&x.task&&x.retryAt&&Date.now()>=x.retryAt){
+       x.status='生成中';x.retryAt=0;free--
+     }
+     polled.set(x,++order)
+     if(x.status==='生成中')void processOne(p,i).catch(e=>console.warn('剧情查询失败',msg(e)))
+   }
+   for(const {x,p,i} of all){
+     if(free<=0||busy.size>=2||c.busy?.())break
+     if(x.status!=='排队'||pending.has(p.id)||p.phase==='已暂停'||uncertain(p))continue
+     const count=used.get(p.provider)||0
+     if(count>=2)continue
+     used.set(p.provider,count+1);free--
+     void processOne(p,i).catch(e=>console.warn('剧情任务存储失败',msg(e)))
    }
  }
  if(!c.mock)setInterval(()=>{try{tick()}catch(e){console.warn('剧情队列暂停',msg(e))}},8000).unref()
@@ -274,9 +353,11 @@ export function createDrama(c){
     }
     check(!pending.has(p.id)&&d?.state!=='合成中'&&b.rev===p.rev,'任务处理中或版本已更新，请刷新')
     const i=b.index,x=p.clips?.[i]
-    if(op==='halt'&&p.clips){
-      p.auto=false
-      for(const x of p.clips)if(x.status==='排队')x.status=x.versions.length?'失败':'待生成'
+    if((op==='bind'||op==='confirmFailed')&&x&&recover(p,x)){
+      save();throw Error('已找到原任务，正在查询，请刷新')
+    }
+    if(op==='halt'&&p.clips?.some(x=>x.status==='排队')){
+      hold(p)
     }else if(op==='retryAnalysis'&&p.phase==='分析中断')launch(p)
     else if(op==='save'&&p.plan){
       check(p.clips.some(x=>x.status==='待生成'),'已生成段请使用单段重做')
@@ -285,10 +366,11 @@ export function createDrama(c){
       check(p.clips.every((x,i)=>x.status==='待生成'||JSON.stringify(draft.groups[i])===JSON.stringify(p.plan.groups[i])),'已生成段有改动，请选择该段重做，或先刷新')
       p.plan=draft
     }else if(op==='generate'){
-      check(!list.some(item=>item.clips?.some(x=>x.status==='结果未知')),'请先核对当前设备上未确认的付费任务')
+      check(!blocked(p),'请先核对当前项目的异常分段')
       const indices=p.clips.map((_,i)=>i).filter(i=>p.clips[i].status==='待生成').slice(0,b.trial?2:24)
       check(indices.length,'无待生成分段');enqueue(p,indices)
     }else if(op==='redo'&&x&&['已完成','失败','待核对'].includes(x.status)){
+      check(!uncertain(p),'请先核对原任务')
       const draft=structuredClone(p.plan)
       draft.groups[i]=b.group
       const checked=validate(p,draft,true);prepare(p,checked.groups[i])
