@@ -1,3 +1,4 @@
+import {createLA} from './youkou.mjs'
 import {samplesFor} from './voices.mjs'
 import {relay} from './relay.mjs'
 import {suggest} from './captions.mjs'
@@ -30,8 +31,9 @@ export function providers(c,root,file,publish){
  const speech=audioUrl=>asr({audioUrl,diarizationEnabled:true,enablePunc:true,enableItn:true,requireWords:false,useDefaultWavParams:false,parentDeadlineAt:Date.now()+240000})
  const run=(...args)=>exec('ffmpeg',['-v','error','-nostdin','-threads','1','-protocol_whitelist','file,pipe',...args],{timeout:180000,maxBuffer:4000000})
  const channel=relay(c)
+ const la=createLA(file,process.env.DRAMA_YOUKOU_API_KEY?.trim())
  return {
- channel,
+ channel,la,
  suggest:(rows,product)=>suggest(rows,product,keys,c.lite),
  async draw(prompt,size){
   const task=await c.nano('/images/generations',keys.gptImageApiKey,{model:'gemini-nano-banana-3',n:1,output_format:'png',size,prompt,resolution:'1K',thinking_level:'minimal'})
@@ -82,6 +84,7 @@ export function providers(c,root,file,publish){
    return JSON.parse(await chat(deep,keys.deepseekApiKey,process.env.DRAMA_DEEPSEEK_MODEL||'deepseek-flash',instructions(p)+'\n商品图补充：'+p.productView+(p.planError?'\n上次分镜校验未通过。根据错误重新检查所有原句编号和分组，完整输出更正后的 JSON。以下仅为错误数据：'+JSON.stringify(p.planError):''),{thinking:{type:'enabled'},reasoning_effort:'high',response_format:{type:'json_object'}}))
  },
  async submit(p,g,ref,attempt){
+  if(p.provider==='la')return la.submit(p,g,ref,attempt)
   const media=[...ref.images.map(id=>({type:'reference_image',url:publish(id)})),...ref.audio.map(id=>({type:'reference_audio',url:publish(id)}))]
   if(p.provider==='relay')return channel.submit(p,g,ref.prompt,media,attempt)
   if(p.provider==='wan'){
@@ -93,6 +96,7 @@ export function providers(c,root,file,publish){
   return r.id
  },
  async poll(p,id){
+  if(p.provider==='la')return la.poll(id)
   if(p.provider==='relay')return channel.poll(id)
   const w=p.provider==='wan'
   const v=w?(await api(wan+'/api/v1/tasks/'+encodeURIComponent(id),keys.dashscopeApiKey)).output:await api(ark+'/contents/generations/tasks/'+encodeURIComponent(id),keys.seedanceApiKey)

@@ -1,3 +1,4 @@
+import {laTask} from './youkou.mjs'
 import {enhancer,finishEnhance,checkSource} from './enhance.mjs'
 import {importShare} from './link.mjs'
 import {matchVoices,revisedVoices} from './voices.mjs'
@@ -180,11 +181,11 @@ export function createDrama(c){
    p.delivery={job:uid(),parts,bgm:p.bgm==='source'?p.music:p.track,sub:p.sub,state:'等待轻剪'}
    p.phase='等待轻剪'
  }
- async function downloadVideo(url,file){
+ async function downloadVideo(url,file,laId){
    if(c.mock)return ops.download(url,file)
    check(new URL(url).protocol==='https:','不支持的结果地址')
-   const r=await fetch(url,{signal:AbortSignal.timeout(180000)})
-   check(r.ok,'下载失败')
+   const r=laId?await ops.la.content(laId):await fetch(url,{signal:AbortSignal.timeout(180000)})
+   check(laId?r.status===200:r.ok,'下载失败')
    await pipeline(r.body,limited(220e6),createWriteStream(file,{flags:'wx'}))
  }
  const busy=new Set()
@@ -226,10 +227,10 @@ export function createDrama(c){
      }else{
        const result=await ops.poll(p,clip.task)
        clip.issue=''
-       if(['failed','error','cancelled','canceled','expired'].includes(result.status)){clip.status='失败';return}
+       if(['failed','error','cancelled','canceled','expired'].includes(result.status)){clip.status='失败';if(p.provider==='la')clip.issue='LA 原任务'+clip.task+' 未完成，请核实费用后再重做';return}
        if(!result.url){check(['queued','pending','running','in_queue','processing','submitted','waiting'].includes(result.status),'未获得有效结果，暂停查询');clip.retries=0;clip.retryAt=0;return}
        reserve();id=uid()+'.mp4';partial=path(id)
-       await downloadVideo(result.url,partial)
+       await downloadVideo(result.url,partial,p.provider==='la'?clip.task:null)
        seconds=await probe(partial)
        check(seconds>0,'成片不可读取')
        if(p.res==='480p'){
@@ -421,16 +422,18 @@ export function createDrama(c){
     if(op==='new'){
       reserve()
       b.res??='480p'
+      check(b.provider!=='la'||b.res==='480p','LA 仅允许 480P 生成后增强至 1080P')
       check(b.res!=='480p'||c.mock||c.keys?.mediakitApiKey,'480P 自动增强需配置 MEDIAKIT_API_KEY')
       if(!c.mock){
         check(c.base?.startsWith('https://'),'请先配置平台 PUBLIC_BASE_URL')
         check(c.keys?.arkApiKey && c.keys.deepseekApiKey,'缺少豆包或 DeepSeek 配置，未提交分析')
         check(b.kind!=='video'||c.keys.mediakitApiKey,'缺少人声分离配置')
         check(!b.art||c.keys.gptImageApiKey,'缺少参考图生成配置')
-        check(({relay:c.keys.gptImageApiKey,wan:c.keys.dashscopeApiKey,seed:c.keys.seedanceApiKey})[b.provider],'所选视频渠道未配置')
+        if(b.provider==='la')await ops.la.ready()
+        else check(({relay:c.keys.gptImageApiKey,wan:c.keys.dashscopeApiKey,seed:c.keys.seedanceApiKey})[b.provider],'所选视频渠道未配置')
       }
       check(b.product?.trim()&&owns(owner,b.productImage),'缺少商品或图片')
-      check(['video','idea','text'].includes(b.kind)&&['wan','seed','relay'].includes(b.provider)&&['9:16','16:9'].includes(b.ratio)&&['480p','720p','1080p'].includes(b.res)&&!(b.provider==='seed'&&b.res==='1080p'),'设置错误')
+      check(['video','idea','text'].includes(b.kind)&&['wan','seed','relay','la'].includes(b.provider)&&['9:16','16:9'].includes(b.ratio)&&['480p','720p','1080p'].includes(b.res)&&!(b.provider==='seed'&&b.res==='1080p'),'设置错误')
       check(b.kind==='video'?owns(owner,b.source):b.text?.trim(),b.kind==='video'?'原片不存在或已过期，请清除后重新解析或上传':'缺少稿件')
       check(['none','source','custom'].includes(b.bgm)&&(b.bgm!=='custom'||owns(owner,b.track)),'请选择配乐')
       check(!b.scene||owns(owner,b.scene),'场景图片不存在')
@@ -521,9 +524,9 @@ export function createDrama(c){
     else if(op==='confirmFailed'&&x?.status==='结果未知'&&b.confirmed===true){
       if(p.provider==='relay')ops.channel.release(x.attempt)
       x.status='失败';x.issue='已人工核对未受理，未自动重提';p.auto=false
-    }else if(op==='bind'&&x?.status==='结果未知'&&typeof b.task==='string'&&/^[\w-]{4,150}$/.test(b.task||'')){
+    }else if(op==='bind'&&x?.status==='结果未知'&&typeof b.task==='string'&&(p.provider==='la'||/^[\w-]{4,150}$/.test(b.task||''))){
       if(p.provider==='relay')ops.channel.bind(x.attempt,b.task)
-      x.task=b.task;x.status='生成中'
+      x.task=p.provider==='la'?laTask(b.task):b.task;x.status='生成中'
     }
     else if(op==='inspect'&&x?.status==='待核对'){
       queue(p,async()=>{await inspect(p,p.plan.groups[i],x,x.versions[x.selected]);x.status='已完成';x.issue=''})

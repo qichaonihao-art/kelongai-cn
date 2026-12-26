@@ -43,7 +43,7 @@ button,summary,select,input[type=file]{cursor:pointer}button,summary{font-weight
 <p>可在审稿时试听、调整角色音色。每段参考音频合计最多 15 秒，成片使用新生成的人声。提取不确定时暂停生成。</p>
 <label for=scene>固定场景 <small>选填</small></label><input id=scene type=file accept=".jpg,.jpeg,.png,.webp">
 <label><input type=checkbox id=art>用 Nano 3 补齐空人物库和场景图（最多 4 张，另计费）</label>
-<label for=provider>视频模型与规格</label><div class=row><select id=provider onchange="resolutionHint()"><option value=relay>第三方万相 3.0</option><option value=wan>官方万相 3.0</option><option value=seed>Seedance 2.5</option></select><select id=ratio aria-label="画面比例"><option>9:16</option><option>16:9</option></select><select id=res aria-label="生成分辨率" onchange="resolutionHint()"><option value=480p selected>480P → 增强至 1080P</option><option value=720p>720P 直出</option><option value=1080p>1080P 直出</option></select></div>
+<label for=provider>视频模型与规格</label><div class=row><select id=provider onchange="resolutionHint()"><option value=relay>第三方万相 3.0</option><option value=la>万相 3.0 · LA（480P）</option><option value=wan>官方万相 3.0</option><option value=seed>Seedance 2.5</option></select><select id=ratio aria-label="画面比例"><option>9:16</option><option>16:9</option></select><select id=res aria-label="生成分辨率" onchange="resolutionHint()"><option value=480p selected>480P → 增强至 1080P</option><option value=720p>720P 直出</option><option value=1080p>1080P 直出</option></select></div>
 <small id=resolutionHint></small>
 <label for=bgm>背景音乐</label><select id=bgm onchange="toggle()"><option value=source>沿用原片配乐</option><option value=none>无配乐</option><option value=custom>自选音乐</option></select><input id=music type=file aria-label="自选音乐" accept=".wav,.mp3,.m4a" style="display:none">
 <label><input type=checkbox id=sub checked>按实说内容生成字幕，差异处提供纠错建议</label>
@@ -89,8 +89,15 @@ $('pairForm').onsubmit=async e=>{
 }
 window.addEventListener('beforeunload',e=>{if(dirty||sending||loadingLink){e.preventDefault();e.returnValue=''}})
 function resolutionHint(){
- const seed=value('provider')==='seed'
- $('res').options[2].disabled=seed
+ const seed=value('provider')==='seed',la=value('provider')==='la'
+ $('res').disabled=la
+ $('res').options[1].disabled=la
+ $('res').options[2].disabled=seed||la
+ if(la){
+   $('res').value='480p'
+   $('resolutionHint').textContent='LA 固定 480P，逐段增强到 1080P。生成时上传所需图片和参考声音，不上传原视频。增强另计费。'
+   return
+ }
  if(seed&&value('res')==='1080p')$('res').value='480p'
  $('resolutionHint').textContent=value('res')==='480p'?'每段先生成 480P，再用 MediaKit 增强至 1080P。增强另计费，通过校验后才会交付轻剪。':'按所选分辨率直接生成，不进行画质增强。'
 }
@@ -219,7 +226,7 @@ function addActor(){
  $('cast').append(el);voiceFields()
 }
 $('newForm').onsubmit=e=>{e.preventDefault();if(!token)return bind()
- if(!value('facts')||!value('product'))return alert('请填写商品名称与实情');if(value('kind')!=='video'&&!value('text'))return alert('请填写参考内容');if(loadingLink)return;if(value('kind')==='video'&&!linked&&!$('src').files.length)return alert(value('shareText')?'请先点击「解析视频」':'请粘贴分享链接或上传参考视频');if(!libraryId&&!$('photo').files.length)return alert('请提供商品参考图');if(!confirm(($('auto').checked&&value('res')==='480p'?'每段 480P 生成后自动增强至 1080P，增强另计费。':'')+($('art').checked?'启用付费参考图，最多4张。':'')+($('auto').checked?'将调用付费分析及整片视频生成，上限 '+value('limit')+' 秒。确认按供应商计费？':'将调用付费分析模型。视频生成需另行确认。')))return
+ if(!value('facts')||!value('product'))return alert('请填写商品名称与实情');if(value('kind')!=='video'&&!value('text'))return alert('请填写参考内容');if(loadingLink)return;if(value('kind')==='video'&&!linked&&!$('src').files.length)return alert(value('shareText')?'请先点击「解析视频」':'请粘贴分享链接或上传参考视频');if(!libraryId&&!$('photo').files.length)return alert('请提供商品参考图');if(!confirm((value('provider')==='la'?'选择 LA 渠道，生成时会上传所需参考图和参考声音。':'')+($('auto').checked&&value('res')==='480p'?'每段 480P 生成后自动增强至 1080P，增强另计费。':'')+($('art').checked?'启用付费参考图，最多4张。':'')+($('auto').checked?'将调用付费分析及整片视频生成，上限 '+value('limit')+' 秒。确认按供应商计费？':'将调用付费分析模型。视频生成需另行确认。')))return
  run(async()=>{
  const b={art:$('art').checked,limit:+value('limit'),sub:$('sub').checked,auto:$('auto').checked,actors:[]}
  for(const k of ['kind','category','product','facts','text','tip','provider','res','ratio','bgm'])b[k]=value(k)
@@ -257,7 +264,7 @@ function send(op,b={},paid=false){
  if(dirty&&!['save','redo'].includes(op))return alert('请先保存修改或刷新放弃编辑');if(paid){
  const clips=op==='generate'?p.plan.groups.filter((g,i)=>p.clips[i].status==='待生成').slice(0,b.trial?2:24):op==='redo'?[b.group]:[]
  const summary=clips.length?(p.res==='480p'?'按 480P 生成，逐段增强至 1080P，增强另计费。':p.res+' 直出。')+'将生成 '+clips.length+' 段，共 '+clips.reduce((a,g)=>a+g.seconds,0)+' 秒。':''
- if(!confirm(summary+'本次操作会产生模型费用，确认提交？'))return
+ if(!confirm((clips.length&&p.provider==='la'?'将向 LA 上传分段参考图及声音。':'')+summary+'本次操作会产生模型费用，确认提交？'))return
 }run(()=>api(op,{...b,id:p.id,rev:p.rev}))}
 function edit(i){const g=structuredClone(p.plan.groups[i]);g.shots.forEach((s,j)=>{s.action=value('a'+i+'-'+j);s.text=value('t'+i+'-'+j);s.speaker=value('s'+i+'-'+j)});return g}
 function voiceReview(){
@@ -311,7 +318,7 @@ function draw(poll=false){
  const complete=p.clips.filter(x=>x.status==='已完成').length
  html+='<div class=row><progress value="'+complete+'" max="'+p.clips.length+'"></progress>已完成 '+complete+' / '+p.clips.length+' 段　'+(p.clips.some(x=>x.status==='结果未知')?'请先查供应商记录，系统不会自动重发':'')+'</div>'
 
- html+='<p>'+({relay:'第三方万相 3.0',wan:'官方万相 3.0',seed:'Seedance 2.5'}[p.provider])+' · '+p.ratio+' · '+(p.res==='480p'?'480P 生成 → 1080P 增强':p.res+' 直出')+' · '+p.plan.duration+' 秒　'+p.plan.groups.length+' 段</p><p class=warn>'+esc(p.plan.warnings.join(' / '))+'</p>'+esc(p.cast)
+ html+='<p>'+({la:'万相 3.0 · LA',relay:'第三方万相 3.0',wan:'官方万相 3.0',seed:'Seedance 2.5'}[p.provider])+' · '+p.ratio+' · '+(p.res==='480p'?'480P 生成 → 1080P 增强':p.res+' 直出')+' · '+p.plan.duration+' 秒　'+p.plan.groups.length+' 段</p><p class=warn>'+esc(p.plan.warnings.join(' / '))+'</p>'+esc(p.cast)
  html+='<div class=row>'+[{name:'商品',image:p.productImage},...p.actors,{name:'主场景',image:p.scene}].filter(a=>a.image).map(a=>btn(esc(a.name),"showPhoto('"+a.image+"',this)")).join('')+'</div>'
  if(p.source)html+=btn('原片',"play('"+p.source+"',this)")
  if(p.music)html+=btn('试听分离配乐',"play('"+p.music+"',this)")
