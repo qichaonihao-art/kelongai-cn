@@ -222,6 +222,28 @@ export function createDrama(c){
    await pipeline(r.body,limited(220e6),createWriteStream(file,{flags:'wx'}))
  }
  const busy=new Set()
+ // LA orders run remotely. Polling, downloads and local processing retain two workers.
+ const laSubmitting=new Set()
+ const laLimit=5
+ function fillLA(){
+   if(c.busy?.())return
+   const projects=db.projects.filter(p=>p.provider==='la'&&p.clips)
+   let slots=laLimit
+   for(const p of projects)for(const x of p.clips){
+     if(['提交中','生成中','查询暂停','结果未知'].includes(x.status))slots--
+   }
+   for(const p of projects){
+     if(slots<=0)break
+     if(pending.has(p.id)||p.phase==='已暂停'||uncertain(p))continue
+     for(const [i,x] of p.clips.entries()){
+       if(slots<=0||p.phase==='已暂停')break
+       if(x.status!=='排队'||busy.has(x))continue
+       slots--
+       laSubmitting.add(x)
+       void processOne(p,i).catch(e=>console.warn('剧情 LA 提交失败',msg(e)))
+     }
+   }
+ }
  async function processOne(p,i){
    const clip=p.clips[i],g=p.plan.groups[i]
    busy.add(clip)
@@ -295,7 +317,7 @@ export function createDrama(c){
        }
        return
      }
-     if(clip.status==='提交中'&&e.apimartCapacity){
+     if(clip.status==='提交中'&&(e.apimartCapacity||e.laCancelled)){
        clip.status=p.phase==='已暂停'?(clip.versions.length?'失败':'待生成'):'排队'
        return
      }
@@ -308,7 +330,8 @@ export function createDrama(c){
    }finally{
      const retryQuery=p.provider==='la'&&clip.status==='查询暂停'&&clip.retryAt
      if(!retryQuery&&(stoppedHD(clip)||['结果未知','查询暂停','失败','待核对'].includes(clip.status)))hold(p)
-     busy.delete(clip);save()
+     busy.delete(clip);laSubmitting.delete(clip);save()
+     if(!c.mock&&p.provider==='la'&&clip.status==='待增强')fillLA()
    }
  }
  for(const p of db.projects){
@@ -337,9 +360,11 @@ export function createDrama(c){
    const all=db.projects.flatMap(p=>(p.clips||[]).map((x,i)=>({x,p,i})))
    // Keep two local active workers. Uncertain remote orders hold only their own provider's quota.
    const used=new Map()
-   let free=2,updated=false
+   let free=2,hdFree=2,updated=false
+   const workersFull=()=>busy.size-laSubmitting.size>=2
    for(const {x,p} of all){
-     if(busy.has(x)||runningHD(x)||['提交中','生成中','核对中'].includes(x.status))free--
+     if(p.provider!=='la'&&(busy.has(x)||runningHD(x)||['提交中','生成中','核对中'].includes(x.status)))free--
+     if(x.status==='提交增强中'||x.status==='增强中'||(x.status==='待增强'&&busy.has(x)))hdFree--
      if(p.provider==='relay'&&x.status==='结果未知'&&!busy.has(x)&&(x.lookupAt||0)<=Date.now()){
        x.lookupAt=Date.now()+60000
        if(recover(p,x)){updated=true;free--}
@@ -350,22 +375,28 @@ export function createDrama(c){
    const queries=all.filter(({x})=>x.status==='生成中'||(runningHD(x)&&(!x.retryAt||Date.now()>=x.retryAt))||(x.status==='查询暂停'&&x.task&&x.retryAt&&Date.now()>=x.retryAt))
    queries.sort((a,b)=>(polled.get(a.x)||0)-(polled.get(b.x)||0))
    for(const {x,p,i} of queries){
-     if(busy.size>=2)break
+     if(workersFull())break
      if(busy.has(x)||pending.has(p.id))continue
+     if(x.status==='待增强'){
+       if(hdFree<=0)continue
+       hdFree--
+     }
      if(x.status==='查询暂停'&&x.task&&x.retryAt&&Date.now()>=x.retryAt){
-       x.status='生成中';x.retryAt=0;free--
+       x.status='生成中';x.retryAt=0;if(p.provider!=='la')free--
      }
      polled.set(x,++order)
      if(x.status==='生成中'||runningHD(x))void processOne(p,i).catch(e=>console.warn('剧情查询失败',msg(e)))
    }
    for(const {x,p,i} of all){
-     if(free<=0||busy.size>=2||c.busy?.())break
+     if(free<=0||workersFull()||c.busy?.())break
+     if(p.provider==='la')continue
      if(x.status!=='排队'||pending.has(p.id)||p.phase==='已暂停'||uncertain(p))continue
      const count=used.get(p.provider)||0
      if(count>=2)continue
      used.set(p.provider,count+1);free--
      void processOne(p,i).catch(e=>console.warn('剧情任务存储失败',msg(e)))
    }
+   fillLA()
  }
  if(!c.mock)setInterval(()=>{try{tick()}catch(e){console.warn('剧情队列暂停',msg(e))}},8000).unref()
  const owns=(owner,id)=>asset.test(id)&&db.files[id]?.owner===owner

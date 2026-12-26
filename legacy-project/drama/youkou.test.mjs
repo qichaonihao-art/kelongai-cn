@@ -36,7 +36,7 @@ test('LA 跨段复用图片和声音，M4A 转 WAV，按顺序引用，不把原
      const f=o.body.get('file')
      uploads.push(f.type)
      if(f.type==='audio/wav')assert.equal(Buffer.from(await f.arrayBuffer()).toString('ascii',8,12),'WAVE')
-     return Response.json({media_id:f.type},{status:201})
+     return Response.json({media_id:f.type,status:'ready'},{status:201})
    }
    assert.equal(url,base+'/videos')
    const b=JSON.parse(o.body)
@@ -149,4 +149,34 @@ test('签名下载异常改用原任务流式下载，不重新生成，不向 C
 test('报错显示接口阶段和字段，不输出服务商原始消息和鉴权信息',async()=>{
  const api=createLA(null,'test',async()=>Response.json({error:{message:'sensitive',code:'validation_error',param:'resolution'}},{status:400}))
  await assert.rejects(api.ready(),e=>/读取目录 HTTP 400/.test(e.message)&&/resolution/.test(e.message)&&!e.message.includes('sensitive'))
+})
+test('LA 素材未就绪不创建视频，也不缓存无效编号',async t=>{
+ const dir=mkdtempSync(join(tmpdir(),'la-ready-'))
+ t.after(()=>rmSync(dir,{recursive:true,force:true}))
+ writeFileSync(join(dir,'a.jpg'),Buffer.from([255,216,255,217]))
+ let uploads=0,orders=0
+ const api=createLA(id=>join(dir,id),'test',async url=>{
+   if(url===base+'/catalog')return catalog()
+   if(url===base+'/media/uploads')return Response.json({media_id:'image',status:++uploads===1?'processing':'ready'},{status:201})
+   orders++;return Response.json({task_id:123},{status:202})
+ })
+ await assert.rejects(api.submit(p,g,ref,'k'),e=>e.beforeSend&&/就绪/.test(e.message))
+ assert.equal(orders,0)
+ assert.equal(await api.submit(p,g,ref,'k'),'123')
+ assert.equal(uploads,2);assert.equal(orders,1)
+})
+test('LA 503 受理未知不自动重发，项目暂停后取消尚未发出的错峰请求',async()=>{
+ const project={...p,phase:'分段生成'}
+ const posts=[]
+ const api=createLA(null,'test',async(url,options)=>{
+   if(url===base+'/catalog')return catalog()
+   posts.push(options.headers['Idempotency-Key'])
+   return Response.json({error:{code:'media_processing_pending'}},{status:503})
+ })
+ const submit=id=>api.submit(project,g,{images:[],audio:[],prompt:'摆件'},id)
+ const first=submit('first').catch(e=>{project.phase='已暂停';throw e})
+ const second=submit('second')
+ await assert.rejects(first,e=>!e.rejected&&!e.beforeSend&&/尚未确认/.test(e.message))
+ await assert.rejects(second,e=>e.laCancelled&&e.beforeSend)
+ assert.deepEqual(posts,['first'])
 })

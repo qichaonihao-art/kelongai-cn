@@ -383,7 +383,7 @@ function statusFor(item){
   text=issues[0]||item.phase;info=issues.slice(1,3).join(' · ')||'请查看下方提示';tone='attention'
  }else if(active.length||waiting){
   text=active.slice(0,2).join(' · ')||'等待生成'
-  info=[active.length>2?'另有 '+(active.length-2)+' 段处理中':'',waiting?waiting+' 段排队':''].filter(Boolean).join(' · ')
+  info=[item.provider==='la'?'LA 提交和生成中 '+clips.filter(x=>['提交中','生成中'].includes(x.status)).length+' 段（上限 5）':'',active.length>2?'另有 '+(active.length-2)+' 段处理中':'',waiting?waiting+' 段排队':''].filter(Boolean).join(' · ')
  }else if(item.working||item.phase==='分析中')info='处理中，进度会自动更新'
  else if(item.phase==='等待轻剪')info=item.plan?.billable>item.plan?.duration?'请打开支持辅助画面的 Mac 轻剪':'请保持本机轻剪在线'
  else if(item.phase==='合成中')info='轻剪正在合成成片'
@@ -428,7 +428,7 @@ function resolutionHint(){
  $('res').options[2].disabled=seed||la
  if(la){
    $('res').value='480p'
-   $('resolutionHint').textContent='LA 固定 480P，逐段增强到 1080P。参考视频自动判断主场景、对白与插镜，辅助画面单独生成并计费。生成时上传所需图片和参考声音，不上传原视频。增强另计费。'
+   $('resolutionHint').textContent='LA 全平台最多同时生成 5 段，增强单独排队。固定 480P，逐段增强到 1080P。参考视频自动判断主场景、对白与插镜，辅助画面单独生成并计费。生成时上传所需图片和参考声音，不上传原视频。增强另计费。'
    return
  }
  if(seed&&value('res')==='1080p')$('res').value='480p'
@@ -729,7 +729,7 @@ function draw(poll=false){
 
 
  if(p.clips.some(x=>x.status==='结果未知'))html+='<p class=warn>请先查供应商记录，系统不会自动重发</p>'
- html+='<p>'+({la:'万相 3.0 · LA',relay:'第三方万相 3.0',wan:'官方万相 3.0',seed:'Seedance 2.5'}[p.provider])+' · '+p.ratio+' · '+(p.res==='480p'?'480P 生成 → 1080P 增强':p.res+' 直出')+' · '+p.plan.duration+' 秒　'+p.plan.groups.length+' 段</p><p class=warn>'+esc(p.plan.warnings.join(' / '))+'</p>'+esc(p.cast)
+ html+='<p>'+({la:'万相 3.0 · LA · 最多 5 段并发',relay:'第三方万相 3.0',wan:'官方万相 3.0',seed:'Seedance 2.5'}[p.provider])+' · '+p.ratio+' · '+(p.res==='480p'?'480P 生成 → 1080P 增强':p.res+' 直出')+' · '+p.plan.duration+' 秒　'+p.plan.groups.length+' 段</p><p class=warn>'+esc(p.plan.warnings.join(' / '))+'</p>'+esc(p.cast)
  if(p.plan.layout){
   const l=p.plan.layout,extra=p.plan.groups.length-l.mainCount
   html+='<div class="strategy"><b>自动判断 · '+esc(l.label)+'</b><p>'+esc(l.reason)+'</p><strong>预计成片 '+p.plan.duration+' 秒　·　计费生成 '+p.plan.billable+' 秒</strong><p>主线 '+l.mainCount+' 段，辅助画面 '+extra+' 段。'+(extra?'辅助画面只覆盖画面，保留主线人声与字幕。请用已更新的 Mac 轻剪合成。':'')+'</p></div>'

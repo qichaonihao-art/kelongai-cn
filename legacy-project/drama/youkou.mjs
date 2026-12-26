@@ -49,6 +49,8 @@ function reason(status){
 }
 export function createLA(file,key,request=fetch){
  const media=new Map()
+ // Space actual POSTs after shared uploads resolve. Never wait for video generation.
+ let nextOrder=0
  let validUntil=0,checking,contract
  async function call(route,options={},timeout=60000){
    check(key,'请先配置剧情剪辑的 LA 密钥 DRAMA_YOUKOU_API_KEY')
@@ -58,6 +60,9 @@ export function createLA(file,key,request=fetch){
      const stage=route==='/catalog'?'读取目录':route==='/media/uploads'?'上传素材':route==='/videos'?'提交视频':'查询任务'
      const hint=errorHint(detail?.error,key)
      const err=Error('LA '+stage+' HTTP '+r.status+'，'+reason(r.status)+(hint?' · '+hint:''))
+     if(route==='/videos'&&r.status===503&&detail?.error?.code==='media_processing_pending'){
+       err.message='LA 提示素材仍在处理，本段是否受理尚未确认。请核对本段时长和开场画面，勿重复下单（503 · media_processing_pending）'
+     }
      err.rejected=[400,401,402,403,404,413,415,422].includes(r.status)
      throw err
    }
@@ -122,6 +127,7 @@ export function createLA(file,key,request=fetch){
    const r=await call('/media/uploads',{method:'POST',body},120000)
    const data=await r.json().catch(()=>null)
    check(r.status===201&&data&&typeof data.media_id==='string'&&data.media_id,'LA 素材上传未返回编号')
+   check(data.status==='ready','LA 参考素材尚未确认就绪，未提交视频，请稍后重试')
    return {media_id:data.media_id}
  }
  function reference(project,id){
@@ -153,6 +159,11 @@ export function createLA(file,key,request=fetch){
      if(fields.output_format?.status==='supported'&&choices(fields.output_format)?.includes('mp4'))payload.output_format='mp4'
      body=JSON.stringify(payload)
    }catch(e){throw Object.assign(e,{beforeSend:true})}
+   const slot=Math.max(Date.now(),nextOrder)
+   nextOrder=slot+2000
+   const delay=slot-Date.now()
+   if(delay>0)await new Promise(resolve=>setTimeout(resolve,delay))
+   if(p.phase==='已暂停')throw Object.assign(Error('项目已暂停，本段未提交'),{laCancelled:true,beforeSend:true})
    const r=await call('/videos',{method:'POST',headers:{'Content-Type':'application/json','Idempotency-Key':attempt},body},120000)
    check(r.status===202,'LA 提交结果未知，请核对原任务')
    const data=await r.json().catch(()=>null)

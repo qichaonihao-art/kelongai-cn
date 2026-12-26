@@ -224,14 +224,14 @@ test('LA 短暂查询异常退避后继续原任务，不丢队列、不重下�
  await a.create('a','la',{res:'480p'})
  await a.tick();await a.tick()
  const p=await a.state()
- assert.equal(posts,2)
+ assert.equal(posts,4)
  assert.equal(p.clips[0].status,'查询暂停')
  assert.ok(p.clips[0].retryAt)
  assert.equal(p.auto,true)
- assert.equal(p.clips[2].status,'排队')
+ assert.equal(p.clips[2].status,'生成中')
  assert.ok((await a.call('resume',{...p,index:0})).ok)
  await a.tick()
- assert.equal(posts,2)
+ assert.equal(posts,4)
  assert.equal((await a.state()).clips[0].task,'1')
 })
 
@@ -300,4 +300,44 @@ test('审核仅用分镜文字及角色场景，编辑中并发生成被拒绝',
  finish()
  assert.ok((await saving).ok)
  assert.equal(requests,1)
+})
+
+test('LA 双设备共用 5 个名额，增强不占生成名额，重启后按原任务补空位',async t=>{
+ const attempts=new Set()
+ let hd=0
+ const a=setup(t,{
+   submit:async(p,g,r,key)=>{assert.ok(!attempts.has(key));attempts.add(key);return String(attempts.size)},
+   poll:async()=>({status:'running'}),
+   uploadSource:async()=> 'source',submitEnhance:async()=>String(++hd),pollEnhance:async()=>({})
+ })
+ for(const owner of ['a','b'])await a.create(owner,'la',{res:'480p'})
+ await a.tick();await a.tick()
+ assert.equal(attempts.size,5)
+ assert.equal((await a.state('a')).clips.filter(x=>x.status==='排队').length,3)
+ a.restart(p=>{for(const x of p.clips.slice(0,3)){x.status='待增强';x.enhance={source:'a'.repeat(32)+'.mp4'}}})
+ for(let n=0;n<8;n++)await a.tick()
+ assert.equal(attempts.size,8)
+ assert.equal(hd,2)
+ const clips=[...(await a.state('a')).clips,...(await a.state('b')).clips]
+ assert.equal(clips.filter(x=>x.status==='生成中').length,5)
+ assert.equal(clips.filter(x=>x.status==='增强中').length,2)
+ assert.equal(clips.filter(x=>x.status==='待增强').length,1)
+})
+test('LA 5 个未返回的请求不能重复提交，503 保留原名额并停止该项目',async t=>{
+ const requests=[]
+ const a=setup(t,{submit:()=>new Promise((resolve,reject)=>requests.push({resolve,reject})),poll:async()=>({status:'running'})})
+ for(const owner of ['a','b'])await a.create(owner,'la',{res:'480p'})
+ await a.tick();await a.tick();assert.equal(requests.length,5)
+ requests[0].reject(Error('HTTP 503 media_processing_pending'))
+ requests.slice(1).forEach((r,i)=>r.resolve(String(i+1)))
+ await flush();await a.tick();assert.equal(requests.length,5)
+ assert.equal((await a.state('b')).clips[0].status,'结果未知')
+ assert.equal((await a.state('b')).phase,'已暂停')
+})
+test('LA 试前两段仍只提交两段',async t=>{
+ let posts=0
+ const a=setup(t,{submit:async()=>String(++posts),poll:async()=>({status:'running'})})
+ await a.create('a','la',{res:'480p',auto:false})
+ assert.ok((await a.call('generate',{...await a.state(),trial:true})).ok)
+ await a.tick();await a.tick();assert.equal(posts,2)
 })
