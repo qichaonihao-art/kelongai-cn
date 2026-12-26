@@ -41,9 +41,24 @@ export function createLA(file,key,request=fetch){
    if(Date.now()<validUntil)return
    checking??=(async()=>{
      const catalog=await (await call('/catalog')).json()
-     const item=catalog.data?.find(m=>m.endpoint==='/v1/videos'&&m.model===model)
-     check(item&&item.available!==false&&item.api_status!=='temporarily_delisted','当前密钥未开放万相 3.0 LA，请核对账号模型目录')
-     check(item.resolutions?.includes('480P'),'LA 暂未开放 480P，已停止，不切换其他规格')
+     const rows=catalog?.data
+     check(Array.isArray(rows),'LA 模型目录返回格式异常，无法确认可用规格')
+     check(rows.length,'LA 模型目录为空，未开放任何可见模型，请检查密钥的目录读取权限和所属站点')
+     // Published names may appear alongside stable mdl_ IDs. Never match display labels or other Wan channels.
+     const named=rows.filter(m=>[m?.model,m?.id,m?.name].includes(model))
+     check(named.length,'LA 目录返回 '+rows.length+' 个模型，未找到调用名 '+model+'，请核对服务商当前目录及密钥所属站点')
+     const path='/v1/videos'
+     const videos=named.filter(m=>m.endpoint===path||Array.isArray(m.endpoints)&&m.endpoints.includes(path)||m.parameters?.[path]?.fields)
+     check(videos.length,'LA 目录中有 '+model+'，但未列出 /v1/videos 视频生成接口')
+     check(videos.length===1,'LA 目录有多条同名视频记录，请核对服务商目录')
+     const item=videos[0]
+     check(item.api_status!=='temporarily_delisted','LA 模型暂时下架，请稍后重试')
+     check(item.available!==false,'LA 目录标记此模型暂不可用，请核对服务商状态')
+     const field=item.parameters?.[path]?.fields?.resolution
+     check(!field?.status||field.status==='supported','LA 目录未确认分辨率参数可用，未提交')
+     const options=item.resolutions??field?.allowed_values??field?.enum
+     check(Array.isArray(options),'LA 目录没有提供可核对的分辨率列表，未提交')
+     check(options.includes('480P'),'LA 目录未列出 480P，已停止，不切换其他规格')
      validUntil=Date.now()+300000
    })().finally(()=>{checking=null})
    return checking

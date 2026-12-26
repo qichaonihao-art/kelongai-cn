@@ -71,3 +71,18 @@ test('LA 查询原任务并取回视频，签名地址不携带密钥，失败�
  await assert.rejects(lost.submit(p,g,{...ref,images:[]},'attempt03'),/timeout/)
  assert.equal(orders,1)
 })
+test('LA 目录兼容公开调用名、稳定编号和多端点，严格检查480P',async()=>{
+ const ready=(...data)=>createLA(null,'test',async url=>{
+   assert.equal(url,base+'/catalog')
+   return Response.json({data})
+ }).ready()
+ const item={id:'Wan3.0-Video',endpoints:['/v1/videos'],resolutions:['480P']}
+ await ready(item)
+ await ready({name:item.id,model:'mdl_abc',parameters:{'/v1/videos':{fields:{resolution:{status:'supported',allowed_values:['480P']}}}}})
+ await assert.rejects(ready({...item,id:'Wan3.0-Video-BL'}),/未找到调用名/)
+ await assert.rejects(ready({...item,endpoints:['/v1/chat/completions']}),/视频生成接口/)
+ await assert.rejects(ready({...item,available:false}),/暂不可用/)
+ await assert.rejects(ready({...item,api_status:'temporarily_delisted'}),/暂时下架/)
+ await assert.rejects(ready({...item,resolutions:['720P']}),/480P/)
+ await assert.rejects(ready(item,item),/多条同名/)
+})
