@@ -66,10 +66,24 @@ article .mediaTile{margin:0}input[type=file].picked{font-size:0}input.picked::fi
 @media(max-width:680px){#historyList{grid-template-columns:repeat(2,minmax(0,1fr))}#activity:not([hidden]){padding:11px;gap:8px}.taskLabel strong{font-size:15px}#notice{top:66px}#gallery>div{flex-basis:110px}.fileBar>button{min-height:32px}#linkPreview .mediaTile :is(img,video){height:180px}}
 @media(prefers-reduced-motion:reduce){#activity.running i{animation:none}}
 .strategy{background:linear-gradient(120deg,#eaf6ff,#e9f8fc);border:1px solid #c6e2fb;border-radius:14px;margin:12px 0;padding:14px 18px;color:#164a87}.strategy b{font-size:17px}.strategy p:empty{display:none}
+#elapsedBox{font-size:12px;text-align:right;flex:none;color:#ecfbff}
+#totalTime{display:block;font-size:21px;line-height:1.25;font-weight:700;color:white;font-variant-numeric:tabular-nums}
+#journey{background:#ffffffd9;border:1px solid #fff;border-radius:16px;margin:0 0 16px;padding:12px 16px;box-shadow:0 6px 18px #1748ac09;color:#47637f;font-size:12px}
+.trailHead{display:flex;align-items:center;gap:3px 16px;flex-wrap:wrap}.trailHead strong{color:#153a62;font-size:14px}.trailHead span:last-child{margin-left:auto}
+#journey ol{display:flex;flex-wrap:wrap;gap:7px;list-style:none;padding:0;margin:9px 0 0}
+#journey li{padding:7px 11px;border-radius:10px;font-weight:600;font-size:13px;flex:auto}
+#journey small{display:block;font-weight:400;font-size:12px;font-variant-numeric:tabular-nums}
+#journey li b{font-size:11px;margin-right:4px}
+#journey .ok{background:#e7f7f5;color:#0a655c}
+#journey .now{background:#125bbc;color:#fff}
+#journey .wait{background:#e6f1ff;color:#184c94}
+#journey .stop{background:#fff1e0;color:#923609}
+@media(max-width:680px){#totalTime{font-size:16px}#journey{padding:10px}.trailHead span:last-child{margin:0}#journey li{flex:1 1 135px}.taskCount progress{width:60px}.taskCount{font-size:11px}}
 </style>
 <header><nav><button onclick="location.href='/'">‹　返回平台</button><div class=row><small id=device></small><button onclick="bind()">绑定轻剪</button></div></nav></header>
 <main><div class=headline><h1>剧情剪辑 <small>（视频转移）</small></h1><div class=row><select id=projects aria-label="切换项目" onchange="switchProject()"><option value="">＋ 新建项目</option></select><button onclick="manualRefresh()">刷新进度</button></div></div>
-<div id=notice><div id=activity role=status hidden><i></i><div class=taskLabel><strong id=activityTitle></strong><span id=activityText></span></div><div class=taskCount><b id=meterCount></b><progress hidden id=meter></progress></div></div><div id=msg role=alert></div></div>
+<div id=notice><div id=activity role=status hidden><i></i><div class=taskLabel><strong id=activityTitle></strong><span id=activityText></span></div><div id=elapsedBox hidden aria-live=off><span id=timeLabel></span><time id=totalTime></time></div><div class=taskCount><b id=meterCount></b><progress hidden id=meter></progress></div></div><div id=msg role=alert></div></div>
+<div id=journey hidden></div>
 <div id=gallery hidden aria-label="当前项目参考素材"></div>
 <form id=newForm><div class=grid>
 <section><h3><b>01</b>参考与商品</h3>
@@ -297,7 +311,62 @@ function banner(title,sub,tone='',done=0,total=0){
  $('meterCount').textContent=total?done+' / '+total+' 段':''
 }
 const liveStates=['排队','提交中','生成中','待增强','提交增强中','增强中','核对中']
+const received=new WeakMap()
+let clockOrigin=0
+function elapsed(ms){
+ const seconds=Math.max(0,Math.floor(ms/1000))
+ return [Math.floor(seconds/3600),Math.floor(seconds/60)%60,seconds%60].map(x=>String(x).padStart(2,'0')).join(':')
+}
+function tickClock(){
+ if($('journey').hidden)return
+ const now=clockOrigin+performance.now()
+ for(const el of document.querySelectorAll('[data-start-ms]')){
+   const value=elapsed(now-Number(el.dataset.startMs))
+   if(el.textContent!==value)el.textContent=value
+ }
+}
+setInterval(tickClock,1000)
+function journey(item){
+ const box=$('journey')
+ box.hidden=$('elapsedBox').hidden=!item
+ if(!item){box.replaceChildren();delete box.dataset.render;return}
+ const t=item.timing,final=item.phase==='已交付',end=t?.finishedAt
+ if(!received.has(item))received.set(item,(item.serverNow||Date.now())-performance.now())
+ clockOrigin=received.get(item)
+ $('timeLabel').textContent=final?'全程耗时':'已用时'
+ const timer=$('totalTime')
+ if(final){
+   delete timer.dataset.startMs
+   timer.textContent=end==null?'未记录':elapsed(end-item.created)
+ }else timer.dataset.startMs=item.created
+ const stamp=ms=>new Date(ms).toLocaleTimeString('zh-CN',{hour12:false})
+ const date=ms=>new Date(ms).toLocaleString('zh-CN',{hour12:false})
+ let html='<div class="trailHead"><strong>任务进度</strong><span>开始 '+date(item.created)+(end!=null?'　交付 '+date(end):'')+'</span><span>含排队、审稿和等待轻剪的时间</span></div><ol>'
+ const steps=t?.steps||[]
+ for(const step of steps){
+   const open=step.end==null
+   const waiting=/^等待|暂停/.test(step.label)
+   const state=step.failed?'stop':open?(waiting?'wait':'now'):'ok'
+   const duration=open?'<time data-start-ms="'+Number(step.start)+'"></time>':elapsed(step.end-step.start)
+   html+='<li class="'+state+'"><b>'+({stop:'! 中断',wait:'当前',now:'进行中',ok:'✓ 已完成'})[state]+'</b> '+esc(step.label)+'<small>'+stamp(step.start)+(open?' 起':' – '+stamp(step.end))+' · '+duration+'</small></li>'
+ }
+ if(!steps.length&&!final)html+='<li class="now">当前 · '+esc(item.currentStep||item.stage||item.phase)+'</li>'
+ if(final)html+='<li class="ok">✓ 已交付'+(end!=null?'<small>'+stamp(end)+'</small>':'')+'</li>'
+ html+='</ol>'
+ const clips=item.clips||[]
+ if(clips.length&&item.phase!=='待审稿'){
+   const checked=clips.filter(x=>x.status==='已完成').length
+   const ready=checked+clips.filter(x=>['核对中','待核对'].includes(x.status)).length
+   const generated=ready+clips.filter(x=>x.status.includes('增强')).length
+   const count=n=>n+' / '+clips.length+' 段'
+   html+='<div style="margin-top:8px">已生成 '+count(generated)+(item.res==='480p'?'　已增强 '+count(ready):'')+'　已核对 '+count(checked)+'</div>'
+ }
+ if(!t||t.partial)html+='<small>旧项目仅显示已记录的进度，更新前的分步耗时未记录。</small>'
+ if(box.dataset.render!==html){box.innerHTML=html;box.dataset.render=html}
+ tickClock()
+}
 function statusFor(item){
+ journey(item)
  if(!item)return banner('')
  const clips=item.clips||[],done=clips.filter(x=>x.status==='已完成').length
  const issues=[],active=[]
@@ -420,6 +489,7 @@ async function refresh(poll=false){
  if(!token){$('device').textContent='未绑定';return}
  $('device').classList.add('online');$('device').textContent='已绑定 · '+token.slice(-5)
  try{const incoming=await api('list');if(seq!==epoch)return
+ for(const x of incoming)received.set(x,(x.serverNow||Date.now())-performance.now())
  if(poll)statusFor(incoming.find(x=>x.id===current))
  if(poll&&(dirty||sending||$('historyDialog').open||document.activeElement.closest('input,textarea,details')||$('detail').querySelector('video,audio')))return;list=incoming;$('projects').innerHTML='<option value="">＋ 新建项目</option>'+list.map(x=>'<option value="'+x.id+'">'+esc(x.product)+' · '+new Date(x.created).toLocaleString()+' · '+esc(x.phase)+'</option>').join('');$('projects').value=current
  actors=list.flatMap(x=>x.actors).filter((x,i,a)=>a.findIndex(y=>x.image===y.image&&x.voice===y.voice)===i)

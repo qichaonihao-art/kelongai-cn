@@ -1,3 +1,4 @@
+import {track,stepFor} from './timeline.mjs'
 import {arrange} from './strategy.mjs'
 import {execFile} from 'node:child_process'
 import {promisify} from 'node:util'
@@ -27,6 +28,7 @@ export function createDrama(c){
  const state=join(root,'projects.json')
  const db=existsSync(state)?JSON.parse(readFileSync(state,'utf8')):{projects:[],files:{},cache:{}}
  function save(){
+   for(const p of db.projects)if(p.timing)track(p,stages.get(p.id))
    writeFileSync(state+'.tmp',JSON.stringify(db),{mode:0o600,flush:true})
    renameSync(state+'.tmp',state)
  }
@@ -83,6 +85,10 @@ export function createDrama(c){
  }
  if(!c.mock)setInterval(()=>{try{expirePreviews()}catch(e){console.warn('剧情预览清理失败',msg(e))}},3600000).unref()
  const stages=new Map()
+ function stage(p,label){
+   stages.set(p.id,label)
+   save()
+ }
  const imports=new Set()
  const pending=new Set()
  function queue(p,work){
@@ -91,12 +97,13 @@ export function createDrama(c){
    analysis=analysis.then(work).catch(e=>{p.error=msg(e);if(p.phase==='分析中')p.phase='分析中断'}).finally(()=>{pending.delete(p.id);stages.delete(p.id);save()}).catch(e=>console.warn('剧情计划存储失败',msg(e)))
  }
  function launch(p){
+   p.timing??={steps:[],partial:true}
    stages.set(p.id,'等待分析')
    p.phase='分析中'
    queue(p,async()=>{
      if(p.source){
-       stages.set(p.id,'解析原片、识别台词与镜头')
        const k=sha(p.owner+db.files[p.source].hash+(p.extract?'voice-v1':'v1'))
+       stage(p,db.cache[k]?'复用原片分析':'解析原片、识别台词与镜头')
        if(!db.cache[k]){
          const a=await ops.analyze(p.source,p.extract)
          for(const sample of a.samples||[])db.files[sample.voice]={owner:p.owner,sample:true}
@@ -120,8 +127,8 @@ export function createDrama(c){
      if(p.draft){try{acceptDraft(p.draft)}catch{/* This retry replaces the invalid legacy draft. */}}
      if(!p.draft){
        let next
-       stages.set(p.id,'识别商品、编排分镜')
-       try{next=await ops.plan(p)}catch(e){
+       stage(p,p.productView?'复用商品识别':'识别商品')
+       try{next=await ops.plan(p,()=>stage(p,'编排分镜'))}catch(e){
          if(e instanceof SyntaxError)p.planError='输出不是有效 JSON，请检查格式与结尾是否完整'
          throw e
        }
@@ -130,7 +137,7 @@ export function createDrama(c){
      }
      const draft=p.draft
      if(p.art){
-       stages.set(p.id,'补齐演员与场景')
+       stage(p,'补齐演员与场景')
        if(!p.actors.length){
          const names=[...new Set(p.plan.groups.flatMap(g=>g.shots.filter(s=>s.text&&s.speaker!=='旁白').map(s=>s.speaker)))]
          check(names.length<=3,'自动演员最多三位')
@@ -145,7 +152,7 @@ export function createDrama(c){
        p.plan=validate(p,draft)
      }
      if(p.extract){
-       stages.set(p.id,'匹配角色音色')
+       stage(p,'匹配角色音色')
        p.samples??=[]
        p.bindings=matchVoices(p)
        if(p.bindings.some(a=>a.mode==='pending'))p.plan.warnings.push('部分角色无法可靠匹配，请在角色音色中试听并选择')
@@ -294,7 +301,7 @@ export function createDrama(c){
    }
  }
  for(const p of db.projects){
-   if(p.phase==='分析中')p.phase='分析中断'
+   if(p.phase==='分析中'){p.phase='分析中断';track(p)}
    for(const x of p.clips||[]){
      if(x.status==='提交增强中')x.status='增强结果未知'
      if(x.status==='提交中')x.status='结果未知'
@@ -416,7 +423,7 @@ export function createDrama(c){
       return await poster(id,res)
     }
     if(op==='file'){const id=url.searchParams.get('id');check(owns(owner,id),'文件不可用');return preview(res,id)}
-    if(op==='list')return json(list.map(p=>({...p,stage:stages.get(p.id),working:pending.has(p.id),delivery:p.delivery?{state:p.delivery.state,result:p.delivery.result}:null})))
+    if(op==='list')return json(list.map(p=>({...p,serverNow:Date.now(),currentStep:stepFor(p,stages.get(p.id)),stage:stages.get(p.id),working:pending.has(p.id),delivery:p.delivery?{state:p.delivery.state,result:p.delivery.result}:null})))
     check(req.method==='POST','不支持的请求')
     if(op==='upload'){
       reserve()
@@ -520,7 +527,7 @@ export function createDrama(c){
         const length=voiceMode==='upload'?await measure(voice):0
         actors.push({name:a.name,image:a.image,voiceMode,voice,length})
       }
-      const p={owner,id:uid(),actors,views,rev:0,rows:[],created:Date.now()}
+      const p={owner,id:uid(),actors,views,rev:0,rows:[],created:Date.now(),timing:{steps:[]}}
       for(const key of ['product','category','productImage','facts','tip','kind','scene','bgm','provider','ratio','res'])p[key]=String(b[key]||'')
       p.defaultVoice=!actors.length&&b.defaultVoice==='source'?'source':'free'
       p.extract=p.defaultVoice==='source'||actors.some(a=>a.voiceMode==='source')
@@ -550,6 +557,7 @@ export function createDrama(c){
       const p=list.find(p=>(!p.delivery?.inserts?.length||b.overlayVersion===1)&&(p.delivery?.state==='等待轻剪'||p.delivery?.state==='合成中'&&p.delivery.until<Date.now()))
       if(!p)return json({})
       Object.assign(p.delivery,{state:'合成中',lease:uid(),until:Date.now()+90000})
+      p.timing??={steps:[],partial:true}
       p.phase='合成中';save();return json({id:p.id,...p.delivery})
     }
     const p=list.find(x=>x.id===b.id);check(p,'项目不存在')
@@ -557,7 +565,7 @@ export function createDrama(c){
     if(['beat','finish'].includes(op)){
       check(d&&d.state==='合成中'&&d.job===b.job&&d.lease===b.lease,'任务已失效')
       d.until=Date.now()+90000
-      if(op==='finish'){d.state=p.phase=b.error?'合成失败':'已交付';d.result=String(b.error||b.name).slice(0,180)}
+      if(op==='finish'){p.timing??={steps:[],partial:true};d.state=p.phase=b.error?'合成失败':'已交付';d.result=String(b.error||b.name).slice(0,180)}
       save();return json({ok:true})
     }
     check(!pending.has(p.id)&&d?.state!=='合成中'&&b.rev===p.rev,'任务处理中或版本已更新，请刷新')
@@ -628,6 +636,7 @@ export function createDrama(c){
       x.status=v.rows?'已完成':'待核对';p.phase='分段生成'
     }else if(op==='deliver'&&!['合成中','等待轻剪','已交付'].includes(p.phase)&&p.clips.every(x=>x.status==='已完成'))deliver(p)
     else throw Error('当前状态不允许此操作')
+    p.timing??={steps:[],partial:true}
     p.rev++;save();json({ok:true})
   }catch(e){if(!res.headersSent)json({error:msg(e)},400);else res.destroy()}
  }

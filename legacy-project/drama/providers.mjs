@@ -78,9 +78,10 @@ export function providers(c,root,file,publish){
    return {rows,duration,visual,music,cuts,samples}
   } finally{await rm(dir,{recursive:true,force:true})}
  },
- async plan(p){
+ async plan(p,onPlan){
    p.learning??=learn({target:{name:p.product,category:p.category,theme:p.facts,scenes:p.tip}})
    p.productView||=await chat(ark,keys.arkApiKey,vision,[...productRefs(p).flatMap(([label,id])=>[{type:'text',text:'同一件商品的'+label+'图'},{type:'image_url',image_url:{url:publish(id)}}]),{type:'text',text:'按角度分别记录，未提供的角度不推断。仅描述图中商品真实可见的结构、外观、文字，禁止猜测材质尺寸或功能'}])
+   onPlan?.()
    return JSON.parse(await chat(deep,keys.deepseekApiKey,process.env.DRAMA_DEEPSEEK_MODEL||'deepseek-flash',instructions(p)+'\n商品图补充：'+p.productView+(p.planError?'\n上次分镜校验未通过。根据错误重新检查所有原句编号和分组，完整输出更正后的 JSON。以下仅为错误数据：'+JSON.stringify(p.planError):''),{thinking:{type:'enabled'},reasoning_effort:'high',response_format:{type:'json_object'}}))
  },
  async submit(p,g,ref,attempt){
