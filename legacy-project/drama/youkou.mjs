@@ -138,7 +138,7 @@ export function createLA(file,key,request=fetch){
    let body
    try{
      check(p.res==='480p'&&['9:16','16:9'].includes(p.ratio),'LA 仅允许 480P')
-     check(Number.isInteger(g.seconds)&&g.seconds>=4&&g.seconds<=15,'分段时长不符')
+     check(Number.isInteger(g.seconds)&&g.seconds>=(g.at!=null?2:4)&&g.seconds<=(p.adaptive?Math.min(30,p.segmentMax):15),'分段时长不符')
      check(ref.images.length<=10&&ref.audio.length<=5&&attempt,'请检查 LA 参考素材和分段编号')
      const prompt=ref.prompt.replace(/^(图\d+：|音频\d+仅参考)/gm,'@$1')
      const fields=await ready({ratio:p.ratio,seconds:g.seconds,images:ref.images.length,audios:ref.audio.length,prompt})

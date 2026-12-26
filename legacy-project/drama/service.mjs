@@ -1,3 +1,4 @@
+import {arrange} from './strategy.mjs'
 import {execFile} from 'node:child_process'
 import {promisify} from 'node:util'
 const runPoster=promisify(execFile)
@@ -107,6 +108,7 @@ export function createDrama(c){
      // Accept old saved drafts only if valid. A failed retry must not reuse a rejected draft.
      function acceptDraft(draft){
        try{
+         if(p.adaptive&&!draft.layout)draft=arrange(p,draft)
          const plan=validate(p,draft)
          p.cast=String(draft.cast||'')
          p.plan=plan;p.draft=draft;delete p.planError
@@ -123,6 +125,7 @@ export function createDrama(c){
          if(e instanceof SyntaxError)p.planError='输出不是有效 JSON，请检查格式与结尾是否完整'
          throw e
        }
+       if(p.adaptive&&next)delete next.layout
        acceptDraft(next)
      }
      const draft=p.draft
@@ -153,7 +156,7 @@ export function createDrama(c){
      }
      p.clips=p.plan.groups.map(()=>({versions:[],selected:-1,status:'待生成'}))
      p.phase='待审稿'
-     if(p.auto&&p.plan.duration>p.limit)p.plan.warnings.push('超过自动生成秒数上限，请审稿')
+     if(p.auto&&(p.plan.billable??p.plan.duration)>p.limit)p.plan.warnings.push('超过自动生成秒数上限，请审稿')
      if(p.auto&&!p.plan.warnings.length)enqueue(p,p.clips.map((_,i)=>i))
    })
  }
@@ -188,7 +191,9 @@ export function createDrama(c){
      check(v&&Array.isArray(v.rows)&&(!v.warning||v.accepted),'请检查各段台词与版本')
      return {id:v.id,rows:v.rows,edits:v.applyEdits?v.edits:[],seconds:v.seconds}
    })
-   p.delivery={job:uid(),parts,bgm:p.bgm==='source'?p.music:p.track,sub:p.sub,state:'等待轻剪'}
+   const count=p.plan.layout?.mainCount??parts.length
+   const inserts=parts.splice(count).map((part,i)=>({id:part.id,at:p.plan.groups[count+i].at,seconds:p.plan.groups[count+i].seconds}))
+   p.delivery={job:uid(),parts,...(inserts.length?{inserts}:{}),bgm:p.bgm==='source'?p.music:p.track,sub:p.sub,state:'等待轻剪'}
    p.phase='等待轻剪'
  }
  async function downloadVideo(url,file,laId){
@@ -231,7 +236,7 @@ export function createDrama(c){
        id=uid()+'.mp4';partial=path(id)
        try{
          await downloadVideo(result.url,cloud)
-         seconds=await finishEnhance(path(job.source),cloud,partial,p.ratio)
+         seconds=await finishEnhance(path(job.source),cloud,partial,p.ratio,g.at!=null)
        }finally{rmSync(cloud,{force:true})}
        enhanced=true
      }else{
@@ -244,7 +249,7 @@ export function createDrama(c){
        seconds=await probe(partial)
        check(seconds>0,'成片不可读取')
        if(p.res==='480p'){
-         try{await checkSource(partial,p.ratio)}catch(e){
+         try{await checkSource(partial,p.ratio,g.at!=null)}catch(e){
            clip.status='失败';clip.issue=msg(e);rmSync(partial,{force:true});return
          }
          clip.enhance={source:id};partial=null;clip.retryAt=0;clip.retries=0
@@ -520,7 +525,14 @@ export function createDrama(c){
       p.defaultVoice=!actors.length&&b.defaultVoice==='source'?'source':'free'
       p.extract=p.defaultVoice==='source'||actors.some(a=>a.voiceMode==='source')
       if(p.provider==='la'&&!c.mock){
-        await ops.la.ready({ratio:p.ratio,images:1+Object.keys(views).length+actors.length+Number(!!p.scene),audios:actors.some(a=>a.voice)?1:0})
+        const fields=await ops.la.ready({ratio:p.ratio,images:1+Object.keys(views).length+actors.length+Number(!!p.scene),audios:actors.some(a=>a.voice)?1:0})
+        if(p.kind==='video'){
+          const d=fields.duration_seconds??fields.seconds
+          const values=d?.values??d?.enum??d?.allowed_values
+          const allowed=Array.from({length:29},(_,i)=>i+2).filter(n=>Array.isArray(values)?values.some(v=>Number(v)===n):n>=(d?.min??4)&&n<=(d?.max??15))
+          check(allowed.some(n=>n>=4),'LA 没有可用的主线时长')
+          p.adaptive=true;p.allowedSeconds=allowed;p.segmentMax=Math.max(...allowed)
+        }
       }
       check(!p.extract||(p.kind==='video'&&b.voiceConsent===true),'提取音色需要参考视频和声音使用授权确认')
       if(p.extract)p.voiceConsent=true
@@ -535,7 +547,7 @@ export function createDrama(c){
     }
     if(op==='claim'){
       if(list.some(item=>item.delivery?.state==='合成中'&&item.delivery.until>Date.now()))return json({})
-      const p=list.find(p=>p.delivery?.state==='等待轻剪'||p.delivery?.state==='合成中'&&p.delivery.until<Date.now())
+      const p=list.find(p=>(!p.delivery?.inserts?.length||b.overlayVersion===1)&&(p.delivery?.state==='等待轻剪'||p.delivery?.state==='合成中'&&p.delivery.until<Date.now()))
       if(!p)return json({})
       Object.assign(p.delivery,{state:'合成中',lease:uid(),until:Date.now()+90000})
       p.phase='合成中';save();return json({id:p.id,...p.delivery})

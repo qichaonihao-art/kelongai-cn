@@ -85,25 +85,25 @@ async function tracks(file){
  check(video?.width&&video.height&&duration>0,'视频画面或时长无效')
  return {video,audio,duration}
 }
-export async function checkSource(file,ratio){
+export async function checkSource(file,ratio,visualOnly=false){
  const {video,audio,duration}=await tracks(file)
- check(audio,'生成的视频没有音轨，未提交增强')
- check(Math.abs(duration-Number(audio.duration))<=.2&&Math.abs(Number(video.start_time||0)-Number(audio.start_time||0))<=.1,'生成视频的音画时间不符，未提交增强')
+ if(!visualOnly)check(audio,'生成的视频没有音轨，未提交增强')
+ if(!visualOnly)check(Math.abs(duration-Number(audio.duration))<=.2&&Math.abs(Number(video.start_time||0)-Number(audio.start_time||0))<=.1,'生成视频的音画时间不符，未提交增强')
  check(Math.abs((video.width/video.height)/(ratio==='9:16'?9/16:16/9)-1)<.05,'生成视频的画幅不符，未提交增强')
 }
 // Keep generated dialogue even when MediaKit drops or re-encodes the soundtrack.
-export async function finishEnhance(source,cloud,target,ratio){
+export async function finishEnhance(source,cloud,target,ratio,visualOnly=false){
  const original=await tracks(source)
  const {video,duration}=await tracks(cloud)
  const [w,h]=ratio==='9:16'?[1080,1920]:[1920,1080]
- check(original.audio,'生成的视频没有音轨，请核对原任务')
+ if(!visualOnly)check(original.audio,'生成的视频没有音轨，请核对原任务')
  check(Math.abs(original.duration-duration)<=.2,'增强后画面时长有偏差')
  check(video.width>=w*.96&&video.height>=h*.96&&Math.abs((video.width/video.height)/(w/h)-1)<.035,'增强画面未达到 1080P 或方向不符')
  const copy=video.width===w&&video.height===h&&video.codec_name==='h264'
  const picture=copy?['-c:v','copy']:['-vf','scale='+w+':'+h+':force_original_aspect_ratio=increase,crop='+w+':'+h+',setsar=1','-c:v','libx264','-preset','veryfast','-crf','17','-pix_fmt','yuv420p','-threads','1']
- const sound=original.audio.codec_name==='aac'?['-c:a','copy']:['-c:a','aac','-b:a','192k']
- await exec('ffmpeg',['-nostdin','-v','error','-filter_threads','1',...input(cloud),...input(source),'-map','0:v:0','-map','1:a:0',...picture,...sound,'-movflags','+faststart',target],{timeout:600000,killSignal:'SIGKILL'})
+ const sound=visualOnly?['-an']:original.audio.codec_name==='aac'?['-c:a','copy']:['-c:a','aac','-b:a','192k']
+ await exec('ffmpeg',['-nostdin','-v','error','-filter_threads','1',...input(cloud),...input(source),'-map','0:v:0',...(visualOnly?[]:['-map','1:a:0']),...picture,...sound,'-movflags','+faststart',target],{timeout:600000,killSignal:'SIGKILL'})
  const out=await tracks(target)
- check(out.video.width===w&&out.video.height===h&&out.audio&&Math.abs(out.duration-Number(out.audio.duration))<=.2&&Math.abs(Number(out.video.start_time||0)-Number(out.audio.start_time||0))<=.1,'增强成片音画校验未通过')
+ check(out.video.width===w&&out.video.height===h&&(visualOnly||out.audio&&Math.abs(out.duration-Number(out.audio.duration))<=.2&&Math.abs(Number(out.video.start_time||0)-Number(out.audio.start_time||0))<=.1),'增强成片音画校验未通过')
  return out.duration
 }
