@@ -237,7 +237,7 @@ export function createDrama(c){
      }else{
        const result=await ops.poll(p,clip.task)
        clip.issue=''
-       if(['failed','error','cancelled','canceled','expired'].includes(result.status)){clip.status='失败';if(p.provider==='la')clip.issue='LA 原任务'+clip.task+' 未完成，请核实费用后再重做';return}
+       if(['failed','error','cancelled','canceled','expired'].includes(result.status)){clip.status='失败';if(p.provider==='la')clip.issue='LA 原任务'+clip.task+' 未完成，请核实费用后再重做'+(result.issue?' · '+result.issue:'');return}
        if(!result.url){check(['queued','pending','running','in_queue','processing','submitted','waiting'].includes(result.status),'未获得有效结果，暂停查询');clip.retries=0;clip.retryAt=0;return}
        reserve();id=uid()+'.mp4';partial=path(id)
        await downloadVideo(result.url,partial,p.provider==='la'?clip.task:null)
@@ -283,7 +283,8 @@ export function createDrama(c){
        clip.retryAt=clip.retries<=3?Date.now()+15000*2**(clip.retries-1):0
      }
    }finally{
-     if(stoppedHD(clip)||['结果未知','查询暂停','失败','待核对'].includes(clip.status))hold(p)
+     const retryQuery=p.provider==='la'&&clip.status==='查询暂停'&&clip.retryAt
+     if(!retryQuery&&(stoppedHD(clip)||['结果未知','查询暂停','失败','待核对'].includes(clip.status)))hold(p)
      busy.delete(clip);save()
    }
  }
@@ -489,8 +490,7 @@ export function createDrama(c){
         check(c.keys?.arkApiKey && c.keys.deepseekApiKey,'缺少豆包或 DeepSeek 配置，未提交分析')
         check(b.kind!=='video'||c.keys.mediakitApiKey,'缺少人声分离配置')
         check(!b.art||c.keys.gptImageApiKey,'缺少参考图生成配置')
-        if(b.provider==='la')await ops.la.ready()
-        else check(({relay:c.keys.gptImageApiKey,wan:c.keys.dashscopeApiKey,seed:c.keys.seedanceApiKey})[b.provider],'所选视频渠道未配置')
+        if(b.provider!=='la')check(({relay:c.keys.gptImageApiKey,wan:c.keys.dashscopeApiKey,seed:c.keys.seedanceApiKey})[b.provider],'所选视频渠道未配置')
       }
       check(b.product?.trim()&&owns(owner,b.productImage),'缺少商品或图片')
       check(['video','idea','text'].includes(b.kind)&&['wan','seed','relay','la'].includes(b.provider)&&['9:16','16:9'].includes(b.ratio)&&['480p','720p','1080p'].includes(b.res)&&!(b.provider==='seed'&&b.res==='1080p'),'设置错误')
@@ -519,6 +519,9 @@ export function createDrama(c){
       for(const key of ['product','category','productImage','facts','tip','kind','scene','bgm','provider','ratio','res'])p[key]=String(b[key]||'')
       p.defaultVoice=!actors.length&&b.defaultVoice==='source'?'source':'free'
       p.extract=p.defaultVoice==='source'||actors.some(a=>a.voiceMode==='source')
+      if(p.provider==='la'&&!c.mock){
+        await ops.la.ready({ratio:p.ratio,images:1+Object.keys(views).length+actors.length+Number(!!p.scene),audios:actors.some(a=>a.voice)?1:0})
+      }
       check(!p.extract||(p.kind==='video'&&b.voiceConsent===true),'提取音色需要参考视频和声音使用授权确认')
       if(p.extract)p.voiceConsent=true
       if(b.kind==='video'){check(/\.(mov|mp4)$/.test(b.source),'原片格式异常');p.source=b.source;p.sourceTitle=db.files[b.source].title||''}
@@ -588,7 +591,13 @@ export function createDrama(c){
       x.status=job.task?'增强中':'待增强';x.retryAt=0;x.retries=0;x.issue=''
       p.auto=false
       if(!p.clips.some(stoppedHD)&&!uncertain(p))p.phase='分段生成'
-    }else if(op==='resume'&&x?.status==='查询暂停'){x.status='生成中'}
+    }else if(op==='resume'&&x?.status==='查询暂停'){
+      x.status='生成中'
+      if(p.provider==='la'){
+        x.retryAt=0;x.retries=0
+        if(!uncertain(p)&&!p.clips.some(stoppedHD))p.phase='分段生成'
+      }
+    }
     else if(op==='confirmFailed'&&x?.status==='结果未知'&&b.confirmed===true){
       if(p.provider==='relay')ops.channel.release(x.attempt)
       x.status='失败';x.issue='已人工核对未受理，未自动重提';p.auto=false

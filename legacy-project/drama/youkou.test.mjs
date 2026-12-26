@@ -40,7 +40,7 @@ test('LA 跨段复用图片和声音，M4A 转 WAV，按顺序引用，不把原
    }
    assert.equal(url,base+'/videos')
    const b=JSON.parse(o.body)
-   assert.deepEqual(b,{model:'Wan3.0-Video',count:1,resolution:'480P',aspect_ratio:'9:16',duration_seconds:10,output_format:'mp4',
+   assert.deepEqual(b,{model:'Wan3.0-Video',resolution:'480P',aspect_ratio:'9:16',duration_seconds:10,
      prompt:'@图1：商品\n@音频1仅参考奶奶音色',input_images:[{media_id:'image/jpeg'}],input_audios:[{media_id:'audio/wav'}]})
    orders.push(o.headers['Idempotency-Key'])
    return Response.json({id:orders.length,status_url:'/v1/tasks/'+orders.length},{status:202})
@@ -111,4 +111,42 @@ test('LA 不依据默认值、价格或其他模型的分辨率提交，也不�
  await assert.rejects(check({status:'supported',values:['720P'],default:'480P'}),/未列出 480P/)
  await assert.rejects(check({status:'unsynced',values:['480P']}),/未确认/)
  await assert.rejects(check({status:'supported',default:'480P'}),/缺少分辨率列表/)
+})
+test('端点声明不支持的比例、时长、参考图或音频在上传前拦截，缓存仍逐次校验',async()=>{
+ let calls=0
+ const api=createLA(null,'test',async url=>{
+  calls++;assert.equal(url,base+'/catalog')
+  return Response.json({data:[{id:'mdl_demo',name:'Wan3.0-Video',parameters:{'/v1/videos':{fields:{
+   resolution:{status:'supported',values:['480P']},aspect_ratio:{status:'supported',values:['9:16']},
+   duration_seconds:{status:'supported',values:['10']},input_images:{status:'supported',max_count:1},
+   input_audios:{status:'unsupported'},prompt:{max_length:10}
+  }}}}]})
+ })
+ await api.ready({ratio:'9:16',seconds:10,images:1})
+ for(const spec of [{ratio:'16:9'},{seconds:9},{images:2},{audios:1},{prompt:'很长的提示词'.repeat(4)}])await assert.rejects(api.ready(spec),/LA/)
+ await assert.rejects(api.submit(p,g,{...ref,audio:['a.wav']},'a'),e=>e.beforeSend&&/input_audios/.test(e.message))
+ assert.equal(calls,1)
+})
+test('进行中不误停，回执编号冲突不跟错任务',async()=>{
+ const poll=data=>createLA(null,'test',async()=>Response.json(data)).poll('72')
+ assert.equal((await poll({status:'in_progress',id:'video_72'})).status,'running')
+ await assert.rejects(poll({id:73,status_url:'/v1/tasks/72',status:'completed'}),/不一致/)
+ await assert.rejects(poll({id:'73',task_id:72,status:'completed'}),/不一致/)
+})
+test('签名下载异常改用原任务流式下载，不重新生成，不向 CDN 发送密钥',async()=>{
+ const calls=[]
+ const api=createLA(null,'test',async(url,o)=>{
+  calls.push(url)
+  assert.ok(!o.method||o.method==='GET')
+  if(url.startsWith('https://cdn.invalid')){assert.equal(o.headers,undefined);return new Response('',{status:403})}
+  assert.equal(o.headers.Authorization,'Bearer test')
+  if(url.endsWith('?delivery=stream'))return new Response('video')
+  return Response.redirect('https://cdn.invalid/file',302)
+ })
+ assert.equal(await (await api.content(23)).text(),'video')
+ assert.deepEqual(calls,[base+'/tasks/23/content','https://cdn.invalid/file',base+'/tasks/23/content?delivery=stream'])
+})
+test('报错显示接口阶段和字段，不输出服务商原始消息和鉴权信息',async()=>{
+ const api=createLA(null,'test',async()=>Response.json({error:{message:'sensitive',code:'validation_error',param:'resolution'}},{status:400}))
+ await assert.rejects(api.ready(),e=>/读取目录 HTTP 400/.test(e.message)&&/resolution/.test(e.message)&&!e.message.includes('sensitive'))
 })
