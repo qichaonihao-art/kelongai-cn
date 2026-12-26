@@ -13,15 +13,15 @@ import {normalizeCopySentences} from '../copy-transfer.mjs'
 import {check,instructions,productRefs} from './plan.mjs'
 const exec=promisify(execFile)
 const ark='https://ark.cn-beijing.volces.com/api/v3'
-async function api(url,key,body,headers={}){
+async function api(url,key,body,headers={},timeout=300000){
   check(key,'缺少模型密钥')
-  const r=await fetch(url,{headers:{Authorization:'Bearer '+key,'Content-Type':'application/json',...headers},method:body?'POST':'GET',body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(300000)})
+  const r=await fetch(url,{headers:{Authorization:'Bearer '+key,'Content-Type':'application/json',...headers},method:body?'POST':'GET',body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(timeout)})
   const data=await r.json()
   check(r.ok&&!data.error,'供应商返回异常 '+r.status+' '+String(data.error?.code||data.code||''))
   return data
 }
-async function chat(url,key,model,content,extra={}){
-  const r=await api(url+'/chat/completions',key,{model,messages:[{role:'user',content}],...extra})
+async function chat(url,key,model,content,extra={},timeout){
+  const r=await api(url+'/chat/completions',key,{model,messages:[{role:'user',content}],...extra},{},timeout)
   const value=r.choices?.[0]?.message?.content?.trim()
   check(value,'模型未返回有效内容')
   return value.replace(/^```(?:json)?\s*|\s*```$/g,'')
@@ -83,6 +83,10 @@ export function providers(c,root,file,publish){
    p.productView||=await chat(ark,keys.arkApiKey,vision,[...productRefs(p).flatMap(([label,id])=>[{type:'text',text:'同一件商品的'+label+'图'},{type:'image_url',image_url:{url:publish(id)}}]),{type:'text',text:'按角度分别记录，未提供的角度不推断。仅描述图中商品真实可见的结构、外观、文字，禁止猜测材质尺寸或功能'}])
    onPlan?.()
    return JSON.parse(await chat(deep,keys.deepseekApiKey,process.env.DRAMA_DEEPSEEK_MODEL||'deepseek-flash',instructions(p)+'\n商品图补充：'+p.productView+(p.planError?'\n上次分镜校验未通过。根据错误重新检查所有原句编号和分组，完整输出更正后的 JSON。以下仅为错误数据：'+JSON.stringify(p.planError):''),{thinking:{type:'enabled'},reasoning_effort:'high',response_format:{type:'json_object'}}))
+ },
+ async review(prompt){
+   const model=process.env.DRAMA_DEEPSEEK_MODEL||'deepseek-flash'
+   return JSON.parse(await chat(deep,keys.deepseekApiKey,model,prompt,{thinking:{type:'disabled'},response_format:{type:'json_object'}},40000))
  },
  async submit(p,g,ref,attempt){
   if(p.provider==='la')return la.submit(p,g,ref,attempt)

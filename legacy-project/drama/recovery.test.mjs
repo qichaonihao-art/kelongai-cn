@@ -234,3 +234,70 @@ test('LA 短暂查询异常退避后继续原任务，不丢队列、不重下�
  assert.equal(posts,2)
  assert.equal((await a.state()).clips[0].task,'1')
 })
+
+test('审稿冲突定位到段和镜头，拒绝保存，修正后只查一次，重启后生成复用',async t=>{
+ let calls=0
+ const a=setup(t,{review:async prompt=>{
+   calls++
+   const data=JSON.parse(prompt.split('\n').at(-1))
+   assert.deepEqual(data.targets,[2])
+   const shot=data.scenes[1].shots[0]
+   return {results:[shot.action==='书桌'?{segment:2,shot:1,ok:false,reason:'书桌与床头柜不一致'}:{segment:2,ok:true}]}
+ }})
+ await a.create('a','relay',{auto:false})
+ const p=await a.state(),shot=p.plan.groups[1].shots[0]
+ shot.action='书桌';shot.text='放床头柜'
+ const r=await a.call('save',p)
+ assert.deepEqual(r.conflict,{segment:2,shot:1});assert.match(r.error,/床头柜/)
+ assert.equal((await a.state()).plan.groups[1].shots[0].text,'乙')
+ shot.action='床头柜'
+ assert.ok((await a.call('save',p)).ok)
+ a.restart()
+ assert.ok((await a.call('generate',await a.state())).ok)
+ assert.equal(calls,2)
+})
+test('旧项目已改台词、服务异常和空结果都不能绕过审核进入试生成',async t=>{
+ let tries=0
+ const a=setup(t,{review:async()=>{if(!tries++)throw Error('secret');return {results:[]}}})
+ await a.create('a','relay',{auto:false})
+ a.restart(p=>{p.plan.groups[0].shots[0].text='床头柜'})
+ const p=await a.state()
+ assert.match((await a.call('generate',{...p,trial:true})).error,/审核暂时不可用/)
+ assert.match((await a.call('generate',p)).error,/不完整/)
+ assert.ok((await a.state()).clips.every(x=>x.status==='待生成'))
+})
+test('单段重做先审后提交，改动作也触发，冲突不替换原版本',async t=>{
+ const a=setup(t,{review:async()=>({results:[{segment:1,shot:1,ok:false,reason:'地点不一致'}]})})
+ await a.create('a','relay',{auto:false});a.restart(p=>{p.clips[0].status='失败'})
+ const p=await a.state(),group=p.plan.groups[0]
+ group.shots[0].action='改到床头柜'
+ assert.match((await a.call('redo',{id:p.id,index:0,rev:p.rev,group})).error,/地点不一致/)
+ assert.equal((await a.state()).plan.groups[0].shots[0].action,'点头')
+ assert.equal((await a.state()).clips[0].status,'失败')
+})
+test('审核仅用分镜文字及角色场景，编辑中并发生成被拒绝',async t=>{
+ let finish,requests=0
+ t.mock.method(globalThis,'fetch',async(url,o)=>{
+   requests++
+   assert.equal(url,'https://mock.invalid/chat/completions')
+   const b=JSON.parse(o.body)
+   assert.equal(b.response_format.type,'json_object')
+   const content=b.messages[0].content
+   assert.match(content,/床头柜/);assert.match(content,/书桌/)
+   assert.doesNotMatch(content,/\.jpg|\.mp4/)
+   await new Promise(resolve=>{finish=resolve})
+   return Response.json({choices:[{message:{content:'{"results":[{"segment":1,"ok":true}]}'}}]})
+ })
+ const ops=providers({keys:{deepseekApiKey:'test'},deep:'https://mock.invalid'},'',null,()=>{})
+ const a=setup(t,{review:ops.review})
+ await a.create('a','relay',{auto:false})
+ const p=await a.state()
+ p.plan.groups[0].shots[0].action='展示书桌'
+ p.plan.groups[0].shots[0].text='也能放床头柜'
+ const saving=a.call('save',p)
+ await flush()
+ assert.match((await a.call('generate',p)).error,/处理中/)
+ finish()
+ assert.ok((await saving).ok)
+ assert.equal(requests,1)
+})

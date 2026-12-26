@@ -1,3 +1,4 @@
+import {reviewEdits} from './consistency.mjs'
 import {track,stepFor} from './timeline.mjs'
 import {arrange} from './strategy.mjs'
 import {execFile} from 'node:child_process'
@@ -91,6 +92,16 @@ export function createDrama(c){
  }
  const imports=new Set()
  const pending=new Set()
+ const reviewing=new Set()
+ async function audit(p,plan){
+   const rev=p.rev
+   reviewing.add(p.id)
+   try{
+     const hash=await reviewEdits(p,plan,ops)
+     check(p.rev===rev&&!pending.has(p.id)&&p.delivery?.state!=='合成中','审核期间项目发生变化，请刷新后重试')
+     return hash
+   }finally{reviewing.delete(p.id)}
+ }
  function queue(p,work){
    check(!pending.has(p.id),'任务处理中')
    p.error='';pending.add(p.id);save()
@@ -568,7 +579,7 @@ export function createDrama(c){
       if(op==='finish'){p.timing??={steps:[],partial:true};d.state=p.phase=b.error?'合成失败':'已交付';d.result=String(b.error||b.name).slice(0,180)}
       save();return json({ok:true})
     }
-    check(!pending.has(p.id)&&d?.state!=='合成中'&&b.rev===p.rev,'任务处理中或版本已更新，请刷新')
+    check(!reviewing.has(p.id)&&!pending.has(p.id)&&d?.state!=='合成中'&&b.rev===p.rev,'任务处理中或版本已更新，请刷新')
     const i=b.index,x=p.clips?.[i]
     if((op==='bind'||op==='confirmFailed')&&x&&recover(p,x)){
       save();throw Error('已找到原任务，正在查询，请刷新')
@@ -581,24 +592,31 @@ export function createDrama(c){
       const draft=validate(p,b.plan,true)
       check(draft.groups.length===p.clips.length,'分组数量变化')
       check(p.clips.every((x,i)=>x.status==='待生成'||JSON.stringify(draft.groups[i])===JSON.stringify(p.plan.groups[i])),'已生成段有改动，请选择该段重做，或先刷新')
+      let bindings
       if(b.bindings){
         const rev=p.rev
-        const bindings=await revisedVoices(p,b.bindings,measure)
-        check(rev===p.rev&&!pending.has(p.id),'项目已更新，请刷新')
+        bindings=await revisedVoices(p,b.bindings,measure)
+        check(rev===p.rev&&!reviewing.has(p.id)&&!pending.has(p.id),'项目已更新，请刷新')
         for(const [i,g] of draft.groups.entries())if(p.clips[i].status==='待生成')prepare({...p,bindings},g)
-        p.bindings=bindings
       }
-      p.plan=draft
+      const hash=await audit(p,draft)
+      if(bindings)p.bindings=bindings
+      p.plan=draft;p.reviewHash=hash
     }else if(op==='generate'){
       check(!blocked(p),'请先核对当前项目的异常分段')
       const indices=p.clips.map((_,i)=>i).filter(i=>p.clips[i].status==='待生成').slice(0,b.trial?2:24)
-      check(indices.length,'无待生成分段');enqueue(p,indices)
+      check(indices.length,'无待生成分段')
+      const hash=await audit(p,p.plan)
+      check(!blocked(p)&&indices.every(j=>p.clips[j].status==='待生成'),'分段状态已变化，请刷新')
+      p.reviewHash=hash;enqueue(p,indices)
     }else if(op==='redo'&&x&&['已完成','失败','待核对'].includes(x.status)){
       check(!uncertain(p)&&!p.clips.some(stoppedHD),'请先核对原任务')
       const draft=structuredClone(p.plan)
       draft.groups[i]=b.group
       const checked=validate(p,draft,true);prepare(p,checked.groups[i])
-      p.plan=checked;p.auto=false;enqueue(p,[i])
+      const hash=await audit(p,checked)
+      check(!uncertain(p)&&!p.clips.some(stoppedHD)&&['已完成','失败','待核对'].includes(x.status),'分段状态已变化，请刷新')
+      p.plan=checked;p.reviewHash=hash;p.auto=false;enqueue(p,[i])
     }else if(op==='resumeEnhance'&&x?.enhance&&stoppedHD(x)&&!busy.has(x)){
       const job=x.enhance
       if(x.status==='增强结果未知'&&b.task){
@@ -638,7 +656,7 @@ export function createDrama(c){
     else throw Error('当前状态不允许此操作')
     p.timing??={steps:[],partial:true}
     p.rev++;save();json({ok:true})
-  }catch(e){if(!res.headersSent)json({error:msg(e)},400);else res.destroy()}
+  }catch(e){if(!res.headersSent)json({error:msg(e),conflict:e.conflict},400);else res.destroy()}
  }
  return {handle,tick}
 }
