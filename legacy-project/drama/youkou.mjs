@@ -40,8 +40,9 @@ function verifyInput(fields,{ratio,seconds,images,audios,prompt}){
    }
  }
 }
-function errorHint(error,key){
- const code=error?.code,param=error?.param
+function errorHint(error,key,detail){
+ const code=error?.code
+ const param=error?.param||error?.field||error?.details?.[0]?.field||error?.details?.[0]?.param||(Array.isArray(detail?.detail?.[0]?.loc)?detail.detail[0].loc.join('.'):null)
  return [code,param].filter(x=>typeof x==='string'&&(!key||!x.includes(key))&&/^[a-z][a-z0-9_.[\]-]{0,55}$/.test(x)).join(' · ')
 }
 function reason(status){
@@ -59,7 +60,9 @@ export function createLA(file,key,request=fetch,{h3=false,gate={next:0}}={}){
    if(!r.ok){
      const detail=await r.json().catch(()=>null)
      const stage=route==='/catalog'?'读取目录':route==='/media/uploads'?'上传素材':route==='/videos'?'提交视频':'查询任务'
-     const hint=errorHint(detail?.error,key)
+     const hint=errorHint(detail?.error,key,detail)
+     const rawMsg=String(detail?.error?.message||detail?.message||'').replace(/https?:\/\/\S+/g,'[url]').slice(0,240)
+     if(rawMsg&&(!key||!rawMsg.includes(key)))console.warn('[drama-youkou]',model,stage,'HTTP',r.status,hint,rawMsg)
      const err=Error('LA '+stage+' HTTP '+r.status+'，'+reason(r.status)+(hint?' · '+hint:''))
      if(route==='/videos'&&r.status===503&&detail?.error?.code==='media_processing_pending'){
        err.message='LA 提示素材仍在处理，本段是否受理尚未确认。请核对本段时长和开场画面，勿重复下单（503 · media_processing_pending）'
@@ -135,6 +138,9 @@ export function createLA(file,key,request=fetch,{h3=false,gate={next:0}}={}){
    const data=await r.json().catch(()=>null)
    check(r.status===201&&data&&typeof data.media_id==='string'&&data.media_id,'LA 素材上传未返回编号')
    check(data.status==='ready','LA 参考素材尚未确认就绪，未提交视频，请稍后重试')
+   if(h3&&mime[ext].startsWith('audio')&&Number.isFinite(Number(data.duration_seconds))&&Number(data.duration_seconds)<2){
+     throw Error('H3 参考声音不足 2 秒（实测 '+Number(data.duration_seconds).toFixed(2)+' 秒），请更换更长音频')
+   }
    return {media_id:data.media_id}
  }
  function reference(project,id){
