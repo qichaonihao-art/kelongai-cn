@@ -55,3 +55,31 @@ test('无声不猜测，单项差异仅提示，双项明显差异标记',()=>{
  assert.equal(deviation(a,{...a,pitch:260}),'suspect')
  assert.equal(deviation(a,{pitch:260,brightness:.39}),'strong')
 })
+
+test('原片红布不能当作摆台新台词，复核不带原稿，真实地点冲突仍拦截',async()=>{
+ const shot={action:'三羊开泰摆台竖直扶稳，轻放书桌中央',text:'提前备好一个三羊开泰摆台，端端正正摆稳，放家里台面上。'}
+ const plan={groups:[{seconds:12,shots:[shot]}]}
+ const p={plan,quality:true,roomMode:'frame',rooms:[],rows:[{text:'红布叠放枕头下'}],product:'三羊开泰摆台'}
+ let calls=0,second={segment:1,ok:true}
+ const wrong={segment:1,shot:1,ok:false,kind:'dialogue',reason:'台词却是红布',spoken:'红布',visualQuote:'书桌中央'}
+ const ops={review:async prompt=>{
+   calls++
+   const data=JSON.parse(prompt.split('\n').at(-1))
+   assert.equal(data.scenes[0].shots[0].text,shot.text)
+   if(calls%2){
+     assert.deepEqual(data.originalReferenceOnly.source,p.rows)
+     return {results:[wrong]}
+   }
+   assert.ok(!prompt.includes('红布'))
+   return {results:[second]}
+ }}
+ assert.ok(await reviewEdits(p,plan,ops))
+ assert.equal(calls,2)
+ second=wrong
+ await assert.rejects(reviewEdits(p,plan,ops),/无需修改台词/)
+ shot.text='现在放在床头柜上'
+ second={...wrong,reason:'摆放位置不一致',spoken:'床头柜'}
+ await assert.rejects(reviewEdits(p,plan,ops),/书桌中央.*床头柜/)
+ const fidelity={...second,kind:'fidelity',reason:'遗漏原有祝福'}
+ await assert.rejects(reviewEdits(p,plan,{review:async()=>({results:[fidelity]})}),/遗漏原有祝福/)
+})
