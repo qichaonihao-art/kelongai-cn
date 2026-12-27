@@ -162,6 +162,13 @@ input[type=checkbox]{align-self:flex-start;margin-top:4px}
 #detail .shot>.spoken{padding-top:36px}
 #detail article>button{margin-top:12px}
 .warn:not(:empty){background:#fff3e3;color:#893710;border-left:3px solid #d27a29;border-radius:6px;padding:10px 14px;font-size:15px;line-height:1.7}
+.finalCaption{margin:14px 0 10px;padding:14px 18px;background:#edf8ff;border:1px solid #b5d9f6;border-radius:14px;color:#123456}
+.finalCaption strong{font-size:15px;color:#12598e}
+.finalCaption small{margin-left:12px;font-size:13px}
+.finalCaption p{font-size:18px;color:#102e4b;line-height:1.75;margin:7px 0 0;overflow-wrap:anywhere;white-space:pre-wrap}
+.finalCaption details{margin:10px 0 0}
+.finalCaption summary{cursor:pointer;color:#305b7a;font-size:14px}
+.finalCaption mark{background:#fff0bb;color:#694300;border-radius:4px;padding:1px 4px}
 .transcript{display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px 18px;padding:14px 16px;background:white;border:1px solid var(--rule);border-radius:12px;margin:10px 0;line-height:1.8}
 .transcript dt{font-size:14px;font-weight:600;color:#31597e;padding-top:2px}
 .transcript dd{margin:0;overflow-wrap:anywhere;white-space:pre-wrap}
@@ -282,7 +289,7 @@ dialog.ledger{width:min(96vw,1040px);max-height:88dvh;padding:clamp(14px,3vw,28p
 <label for=provider>视频模型与规格</label><div class=specs><select id=provider onchange="resolutionHint(true)"><option value=la selected>万相 3.0 · LA（480P 增强）</option><option value=h3>MiniMax H3 · 普通版</option><option value=relay>第三方万相 3.0</option><option value=wan>官方万相 3.0</option><option value=seed>Seedance 2.5</option></select><select id=ratio aria-label="画面比例"><option>9:16</option><option>16:9</option></select><select id=res aria-label="生成分辨率" onchange="resolutionHint()"><option value=480p selected>480P → 增强至 1080P</option><option value=720p>720P 直出</option><option value=1080p>1080P 直出</option><option value=768p disabled hidden>768P 直出</option></select></div>
 <small id=resolutionHint></small>
 <label for=bgm>背景音乐</label><select id=bgm onchange="toggle()"><option value=source>沿用原片配乐</option><option value=none>无配乐</option><option value=custom>自选音乐</option></select><div id=musicSettings><label for=musicLevel>配乐强度</label><select id=musicLevel><option value=match>跟随原片</option><option value=strong>稍强（+3 dB）</option><option value=soft>稍弱（−3 dB）</option></select><small>新版轻剪会平滑调整持续偏轻的配乐，保留自然起伏。缺少原片响度时使用均衡音量。</small></div><input id=music type=file aria-label="自选音乐" accept=".wav,.mp3,.m4a" style="display:none">
-<label><input type=checkbox id=sub checked>按实说内容生成字幕，差异处提供纠错建议</label>
+<label><input type=checkbox id=sub checked>按实说内容生成字幕，自动校正常见错字，存疑时提醒试听</label>
 <label><input type=checkbox id=visualCheck checked>生成后抽检画面 <small>H3 加查首帧闪图和顶部字幕。每段另计一次视觉模型费用</small></label>
 <small id=visualNote>抽查首、中、尾画面和商品图，提示界面残留、商品或场景异常。不会自动重做。</small>
 <label><input type=checkbox id=auto onchange="toggle()">全自动生成并交付（仅需确认时暂停）</label>
@@ -313,8 +320,8 @@ dialog.ledger{width:min(96vw,1040px);max-height:88dvh;padding:clamp(14px,3vw,28p
 <dialog id=viewer aria-labelledby=stageTitle><div class=dialogTop><h3 id=stageTitle></h3><button onclick="$('viewer').close()">关闭</button></div><div id=stageMedia></div></dialog>
 <dialog id=proof aria-labelledby=proofTitle><form id=proofForm>
 <div class=dialogTop><h3 id=proofTitle>试听后校对字幕</h3><button type=button onclick="$('proof').close()">取消</button></div>
-<p>仅修正听写错字，保留原始识别稿和时间。若人声确实说错，请取消并重做该段。</p>
-<div id=proofLines></div><button class=blue>已试听，确认本段并使用校对字幕</button></form></dialog>
+<p>输入框中是当前的最终字幕。保存只改字幕，保留原声和时间。若人声说错，请重做该段。</p>
+<div id=proofLines></div><button class=blue>保存最终字幕</button></form></dialog>
 <dialog id=pair><form id=pairForm><h3>绑定轻剪</h3><p>在轻剪侧栏打开「剧情剪辑」，点击「复制绑定码」，再粘贴到这里。请勿分享绑定码。</p><label for=code>本机绑定码</label><input id=code type=password required autocomplete=off autofocus placeholder="粘贴 32 位绑定码"><p class=warn id=pairError></p><div class=row><button type=button onclick="$('pair').close()">取消</button><button class=blue>确认绑定</button></div></form></dialog>
 <script>
 
@@ -1477,7 +1484,7 @@ $('limit').addEventListener('input',estimate)
 $('provider').addEventListener('change',estimate)
 $('auto').addEventListener('change',estimate)
 estimate()
-const btn=(label,act)=>'<button class="'+(['交付轻剪','试前两段','仅纠正字幕'].includes(label)?'blue':'')+'" onclick="'+act+'">'+label+'</button>'
+const btn=(label,act)=>'<button class="'+(['交付轻剪','试前两段','确认本段，保持当前字幕','采用字幕建议'].includes(label)?'blue':'')+'" onclick="'+act+'">'+label+'</button>'
 function bindTask(index){
  const task=prompt('原任务ID')
  if(task?.trim())send('bind',{index,task:task.trim()})
@@ -1490,18 +1497,34 @@ function resumeHD(index,bind){
    send('resumeEnhance',{index,confirmed:true})
  }
 }
+function captionCard(x,i){
+ const v=x.versions[x.selected]
+ const raw=v.rows.map(r=>r.text).join('')
+ const final=(x.finalTexts||v.rows.map(r=>r.text)).join('')
+ const script=v.group.shots.map(r=>r.text).join('')
+ const mode=v.customRows?'手动校对':v.applyEdits?'已纠错':'使用语音识别'
+ const changes=(v.edits||[]).map(e=>'<mark>'+esc(e.from)+' → '+esc(e.to)+'</mark>').join('　')
+ const change=flag=>"send('select',{index:"+i+",version:"+x.selected+",subtitleOnly:true,applyEdits:"+flag+"})"
+ let html='<section class="finalCaption"><strong>最终字幕</strong><small>'+mode+' · 不改变人声</small><p>'+esc(final)+'</p>'
+ if(changes&&!v.customRows)html+='<p>'+(v.applyEdits?'已应用　':'建议修改（未应用）　')+changes+'</p>'
+ html+='<details><summary>对照原定台词和语音识别</summary><dl class="transcript"><dt>原定台词</dt><dd>'+esc(script)+'</dd><dt>语音识别</dt><dd>'+esc(raw)+'</dd></dl></details></section>'
+ if(!v.applyEdits&&!v.customRows&&changes)html+=btn('采用字幕建议',change(true))
+ html+=btn('编辑最终字幕','proofread('+i+')')
+ if(v.applyEdits||v.customRows)html+=btn('恢复语音识别文字',change(false))
+ return html
+}
 function proofread(index){
  if(dirty)return alert('请先保存分镜修改')
  const clip=p.clips[index],version=clip.selected,v=clip.versions[version]
  $('proofTitle').textContent='第 '+(index+1)+' 段 · 校对字幕'
- $('proofLines').innerHTML='<p>审定稿　'+esc(v.group.shots.map(s=>s.text).join(''))+'</p>'+v.rows.map((r,j)=>
-  '<label>'+Number(r.start).toFixed(1)+' 秒 · 原识别　'+esc(r.text)+'<textarea required rows=2 maxlength="'+(r.text.length+20)+'">'+esc(v.customRows?.[j]?.text??r.text)+'</textarea></label>').join('')
+ $('proofLines').innerHTML='<p>原定台词　'+esc(v.group.shots.map(s=>s.text).join(''))+'</p>'+v.rows.map((r,j)=>
+  '<label>'+Number(r.start).toFixed(1)+' 秒 · 语音识别　'+esc(r.text)+'<textarea required rows=2 maxlength="'+(r.text.length+20)+'">'+esc(clip.finalTexts?.[j]??r.text)+'</textarea></label>').join('')
  $('proofForm').onsubmit=e=>{
   e.preventDefault()
   const texts=Array.from($('proofLines').querySelectorAll('textarea'),x=>x.value.trim())
   if(texts.some(t=>!t||/[{}<>\\\r\n]/.test(t)))return alert('每行请输入一条完整的纯文字字幕')
   $('proof').close()
-  send('select',{index,version,accept:true,texts})
+  send('select',{index,version,subtitleOnly:true,texts})
  }
  $('proof').showModal()
 }
@@ -1755,21 +1778,16 @@ function draw(poll=false){
  if(['待增强','增强中','提交增强中'].includes(x.status))s+='<small>保留生成时的人声，增强完成后自动核对音画。'+(x.retryAt?'正在等待重试。':'')+'</small>'
  if(v){s+=btn((v.enhanced?'预览增强版 V':'预览 V')+(x.selected+1),"play('"+v.id+"',this)")+' '+x.versions.map((_,j)=>j===x.selected?'':btn('选 V'+(j+1),"send('select',{index:"+i+",version:"+j+"})")).join('')
  if(v.repaired)s+='<p>统一音色候选 · 可切换上一版对比原声</p>'
- if(v.visualDone&&!v.visualIssue)s+='<small>三帧抽检未发现明显问题</small>'
+ if(v.visualDone&&!v.visualIssue)s+='<small>画面抽检未发现明显问题</small>'
  if(v.compareIndex!=null){
    const ref=p.clips[v.compareIndex]
    if(ref?.versions[ref.selected])s+=btn('对比第 '+(v.compareIndex+1)+' 段',"play('"+ref.versions[ref.selected].id+"',this)")
  }
- if(p.sub&&v.rows?.length&&x.status==='已完成')s+=btn('试听后校对字幕','proofread('+i+')')
- if(v.applyEdits&&!v.customRows&&!v.warning&&v.edits?.length)s+='<p>已按审定稿校正字幕　'+v.edits.map(e=>esc(e.from)+' → '+esc(e.to)).join('　')+'</p>'
- if(v.customRows)s+='<p>已校对字幕　'+esc(v.customRows.map(r=>r.text).join(''))+'</p>'
+ if(p.sub&&v.rows?.length&&x.status==='已完成')s+=captionCard(x,i)
  if(v.warning){
-  const accept=use=>"send('select',{index:"+i+",version:"+x.selected+",accept:true,applyEdits:"+use+"})"
-  s+='<p class="'+(v.accepted?'resolved':'warn')+'">'+(v.accepted?'已确认 · ':'')+esc(v.warning)+'</p>'+(v.rows.length?'<dl class=transcript><dt>审定稿</dt><dd>'+esc(v.group.shots.map(r=>r.text).join(''))+'</dd><dt>识别稿</dt><dd>'+esc(v.rows.map(r=>r.text).join(''))+'</dd></dl>':'')
-  if(v.edits?.length)s+='<p>仅修改字幕　'+v.edits.map(e=>'<mark>'+esc(e.from)+' → '+esc(e.to)+'</mark>').join('　')+'</p>'
-  if(v.accepted&&!v.customRows)s+='<p>'+(v.applyEdits?'已采纳字幕纠错':'已确认保留原识别稿')+'</p>'
-  if(!v.accepted||v.applyEdits||v.customRows)s+=btn(v.rows.length?'已核对，保留原识别稿':'已核对画面，保留本段',accept(false))
-  if(v.edits?.length&&!v.applyEdits)s+=btn('已试听，仅纠正字幕',accept(true))
+   s+='<p class="'+(v.accepted?'resolved':'warn')+'">'+(v.accepted?'已确认 · ':'')+esc(v.warning)+'</p>'
+   if(!p.sub&&v.rows?.length)s+='<dl class="transcript"><dt>原定台词</dt><dd>'+esc(v.group.shots.map(r=>r.text).join(''))+'</dd><dt>语音识别</dt><dd>'+esc(v.rows.map(r=>r.text).join(''))+'</dd></dl>'
+   if(!v.accepted)s+=btn(p.sub&&v.rows?.length?'确认本段，保持当前字幕':'已核对，确认本段',"send('select',{index:"+i+",version:"+x.selected+",accept:true})")
  }}
  if(['已完成','失败','待核对'].includes(x.status))s+=btn('按当前编辑重做本段',"send('redo',{index:"+i+",group:edit("+i+")},true)")
  if(x.status==='查询暂停')s+=(x.retryAt?'<p>稍后自动核对原任务，不会重新提交。</p>':'')+btn('仅恢复查询',"send('resume',"+k+")")

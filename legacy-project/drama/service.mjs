@@ -22,7 +22,7 @@ import {enhancer,finishEnhance,checkSource} from './enhance.mjs'
 import {importShare} from './link.mjs'
 import {matchVoices,revisedVoices} from './voices.mjs'
 import {compareCast,subtitleRows} from './finish.mjs'
-import {inspectSpeech} from './captions.mjs'
+import {inspectSpeech,finalRows,subtitlePreview,chooseSubtitle} from './captions.mjs'
 import {statfsSync,readFileSync,writeFileSync,mkdirSync,renameSync,existsSync,createReadStream,statSync,rmSync} from 'node:fs'
 import {randomBytes,createHash} from 'node:crypto'
 import {join} from 'node:path'
@@ -509,8 +509,8 @@ export function createDrama(c){
      check(p.res!=='480p'||v?.enhanced===true,'必须先完成 1080P 增强')
      check(v&&Array.isArray(v.rows)&&(!v.warning||v.accepted),'请检查各段台词与版本')
      if(canTransfer(p,v))transfer.warm(v.id)
-     const rows=v.customRows||(v.applyEdits&&v.approvedRows)||v.rows
-     return {id:v.id,rows,edits:!v.customRows&&!v.approvedRows&&v.applyEdits?v.edits:[],seconds:v.seconds}
+     const rows=finalRows(v)
+     return {id:v.id,rows,edits:[],seconds:v.seconds}
    })
    const count=p.plan.layout?.mainCount??parts.length
    const inserts=parts.splice(count).map((part,i)=>({id:part.id,at:p.plan.groups[count+i].at,seconds:p.plan.groups[count+i].seconds}))
@@ -818,7 +818,7 @@ export function createDrama(c){
       return json(eligible?await transfer.link(id):{})
     }
     if(op==='file'){const id=url.searchParams.get('id');check(owns(owner,id),'文件不可用');return preview(res,id)}
-    if(op==='list')return json(list.map(p=>({...p,book:undefined,bill:billFor(p),lipFixes:p.quality&&p.phase==='待审稿'&&p.plan?lipFixes(p.plan):undefined,angleIssues:p.phase==='待审稿'?p.plan?.groups.map(g=>conflict(p,g)):undefined,dramaVoices:undefined,enrolling:undefined,serverNow:Date.now(),currentStep:stepFor(p,stages.get(p.id)),stage:stages.get(p.id),working:pending.has(p.id),delivery:p.delivery?{state:p.delivery.state,result:p.delivery.result}:null})))
+    if(op==='list')return json(list.map(p=>({...p,clips:p.sub?p.clips?.map(subtitlePreview):p.clips,book:undefined,bill:billFor(p),lipFixes:p.quality&&p.phase==='待审稿'&&p.plan?lipFixes(p.plan):undefined,angleIssues:p.phase==='待审稿'?p.plan?.groups.map(g=>conflict(p,g)):undefined,dramaVoices:undefined,enrolling:undefined,serverNow:Date.now(),currentStep:stepFor(p,stages.get(p.id)),stage:stages.get(p.id),working:pending.has(p.id),delivery:p.delivery?{state:p.delivery.state,result:p.delivery.result}:null})))
     check(req.method==='POST','不支持的请求')
     if(op==='upload'){
       reserve()
@@ -1153,10 +1153,10 @@ export function createDrama(c){
     else if(op==='inspect'&&x?.status==='待核对'){
       queue(p,async()=>{await inspect(p,p.plan.groups[i],x,x.versions[x.selected]);x.status='已完成';x.issue='';compareCast(p)})
     }else if(op==='select'&&Number.isInteger(b.version)&&x?.versions[b.version]&&['已完成','待核对','失败'].includes(x.status)){
-      const custom=b.accept&&b.texts!=null?subtitleRows(x.versions[b.version].rows,b.texts):null
+      const custom=(b.accept||b.subtitleOnly)&&b.texts!=null?subtitleRows(x.versions[b.version].rows,b.texts):null
       x.selected=b.version;p.delivery=null;p.auto=false
       const v=x.versions[x.selected]
-      if(b.accept){v.customRows=custom;v.accepted=true;v.applyEdits=Boolean(b.applyEdits&&v.edits?.length)}
+      if(b.accept||b.subtitleOnly)chooseSubtitle(v,b,custom)
       p.plan.groups[i]=structuredClone(v.group);x.ref=v.ref;x.task=v.task;x.issue=''
       p.plan=validate(p,p.plan,true)
       x.status=v.rows?'已完成':'待核对';p.phase='分段生成';compareCast(p)
