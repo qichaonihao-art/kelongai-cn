@@ -120,12 +120,31 @@ export function createDrama(c){
  async function makeRoom(p,r){
    if(p.roomMode==='frame'){
      reserve()
+     let fallback=null
      for(const time of r.times){
        const [id]=await frames(p.source,[time],path).catch(()=>[])
        if(!id)continue
+       let audit=null
+       if(ops.checkRoomFrame){
+         try{audit=await ops.checkRoomFrame(id)}catch{audit=null}
+       }
+       if(audit&&audit.clean===false){
+         if(!fallback)fallback={id,time,reason:String(audit.reason||'原片文字或贴纸').slice(0,60)}
+         else rmSync(path(id),{force:true})
+         continue
+       }
+       if(fallback)rmSync(path(fallback.id),{force:true})
        db.files[id]={owner:p.owner}
        Object.assign(r,{image:id,frameAt:time,generated:false,manual:false,skip:false,message:'原片截图 · '+time+' 秒'})
+       delete r.error;delete r.warning
+       return
+     }
+     if(fallback){
+       db.files[fallback.id]={owner:p.owner}
+       const warn='参考帧含'+fallback.reason+'，建议局部打码、重选无字帧或改用无人空景'
+       Object.assign(r,{image:fallback.id,frameAt:fallback.time,generated:false,manual:false,skip:false,warning:warn,message:'原片截图 · '+fallback.time+' 秒（'+warn+'）'})
        delete r.error
+       p.roomReview=true
        return
      }
      throw Error('没有可用的原片截图，请点击「从原片取图」或上传替换')

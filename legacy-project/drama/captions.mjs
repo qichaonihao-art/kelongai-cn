@@ -33,21 +33,29 @@ function approvedSpellings(rows,expected,norm){
    }
  }
  const {edits}=sanitizeSubtitleCorrections(lines,fixes)
+ if(!edits.length)return null
  const corrected=lines.slice()
  for(const e of edits)corrected[e.line]=corrected[e.line].replace(e.from,e.to)
- return edits.length&&norm(corrected.join(''))===norm(expected)?edits:null
+ return {edits,exact:norm(corrected.join(''))===norm(expected)}
+}
+function spokenTrapWarning(text,expected){
+ if(/摆台面/.test(expected)&&/(?:摆店面|百店面|百面店)/.test(text))return '疑有口播念错（将“摆台面”念成“摆店面”），请试听后单段重做，切勿仅改字幕掩盖'
+ if(/定位羊年/.test(text)&&/定位羊年/.test(expected))return '检测到“定位羊年”，2027年应为“丁未羊年”，请核对原稿并试听'
+ return ''
 }
 export async function inspectSpeech(p,g,v,ops){
  const expected=g.shots.map(s=>s.text).join('')
  const text=v.rows.map(r=>r.text).join('')
  const norm=s=>s.toLowerCase().replace(/[\s\p{P}]/gu,'')
- v.warning=norm(text)===norm(expected)?'':'实说与审定稿有差异，请试听'
+ const trap=spokenTrapWarning(text,expected)
+ v.warning=trap||(norm(text)===norm(expected)?'':'实说与审定稿有差异，请试听')
  v.edits=[]
  if(p.speechFlow)v.applyEdits=false
  if(!v.warning||!p.sub)return
  if(p.speechFlow){
-   const edits=approvedSpellings(v.rows,expected,norm)
-   if(edits){v.edits=edits;v.applyEdits=true;v.warning='';return}
+   const found=approvedSpellings(v.rows,expected,norm)
+   if(found?.exact){v.edits=found.edits;v.applyEdits=true;v.warning='';return}
+   if(found?.edits?.length&&!ops.suggest){v.edits=found.edits;return}
  }
  if(!ops.suggest)return
  try{
