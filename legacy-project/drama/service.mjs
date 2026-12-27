@@ -166,7 +166,11 @@ export function createDrama(c){
        if(p.phase==='分析中'){p.auto=false;p.roomReview=true}
      }
      let fallback,failed=false
-     for(const time of r.times){
+     // Search only the same single location. Never use a different room as a fallback.
+     const extra=p.rooms.length===1&&p.phase==='分析中'&&!r.estimatedTimes
+       ?sceneCandidates(p,r).filter(t=>r.times.every(x=>Math.abs(x-t)>.25)&&!(p.cuts||[]).some(c=>Math.abs(c-t)<.2)).slice(0,2):[]
+     for(const time of [...r.times,...extra]){
+       if(failed&&extra.includes(time))break
        const [id]=await (ops.frames||frames)(p.source,[time],path).catch(()=>[])
        if(!id)continue
        const audit=await auditRoom(id).catch(()=>null)
@@ -556,7 +560,18 @@ export function createDrama(c){
    }
    const picture=v.visualIssue?'画面抽检 · '+v.visualIssue:''
    if(g.shots.every(s=>!s.text)){v.rows=[];v.warning=picture;return}
-   v.rows=await ops.captions(v.id)
+   // Retry recognition on the downloaded clip, never resubmit the video.
+   const recognize=async()=>await ops.captions(v.id)
+   let rows
+   try{rows=await recognize()}
+   catch(e){
+     if(!(p.copyRun||p.auto)||!/(?:429|50[0234]|408|timeout|timed out|超时|限流|ECONNRESET|fetch failed|暂时不可用)/i.test([e.name,e.code,e.message,e.cause?.code].join(' ')))throw e
+   }
+   if((p.copyRun||p.auto)&&!rows?.length){
+     if(!c.mock)await new Promise(resolve=>setTimeout(resolve,1800))
+     rows=await recognize()
+   }
+   v.rows=rows
    await inspectSpeech(p,g,v,ops)
    if(!p.quality)return
    const warn=m=>{v.warning=[v.warning,m].filter(Boolean).join(' · ')}

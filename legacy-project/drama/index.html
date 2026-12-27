@@ -302,9 +302,10 @@ dialog.ledger{width:min(96vw,1040px);max-height:88dvh;padding:clamp(14px,3vw,28p
 <label><input type=checkbox id=sub checked>按实说内容生成字幕，自动校正常见错字，存疑时提醒试听</label>
 <label><input type=checkbox id=visualCheck checked>生成后抽检画面 <small>H3 加查首帧闪图和顶部字幕。每段抽取 6 帧检查商品遮挡、涂抹和字幕残留，另计视觉模型费用</small></label>
 <small id=visualNote>抽查首、中、尾画面和商品图，提示界面残留、商品或场景异常。不会自动重做。</small>
-<label><input type=checkbox id=auto onchange="toggle()">全自动生成并交付（仅需确认时暂停）</label>
+<h3>自动制作</h3>
+<label><input type=checkbox id=auto onchange="toggle()">跳过文案确认，检查通过后直接生成（会产生视频费用）</label>
 <div id=budget hidden><small id=estimate></small><label for=limit>全自动上限（含辅助画面，额外最多30%）</label><input type=number id=limit min=4 max=360 value=120></div>
-<p id=mode>先确认文案，再自动生成并交付轻剪。也可展开高级设置分段试做。</p>
+<p id=mode>默认只审文案。确认后自动核对画面、生成、检查并交付轻剪。</p>
 <button id=start class=blue>开始分析与转移</button></section></div></form>
 <div id=detail></div></main>
 <dialog id=grabDialog aria-labelledby=grabTitle>
@@ -940,7 +941,7 @@ function sceneOptions(){
  $('roomControls').hidden=!video
  $('sceneField').hidden=video&&mode==='free'
  $('cleanOption').hidden=mode!=='frame'
- $('roomNote').textContent=mode==='frame'?'优先用干净原帧。含字幕、贴纸、打码的图需修复并通过复检才能使用。场景图检查按视觉模型计费，请确认有权使用原片。':mode==='auto'?'每处提取 1–3 帧，Nano 3 最多生成 5 张无人场景图。\n1K 约 0.18 元/张，以实际扣费为准。可上传主场景替换第一处。请确保有权使用原片。':mode==='manual'?'请指定主场景，其余地点可在审稿时上传，不自动生成场景图。':'Nano 3 按分镜设计环境，最多自动生成 5 张，另计费。'
+ $('roomNote').textContent=mode==='frame'?'优先用干净原帧。含字幕、贴纸、打码的图需修复并通过复检才能使用。单一场景首选帧不合格时最多补查两帧。场景图检查按视觉模型计费，请确认有权使用原片。':mode==='auto'?'每处提取 1–3 帧，Nano 3 最多生成 5 张无人场景图。\n1K 约 0.18 元/张，以实际扣费为准。可上传主场景替换第一处。请确保有权使用原片。':mode==='manual'?'请指定主场景，其余地点可在审稿时上传，不自动生成场景图。':'Nano 3 按分镜设计环境，最多自动生成 5 张，另计费。'
  $('artText').textContent=video?'补齐空人物库（Nano 3 最多 3 张，另计费）':'补齐空人物库和场景图（Nano 3 最多 4 张，另计费）'
 }
 let replaceIndex
@@ -1088,7 +1089,7 @@ function updateMode(){
  $('hint').textContent=v==='video'?'MP4 或 MOV，最长 3 分钟，最大 180 MB':v==='idea'?'可补充建议时长和拍摄场景。':'保留原句顺序，优先替换与商品有关的内容。'
  $('music').required=value('bgm')==='custom'&&!selected.has($('music'))
  $('budget').hidden=$('limit').disabled=!$('auto').checked
- $('mode').textContent=$('auto').checked?'审稿检查通过后直接生成整片并发送至轻剪。':'先确认文案，再自动生成并交付轻剪。也可展开高级设置分段试做。'
+ $('mode').textContent=$('auto').checked?'审稿检查通过后直接生成整片并发送至轻剪。':'默认只审文案。确认后自动核对画面、生成、检查并交付轻剪。需要试做时可展开高级设置。'
 }
 $('newForm').addEventListener('change',e=>{
  if(!e.target.files)return
@@ -1781,7 +1782,7 @@ function approveCopy(){
    const repairScenes=!!p.cleanFrames&&p.rooms?.some(r=>!r.skip&&!r.cleanup&&(!r.image||r.image!==r.audited))
    const repairs=repairScenes?'必要时修复未通过检查的场景，约 ¥0.18/张，全项目最多自动处理 5 张。':''
    const price=['la','h3'].includes(p.provider)?cost(quote.seconds,p.provider,p.res):'按所选模型计费。'
-   if(!confirm(materialSummary(p.plan.groups)+'成片预计 '+quote.duration+' 秒，计费生成 '+quote.seconds+' 秒。'+price+repairs+'\n将发送所需素材给所选服务商。自动修正画面并复核，检查通过后生成并交付轻剪。文字与视觉核对另计，画面抽检失败最多补查一次。确认提交？'))throw Error('已取消，文案修改已保留')
+   if(!confirm(materialSummary(p.plan.groups)+'成片预计 '+quote.duration+' 秒，计费生成 '+quote.seconds+' 秒。'+price+repairs+'\n将发送所需素材给所选服务商。自动修正画面并复核，检查通过后生成并交付轻剪。文字与视觉核对另计，画面抽检失败、语音识别暂时异常各最多补查一次，可能产生识别费用。确认提交？'))throw Error('已取消，文案修改已保留')
    return api('approveCopy',{...body,confirmed:true,repairScenes,cap:quote.seconds})
  })
 }

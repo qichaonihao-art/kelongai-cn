@@ -593,10 +593,10 @@ for(const provider of ['la','h3'])test(provider+' 只审文案：原片取图、
  const media=execFileSync('ffmpeg',['-v','error','-f','lavfi','-i','color=blue:s=480x854:d=4:r=24','-f','lavfi','-i','sine=f=360:d=4','-c:a','aac','-c:v','libx264','-threads','1','-f','mp4','-movflags','frag_keyframe+empty_moov','pipe:1'])
  const hd=execFileSync('ffmpeg',['-v','error','-f','lavfi','-i','color=blue:s=1080x1920:d=4:r=24','-c:v','libx264','-threads','1','-f','mp4','-movflags','frag_keyframe+empty_moov','pipe:1'])
  const lines=['三羊开泰摆台','放在书桌上']
- let checks=0,posts=0,judged=0
+ let checks=0,posts=0,judged=0,recognitions=0,framesChecked=0
  const a=setup(t,{
    analyze:async()=>({duration:4,rows:['三羊开泰摆台','放在床头柜上'].map((text,i)=>({text,start:i*2,end:i*2+1.9,speakerId:1}))}),
-   checkRoomFrame:async()=>({clean:true}),
+   checkRoomFrame:async()=>({clean:++framesChecked>1,reason:'花字遮挡'}),
    plan:()=>({rooms:[{id:'A',name:'卧室',times:[1]}],groups:draft().groups.slice(0,2).map((g,i)=>({...g,room:'A',shots:[{...g.shots[0],action:i?'放在床头柜上':'正面展示'}]}))}),
    review:async prompt=>{
      if(prompt.startsWith('商品转移独立复核'))return {ok:true,targetQuote:'三羊开泰摆台',edits:[]}
@@ -608,6 +608,10 @@ for(const provider of ['la','h3'])test(provider+' 只审文案：原片取图、
    download:async(url,path)=>writeFileSync(path,url==='hd'?hd:media),
    checkFrames:async()=>{if(!checks++)throw Error('offline');return ''},
    captions:async id=>{
+     if(!recognitions++){
+       if(provider==='la')throw Error('HTTP 503')
+       return []
+     }
      const p=await a.state()
      const i=p.clips.findIndex(x=>x.versions.some(v=>v.id===id))
      return [{text:lines[i],start:.1,end:3.8}]
@@ -635,7 +639,8 @@ for(const provider of ['la','h3'])test(provider+' 只审文案：原片取图、
  const done=await wait('等待轻剪')
  assert.equal(done.plan.groups[1].shots[0].action,'放在书桌上')
  assert.ok(done.clips.every(c=>!!c.versions[0].enhanced===(provider==='la')))
- assert.equal(posts,2);assert.equal(checks,3)
+ assert.equal(posts,2);assert.equal(checks,3);assert.equal(recognitions,3);assert.equal(framesChecked,2)
+ assert.notEqual(done.rooms[0].frameAt,1)
  const job=await a.call('claim',{})
  assert.deepEqual(job.parts.map(x=>x.rows[0].text),lines)
  if(process.env.DRAMA_COMPOSE_TEST){

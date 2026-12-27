@@ -23,3 +23,32 @@ test('AI 修完仍然冲突时拦截，不允许模型替换文案或绕过审�
  assert.equal(p.plan.groups[0].shots[0].text,'原台词')
  assert.equal(p.plan.groups[0].shots[0].action,'正面手持商品')
 })
+
+test('同人连续镜头先借相邻空余时间，不动其他说话人或明确的切镜秒数',()=>{
+ const p=project()
+ p.plan.groups[0].seconds=8
+ const shots=p.plan.groups[0].shots
+ p.rows.push({text:'下一句'})
+ shots.push({...shots[0],lines:[1],text:'下一句'})
+ const lines=['一'.repeat(21),'下一句']
+ const result=approvedCopy(p,lines,8)
+ assert.equal(result.duration,8)
+ assert.deepEqual(result.groups[0].shots.map(s=>s.seconds),[4.7,3.3])
+ assert.deepEqual(result.groups[0].shots.map(s=>s.text),lines)
+ shots[0].action='第4秒切换'
+ assert.equal(approvedCopy(p,lines,10).duration,10)
+ shots[0].action='正面近景'
+ shots[1].speaker='孙女'
+ assert.equal(approvedCopy(p,lines,10).duration,10)
+})
+
+test('模型漏审镜头只补查一次，仍然漏审就停，不能默认通过',async()=>{
+ for(const recover of [true,false]){
+   let calls=0
+   const p=project()
+   const result=alignPictures(p,{review:async()=>({results:++calls===2&&recover?[{segment:1,ok:true}]:[]})})
+   if(recover)assert.deepEqual((await result).plan,p.plan)
+   else await assert.rejects(result,/不完整/)
+   assert.equal(calls,2)
+ }
+})

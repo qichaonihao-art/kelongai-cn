@@ -19,6 +19,27 @@ export function approvedCopy(p,lines,cap){
      const n=[...s.text.replace(/[\s\p{P}]/gu,'')].length
      return Math.max(0,Math.ceil(10*(n/4.5+(j===g.shots.length-1 ? 0.4 : 0)-s.seconds)-1e-7))
    })
+   // Borrow only surplus time from adjacent speech in the same continuous take.
+   // Keep silent beats, explicit cues, inserts and the final breathing space intact.
+   if(extra.some(Boolean)&&!plan.groups.some(x=>x.at!=null)&&
+      ![g.start,g.end,...g.shots.map(s=>s.action)].some(t=>/\d\s*(?:秒|s\b|[:：])/i.test(t))){
+     for(let j=0;j<g.shots.length;j++){
+       const shot=g.shots[j]
+       if(!extra[j])continue
+       for(const k of [j+1,j-1]){
+         const donor=g.shots[k]
+         if(!donor?.text||donor.speaker!==shot.speaker||!!donor.offscreen!==!!shot.offscreen)continue
+         const chars=[...donor.text.replace(/[\s\p{P}]/gu,'')].length
+         const floor=Math.max(2,chars/4+(k===g.shots.length-1 ? .4 : 0))
+         const spare=Math.floor((donor.seconds-floor)*10+1e-7)
+         const take=Math.min(extra[j],spare,Math.floor(donor.seconds*2))
+         if(take<=0)continue
+         donor.seconds=+(donor.seconds-take/10).toFixed(6)
+         shot.seconds=+(shot.seconds+take/10).toFixed(6)
+         extra[j]-=take
+       }
+     }
+   }
    const need=g.seconds+Math.ceil(extra.reduce((a,b)=>a+b,0)/10)
    const max=Math.min(p.segmentMax||15,plan.layout?.max||15)
    const size=need===g.seconds?need:(p.allowedSeconds||[need]).find(n=>n>=need&&n<=max)
@@ -41,6 +62,16 @@ export async function alignPictures(p,ops){
  const plan=structuredClone(p.plan)
  // The original is visual context only. Explicitly approved words take precedence.
  p={...p,copyApproved:true}
+ // One extra text audit for unusable model responses, never retry away a real conflict.
+ let retried=false
+ async function audit(candidate){
+   try{return await reviewEdits(p,candidate,ops)}
+   catch(e){
+     if(retried||e.issues||!/^画面与台词审核结果不完整|^原片对照未能定位当前分镜|^审核引用与当前分镜不符/.test(e.message))throw e
+     retried=true
+     return reviewEdits(p,candidate,ops)
+   }
+ }
  for(const [id,action] of Object.entries(lipFixes(plan))){
    const [i,j]=id.split('-')
    Object.assign(plan.groups[i].shots[j],{action,offscreen:false})
@@ -50,7 +81,7 @@ export async function alignPictures(p,ops){
    return reason?[{segment:i+1,message:reason+'。'+viewRule(p)}]:[]
  })
  if(!issues.length){
-   try{return {plan,hash:await reviewEdits(p,plan,ops)}}
+   try{return {plan,hash:await audit(plan)}}
    catch(e){if(!e.issues)throw e;issues.push(...e.issues)}
  }
  const edits=await suggestEdits(p,plan,ops,issues)
@@ -64,5 +95,5 @@ export async function alignPictures(p,ops){
  const fixed=validate(p,plan,true)
  for(const g of fixed.groups)check(!conflict(p,g),conflict(p,g))
  check(edits.length,'画面未能自动匹配文案。'+issues[0].message)
- return {plan:fixed,hash:await reviewEdits(p,fixed,ops)}
+ return {plan:fixed,hash:await audit(fixed)}
 }
