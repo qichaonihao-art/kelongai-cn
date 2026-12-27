@@ -81,3 +81,26 @@ export function budget(p,main,inserts,notes){
  }
  return out
 }
+
+// A source narrator may have been reassigned to the on-camera presenter.
+// Only fix explicit facial cues for a single, unambiguous named speaker.
+export function lipFixes(plan){
+ const shots=plan.groups.flatMap(g=>g.shots)
+ const names=new Set(shots.filter(s=>s.text).map(s=>s.speaker))
+ if(names.size!==1||names.has('旁白'))return {}
+ const fixes={}
+ plan.groups.forEach((g,i)=>g.shots.forEach((s,j)=>{
+   if(!s.text||!s.speaker||!s.offscreen||g.at!=null)return
+   const a=s.action
+   if(typeof a!=='string'||/不露脸|背对镜头|不入画|遮挡|仅露|只露|侧背|离镜|切至|切到|切回|画外|旁白|他人|协助|另一|其他人|众人|听众|合影|口罩|闭口不语|内心/.test(a))return
+   const aliases=[s.speaker]
+   if(/^[A-Z](?:女性|男性|女|男|\d)/.test(s.speaker))aliases.push(s.speaker[0])
+   const who=aliases.find(n=>a.includes(n))
+   if(!who||!/(?:抬眼|抬头|目光|直视|面向|看向|面对|正对|望向)[^，。；]{0,8}镜头|嘴部可见|口型可见/.test(a))return
+   const closed=['双唇闭合','双唇紧闭','嘴唇闭合','闭着嘴'].find(t=>a.includes(who+t))
+   if(!closed&&!a.includes(who+'开口'))return
+   if([...a.matchAll(/(?:^|[，。；、\s])([A-Z])(?![a-z])/g)].some(m=>!aliases.includes(m[1])))return
+   fixes[i+'-'+j]=closed?a.replace(who+closed,who+'自然开口讲述，嘴部可见时口型与台词同步'):a
+ }))
+ return fixes
+}

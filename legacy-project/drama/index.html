@@ -1264,6 +1264,13 @@ if(!nativeSizing){
  }).observe($('detail'))
  document.fonts?.ready.then(fitAllShots)
 }
+function applyLipFix(i,j,button){
+ const id=i+'-'+j,shot=p.plan.groups[i].shots[j],action=$('a'+id),flag=$('f'+id)
+ if(action.value!==shot.action||value('s'+id)!==shot.speaker||!flag.checked)return alert('你已修改分镜，请手动核对说话人与口型。')
+ action.value=p.lipFixes[id];flag.checked=false
+ action.dispatchEvent(new Event('input',{bubbles:true}))
+ fitReview([action]);button.disabled=true;button.textContent='已改为出镜讲，请核对后保存'
+}
 function edit(i){const g=structuredClone(p.plan.groups[i]);if(g.at!=null)g.at=$('b'+i).valueAsNumber;if(p.rooms)g.room=p.rooms[Number(value('r'+i))].id;if(p.quality&&!p.rooms)g.scene=value('c'+i);g.start=$('o'+i).value;g.end=$('e'+i).value;g.shots.forEach((s,j)=>{s.action=value('a'+i+'-'+j);s.text=value('t'+i+'-'+j);s.speaker=value('s'+i+'-'+j);if(p.quality)s.offscreen=$('f'+i+'-'+j).checked});return g}
 function missingPeople(){
  return roleNames().filter(name=>name!=='旁白'&&!p.actors.some(a=>a.name===name))
@@ -1416,7 +1423,7 @@ function draw(poll=false){
  s+=g.shots.map((r,j)=>{
    const id=i+'-'+j
    return '<div class="grid shot"><label><strong class=shotTitle>镜头 '+(j+1)+'<span>'+r.seconds+' 秒</span></strong>画面与动作'+reviewField('a'+id,'画面与动作',r.action,'action')+'</label>'+
-     '<div class=spoken '+(g.at!=null?'hidden':'')+'><label>说话人'+reviewField('s'+id,'说话人',r.speaker,'speaker')+'</label>'+(p.quality?'<label><input type=checkbox id=f'+id+' '+(r.offscreen?'checked':'')+'>本人离镜继续讲（保留姓名，声音不变）</label>':'')+'<label>台词'+reviewField('t'+id,'台词',r.text,'dialogue')+'</label></div></div>'
+     '<div class=spoken '+(g.at!=null?'hidden':'')+'><label>说话人'+reviewField('s'+id,'说话人',r.speaker,'speaker')+'</label>'+(p.quality?'<label><input type=checkbox id=f'+id+' '+(r.offscreen?'checked':'')+'>本人离镜继续讲（保留姓名，声音不变）</label>':'')+(p.lipFixes?.[id]&&x.status==='待生成'?btn('一键改为本人出镜讲','applyLipFix('+i+','+j+',this)'):'')+'<label>台词'+reviewField('t'+id,'台词',r.text,'dialogue')+'</label></div></div>'
  }).join('')
  s+='<p class=warn>'+esc(x.issue)+'</p>'
  if(x.status==='增强暂停')s+=btn('继续增强原任务',"send('resumeEnhance',"+k+")")

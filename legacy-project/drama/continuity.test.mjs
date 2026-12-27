@@ -83,3 +83,15 @@ test('原片红布不能当作摆台新台词，复核不带原稿，真实地�
  const fidelity={...second,kind:'fidelity',reason:'遗漏原有祝福'}
  await assert.rejects(reviewEdits(p,plan,{review:async()=>({results:[fidelity]})}),/遗漏原有祝福/)
 })
+
+import {lipFixes} from './continuity.mjs'
+test('单人出镜闭唇与离镜续讲冲突，保留原台词、商品特写、其他角色和独立旁白',()=>{
+ const shot={speaker:'A女性50岁',offscreen:true,text:'这是辞旧迎新的一份念想，也是给自己攒下的底气。',action:'中景平拍固定，承接摆台稳立床头柜；A双手离开底座后交叠于身前，站在床头柜旁，低头看摆台，随后抬眼看向镜头，神态欣慰温和；摆台静止、正面朝镜头，全程无人触碰，A双唇闭合。'}
+ const plan={groups:[{shots:[shot,{...shot,action:'只露手，摆台正面朝镜头。'},{...shot,action:'B看向镜头，A双唇闭合。'}]}]}
+ const fixes=lipFixes(plan)
+ assert.deepEqual(Object.keys(fixes),['0-0'])
+ assert.match(fixes['0-0'],/A自然开口讲述/)
+ assert.ok(shot.action.endsWith('双唇闭合。'))
+ plan.groups[0].shots[1].speaker='旁白'
+ assert.deepEqual(lipFixes(plan),{})
+})

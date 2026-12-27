@@ -5,7 +5,7 @@ import {mixFor} from './music.mjs'
 import {dramaTransfer} from './transfer.mjs'
 import {expandLines} from './line-order.mjs'
 import {catalog,frames,cleanPrompt,still} from './scenes.mjs'
-import {identity,fitSpeech} from './continuity.mjs'
+import {identity,fitSpeech,lipFixes} from './continuity.mjs'
 import {deviation} from './voice-check.mjs'
 import {reviewEdits} from './consistency.mjs'
 import {track,stepFor} from './timeline.mjs'
@@ -277,6 +277,14 @@ export function createDrama(c){
            identity(p,copy);fitSpeech(p,copy);draft=copy
          }
          const plan=validate(p,draft)
+         if(p.quality)for(const [key,action] of Object.entries(lipFixes(plan))){
+           const [i,j]=key.split('-')
+           for(const item of [plan,draft]){
+             const shot=item.groups[i].shots[j]
+             shot.action=action
+             delete shot.offscreen
+           }
+         }
          p.cast=String(draft.cast||'')
          p.plan=plan;p.draft=draft;delete p.planError
        }catch(e){
@@ -718,7 +726,7 @@ export function createDrama(c){
       return json(enhanced?await transfer.link(id):{})
     }
     if(op==='file'){const id=url.searchParams.get('id');check(owns(owner,id),'文件不可用');return preview(res,id)}
-    if(op==='list')return json(list.map(p=>({...p,angleIssues:p.phase==='待审稿'?p.plan?.groups.map(g=>conflict(p,g)):undefined,dramaVoices:undefined,enrolling:undefined,serverNow:Date.now(),currentStep:stepFor(p,stages.get(p.id)),stage:stages.get(p.id),working:pending.has(p.id),delivery:p.delivery?{state:p.delivery.state,result:p.delivery.result}:null})))
+    if(op==='list')return json(list.map(p=>({...p,lipFixes:p.quality&&p.phase==='待审稿'&&p.plan?lipFixes(p.plan):undefined,angleIssues:p.phase==='待审稿'?p.plan?.groups.map(g=>conflict(p,g)):undefined,dramaVoices:undefined,enrolling:undefined,serverNow:Date.now(),currentStep:stepFor(p,stages.get(p.id)),stage:stages.get(p.id),working:pending.has(p.id),delivery:p.delivery?{state:p.delivery.state,result:p.delivery.result}:null})))
     check(req.method==='POST','不支持的请求')
     if(op==='upload'){
       reserve()

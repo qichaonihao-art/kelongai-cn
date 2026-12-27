@@ -87,3 +87,17 @@ test('预览复用预加载播放器，流链接失效才回退下载',async()=>
  assert.equal(box.node.type,'audio')
  assert.deepEqual(calls.slice(2),['stream-link?id=music.wav'])
 })
+
+test('一键出镜同步修改动作和离镜勾选，保护手动修改',()=>{
+ const shot={speaker:'A女性50岁',action:'A双唇闭合'}
+ const nodes={'a0-0':{value:shot.action,dispatchEvent(){this.saved=true}},'f0-0':{checked:true}}
+ const ctx={p:{plan:{groups:[{shots:[shot]}]},lipFixes:{'0-0':'A开口'}},$:k=>nodes[k],value:()=>shot.speaker,Event,fitReview(){},alert(){}}
+ vm.runInNewContext(section('function applyLipFix','function edit(i)'),ctx)
+ ctx.applyLipFix(0,0,{})
+ assert.equal(nodes['a0-0'].value,'A开口')
+ assert.equal(nodes['f0-0'].checked,false)
+ assert.ok(nodes['a0-0'].saved)
+ nodes['a0-0'].value='自定义动作';nodes['f0-0'].checked=true
+ ctx.applyLipFix(0,0,{})
+ assert.equal(nodes['a0-0'].value,'自定义动作')
+})
