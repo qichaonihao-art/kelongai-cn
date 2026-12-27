@@ -114,7 +114,7 @@ export function validate(p,plan,manual=false){
   const pronunciations=normalizePronunciations(plan.pronunciations??(manual?p.plan?.pronunciations:[]))
   return {groups:result,patches,duration,warnings,...(pronunciations.length?{pronunciations}:{}),...(layout?{layout,billable}:{})}
 }
-export function prepare(p,g){
+export function prepare(p,g,{draftOnly=false}={}){
   const issue=conflict(p,g)
   check(!issue,issue)
   const refs=productRefs(p)
@@ -128,9 +128,10 @@ export function prepare(p,g){
     map.push('图'+images.length+'：'+desc)
   }
   for(const [label,id] of refs)addImage(id,'同一商品「'+p.product+'」'+label)
-  if(p.quality)map.push('忽略所有参考图的界面、关闭叉、播放键、进度条、字幕、花字、贴纸、红印章与马赛克。商品相对手掌及家具的比例全片稳定，按实情尺寸，底座与支架结构全片保持唯一且与实拍图一致，严禁在不同镜头间变换木质底座、铁丝支架、单钩或无支架悬空。')
+  if(p.quality)map.push('忽略所有参考图的界面、关闭叉、播放键、进度条、字幕、花字、贴纸、红印章与马赛克。商品正面全程清晰，保持图案和边缘纹理完整，禁止出现局部模糊、遮挡条、涂抹或擦字痕迹。商品相对手掌及家具的比例全片稳定，按实情尺寸，底座与支架结构全片保持唯一且与实拍图一致，严禁在不同镜头间变换木质底座、铁丝支架、单钩或无支架悬空。')
   const room=p.rooms?.find(r=>r.id===g.room)
   if(room){
+    if(!draftOnly)check(!room.pendingImage&&!room.warning&&(!room.image||room.audited===room.image||(!room.masked&&!/已打码/.test(room.message||'')&&room.frameAt==null&&!room.manual&&!p.roomMode)),'场景「'+room.name+'」需先检查或修复，也可选择仅用描述')
     if(room.image){
       addImage(room.image,'本镜环境。保留背景布局、陈设和光线，按动作描述调整取景，不复制环境图里的商品、人物、文字、花字、贴纸或印章。')
       if(Number.isFinite(room.frameAt))map.push('原片截图仅锁定真实环境、空间比例、家具、透视和光线，不重新设计场地。彻底忽略截图中人物、原商品、居中花字、字幕、角标贴纸、红印章、马赛克及界面元素，画面严禁出现任何内嵌文字或贴纸，主角和新商品以各自独立参考为准。')

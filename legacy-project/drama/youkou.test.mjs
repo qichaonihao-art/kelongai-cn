@@ -207,7 +207,7 @@ test('H3 普通版两档直出，校验时长、素材和调用名，不发送�
 test('场景图与演员造型复用同一原片截图时，prepare 去重并复用同一图号避免 H3 422',()=>{
  const proj={
    provider:'h3',res:'1080p',ratio:'9:16',product:'摆台',facts:'实情',productImage:'prod.jpg',views:{},
-   roomMode:'frame',rooms:[{id:'A',name:'客厅',description:'木桌',image:'same.jpg',frameAt:1.5}],
+   roomMode:'frame',rooms:[{id:'A',name:'客厅',description:'木桌',image:'same.jpg',audited:'same.jpg',frameAt:1.5}],
    actors:[{name:'奶奶',image:'same.jpg',frameRef:true}]
  }
  const group={room:'A',seconds:6,start:'开场',end:'结束',shots:[{seconds:6,speaker:'奶奶',text:'你好',action:'对镜头'}]}

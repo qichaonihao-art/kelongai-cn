@@ -120,42 +120,68 @@ export function createDrama(c){
    }
    throw Error('图片仍在生成，可稍后继续查询')
  }
+ async function auditRoom(id){
+   try{
+     const result=await ops.checkRoomFrame(id)
+     if(typeof result?.clean==='boolean')return result
+   }catch{}
+   throw Error('场景检查未完成，请重查或仅用描述')
+ }
+ async function cleanRoom(p,r){
+   const task=r.cleanup
+   if(!task.id&&task.state==='new')check(task.refs?.[0]===r.pendingImage,'请换图后再试')
+   const id=await image(p,'room','只局部修复参考照片，除遮挡区域外保留原画面、人物、家具、颜色、光线和构图。移除所有叠加字幕、花字、贴纸、角标、水印、界面、马赛克和涂抹块，按周围真实纹理补全，不得以模糊、色块、虚化代替修复。打码的人脸请移除整个人并补全背景，禁止猜测五官。保留实物印字。只输出一张无叠加的照片。',task)
+   const audit=await auditRoom(id)
+   check(audit.clean,'修复后仍有遮挡，请换图或仅用描述')
+   Object.assign(r,{image:id,audited:id,manual:false,generated:true,skip:false,message:'已局部修复并复检通过'})
+   delete r.warning;delete r.error;delete r.pendingImage;delete r.masked
+ }
+ async function verifyRoom(p,r,repair=false,masked=false){
+   const id=r.pendingImage||r.image
+   if(masked)r.masked=true
+   r.pendingImage=id;delete r.image;delete r.audited
+   r.message='待检查，未用于生成'
+   const audit=masked?{clean:false,reason:'手动打码'}:await auditRoom(id)
+   if(audit.clean){
+     Object.assign(r,{image:id,audited:id,message:'场景检查通过',skip:false})
+     delete r.pendingImage;delete r.warning;delete r.error
+     return
+   }
+   r.warning='已拦截：'+String(audit.reason||'画面有遮挡').slice(0,80)
+   if(!repair)throw Error('请修复场景、换图或仅用描述')
+   r.cleanup={state:'new',refs:[id]}
+   await cleanRoom(p,r)
+ }
  async function makeRoom(p,r){
    if(p.roomMode==='frame'){
+     if(r.cleanup)return cleanRoom(p,r)
+     if(r.pendingImage)throw Error('请检查场景或换图')
      reserve()
-     let fallback
+     let fallback,failed=false
      for(const time of r.times){
-       const [id]=await frames(p.source,[time],path).catch(()=>[])
+       const [id]=await (ops.frames||frames)(p.source,[time],path).catch(()=>[])
        if(!id)continue
-       let audit=null
-       if(ops.checkRoomFrame){
-         try{audit=await ops.checkRoomFrame(id)}catch{audit=null}
-       }
-       if(p.provider==='h3'&&(audit?.clean===false||(!audit&&fallback))){
-         if(!fallback)fallback={id,time,reason:String(audit?.reason||'原片文字或贴纸').slice(0,60)}
+       const audit=await auditRoom(id).catch(()=>null)
+       if(!audit){failed=true;rmSync(path(id),{force:true});continue}
+       if(!audit.clean){
+         if(!fallback)fallback={id,time,reason:String(audit.reason||'原片文字或贴纸').slice(0,60)}
          else rmSync(path(id),{force:true})
          continue
        }
        if(fallback)rmSync(path(fallback.id),{force:true})
        db.files[id]={owner:p.owner}
-       if(audit&&audit.clean===false){
-         const warn='参考帧含'+String(audit.reason||'原片文字或贴纸').slice(0,60)+'，如需去除可点「局部打码」或切换帧'
-         Object.assign(r,{image:id,frameAt:time,generated:false,manual:false,skip:false,warning:warn,message:'原片截图 · '+time+' 秒'})
-       }else{
-         Object.assign(r,{image:id,frameAt:time,generated:false,manual:false,skip:false,message:'原片截图 · '+time+' 秒'})
-         delete r.warning
-       }
-       delete r.error
+       Object.assign(r,{image:id,audited:id,frameAt:time,generated:false,manual:false,skip:false,message:'原片截图 · '+time+' 秒 · 已检查'})
+       delete r.warning;delete r.error;delete r.pendingImage
        return
      }
-     if(fallback){
-       const {id,time,reason}=fallback
-       db.files[id]={owner:p.owner}
-       Object.assign(r,{image:id,frameAt:time,generated:false,manual:false,skip:false,warning:'参考帧含'+reason+'，请局部打码或换图',message:'原片截图 · '+time+' 秒'})
-       delete r.error
-       return
-     }
-     throw Error('没有可用的原片截图，请点击「从原片取图」或上传替换')
+     if(!fallback)throw Error(failed?'场景检查未完成，请重试选帧或换图':'没有可用截图，请换图或仅用描述')
+     const {id,time,reason}=fallback
+     db.files[id]={owner:p.owner}
+     Object.assign(r,{pendingImage:id,frameAt:time,warning:'已拦截：'+reason,message:'原片截图未用于生成'})
+     if(!p.cleanFrames||p.phase!=='分析中'||p.rooms.filter(x=>x.cleanup).length>=5)throw Error('请修复场景、换图或仅用描述')
+     r.cleanup={state:'new',refs:[id]}
+     stage(p,'局部修复场景 · '+r.name)
+     return cleanRoom(p,r)
    }
    const task=r.job??={state:'new'}
    const auto=p.roomMode==='auto'
@@ -173,7 +199,8 @@ export function createDrama(c){
      delete task.refs
    }
    delete r.frameAt;r.image=id;r.manual=false;r.generated=true;r.message='已生成';r.skip=false
-   delete r.error
+   delete r.error;delete r.warning;delete r.pendingImage;delete r.masked;delete r.cleanup
+   await verifyRoom(p,r)
    save()
  }
  async function buildRooms(p){
@@ -181,7 +208,11 @@ export function createDrama(c){
    let done=0
    const jobs=[]
    for(const r of used){
-     if(r.image||r.skip)continue
+     if(r.skip)continue
+     if(r.image){
+       if(r.audited!==r.image)try{await verifyRoom(p,r,false,r.masked)}catch(e){r.error=msg(e)}
+       continue
+     }
      if(p.roomMode==='manual'){r.skip=true;r.message='按分镜描述，可上传替换';continue}
      if(p.roomMode==='auto'&&!r.job){
        const match=db.projects.find(x=>x!==p&&x.owner===p.owner&&x.source===p.source&&x.ratio===p.ratio&&x.roomMode==='auto'&&
@@ -192,7 +223,8 @@ export function createDrama(c){
        }
        if(match){
          r.image=match.rooms.find(prev=>sameRoom(prev)).image
-         r.message='已复用同一原片场景';continue
+         try{await verifyRoom(p,r);r.message='已复用同一原片场景'}catch(e){r.error=msg(e)}
+         continue
        }
      }
      if(p.roomMode!=='frame'&&jobs.length>=5){r.error='超过自动生成上限，请单独确认或上传';continue}
@@ -217,7 +249,7 @@ export function createDrama(c){
  function referencedFile(id,skip){
    return db.projects.some(p=>p!==skip&&(p.source===id||p.productImage===id||p.scene===id||p.track===id||p.music===id||
      Object.values(p.views||{}).includes(id)||p.actors?.some(a=>a.image===id||a.voice===id)||
-     p.rooms?.some(r=>r.image===id)||p.speakerUndo?.bindings?.some(b=>b.voice===id)||p.bindings?.some(b=>b.voice===id)||p.samples?.some(s=>s.voice===id)||
+     p.rooms?.some(r=>r.image===id||r.pendingImage===id||r.cleanup?.id===id)||p.speakerUndo?.bindings?.some(b=>b.voice===id)||p.bindings?.some(b=>b.voice===id)||p.samples?.some(s=>s.voice===id)||
      p.clips?.some(x=>x.enhance?.source===id||x.versions?.some(v=>v.id===id))))
  }
  function cleanupDelivered(now=Date.now()){
@@ -288,7 +320,10 @@ export function createDrama(c){
  function queue(p,work){
    check(!pending.has(p.id),'任务处理中')
    p.error='';pending.add(p.id);save()
-   analysis=analysis.then(()=>meter.run(p,work)).catch(e=>{p.error=msg(e);if(p.phase==='分析中')p.phase='分析中断'}).finally(()=>{pending.delete(p.id);stages.delete(p.id);save()}).catch(e=>console.warn('剧情计划存储失败',msg(e)))
+   analysis=analysis.then(()=>meter.run(p,work)).then(()=>{
+     if(p.rooms&&p.plan?.warnings&&!p.roomReview&&p.plan.groups.every(g=>p.rooms.some(r=>r.id===g.room&&(r.skip||r.image&&r.audited===r.image))))
+       p.plan.warnings=p.plan.warnings.filter(s=>!s.startsWith('请核对场景库'))
+   }).catch(e=>{p.error=msg(e);if(p.phase==='分析中')p.phase='分析中断'}).finally(()=>{pending.delete(p.id);stages.delete(p.id);save()}).catch(e=>console.warn('剧情计划存储失败',msg(e)))
  }
  function launch(p){
    p.timing??={steps:[],partial:true}
@@ -409,7 +444,7 @@ export function createDrama(c){
        p.bindings=matchVoices(p)
        if(p.bindings.some(a=>a.mode==='pending'))p.plan.warnings.push('部分角色无法可靠匹配，请在角色音色中试听并选择')
        if(!p.bindings.length)p.plan.warnings.push('没有找到需要提取音色的对白，请核对说话人')
-       try{for(const g of p.plan.groups)prepare(p,g)}catch(e){
+       try{for(const g of p.plan.groups)prepare(p,g,{draftOnly:true})}catch(e){
          if(!p.bindings.some(a=>a.mode==='pending'))p.plan.warnings.push(msg(e))
        }
      }
@@ -459,10 +494,17 @@ export function createDrama(c){
    indices.forEach((i,j)=>Object.assign(p.clips[i],{status:'排队',retries:0,retryAt:0,lookupAt:0,attempt:uid(),ref:refs[j],task:'',issue:''}))
    p.phase='分段生成';p.delivery=null;save()
  }
+ async function checkPicture(p,g,v){
+   try{v.visualIssue=await ops.checkFrames(p,g,v);v.visualDone=true}
+   catch(e){
+     v.visualDone=false
+     const reason=/^(抽帧失败|商品正面图无法转换|豆包画面抽检 · HTTP|画面检查返回异常|模型未返回有效内容)/.test(e?.message)?msg(e):e?.name==='TimeoutError'?'视觉模型超时':'视觉服务或返回格式异常'
+     v.visualIssue='抽检未完成（'+reason+'），请重查或手动预览'
+   }
+ }
  async function inspect(p,g,clip,v){
    if(p.visualCheck&&!v.visualDone){
-     try{v.visualIssue=await ops.checkFrames(p,g,v);v.visualDone=true}
-     catch{v.visualIssue='抽检未完成，请手动预览'}
+     await checkPicture(p,g,v)
    }
    const picture=v.visualIssue?'画面抽检 · '+v.visualIssue:''
    if(g.shots.every(s=>!s.text)){v.rows=[];v.warning=picture;return}
@@ -927,7 +969,7 @@ export function createDrama(c){
       const p={book:{items:[]},visualCheck:b.quality===true&&b.visualCheck===true,quality:b.quality===true,repair:b.quality===true&&b.repair===true,owner,id:uid(),actors,views,rev:0,rows:[],created:Date.now(),timing:{steps:[]}}
       for(const key of ['product','category','productImage','facts','tip','kind','scene','bgm','provider','ratio','res'])p[key]=String(b[key]||'')
       if(p.kind==='video'&&p.quality&&['frame','auto','manual','free'].includes(b.roomMode)){
-        p.roomMode=b.roomMode
+        p.roomMode=b.roomMode;p.cleanFrames=b.roomMode==='frame'&&b.cleanFrames===true
         if(p.roomMode==='free')p.scene=''
         if(p.roomMode==='manual')check(p.scene,'请上传指定的主场景图片')
       }
@@ -1040,13 +1082,27 @@ export function createDrama(c){
     }
     if(op==='room'){
       const r=Number.isInteger(b.roomIndex)&&p.rooms?.[b.roomIndex]
-      check(r&&p.clips?.every(c=>c.status==='待生成')&&p.phase==='待审稿','请在视频生成前处理场景')
-      if(b.file){
+      check(r&&(['待审稿','已交付'].includes(p.phase)||p.clips?.every(c=>['已完成','待核对','失败','待生成'].includes(c.status)))&&p.phase!=='等待轻剪','请在任务空闲时处理场景')
+      if(b.clean||b.recheck){
+        check(!r.skip&&(!r.image||r.audited!==r.image),'场景无需再次处理')
+        check(r.image||r.pendingImage||r.cleanup||p.roomMode==='frame','没有待检查的场景')
+        if(b.clean)check(b.confirmed===true,'请确认修复费用')
+        queue(p,async()=>{
+          try{
+            if(r.cleanup)await cleanRoom(p,r)
+            else if(!r.image&&!r.pendingImage)await makeRoom(p,r)
+            else await verifyRoom(p,r,b.clean===true,!!r.masked||/已打码/.test(r.message||''))
+          }catch(e){r.error=msg(e)}
+        })
+      }else if(b.file){
         check(owns(owner,b.file)&&/\.(jpg|webp|png)$/.test(b.file),'请上传本设备的场景图片')
         const direct=Number.isFinite(b.frameAt)&&b.frameAt>=0&&b.frameAt<p.duration
         Object.assign(r,{image:b.file,manual:true,generated:false,frameAt:direct?b.frameAt:null,message:direct?'原片截图 · '+b.frameAt+' 秒'+(b.masked?' · 已打码':''):'手动替换',skip:false})
-        delete r.error
+        delete r.error;delete r.warning;delete r.cleanup;delete r.pendingImage
+        r.masked=!!b.masked
+        queue(p,async()=>{try{await verifyRoom(p,r,false,r.masked)}catch(e){r.error=msg(e)}})
       }else if(b.skip===true){
+        delete r.pendingImage;delete r.cleanup;delete r.warning;delete r.masked
         delete r.image;delete r.error;delete r.frameAt
         Object.assign(r,{manual:false,generated:false,skip:true,message:'仅按分镜描述'})
       }else{
@@ -1058,7 +1114,7 @@ export function createDrama(c){
           try{await makeRoom(p,r)}catch(e){r.error=msg(e)}
         })
       }
-      if(!p.roomReview&&p.plan.groups.every(g=>p.rooms.some(r=>r.id===g.room&&(r.image||r.skip))))
+      if(!p.roomReview&&!pending.has(p.id)&&p.plan.groups.every(g=>p.rooms.some(r=>r.id===g.room&&(r.image||r.skip))))
         p.plan.warnings=p.plan.warnings.filter(s=>!s.startsWith('请核对场景库'))
       delete p.reviewHash;p.auto=false
     }else if(op==='halt'&&p.clips?.some(x=>x.status==='排队')){
@@ -1091,14 +1147,14 @@ export function createDrama(c){
         const rev=p.rev
         bindings=await revisedVoices(scope,b.bindings,measure)
         check(rev===p.rev&&!reviewing.has(p.id)&&!pending.has(p.id),'项目已更新，请刷新')
-        if(!merge&&!b.photos)for(const [i,g] of draft.groups.entries())if(p.clips[i].status==='待生成')prepare({...scope,bindings},g)
+        if(!merge&&!b.photos)for(const [i,g] of draft.groups.entries())if(p.clips[i].status==='待生成')prepare({...scope,bindings},g,{draftOnly:true})
       }
       if(p.speechFlow&&bindings)for(const [j,old] of scope.bindings.entries()){
         if(old.voice===bindings[j].voice&&old.mode===bindings[j].mode)continue
         check(!p.plan.groups.some((g,k)=>p.clips[k].status!=='待生成'&&g.shots.some(s=>s.text&&s.speaker===old.name)),old.name+'已有生成段，不能中途更换参考音色')
       }
       if(merge||b.photos){
-        for(const g of draft.groups)prepare({...scope,bindings:bindings??scope.bindings,plan:draft},g)
+        for(const g of draft.groups)prepare({...scope,bindings:bindings??scope.bindings,plan:draft},g,{draftOnly:true})
       }
       const hash=await audit(p,draft,scope,requestHash,b.approval)
       if(merge){
@@ -1149,6 +1205,17 @@ export function createDrama(c){
     }else if(op==='bind'&&x?.status==='结果未知'&&typeof b.task==='string'&&(isYoukou(p)||/^[\w-]{4,150}$/.test(b.task||''))){
       if(p.provider==='relay')ops.channel.bind(x.attempt,b.task)
       x.task=isYoukou(p)?laTask(b.task):b.task;x.status='生成中'
+    }
+    else if(op==='recheckPicture'&&x?.status==='已完成'&&p.visualCheck&&p.phase!=='等待轻剪'){
+      const v=x.versions[x.selected]
+      check(v&&!v.visualDone&&existsSync(path(v.id)),'该版本已检查或素材已过期')
+      queue(p,async()=>{
+        const old='画面抽检 · '+v.visualIssue
+        const other=(v.warning||'').replace(old,'').replace(/^ · | · $/g,'').replace(' ·  · ',' · ')
+        await checkPicture(p,v.group,v)
+        v.warning=[other,v.visualIssue&&'画面抽检 · '+v.visualIssue].filter(Boolean).join(' · ')
+        if(v.visualIssue)v.accepted=false
+      })
     }
     else if(op==='inspect'&&x?.status==='待核对'){
       queue(p,async()=>{await inspect(p,p.plan.groups[i],x,x.versions[x.selected]);x.status='已完成';x.issue='';compareCast(p)})

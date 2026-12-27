@@ -283,14 +283,14 @@ dialog.ledger{width:min(96vw,1040px);max-height:88dvh;padding:clamp(14px,3vw,28p
 <p>审稿时可试听和调整音色。每段最多参考 15 秒音频，成片使用新生成人声。音色匹配不确定时会暂停。</p>
 <label id=repairBox><input type=checkbox id=repair checked>自动修复明显偏离的单人画外音</label>
 <small id=repairNote>仅用已授权的原片音色。阿里云克隆和重配另计费，保留原版供试听。露脸对白只提醒。</small>
-<div id=roomControls><label for=roomMode>场景来源</label><select id=roomMode onchange="sceneOptions()"><option value=frame>原片直接截图（默认）</option><option value=auto>参考原片重绘空景 · Nano 3</option><option value=manual>手动指定场景</option><option value=free>自由生成场景</option></select><p id=roomNote></p></div>
+<div id=roomControls><label for=roomMode>场景来源</label><select id=roomMode onchange="sceneOptions()"><option value=frame>原片直接截图（默认）</option><option value=auto>参考原片重绘空景 · Nano 3</option><option value=manual>手动指定场景</option><option value=free>自由生成场景</option></select><label id=cleanOption><input type=checkbox id=cleanFrames checked> 无干净截图时自动局部修复（Nano 3 约 ¥0.18/张，每个地点一次，最多 5 张）</label><p id=roomNote></p></div>
 <div id=sceneField><label for=scene>主场景 <small>选填</small></label><input id=scene type=file accept=".jpg,.jpeg,.png,.webp"></div>
 <label id=artBox><input type=checkbox id=art><span id=artText></span></label>
 <label for=provider>视频模型与规格</label><div class=specs><select id=provider onchange="resolutionHint(true)"><option value=la selected>万相 3.0 · LA（480P 增强）</option><option value=h3>MiniMax H3 · 普通版</option><option value=relay>第三方万相 3.0</option><option value=wan>官方万相 3.0</option><option value=seed>Seedance 2.5</option></select><select id=ratio aria-label="画面比例"><option>9:16</option><option>16:9</option></select><select id=res aria-label="生成分辨率" onchange="resolutionHint()"><option value=480p selected>480P → 增强至 1080P</option><option value=720p>720P 直出</option><option value=1080p>1080P 直出</option><option value=768p disabled hidden>768P 直出</option></select></div>
 <small id=resolutionHint></small>
 <label for=bgm>背景音乐</label><select id=bgm onchange="toggle()"><option value=source>沿用原片配乐</option><option value=none>无配乐</option><option value=custom>自选音乐</option></select><div id=musicSettings><label for=musicLevel>配乐强度</label><select id=musicLevel><option value=match>跟随原片</option><option value=strong>稍强（+3 dB）</option><option value=soft>稍弱（−3 dB）</option></select><small>新版轻剪会平滑调整持续偏轻的配乐，保留自然起伏。缺少原片响度时使用均衡音量。</small></div><input id=music type=file aria-label="自选音乐" accept=".wav,.mp3,.m4a" style="display:none">
 <label><input type=checkbox id=sub checked>按实说内容生成字幕，自动校正常见错字，存疑时提醒试听</label>
-<label><input type=checkbox id=visualCheck checked>生成后抽检画面 <small>H3 加查首帧闪图和顶部字幕。每段另计一次视觉模型费用</small></label>
+<label><input type=checkbox id=visualCheck checked>生成后抽检画面 <small>H3 加查首帧闪图和顶部字幕。每段抽取 6 帧检查商品遮挡、涂抹和字幕残留，另计视觉模型费用</small></label>
 <small id=visualNote>抽查首、中、尾画面和商品图，提示界面残留、商品或场景异常。不会自动重做。</small>
 <label><input type=checkbox id=auto onchange="toggle()">全自动生成并交付（仅需确认时暂停）</label>
 <div id=budget hidden><small id=estimate></small><label for=limit>全自动上限（含辅助画面，额外最多30%）</label><input type=number id=limit min=4 max=360 value=120></div>
@@ -928,7 +928,8 @@ function sceneOptions(){
  const video=value('kind')==='video',mode=value('roomMode')
  $('roomControls').hidden=!video
  $('sceneField').hidden=video&&mode==='free'
- $('roomNote').textContent=mode==='frame'?'每个地点直接截取原视频画面，不重绘、不收场景生图费。可在审稿时换帧、框选打码，或上传主场景覆盖第一处。截图会作为参考图发送给视频模型，请确认有权使用。':mode==='auto'?'每处提取 1–3 帧，Nano 3 最多生成 5 张无人场景图。\n1K 约 0.18 元/张，以实际扣费为准。可上传主场景替换第一处。请确保有权使用原片。':mode==='manual'?'请指定主场景，其余地点可在审稿时上传，不自动生成场景图。':'Nano 3 按分镜设计环境，最多自动生成 5 张，另计费。'
+ $('cleanOption').hidden=mode!=='frame'
+ $('roomNote').textContent=mode==='frame'?'优先用干净原帧。含字幕、贴纸、打码的图需修复并通过复检才能使用。场景图检查按视觉模型计费，请确认有权使用原片。':mode==='auto'?'每处提取 1–3 帧，Nano 3 最多生成 5 张无人场景图。\n1K 约 0.18 元/张，以实际扣费为准。可上传主场景替换第一处。请确保有权使用原片。':mode==='manual'?'请指定主场景，其余地点可在审稿时上传，不自动生成场景图。':'Nano 3 按分镜设计环境，最多自动生成 5 张，另计费。'
  $('artText').textContent=video?'补齐空人物库（Nano 3 最多 3 张，另计费）':'补齐空人物库和场景图（Nano 3 最多 4 张，另计费）'
 }
 let replaceIndex
@@ -1036,16 +1037,21 @@ $('useFrame').onclick=()=>{
 
 function roomLibrary(clean){
  if(!p.rooms)return ''
- const locked=!clean||p.working||p.phase!=='待审稿'
- let html='<h3>项目场景库 · '+p.rooms.length+' 处</h3><p>'+(p.working?'正在准备场景，请稍候…':locked?'已开始生成。可在重做分段时改选场景。':'选择下方分段的场景可调整对应地点。更换图片会应用到使用它的全部分段。')+'</p><div class=roomGrid>'
+ const locked=p.working||!['待审稿','已交付'].includes(p.phase)&&(!p.clips.every(x=>['已完成','失败','待生成','待核对'].includes(x.status))||['等待轻剪','合成中'].includes(p.phase))
+ let html='<h3>项目场景库 · '+p.rooms.length+' 处</h3><p>'+(p.working?'正在准备场景，请稍候…':locked?'已开始生成。可在重做分段时改选场景。':clean?'更换场景会应用到使用它的全部分段。':'更换场景只影响后续重做。已有视频不会自动改变，请只重做有问题的段落。')+'</p><div class=roomGrid>'
  p.rooms.forEach((r,i)=>{
    const parts=p.plan.groups.flatMap((g,j)=>g.room===r.id?[j+1]:[])
    html+='<div class=roomCard><b>'+esc(r.name)+'</b><small id=roomParts'+i+'>'+(parts.length?'第 '+parts.join('、')+' 段':'未使用')+'</small><div id=roomPic'+i+'></div><small>'+esc(r.message||(r.image?'已就绪':'未生成'))+'</small><p>'+esc(r.description)+'</p>'
    if(r.times.length&&['auto','frame'].includes(p.roomMode))html+='<small>原片参考 · '+r.times.map(t=>Number(t.toFixed(2))+' 秒').join(' / ')+'</small>'
-   if(r.warning)html+='<div class=warn>'+esc(r.warning)+'</div>'
+   if(r.warning)html+='<div class=warn>'+esc(r.warning.replace(/，请局部打码.*|，如需去除可点.*/, '，请修复或换图'))+'</div>'
   if(r.error)html+='<div class=warn>'+esc(r.error)+'</div>'
    if(!locked){
-     if(p.source)html+=btn('从原片取图','openGrab('+i+')')
+     if(r.image&&r.audited!==r.image)html+='<small>旧场景图需检查通过后才能用于重做。</small>'
+     if(r.pendingImage||r.image&&r.audited!==r.image||!r.skip&&!r.image&&p.roomMode==='frame'){
+       if(!r.cleanup)html+=btn('重新检查场景',"send('room',{roomIndex:"+i+",recheck:true},true)")
+       if(r.cleanup||r.pendingImage||r.image)html+=btn(r.cleanup?'继续查询并复检':'检查并局部修复 · 约 ¥0.18',"send('room',{roomIndex:"+i+",clean:true,confirmed:true},true)")
+     }
+     if(clean&&p.source)html+=btn('从原片取图','openGrab('+i+')')
      html+=btn('上传替换','replaceRoom('+i+')')
      if(p.roomMode==='auto'&&r.times.length||p.roomMode==='free'){
        if(r.job?.remote&&!r.job.id)html+=btn('继续查询',"send('room',{roomIndex:"+i+",resume:true})")
@@ -1443,7 +1449,7 @@ function addActor(saved){
 $('newForm').onsubmit=e=>{e.preventDefault();if(!token)return bind()
  const picked=value('actors')
  if(picked!==''&&!Array.from($('cast').children).some(card=>card.actor?.image===actors[picked]?.image))return alert('人物库选中了演员，但尚未加入项目。请点「＋ 添加演员」，或改回「上传新演员」取消选择。')
- if(!value('facts')||!value('product'))return alert('请填写商品名称与实情');if(value('kind')!=='video'&&!value('text'))return alert('请填写参考内容');if(loadingLink)return;if(value('kind')==='video'&&!linked&&!$('src').files.length)return alert(value('shareText')?'请先点击「解析视频」':'请粘贴分享链接或上传参考视频');if(!hasView('photo'))return alert('请提供商品正面图');if(!confirm((value('kind')==='video'&&value('roomMode')==='frame'&&$('auto').checked?'全自动会直接把原片截图发给视频模型，可能含人脸、字幕或旧商品。需要打码请取消并关闭全自动。':'')+(['la','h3'].includes(value('provider'))?'选择 '+value('provider').toUpperCase()+' 渠道，生成时会上传所需参考图和参考声音。':'')+($('auto').checked&&value('res')==='480p'?'每段 480P 生成后自动增强至 1080P，增强另计费。':'')+($('art').checked?'启用付费参考图，最多4张。':'')+($('auto').checked?'将调用付费分析及整片视频生成，上限 '+value('limit')+' 秒（含辅助画面）。确认按供应商计费？':'将调用付费分析模型。视频生成需另行确认。')))return
+ if(!value('facts')||!value('product'))return alert('请填写商品名称与实情');if(value('kind')!=='video'&&!value('text'))return alert('请填写参考内容');if(loadingLink)return;if(value('kind')==='video'&&!linked&&!$('src').files.length)return alert(value('shareText')?'请先点击「解析视频」':'请粘贴分享链接或上传参考视频');if(!hasView('photo'))return alert('请提供商品正面图');if(!confirm((value('kind')==='video'&&value('roomMode')==='frame'&&$('cleanFrames').checked?'无干净截图时将发送原帧给 Nano 3 修复，最多 5 张，约 0.18 元/张。请确认有权使用截图中的人物及商品。':'')+(['la','h3'].includes(value('provider'))?'选择 '+value('provider').toUpperCase()+' 渠道，生成时会上传所需参考图和参考声音。':'')+($('auto').checked&&value('res')==='480p'?'每段 480P 生成后自动增强至 1080P，增强另计费。':'')+($('art').checked?'启用付费参考图，最多4张。':'')+($('auto').checked?'将调用付费分析及整片视频生成，上限 '+value('limit')+' 秒（含辅助画面）。确认按供应商计费？':'将调用付费分析模型。视频生成需另行确认。')))return
  run(async()=>{
  if(value('kind')==='video'&&value('roomMode')==='manual'&&!chosen($('scene')))throw Error('请先上传主场景图')
  rememberFacts()
@@ -1453,7 +1459,7 @@ $('newForm').onsubmit=e=>{e.preventDefault();if(!token)return bind()
  b.productImage=await upload($('photo'))||savedViews.photo
  b.views={}
  for(const [k,key] of Object.entries(angles))if(k!=='photo'&&hasView(k))b.views[key]=await upload($(k))||savedViews[k]
- if(b.kind==='video')b.roomMode=value('roomMode')
+ if(b.kind==='video'){b.roomMode=value('roomMode');b.cleanFrames=b.roomMode==='frame'&&$('cleanFrames').checked}
  b.scene=b.roomMode==='free'?'':await upload($('scene'))
  if(b.bgm==='custom')b.track=await upload($('music'))
  b.defaultVoice=b.kind==='video'?value('defaultVoice'):'free'
@@ -1778,6 +1784,8 @@ function draw(poll=false){
  if(['待增强','增强中','提交增强中'].includes(x.status))s+='<small>保留生成时的人声，增强完成后自动核对音画。'+(x.retryAt?'正在等待重试。':'')+'</small>'
  if(v){s+=btn((v.enhanced?'预览增强版 V':'预览 V')+(x.selected+1),"play('"+v.id+"',this)")+' '+x.versions.map((_,j)=>j===x.selected?'':btn('选 V'+(j+1),"send('select',{index:"+i+",version:"+j+"})")).join('')
  if(v.repaired)s+='<p>统一音色候选 · 可切换上一版对比原声</p>'
+ if(p.visualCheck&&!v.visualDone&&x.status==='已完成'&&p.phase!=='等待轻剪')s+=btn('只重查画面，不重做视频',"send('recheckPicture',{index:"+i+"},true)")
+ if(v.visualDone&&v.visualIssue)s+='<p class=warn>请预览本段。若商品被遮挡，可先修复项目场景图，再单独重做本段。</p>'
  if(v.visualDone&&!v.visualIssue)s+='<small>画面抽检未发现明显问题</small>'
  if(v.compareIndex!=null){
    const ref=p.clips[v.compareIndex]
@@ -1797,7 +1805,7 @@ function draw(poll=false){
  return s+'</article>'}).join('')
  html+='<div class=actions>'+(p.clips.some(x=>x.status==='排队')?btn('停止后续排队',"send('halt')"):'')+(p.clips.some(x=>x.status==='待生成')?btn(p.bindings?.length?'核对并保存音色与分镜':'核对并保存修改','save()'):'')+(clean?btn('试前两段',"send('generate',{trial:true},true)"):'')+(p.clips.some(x=>x.status==='待生成')?btn('生成全部待处理段',"send('generate',{},true)"):'')+(p.clips.every(x=>x.status==='已完成')&&!['合成中','等待轻剪','已交付'].includes(p.phase)?btn('交付轻剪',"send('deliver')"):'')+'</div><p>生成使用已保存稿。生成后修改请选单段重做。'+esc(p.delivery?.result)+'</p>'
  }
- release($('detail'));$('detail').innerHTML=html+'</section>';fitAllShots();$('detail').querySelectorAll('input[type=file]').forEach(makeSlot);p.rooms?.forEach((r,i)=>{if(r.image&&$('roomPic'+i))display($('roomPic'+i),remote(r.image),'image',r.name)});if(open&&$('originalScript'))$('originalScript').open=true
+ release($('detail'));$('detail').innerHTML=html+'</section>';fitAllShots();$('detail').querySelectorAll('input[type=file]').forEach(makeSlot);p.rooms?.forEach((r,i)=>{if((r.image||r.pendingImage)&&$('roomPic'+i))display($('roomPic'+i),remote(r.image||r.pendingImage),'image',r.name)});if(open&&$('originalScript'))$('originalScript').open=true
 }
 function defaultModel(){$('provider').value='la';resolutionHint()}
 makeSlot($('roomFile'));makeSlot($('scene'));makeSlot($('music'));defaultModel();toggle();refresh()
