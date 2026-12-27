@@ -1,3 +1,5 @@
+import {withPhotos} from './review-assets.mjs'
+import {conflict} from './plan.mjs'
 import {secondLook,mergeRoles,enforceSolo,speaking} from './speaker-review.mjs'
 import {mixFor} from './music.mjs'
 import {dramaTransfer} from './transfer.mjs'
@@ -653,6 +655,11 @@ export function createDrama(c){
     if(op.startsWith('out/')){
       const token=pins.get(op.slice(4));check(token?.expires>Date.now()&&['GET','HEAD'].includes(req.method),'链接过期');return preview(res,token.id)
     }
+    if(op==='reconnect-worker.js'&&req.method==='GET'){
+      const load=name=>readFileSync(new URL('./'+name,import.meta.url),'utf8')
+      res.writeHead(200,{'Content-Type':'application/javascript;charset=utf-8','Cache-Control':'no-cache'})
+      return res.end('const RECOVERY_HTML='+JSON.stringify(load('reconnect.html'))+';\n'+load('reconnect-worker.js'))
+    }
     if(!op&&req.method==='GET'){res.writeHead(200,{'Content-Type':'text/html;charset=utf-8','Cache-Control':'no-store'});res.end(readFileSync(new URL('./index.html',import.meta.url)));return}
     const device=req.headers['x-drama-device']
     check(/^[a-f0-9]{32}$/.test(device),'请绑定本机轻剪')
@@ -671,7 +678,7 @@ export function createDrama(c){
       return json(enhanced?await transfer.link(id):{})
     }
     if(op==='file'){const id=url.searchParams.get('id');check(owns(owner,id),'文件不可用');return preview(res,id)}
-    if(op==='list')return json(list.map(p=>({...p,dramaVoices:undefined,enrolling:undefined,serverNow:Date.now(),currentStep:stepFor(p,stages.get(p.id)),stage:stages.get(p.id),working:pending.has(p.id),delivery:p.delivery?{state:p.delivery.state,result:p.delivery.result}:null})))
+    if(op==='list')return json(list.map(p=>({...p,angleIssues:p.phase==='待审稿'?p.plan?.groups.map(g=>conflict(p,g)):undefined,dramaVoices:undefined,enrolling:undefined,serverNow:Date.now(),currentStep:stepFor(p,stages.get(p.id)),stage:stages.get(p.id),working:pending.has(p.id),delivery:p.delivery?{state:p.delivery.state,result:p.delivery.result}:null})))
     check(req.method==='POST','不支持的请求')
     if(op==='upload'){
       reserve()
@@ -900,8 +907,9 @@ export function createDrama(c){
     else if(op==='save'&&p.plan){
       check(p.clips.some(x=>x.status==='待生成'),'已生成段请使用单段重做')
       const merge=b.merge?mergeRoles(p,b.plan,b.merge):null
-      const draft=validate(p,b.plan,true)
-      const scope=merge?{...p,bindings:p.bindings?.filter(x=>!merge.removed.includes(x.name)),solo:merge.solo}:p
+      const staged=withPhotos(p,b.photos,owns)
+      const draft=validate(staged,b.plan,true)
+      const scope=merge?{...staged,bindings:p.bindings?.filter(x=>!merge.removed.includes(x.name)),solo:merge.solo}:staged
       if(merge)check(!scope.bindings?.length||b.bindings,'请确认保留的角色音色')
       check(draft.groups.length===p.clips.length,'分组数量变化')
       check(p.clips.every((x,i)=>x.status==='待生成'||JSON.stringify(draft.groups[i])===JSON.stringify(p.plan.groups[i])),'已生成段有改动，请选择该段重做，或先刷新')
@@ -910,13 +918,13 @@ export function createDrama(c){
         const rev=p.rev
         bindings=await revisedVoices(scope,b.bindings,measure)
         check(rev===p.rev&&!reviewing.has(p.id)&&!pending.has(p.id),'项目已更新，请刷新')
-        if(!merge)for(const [i,g] of draft.groups.entries())if(p.clips[i].status==='待生成')prepare({...p,bindings},g)
+        if(!merge&&!b.photos)for(const [i,g] of draft.groups.entries())if(p.clips[i].status==='待生成')prepare({...scope,bindings},g)
       }
       if(p.speechFlow&&bindings)for(const [j,old] of scope.bindings.entries()){
         if(old.voice===bindings[j].voice&&old.mode===bindings[j].mode)continue
         check(!p.plan.groups.some((g,k)=>p.clips[k].status!=='待生成'&&g.shots.some(s=>s.text&&s.speaker===old.name)),old.name+'已有生成段，不能中途更换参考音色')
       }
-      if(merge){
+      if(merge||b.photos){
         for(const g of draft.groups)prepare({...scope,bindings:bindings??scope.bindings,plan:draft},g)
       }
       const hash=await audit(p,draft,scope)
@@ -924,6 +932,7 @@ export function createDrama(c){
         p.speakerUndo={speakers:p.plan.groups.map(g=>g.shots.map(({speaker,offscreen})=>({speaker,offscreen}))),bindings:p.bindings,solo:p.solo,review:p.speakerReview}
         p.solo=merge.solo;p.bindings=scope.bindings;delete p.speakerReview;p.auto=false
       }
+      if(b.photos){p.views=staged.views;p.actors=staged.actors;p.auto=false}
       if(bindings)p.bindings=bindings
       p.plan=draft;p.reviewHash=hash
     }else if(op==='generate'){

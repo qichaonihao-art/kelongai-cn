@@ -25352,6 +25352,10 @@ const server = createServer(async (req, res) => {
 
   if (url.pathname.startsWith('/api/drama/')) {
     if (process.env.DRAMA_ENABLED === '0') return sendJson(res,404,{error:'剧情模块未开启'});
+    if (url.pathname === '/api/drama/' && req.method === 'GET' && !isAuthenticated(req) && req.headers.accept?.includes('text/html')) {
+      res.writeHead(401, {'Content-Type':'text/html;charset=utf-8','Cache-Control':'no-store'});
+      return res.end(readFileSync(new URL('./drama/reconnect.html', import.meta.url)));
+    }
     if (!url.pathname.startsWith('/api/drama/out/') && !isAuthenticated(req)) return sendJson(res,401,{error:'请先登录平台'});
     if (!url.pathname.startsWith('/api/drama/out/') && req.headers.origin && req.headers.origin !== getConfiguredPublicBaseUrl()) return sendJson(res,403,{error:'来源与平台不符'});
     try {

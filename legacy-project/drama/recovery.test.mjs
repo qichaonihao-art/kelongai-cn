@@ -412,3 +412,36 @@ test('新建单人连续口播：多声纹待手选，不按识别编号创建�
  assert.ok((await a.call('generate',await a.state())).ok)
  for(const x of (await a.state()).clips)assert.deepEqual(x.ref.audio,[samples[1].voice])
 })
+test('待审稿补图与合并旁白同时保存，保留原声，不改其他项目，不重新分析',async t=>{
+ let analyses=0
+ const samples=['a','b'].map(speakerId=>({speakerId,voice:speakerId.repeat(32)+'.wav',length:4.8}))
+ const a=setup(t,{
+   analyze:async()=>{analyses++;return {samples,rows:['a','a','b','b'].map(speakerId=>({speakerId,text:'讲述'}))}},
+   plan:()=>{const d=draft();d.groups[0].shots[0].action='奶奶扶住摆台两侧边框';d.groups[2].shots[0].speaker=d.groups[3].shots[0].speaker='旁白';return d},
+   review:async()=>({results:[1,2,3,4].map(segment=>({segment,ok:true}))})
+ })
+ const src=await a.call('upload?ext=mp4',Buffer.from('1234ftyp0000'))
+ const photo=async (n,owner='a')=>(await a.call('upload?ext=jpg',Buffer.from([255,216,255,n,217]),owner)).id
+ await a.create('a','wan',{kind:'video',source:src.id,auto:false,quality:true,actors:[],defaultVoice:'source',voiceConsent:true})
+ const p=await a.state()
+ assert.deepEqual(p.angleIssues,['','','',''])
+ const side=await photo(1),back=await photo(2),image=await photo(3)
+ const body={id:p.id,rev:p.rev,plan:p.plan,merge:{single:true,target:'奶奶'},bindings:p.bindings.slice(0,1),
+   photos:{actors:[{name:'奶奶',image}],views:{side,back}}}
+ assert.match((await a.call('save',{...body,photos:{views:{side:await photo(4,'b')}}})).error,/图片不可用/)
+ assert.match((await a.call('save',{...body,photos:{views:{side:p.productImage}}})).error,/同一张/)
+ assert.equal((await a.state()).actors.length,0)
+ const res=await a.call('save',body)
+ assert.ok(res.ok,res.error)
+ a.restart()
+ const q=await a.state()
+ assert.equal(q.actors[0].image,image)
+ assert.equal(q.solo,'奶奶')
+ assert.equal(q.plan.warnings.length,0)
+ assert.ok((await a.call('generate',q)).ok)
+ for(const x of (await a.state()).clips){
+   assert.deepEqual(x.ref.images,[p.productImage,side,back,image])
+   assert.deepEqual(x.ref.audio,[samples[0].voice])
+ }
+ assert.equal(analyses,1)
+})

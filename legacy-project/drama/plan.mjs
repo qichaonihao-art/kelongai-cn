@@ -17,7 +17,7 @@ export function viewRule(p){
     '仅正面展示商品，可正面推拉或平移，禁止展示商品侧面、背面、厚度、背板、背部支架或绕拍。'
   return '商品角度限制优先于原片动作和额外要求。'+range+'多张商品图均为同一件商品，不得拼成多个或背靠背摆放。细节图仅作局部依据，禁止补画未提供的结构。无人接触时商品静止，只移动镜头。'
 }
-function conflict(p,g){
+export function conflict(p,g){
   if(!p.views)return '' // 保留已有项目的分镜兼容性
   const {side,back}=p.views
   for(const part of [g.start,...g.shots.map(s=>s.action),g.end]){
@@ -25,7 +25,11 @@ function conflict(p,g){
       if(/禁止|不可|不要|不露|避免|不得|不展示|不拍|不出现|不显示|不绕|不环绕/.test(phrase))continue
       const product=/商品|产品|摆台|摆件|挂画|贴画/.test(phrase)||p.product&&phrase.includes(p.product)
       if(!back&&(/背板|背部支架|背面支架/.test(phrase)||product&&/背面|背部|背侧|翻到背|从后方拍|背后特写|翻面|侧后方/.test(phrase)||/^(展示|露出|切至|拍摄)?背面/.test(phrase)))return '缺少背面图，请改为已提供的商品角度'
-      if(!side&&(product&&/侧面|侧边|侧拍|侧视|厚度|侧后|侧方/.test(phrase)||/^(展示|露出|切至|拍摄)?侧面特写/.test(phrase)))return '缺少侧面图，请改为正面展示'
+      const angle=phrase.replace(/(?:两侧|左右侧)边(?:框|缘|沿)/g,'边框')
+        .replace(/(?:扶住|握住|托住|抓住|捏住|按住|轻扶|手扶|手握|手托|触摸|轻压)([^，。；]{0,14}?)侧边(?:框|缘)?/g,'$1边缘')
+        .replace(/(?:人物|奶奶|主讲人|演员|女子|男子|老人|她|他)(?:从|在|站在|的)?侧(?:面|方|边)(?=微笑|站立|走|入镜|伸手|伸出|扶|拿|托|将|把)/g,'人物')
+        .replace(/(?:桌子?|床|柜子?)侧(?:边|方|面)/g,'家具旁')
+      if(!side&&(product&&/侧面|侧边|侧拍|侧视|厚度|侧后|侧方/.test(angle)||/^(展示|露出|切至|拍摄)?侧面特写/.test(phrase)))return '缺少侧面图，请改为正面展示'
       if((!side||!back)&&/环绕|绕拍|绕行|转一圈/.test(phrase)&&(product||/镜头|运镜|环绕拍摄/.test(phrase))&&(!side||/整圈|一圈|360|全环绕|背后|背面/.test(phrase)))return '连续绕到背面需要侧面和背面图，请调整运镜'
     }
   }
@@ -67,7 +71,7 @@ export function validate(p,plan,manual=false){
       let text=manual||p.kind==='idea'?String(s.text??''):dialogue
       if(p.speechFlow&&!manual)text=text.replace(/(2027年?)定位羊年/g,'$1丁未羊年')
       check(!text||typeof s.speaker==='string'&&s.speaker.trim(),'请指定说话人')
-      check(!text||!p.actors.length||s.speaker==='旁白'||p.actors.some(a=>a.name===s.speaker),'未绑定演员 '+s.speaker)
+      check(!text||!p.actors.length||s.speaker==='旁白'||p.plan?.groups.some(x=>x.shots.some(t=>t.text&&t.speaker===s.speaker))||p.actors.some(a=>a.name===s.speaker),'未绑定演员 '+s.speaker)
       if(count(text)>(s.seconds-(p.quality&&s===g.shots.at(-1)?0.4:0))*4.5)warnings.push('第'+n+'段可能说不完，'+s.seconds+'秒内有'+count(text)+'字')
       if(p.quality&&/2027年?定位羊年/.test(text))warnings.push('第'+n+'段请核对“丁未羊年”')
       return {...(s.offscreen===true?{offscreen:true}:{}),speaker:s.speaker||'',text,action:s.action,seconds:s.seconds,lines:s.lines}
@@ -88,7 +92,10 @@ export function validate(p,plan,manual=false){
     if(result.some(g=>g.at!=null))warnings.push('仍有独立辅助镜头，将增加生成秒数，请先核对计费时长')
   }
   if(p.duration&&Math.abs(duration/p.duration-1)>.15)warnings.push('时长偏差超过15%，请检查扩写或删减')
-  if(!p.actors.length)warnings.push('没有固定演员，跨段人物和声音可能变化')
+  if(p.actors.length)for(const name of new Set(result.flatMap(g=>g.shots.filter(s=>s.text&&s.speaker!=='旁白').map(s=>s.speaker)))){
+    if(!p.actors.some(a=>a.name===name))warnings.push(name+'尚未绑定演员照片')
+  }
+  if(!p.actors.length)warnings.push('没有固定演员，审稿时可从历史选择人物照片。声音按角色音色设置。')
   return {groups:result,patches,duration,warnings,...(layout?{layout,billable}:{})}
 }
 export function prepare(p,g){

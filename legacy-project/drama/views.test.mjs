@@ -37,3 +37,12 @@ test('历史单图项目保留原图，向生成模型提示正面限制',()=>{
  assert.deepEqual(productRefs(p),[['正面','front.jpg']])
  assert.match(prepare(p,group('正面推近')).prompt,/仅正面/)
 })
+test('抓握边框、家具位置、人物侧身不等于商品侧拍',()=>{
+ const p={...project,views:{back:'b'}}
+ for(const s of ['奶奶与灰袖、白袖协助者双手扶住摆台两侧边框，将摆台在桌中央摆正摆稳','奶奶侧面微笑着托住摆台侧边','在桌侧边放好摆台','双手扶住三羊开泰摆台两侧边框']){
+   assert.doesNotThrow(()=>prepare(p,group(s)))
+ }
+ for(const s of ['扶住摆台两侧边框并展示商品侧面','切到商品侧边特写','镜头侧拍商品厚度']){
+   assert.throws(()=>prepare(p,group(s)),/缺少侧面图/)
+ }
+})
