@@ -1115,10 +1115,11 @@ function edit(i){const g=structuredClone(p.plan.groups[i]);if(g.at!=null)g.at=$(
 function voiceReview(){
  if(!p.bindings?.length)return ''
  const lock=!p.clips.some(x=>x.status==='待生成')
- let html='<div id=voiceReview><h3>角色音色</h3><p>'+(lock?'当前项目已提交的音色设置':'试听后可更换对应角色，修改请点「保存音色与分镜」。仅影响待生成段。')+'</p>'
+ let html='<div id=voiceReview><h3>角色音色</h3><p>'+(lock?'当前项目已提交的音色设置':'同一角色每段都用最初选定的声音。商品特写仍填本人姓名，只有独立解说才填旁白。请在生成前试听并保存。')+'</p>'
  if(!p.samples.length)html+='<p class=warn>没有提取到清晰的独立声音，请手动上传或选择模型自由生成。</p>'
  html+=p.samples.map((s,i)=>'<div class=row>'+btn('试听声音 '+(i+1),"play('"+s.voice+"',this)")+'<small>'+s.length.toFixed(1)+' 秒 · '+esc(s.text)+'</small></div>').join('')
- html+=p.bindings.map((a,i)=>'<label for="v'+i+'">'+esc(a.name)+'</label><select id="v'+i+'" '+(lock?'disabled':'')+' onchange="this.nextElementSibling.hidden=this.value!==&quot;upload&quot;;refreshSlot(this.nextElementSibling)">'+
+ const lockedVoice=name=>lock||p.speechFlow&&p.plan.groups.some((g,k)=>p.clips[k].status!=='待生成'&&g.shots.some(s=>s.text&&s.speaker===name))
+ html+=p.bindings.map((a,i)=>'<label for="v'+i+'">'+esc(a.name)+'</label><select id="v'+i+'" '+(lockedVoice(a.name)?'disabled':'')+' onchange="this.nextElementSibling.hidden=this.value!==&quot;upload&quot;;refreshSlot(this.nextElementSibling)">'+
  [['pending','请选择音色'],...p.samples.map((s,j)=>[s.voice,'原片声音 '+(j+1)+' · '+s.text]),...(a.mode==='upload'?[['keep','保留已上传声音']]:[]),['upload','手动上传参考音频'],['free','模型自由生成']].map(([v,t])=>'<option value="'+v+'" '+(v===(a.mode==='source'?a.voice:a.mode==='upload'?'keep':a.mode)?'selected':'')+(v==='pending'?' disabled':'')+'>'+esc(t)+'</option>').join('')+
  '</select><input hidden id="u'+i+'" type=file accept=".wav,.mp3,.m4a" aria-label="补传参考声音">'+(a.mode==='upload'?btn('试听上传声音',"play('"+a.voice+"',this)"):'')).join('')
  return html+'</div>'
@@ -1210,7 +1211,7 @@ function draw(poll=false){
  s+=g.shots.map((r,j)=>{
    const id=i+'-'+j
    return '<div class="grid shot"><label><strong class=shotTitle>镜头 '+(j+1)+'<span>'+r.seconds+' 秒</span></strong>画面与动作'+reviewField('a'+id,'画面与动作',r.action,'action')+'</label>'+
-     '<div class=spoken '+(g.at!=null?'hidden':'')+'><label>说话人'+reviewField('s'+id,'说话人',r.speaker,'speaker')+'</label>'+(p.quality?'<label><input type=checkbox id=f'+id+' '+(r.offscreen?'checked':'')+'>本人画外音（保留姓名，画面中不开口）</label>':'')+'<label>台词'+reviewField('t'+id,'台词',r.text,'dialogue')+'</label></div></div>'
+     '<div class=spoken '+(g.at!=null?'hidden':'')+'><label>说话人'+reviewField('s'+id,'说话人',r.speaker,'speaker')+'</label>'+(p.quality?'<label><input type=checkbox id=f'+id+' '+(r.offscreen?'checked':'')+'>本人离镜继续讲（保留姓名，声音不变）</label>':'')+'<label>台词'+reviewField('t'+id,'台词',r.text,'dialogue')+'</label></div></div>'
  }).join('')
  s+='<p class=warn>'+esc(x.issue)+'</p>'
  if(x.status==='增强暂停')s+=btn('继续增强原任务',"send('resumeEnhance',"+k+")")
@@ -1225,6 +1226,7 @@ function draw(poll=false){
    if(ref?.versions[ref.selected])s+=btn('对比第 '+(v.compareIndex+1)+' 段',"play('"+ref.versions[ref.selected].id+"',this)")
  }
  if(p.sub&&v.rows?.length&&x.status==='已完成')s+=btn('试听后校对字幕','proofread('+i+')')
+ if(v.applyEdits&&!v.customRows&&!v.warning&&v.edits?.length)s+='<p>已按审定稿校正字幕　'+v.edits.map(e=>esc(e.from)+' → '+esc(e.to)).join('　')+'</p>'
  if(v.customRows)s+='<p>已校对字幕　'+esc(v.customRows.map(r=>r.text).join(''))+'</p>'
  if(v.warning){
   const accept=use=>"send('select',{index:"+i+",version:"+x.selected+",accept:true,applyEdits:"+use+"})"

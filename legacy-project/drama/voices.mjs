@@ -52,7 +52,7 @@ export function matchVoices(p){
  }
  return [...roles].flatMap(([name,ids])=>{
    const actor=p.actors.find(a=>a.name===name)
-   if((actor?.voiceMode??p.defaultVoice)!=='source')return []
+   if((actor?.voiceMode??(p.speechFlow&&p.extract?'source':p.defaultVoice))!=='source')return []
    const [key]=ids
    const sample=ids.size===1&&speakers.get(key)?.size===1&&p.samples?.find(s=>s.speakerId===key)
    return [{name,mode:sample?'source':'pending',voice:sample?.voice,length:sample?.length||0}]
@@ -68,7 +68,8 @@ export async function revisedVoices(p,changes,measure){
    check(b.name===name&&['source','upload','free'].includes(b.mode),'请为每位角色选择音色')
    if(b.mode==='free'){result.push({name,mode:'free',length:0});continue}
    const sample=p.samples.find(s=>s.voice===b.voice)
-   if(b.mode==='source')check(sample&&!used.has(b.voice),'原片音色无效或重复，请核对角色')
+   if(b.mode==='source')check(sample,'原片音色无效，请核对角色')
+   check(!used.has(b.voice),'音色重复，请核对角色')
    const length=b.mode==='source'?sample.length:await measure(b.voice)
    used.add(b.voice)
    result.push({name,mode:b.mode,voice:b.voice,length})

@@ -17,13 +17,33 @@ export async function suggest(rows,product,keys,model,request=fetch,expected='',
  if(result.droppedCount)edits.droppedCount=result.droppedCount
  return edits
 }
+// Only use the approved spelling when these homophones explain the entire difference.
+// Preserve the recognition result for listening and keep every timestamp untouched.
+function approvedSpellings(rows,expected,norm){
+ const lines=rows.map(r=>r.text),fixes=[]
+ for(const [i,line] of lines.entries()){
+   for(const [from,to] of [['定位羊年','丁未羊年'],['三阳开泰','三羊开泰']]){
+     if(line.includes(from)&&expected.includes(to))fixes.push({line:i,from,to})
+   }
+ }
+ const {edits}=sanitizeSubtitleCorrections(lines,fixes)
+ const corrected=lines.slice()
+ for(const e of edits)corrected[e.line]=corrected[e.line].replace(e.from,e.to)
+ return edits.length&&norm(corrected.join(''))===norm(expected)?edits:null
+}
 export async function inspectSpeech(p,g,v,ops){
  const expected=g.shots.map(s=>s.text).join('')
  const text=v.rows.map(r=>r.text).join('')
  const norm=s=>s.toLowerCase().replace(/[\s\p{P}]/gu,'')
  v.warning=norm(text)===norm(expected)?'':'实说与审定稿有差异，请试听'
  v.edits=[]
- if(!v.warning||!p.sub||!ops.suggest)return
+ if(p.speechFlow)v.applyEdits=false
+ if(!v.warning||!p.sub)return
+ if(p.speechFlow){
+   const edits=approvedSpellings(v.rows,expected,norm)
+   if(edits){v.edits=edits;v.applyEdits=true;v.warning='';return}
+ }
+ if(!ops.suggest)return
  try{
    const edits=await ops.suggest(v.rows,p.product,expected)
    v.edits=[...edits]

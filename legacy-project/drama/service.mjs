@@ -314,6 +314,10 @@ export function createDrama(c){
      const r=p.rooms.find(r=>r.id===p.plan.groups[i].room)
      check(r&&(r.image||r.skip),'请先处理第'+(i+1)+'段的场景图')
    }
+   if(p.speechFlow){
+     const names=new Set(p.plan.groups.flatMap(g=>g.shots.filter(s=>s.text).map(s=>s.speaker)))
+     for(const b of p.bindings||[])if(names.has(b.name))check(b.mode!=='pending','请先为'+b.name+'确认音色')
+   }
    const refs=indices.map(i=>prepare(p,p.plan.groups[i]))
    indices.forEach((i,j)=>Object.assign(p.clips[i],{status:'排队',retries:0,retryAt:0,lookupAt:0,attempt:uid(),ref:refs[j],task:'',issue:''}))
    p.phase='分段生成';p.delivery=null;save()
@@ -760,6 +764,7 @@ export function createDrama(c){
         if(p.roomMode==='free')p.scene=''
         if(p.roomMode==='manual')check(p.scene,'请上传指定的主场景图片')
       }
+      p.speechFlow=p.quality&&p.kind==='video'
       p.defaultVoice=!actors.length&&b.defaultVoice==='source'?'source':'free'
       p.extract=p.defaultVoice==='source'||actors.some(a=>a.voiceMode==='source')
       if(p.provider==='la'&&!c.mock){
@@ -866,6 +871,10 @@ export function createDrama(c){
         bindings=await revisedVoices(p,b.bindings,measure)
         check(rev===p.rev&&!reviewing.has(p.id)&&!pending.has(p.id),'项目已更新，请刷新')
         for(const [i,g] of draft.groups.entries())if(p.clips[i].status==='待生成')prepare({...p,bindings},g)
+      }
+      if(p.speechFlow&&bindings)for(const [j,old] of p.bindings.entries()){
+        if(old.voice===bindings[j].voice&&old.mode===bindings[j].mode)continue
+        check(!p.plan.groups.some((g,k)=>p.clips[k].status!=='待生成'&&g.shots.some(s=>s.text&&s.speaker===old.name)),old.name+'已有生成段，不能中途更换参考音色')
       }
       const hash=await audit(p,draft)
       if(bindings)p.bindings=bindings
