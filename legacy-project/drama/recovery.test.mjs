@@ -28,7 +28,7 @@ function setup(t,overrides={},lookupDramaTask,usage){
    const result=await call('new',{kind:'text',text:'甲\n乙\n丙\n丁',productImage:pic.id,product:'摆件',actors:[{name:'奶奶',image:pic.id}],bgm:'none',res:'720p',ratio:'9:16',auto:true,provider,...extra},owner)
    assert.ok(result.id,result.error)
  }
- return {call,create,state:async owner=>(await call('list',null,owner))[0],tick:async()=>{app.tick();await flush()},restart(change){
+ return {root,call,create,state:async owner=>(await call('list',null,owner))[0],tick:async()=>{app.tick();await flush()},restart(change){
    const db=JSON.parse(readFileSync(file))
    change?.(db.projects[0]);writeFileSync(file,JSON.stringify(db));app=createDrama(opts)
  }}
@@ -584,4 +584,63 @@ test('原片选帧的同一参考和声音覆盖口播、特写与回镜，自�
  assert.equal(p.phase,'分段生成',JSON.stringify([p.error,p.plan?.warnings]))
  assert.equal(p.plan.groups[2].shots[0].speaker,'奶奶')
  assert.ok(p.clips.every(x=>x.ref.images.includes(face)&&x.ref.audio[0]===voice))
+})
+
+for(const provider of ['la','h3'])test(provider+' 只审文案：原片取图、纠正分镜、重查画面、保留确认稿并自动交付，不重复提交',async t=>{
+ const {execFileSync}=await import('node:child_process')
+ const media=execFileSync('ffmpeg',['-v','error','-f','lavfi','-i','color=blue:s=480x854:d=4:r=24','-f','lavfi','-i','sine=f=360:d=4','-c:a','aac','-c:v','libx264','-threads','1','-f','mp4','-movflags','frag_keyframe+empty_moov','pipe:1'])
+ const hd=execFileSync('ffmpeg',['-v','error','-f','lavfi','-i','color=blue:s=1080x1920:d=4:r=24','-c:v','libx264','-threads','1','-f','mp4','-movflags','frag_keyframe+empty_moov','pipe:1'])
+ const lines=['三羊开泰摆台','放在书桌上']
+ let checks=0,posts=0,judged=0
+ const a=setup(t,{
+   analyze:async()=>({duration:4,rows:['三羊开泰摆台','放在床头柜上'].map((text,i)=>({text,start:i*2,end:i*2+1.9,speakerId:1}))}),
+   checkRoomFrame:async()=>({clean:true}),
+   plan:()=>({rooms:[{id:'A',name:'卧室',times:[1]}],groups:draft().groups.slice(0,2).map((g,i)=>({...g,room:'A',shots:[{...g.shots[0],action:i?'放在床头柜上':'正面展示'}]}))}),
+   review:async prompt=>{
+     if(prompt.includes('分镜修订员'))return {edits:[{segment:2,shot:1,action:'放在书桌上',text:'绝不能替换用户台词'}]}
+     return {results:[{segment:1,ok:true},++judged<=2?{segment:2,shot:1,ok:false,kind:'dialogue',reason:'位置不符',spoken:lines[1],visualQuote:'床头柜'}:{segment:2,ok:true}]}
+   },
+   submit:async(p,g)=>String(++posts),poll:async()=>({url:'test'}),
+   uploadSource:async path=>path,submitEnhance:async path=>path,pollEnhance:async()=>({url:'hd'}),
+   download:async(url,path)=>writeFileSync(path,url==='hd'?hd:media),
+   checkFrames:async()=>{if(!checks++)throw Error('offline');return ''},
+   captions:async id=>{
+     const p=await a.state()
+     const i=p.clips.findIndex(x=>x.versions.some(v=>v.id===id))
+     return [{text:lines[i],start:.1,end:3.8}]
+   }
+ })
+ const source=(await a.call('upload?ext=mp4',media)).id
+ await a.create('a',provider,{source,kind:'video',quality:true,roomMode:'frame',visualCheck:true,res:provider==='la'?'480p':'1080p',auto:false})
+ async function wait(phase){
+   for(let i=0;i<250;i++){
+     const p=await a.state()
+     if(p.error||p.clips?.some(x=>x.issue))throw Error(p.error||p.clips.find(x=>x.issue).issue)
+     if(!p.working&&p.phase===phase)return p
+     await a.tick();await new Promise(r=>setTimeout(r,20))
+   }
+   const p=await a.state()
+   throw Error(JSON.stringify([p.phase,p.clips?.map(x=>[x.status,x.versions[0]?.warning])]))
+ }
+ const p=await wait('待审稿')
+ const body={id:p.id,rev:p.rev,lines,confirmed:true,cap:8}
+ assert.equal((await a.call('quoteCopy',body)).seconds,8)
+ assert.ok((await a.call('approveCopy',{...body,cap:7})).error)
+ assert.equal(posts,0)
+ assert.ok((await a.call('approveCopy',body)).ok)
+ assert.ok((await a.call('approveCopy',body)).error)
+ const done=await wait('等待轻剪')
+ assert.equal(done.plan.groups[1].shots[0].action,'放在书桌上')
+ assert.ok(done.clips.every(c=>!!c.versions[0].enhanced===(provider==='la')))
+ assert.equal(posts,2);assert.equal(checks,3)
+ const job=await a.call('claim',{})
+ assert.deepEqual(job.parts.map(x=>x.rows[0].text),lines)
+ if(process.env.DRAMA_COMPOSE_TEST){
+   const {compose}=await import(process.env.DRAMA_COMPOSE_TEST)
+   for(const [i,part] of job.parts.entries())writeFileSync(join(a.root,i+'.mp4'),readFileSync(join(a.root,'drama-v1',part.id)))
+   const out=await compose(job,{dir:a.root})
+   assert.ok(readFileSync(out).length>1000)
+ }
+ assert.ok((await a.call('finish',{id:p.id,job:job.job,lease:job.lease,name:'test.mp4'})).ok)
+ assert.equal((await a.state()).phase,'已交付')
 })

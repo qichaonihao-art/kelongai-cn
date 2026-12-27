@@ -1,3 +1,4 @@
+import {approvedCopy,alignPictures} from './copy-review.mjs'
 import {protectDraft} from './transfer-guide.mjs'
 import {projectMeter,billFor} from './billing.mjs'
 import {nanoEstimate} from '../nano-banana-image.mjs'
@@ -410,12 +411,21 @@ export function createDrama(c){
        for(const name of names.slice(0,3)){
          const options=p.guide.people||[]
          const person=options.length===1&&names.length===1?options[0]:options.find(x=>x.name===name)
-         if(!person?.times.length)continue
+         // Only retry a single presenter. Never guess which person to crop in a dialogue.
+         const choices=[]
+         if(person?.times?.length)choices.push(person)
+         if(names.length===1&&options.length<=1){
+           const times=p.rows.filter(x=>x.end>x.start&&x.start>=0&&x.end<=p.duration)
+             .map(x=>Math.floor((x.start+x.end)*50)/100)
+             .filter(t=>!person?.times?.some(v=>Math.abs(v-t)<.4))
+           if(times.length)choices.push({name,look:person?.look||p.cast,times:[...new Set([times[0],times[Math.floor(times.length/2)],times.at(-1)])]})
+         }
+         for(const candidate of choices)
          try{
-           const image=await ops.portrait(p,person)
+           const image=await ops.portrait(p,candidate)
            if(!image)continue
            db.files[image]={owner:p.owner}
-           people.push({name,image,frameRef:true,length:0})
+           people.push({name,image,frameRef:true,length:0});break
          }catch{ /* Missing photos are actionable in the review panel. */ }
        }
        p.actors=people
@@ -511,6 +521,10 @@ export function createDrama(c){
  async function inspect(p,g,clip,v){
    if(p.visualCheck&&!v.visualDone){
      await checkPicture(p,g,v)
+     if(p.copyRun&&!v.visualDone&&!/HTTP · 4(?!29)|无法转换/.test(v.visualIssue)){
+       if(!c.mock)await new Promise(resolve=>setTimeout(resolve,1500))
+       await checkPicture(p,g,v)
+     }
    }
    const picture=v.visualIssue?'画面抽检 · '+v.visualIssue:''
    if(g.shots.every(s=>!s.text)){v.rows=[];v.warning=picture;return}
@@ -1170,6 +1184,52 @@ export function createDrama(c){
       if(b.photos){p.views=staged.views;p.actors=staged.actors;p.auto=false}
       if(bindings)p.bindings=bindings
       p.plan=draft;p.reviewHash=hash
+    }else if(op==='quoteCopy'){
+      check(p.phase==='待审稿'&&p.clips?.every(x=>x.status==='待生成'&&!x.versions.length),'项目状态已改变，请刷新')
+      const plan=approvedCopy(p,b.lines,360)
+      return json({seconds:plan.billable??plan.duration,duration:plan.duration})
+    }else if(op==='approveCopy'){
+      check(b.confirmed===true&&p.quality&&p.phase==='待审稿'&&p.clips?.length&&p.clips.every(x=>x.status==='待生成'&&!x.versions.length),'请在首次生成前确认文案')
+      const draft=approvedCopy(p,b.lines,b.cap)
+      enforceSolo(p,draft)
+      p.plan=draft;p.auto=false
+      queue(p,async()=>{
+        stage(p,'检查场景与人物')
+        if(p.roomMode){
+          const used=p.rooms.filter(r=>draft.groups.some(g=>g.room===r.id)&&!r.skip)
+          for(const r of used){
+            if(r.image&&r.audited===r.image&&!r.warning)continue
+            try{
+              if(r.cleanup)await cleanRoom(p,r)
+              else if(r.image||r.pendingImage)await verifyRoom(p,r,false,r.masked||/已打码/.test(r.message||''))
+              else if(p.roomMode==='frame')await makeRoom(p,r)
+            }catch(e){r.error=msg(e)}
+            if(!r.cleanup&&r.pendingImage&&r.warning&&p.cleanFrames&&b.repairScenes===true&&p.rooms.filter(x=>x.cleanup).length<5){
+              stage(p,'局部修复场景 · '+r.name)
+              r.cleanup={state:'new',refs:[r.pendingImage]}
+              await cleanRoom(p,r)
+            }
+            check(r.image&&r.audited===r.image,'场景「'+r.name+'」'+(r.error||'需要补图')+'。请展开高级设置处理，已保存文案。')
+          }
+        }
+        if(p.sourceCast)for(const name of speaking(draft))check(name==='旁白'||p.actors.some(a=>a.name===name&&a.image),'未找到可用的「'+name+'」人物图，请在高级设置补选照片')
+        if(p.speakerReview&&speaking(draft).includes('旁白')&&p.speakerReview.kind!=='separate'){
+          const target=p.speakerReview.name
+          const targetBinding=p.bindings?.find(b=>b.name===target)
+          check(p.speakerReview.kind==='same'&&speaking(draft).includes(target)&&targetBinding?.mode==='source'&&targetBinding.voice&&p.bindings.every(b=>b.name!=='旁白'||b.mode==='source'),'旁白身份存疑，请在高级设置核对说话人')
+          mergeRoles(p,draft,{from:'旁白',target})
+          p.bindings=p.bindings.filter(b=>b.name!=='旁白')
+          delete p.speakerReview;delete p.reviewHash
+        }
+        const pendingVoice=p.bindings?.find(v=>v.mode==='pending')
+        check(!pendingVoice,'请在高级设置确认「'+pendingVoice?.name+'」的音色')
+        stage(p,'按确认文案核对并修正画面')
+        const {plan,hash}=await alignPictures(p,ops)
+        p.plan=plan;p.reviewHash=hash
+        p.auto=true;p.copyRun=true
+        try{enqueue(p,p.clips.map((_,i)=>i))}
+        catch(e){p.auto=false;delete p.copyRun;throw e}
+      })
     }else if(op==='generate'){
       check(!blocked(p),'请先核对当前项目的异常分段')
       if(p.kind==='video'&&speaking(p.plan).includes('旁白')&&speaking(p.plan).length>1&&p.clips.every(x=>x.status==='待生成'))check(b.confirmNarrator===true,'请确认独立旁白，或先合并到主讲人')
@@ -1185,7 +1245,7 @@ export function createDrama(c){
       const checked=validate(p,draft,true);prepare(p,checked.groups[i])
       const hash=await audit(p,checked,p,requestHash,b.approval)
       check(!uncertain(p)&&!p.clips.some(stoppedHD)&&['已完成','失败','待核对'].includes(x.status),'分段状态已变化，请刷新')
-      p.plan=checked;p.reviewHash=hash;p.auto=false;enqueue(p,[i])
+      p.plan=checked;p.reviewHash=hash;p.auto=false;delete p.copyRun;enqueue(p,[i])
     }else if(op==='resumeEnhance'&&x?.enhance&&stoppedHD(x)&&!busy.has(x)){
       const job=x.enhance
       if(x.status==='增强结果未知'&&b.task){

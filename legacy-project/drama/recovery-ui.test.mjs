@@ -198,3 +198,24 @@ test('转移摘要列出同款和待核对原句，定位对应镜头并转义�
  assert.match(summary,/优先核对.*goToSpeech\(0,1\)/)
  assert.ok(!summary.includes('<新商品>'))
 })
+
+test('简洁审稿和高级分镜共享同一个台词输入框，切换不丢修改、不重复提交',async()=>{
+ const home={append(label){label.parentElement=this}}
+ const slot={dataset:{copy:'t0-0'},append:home.append}
+ const label={parentElement:home}
+ const field={parentElement:label,value:'修改后的台词'}
+ const nodes={copyDesk:{querySelectorAll:()=>[slot]},advancedReview:{open:false,dataset:{}},'t0-0':field}
+ const calls=[]
+ const ctx={p:{id:'a',rev:4,plan:{groups:[]},provider:'la'},$:k=>nodes[k],fitAllShots(){},sending:false,
+   value:id=>nodes[id].value,materialSummary:()=>'',cost:()=>'',confirm:()=>true,
+   api:async(op,b)=>{calls.push([op,b]);return {seconds:8,duration:8}}}
+ ctx.run=fn=>ctx.done=fn()
+ vm.runInNewContext(section('function copyDesk()', 'function draw(poll'),ctx)
+ ctx.switchReview();assert.equal(label.parentElement,slot)
+ nodes.advancedReview.open=true;ctx.switchReview();assert.equal(label.parentElement,home)
+ nodes.advancedReview.open=false;ctx.switchReview()
+ ctx.approveCopy();await ctx.done
+ assert.deepEqual(calls.map(x=>x[0]),['quoteCopy','approveCopy'])
+ assert.equal(calls[1][1].lines[0],field.value)
+ assert.equal(calls[1][1].cap,8)
+})
