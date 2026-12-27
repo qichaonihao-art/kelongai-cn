@@ -78,6 +78,20 @@ test('在线导入、进度、原片预览、隔离与去重、直接进入分�
    return events.at(-1).id
  }
  const source=await load()
+ assert.equal((await api('stream-link?id='+source,undefined,'b')).status,400)
+ const link=await (await api('stream-link?id='+source)).json()
+ const stream=(range,method='GET',cookie='')=>fetch('http://127.0.0.1:'+server.address().port+link.url,{method,headers:{cookie,...(range?{range}:{})}})
+ const head=await stream(null,'HEAD')
+ assert.equal(head.status,200)
+ assert.equal(+head.headers.get('content-length'),f.bytes.length)
+ for(const [range,start,end] of [['bytes=0-31',0,32],['bytes=-10',f.bytes.length-10,f.bytes.length],['bytes=100-',100,f.bytes.length]]){
+   const part=await stream(range)
+   assert.equal(part.status,206)
+   assert.equal(part.headers.get('content-range'),'bytes '+start+'-'+(end-1)+'/'+f.bytes.length)
+   assert.deepEqual(Buffer.from(await part.arrayBuffer()),f.bytes.subarray(start,end))
+ }
+ assert.equal((await stream('bytes=4-2')).status,416)
+ assert.equal((await stream('bytes=0-2','GET','other=session')).status,403)
  assert.equal(await load(),source)
  assert.equal(analyzed,undefined)
  assert.equal((await api('file?id='+source,undefined,'b')).status,400)

@@ -49,6 +49,31 @@ export function createDrama(c){
    check(disk.bavail*disk.bsize>5*1024**3,'磁盘剩余不足5GB，已暂停新素材写入')
  }
  const taking=new Set()
+ // Native video elements cannot send X-Drama-Device. Issue a temporary
+ // session-bound capability for one file, never put the device key in a URL.
+ const streams=new Map()
+ function streamVideo(req,res,id){
+   const file=path(id),size=statSync(file).size,range=req.headers.range
+   let start=0,end=size-1
+   const headers={'Content-Type':id.endsWith('.mov')?'video/quicktime':'video/mp4','Accept-Ranges':'bytes','Cache-Control':'private,no-store','X-Content-Type-Options':'nosniff','X-Accel-Buffering':'no'}
+   if(range!==undefined){
+     const m=/^bytes=(\d*)-(\d*)$/i.exec(range)
+     if(m?.[1]){
+       start=Number(m[1])
+       if(m[2])end=Math.min(end,Number(m[2]))
+     }else start=Math.max(0,size-Number(m?.[2]||0))
+     if(start>end){
+       res.writeHead(416,{...headers,'Content-Range':'bytes */'+size})
+       return res.end()
+     }
+     headers['Content-Range']='bytes '+start+'-'+end+'/'+size
+   }
+   res.writeHead(range?206:200,{...headers,'Content-Length':end-start+1})
+   if(req.method==='HEAD'||!size)return res.end()
+   const input=createReadStream(file,{start,end})
+   res.once('close',()=>input.destroy())
+   input.on('error',()=>res.destroy()).pipe(res)
+ }
  const pins=new Map()
  const path=id=>{check(asset.test(id),'无效文件');return join(root,id)}
  const transfer=dramaTransfer({db,path,save,disabled:c.mock})
@@ -661,10 +686,24 @@ export function createDrama(c){
       return res.end('const RECOVERY_HTML='+JSON.stringify(load('reconnect.html'))+';\n'+load('reconnect-worker.js'))
     }
     if(!op&&req.method==='GET'){res.writeHead(200,{'Content-Type':'text/html;charset=utf-8','Cache-Control':'no-store'});res.end(readFileSync(new URL('./index.html',import.meta.url)));return}
+    if(op.startsWith('stream/')&&['GET','HEAD'].includes(req.method)){
+      const t=streams.get(op.slice(7))
+      if(!t||t.expires<=Date.now()||t.session!==sha(req.headers.cookie||'')||!owns(t.owner,t.id))return json({error:'预览已失效，请重新打开'},403)
+      return streamVideo(req,res,t.id)
+    }
     const device=req.headers['x-drama-device']
     check(/^[a-f0-9]{32}$/.test(device),'请绑定本机轻剪')
     const owner=sha(device)
     const list=db.projects.filter(p=>p.owner===owner)
+    if(op==='stream-link'&&req.method==='GET'){
+      const id=url.searchParams.get('id')
+      check(owns(owner,id)&&/\.(mp4|mov)$/.test(id),'视频不可用')
+      const now=Date.now(),key=uid()
+      for(const [k,t] of streams)if(t.expires<=now)streams.delete(k)
+      if(streams.size>=512)streams.delete(streams.keys().next().value)
+      streams.set(key,{id,owner,session:sha(req.headers.cookie||''),expires:now+900000})
+      return json({url:'/api/drama/stream/'+key})
+    }
     if(op==='history'&&req.method==='GET')return json(history(owner,list))
     if(op==='poster'&&req.method==='GET'){
       const id=url.searchParams.get('id')
