@@ -52,10 +52,11 @@ export function createDrama(c){
  // Native video elements cannot send X-Drama-Device. Issue a temporary
  // session-bound capability for one file, never put the device key in a URL.
  const streams=new Map()
- function streamVideo(req,res,id){
+ const streamTypes={wav:'audio/wav',mp3:'audio/mpeg',m4a:'audio/mp4',mp4:'video/mp4',mov:'video/quicktime'}
+ function streamMedia(req,res,id){
    const file=path(id),size=statSync(file).size,range=req.headers.range
    let start=0,end=size-1
-   const headers={'Content-Type':id.endsWith('.mov')?'video/quicktime':'video/mp4','Accept-Ranges':'bytes','Cache-Control':'private,no-store','X-Content-Type-Options':'nosniff','X-Accel-Buffering':'no'}
+   const headers={'Content-Type':streamTypes[id.split('.')[1]],'Accept-Ranges':'bytes','Cache-Control':'private,no-store','X-Content-Type-Options':'nosniff','X-Accel-Buffering':'no'}
    if(range!==undefined){
      const m=/^bytes=(\d*)-(\d*)$/i.exec(range)
      if(m?.[1]){
@@ -689,7 +690,7 @@ export function createDrama(c){
     if(op.startsWith('stream/')&&['GET','HEAD'].includes(req.method)){
       const t=streams.get(op.slice(7))
       if(!t||t.expires<=Date.now()||t.session!==sha(req.headers.cookie||'')||!owns(t.owner,t.id))return json({error:'预览已失效，请重新打开'},403)
-      return streamVideo(req,res,t.id)
+      return streamMedia(req,res,t.id)
     }
     const device=req.headers['x-drama-device']
     check(/^[a-f0-9]{32}$/.test(device),'请绑定本机轻剪')
@@ -697,7 +698,7 @@ export function createDrama(c){
     const list=db.projects.filter(p=>p.owner===owner)
     if(op==='stream-link'&&req.method==='GET'){
       const id=url.searchParams.get('id')
-      check(owns(owner,id)&&/\.(mp4|mov)$/.test(id),'视频不可用')
+      check(owns(owner,id)&&streamTypes[id.split('.')[1]],'媒体不可用')
       const now=Date.now(),key=uid()
       for(const [k,t] of streams)if(t.expires<=now)streams.delete(k)
       if(streams.size>=512)streams.delete(streams.keys().next().value)

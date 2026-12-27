@@ -390,8 +390,8 @@ function display(box,source,type,title){
  if(type!=='audio')b.append(im)
  b.append(action,label);box.append(b)
  b.onclick=()=>inspectMedia(source,type,title)
- if(type==='video'&&!(source instanceof File)&&!source.fast){
-   b.onpointerenter=b.onfocus=()=>preparePreview(source.id)
+ if((type==='audio'||type==='video')&&!(source instanceof File)&&!source.fast){
+   b.onpointerenter=b.onfocus=()=>preparePreview(source.id,type)
  }
  if(type==='audio')return
  if(source instanceof File){
@@ -408,10 +408,10 @@ function display(box,source,type,title){
  }).catch(()=>{im.hidden=true;action.textContent=type==='video'?'▶ 加载原片':'查看原图'})
 }
 let warmPreview
-function preparePreview(id){
+function preparePreview(id,type='video'){
  if(warmPreview?.id===id&&warmPreview.device===token)return warmPreview
  warmPreview?.dispose()
- const video=document.createElement('video')
+ const video=document.createElement(type)
  video.controls=true;video.playsInline=true;video.preload='metadata'
  const item={id,device:token,video,dispose(){
    if(warmPreview!==item)return
@@ -445,9 +445,9 @@ async function inspectMedia(source,type,title){
    if(type!=='image')node.play().catch(()=>{})
   }catch(e){if(current())box.textContent=e.message}
  }
- if(type!=='video'||source instanceof File)return fallback()
- if(!source.fast){
-  const item=preparePreview(source.id)
+ if(type==='image'||source instanceof File)return fallback()
+ if(type==='audio'||!source.fast){
+  const item=preparePreview(source.id,type)
   const ok=await item.ready
   if(!current())return
   const video=item.video
@@ -1399,7 +1399,7 @@ function draw(poll=false){
   const l=p.plan.layout,extra=p.plan.groups.length-l.mainCount
   html+='<div class="strategy"><b>自动判断 · '+esc(l.label)+'</b><p>'+esc(l.reason)+'</p><strong>预计成片 '+p.plan.duration+' 秒　·　计费生成 '+p.plan.billable+' 秒</strong><p>主线 '+l.mainCount+' 段，辅助画面 '+extra+' 段。'+(extra?'辅助画面只覆盖画面，保留主线人声与字幕。请用已更新的 Mac 轻剪合成。':'')+'</p></div>'
  }
- if(p.music)html+=btn('试听分离配乐',"play('"+p.music+"',this)")
+ if(p.music)html+=`<button data-music="${esc(p.music)}" onclick="play(this.dataset.music,this)" onpointerenter="preparePreview(this.dataset.music,'audio')" onfocus="preparePreview(this.dataset.music,'audio')">试听分离配乐</button>`
  if(p.provider==='la')html+='<p>'+cost(p.plan.billable??p.plan.duration)+'</p>'
  html+=roomLibrary(clean)
  html+=reviewPhotos()+roleControls()+voiceReview()

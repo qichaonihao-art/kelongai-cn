@@ -71,7 +71,7 @@ test('同款补齐缺图和调整，隔离同名异款，支持原样复用及�
 test('预览复用预加载播放器，流链接失效才回退下载',async()=>{
  const calls=[],box={replaceChildren(v){this.node=v}}
  const ctx={token:'test',File:class {},setTimeout,clearTimeout,release(){},attach(n){n.src='blob'},$:()=>box,
-   document:{createElement:()=>({play:async()=>{},load(){},removeAttribute(){}})},api:async op=>{calls.push(op);return {url:'/api/drama/stream/'+'a'.repeat(32)}}}
+   document:{createElement:type=>({type,play:async()=>{},load(){},removeAttribute(){}})},api:async op=>{calls.push(op);return {url:'/api/drama/stream/'+'a'.repeat(32)}}}
  box.showModal=()=>{box.open=true}
  vm.runInNewContext(section('let warmPreview',"$('viewer').onclose"),ctx)
  const warm=ctx.preparePreview('one')
@@ -81,4 +81,9 @@ test('预览复用预加载播放器，流链接失效才回退下载',async()=>
  box.node.onerror()
  await Promise.resolve()
  assert.deepEqual(calls,['stream-link?id=one','file?id=one'])
+ const music=ctx.preparePreview('music.wav','audio')
+ await ctx.inspectMedia({id:'music.wav',fast:true},'audio','试听分离配乐')
+ assert.equal(box.node,music.video)
+ assert.equal(box.node.type,'audio')
+ assert.deepEqual(calls.slice(2),['stream-link?id=music.wav'])
 })
