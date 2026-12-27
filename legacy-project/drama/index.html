@@ -218,10 +218,16 @@ dialog.ledger{width:min(96vw,1040px);max-height:88dvh;padding:clamp(14px,3vw,28p
 .jobRow button{padding:7px 10px;margin:2px 0}
 .charge:first-child{font-size:20px;color:#10559a}
 @media(max-width:800px){#activity:not([hidden]){flex-wrap:wrap}.taskLabel{flex-basis:56%}#jobStats,.jobRow{grid-template-columns:repeat(2,minmax(0,1fr))}.jobRow>div:last-child{grid-column:1/-1}#jobStats div{padding:10px}}
+#reviewPanel:not([hidden]){max-height:32dvh;overflow:auto;margin:7px 0;padding:12px 16px;background:#fff8eb;border:1px solid #f4c987;border-radius:16px;color:#80410f;box-shadow:0 6px 18px #1a457315;overflow-wrap:anywhere}
+#reviewPanel button{padding:6px 12px;margin:4px 6px 4px 0}
+.fixIssue{border-top:1px solid #efd9b1;padding-top:7px;margin-top:6px}
+.fixHead{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+#fixDialog{max-width:850px}#fixBody p{white-space:pre-wrap;overflow-wrap:anywhere}
+.fixAfter{background:#e3f7f1;padding:12px;border-radius:12px;color:#075c52}
 </style>
 <header><nav><button onclick="location.href='/'">‹　返回平台</button><div class=row><small id=device></small><button onclick="bind()">绑定轻剪</button></div></nav></header>
 <main><div class=headline><h1>剧情剪辑 <small>（视频转移）</small></h1><div class=row><button onclick="openJobs()">历史任务</button><select id=projects aria-label="切换项目" onchange="switchProject()"><option value="">＋ 新建项目</option></select><button onclick="manualRefresh()">刷新进度</button></div></div>
-<div id=notice><div id=activity role=status hidden><i></i><div class=taskLabel><strong id=activityTitle></strong><span id=activityText></span></div><div id=elapsedBox hidden aria-live=off><span id=timeLabel></span><time id=totalTime></time></div><button id=costButton hidden onclick="showBill(costProject)"><span id=costLabel></span><strong id=costValue></strong></button><div class=taskCount><b id=meterCount></b><progress hidden id=meter></progress></div></div><div id=msg role=alert></div></div>
+<div id=notice><div id=activity role=status hidden><i></i><div class=taskLabel><strong id=activityTitle></strong><span id=activityText></span></div><div id=elapsedBox hidden aria-live=off><span id=timeLabel></span><time id=totalTime></time></div><button id=costButton hidden onclick="showBill(costProject)"><span id=costLabel></span><strong id=costValue></strong></button><div class=taskCount><b id=meterCount></b><progress hidden id=meter></progress></div></div><div id=msg role=alert></div><div id=reviewPanel hidden aria-live=polite></div></div>
 <div id=connection class=warn role=status hidden><span id=connectionText></span> <a id=loginLink href="/" target="_blank" rel="noopener" hidden>打开平台登录</a></div>
 <div id=journey hidden></div>
 <div id=gallery hidden aria-label="当前项目参考素材"></div>
@@ -284,6 +290,8 @@ dialog.ledger{width:min(96vw,1040px);max-height:88dvh;padding:clamp(14px,3vw,28p
 <dialog id=factsDialog aria-labelledby=factsTitle><div class=dialogTop><h3 id=factsTitle>商品实情历史</h3><button type=button onclick="$('factsDialog').close()">关闭</button></div>
 <input id=factsSearch type=search placeholder="搜索商品名称或实情内容" aria-label="搜索商品实情" autofocus>
 <p>只填入文字，保留当前图片和商品名称。已提交的项目可复用，未提交的内容在本浏览器按绑定设备保留最近 50 条。</p><div id=factsList></div></dialog>
+<dialog class=ledger id=fixDialog aria-labelledby=fixTitle><div class=dialogTop><h3 id=fixTitle>AI 分镜修正预览</h3><button onclick="$('fixDialog').close()">关闭</button></div>
+<div id=fixBody></div><button class=blue id=fixApply onclick="applyRevision()">应用到审稿区</button> <button onclick="$('fixDialog').close()">保留原稿</button></dialog>
 <dialog id=jobsDialog class=ledger aria-labelledby=jobsTitle><div class=dialogTop><h3 id=jobsTitle>历史任务</h3><button onclick="$('jobsDialog').close()">关闭</button></div>
 <div class=row><input type=search id=jobSearch placeholder="搜索商品名称" aria-label="搜索商品名称" oninput="drawJobs()"><select id=jobDays aria-label="按创建日期筛选" onchange="drawJobs()"><option value=0>全部时间</option><option value=1>今天</option><option value=7>近 7 天</option><option value=30>近 30 天</option></select></div>
 <div id=jobStats></div><small id=jobScope></small><div id=jobRows onclick="jobAction(event)"></div></dialog>
@@ -301,7 +309,7 @@ dialog.ledger{width:min(96vw,1040px);max-height:88dvh;padding:clamp(14px,3vw,28p
 
 const $=id=>document.getElementById(id),value=id=>$(id).value.trim(),esc=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 let dirty=false,changed=new Set()
-$('detail').oninput=e=>{dirty=true;changed.add(e.target.closest('#voiceReview')?-1:Number(e.target.id.slice(1).split('-')[0]));rememberReview()}
+$('detail').oninput=e=>{reviewChanged();dirty=true;changed.add(e.target.closest('#voiceReview')?-1:Number(e.target.id.slice(1).split('-')[0]));rememberReview()}
 
 let token=localStorage.dramaDevice||'',list=[],current='',libraryId='',actors=[],sending=false,p,urls=[]
 const selected=new WeakMap(),uploaded=new WeakMap(),pool=new Map()
@@ -1047,7 +1055,7 @@ async function api(op,data){
  if((op==='still'||op.startsWith('file?')||op.startsWith('poster?'))&&r.ok)return r.blob()
  if(r.status===401)throw Object.assign(Error('登录已过期，请登录后返回本页。'),{login:true})
  if(r.status>=500)throw Error('平台暂时不可用，请稍后重试')
- const d=await r.json().catch(()=>{throw Error('平台暂时无法连接')});if(!r.ok)throw Object.assign(Error(r.status===401?'登录已过期，请返回平台登录':d.error||'请检查登录'),{conflict:d.conflict,permanent:r.status>=400&&r.status<500});return d
+ const d=await r.json().catch(()=>{throw Error('平台暂时无法连接')});if(!r.ok)throw Object.assign(Error(r.status===401?'登录已过期，请返回平台登录':d.error||'请检查登录'),{conflict:d.conflict,review:d.reviewKey&&{issues:d.issues,key:d.reviewKey,body:data,op},permanent:r.status>=400&&r.status<500});return d
 }
 async function upload(el){
  const f=el.files[0]
@@ -1078,13 +1086,120 @@ async function upload(el){
  banner('正在提交','正在核对素材与模型设置','running')
  return id
 }
+let reviewCase=null,revisionPreview=null,undoRevision=null
+function resetSuggestions(){
+ reviewCase=null;revisionPreview=null;undoRevision=null
+ $('reviewPanel').hidden=true
+ $('reviewPanel').replaceChildren()
+}
+function reviewChanged(){
+ if(undoRevision)undoRevision.manual=true
+ if(reviewCase){
+   reviewCase=null
+   $('reviewPanel').hidden=true
+   $('msg').textContent='已修改分镜，请重新核对。'
+ }
+}
+function displayIssues(e){
+ $('reviewPanel').scrollTop=0
+ reviewCase={...e.review,ignored:new Set()}
+ renderIssues()
+ showConflict(e.conflict)
+}
+function renderIssues(){
+ const c=reviewCase,box=$('reviewPanel')
+ if(!c)return
+ const left=c.issues.length-c.ignored.size
+ $('msg').textContent=''
+ const next=c.op==='save'?'保存':c.op==='redo'?'重做此段':c.body.trial?'试前两段':'生成'
+ box.hidden=false
+ box.innerHTML='<div class=fixHead><strong>审稿建议 · 还有 '+left+' 项待确认</strong>'+btn(c.op==='redo'?'AI 修正本段':'AI 自动修正全部问题','previewFix()')+'</div>'+
+ c.issues.map((r,k)=>{
+   const editable=c.op==='redo'?c.body.index===r.segment-1:p.clips[r.segment-1]?.status==='待生成'
+   const title=esc(r.level)+' · 第 '+r.segment+' 段 · 镜头 '+r.shot+' · '+esc(r.label)
+   if(c.ignored.has(k))return '<div>'+title+' · 已忽略 '+btn('恢复','toggleIgnore('+k+')')+'</div>'
+   return '<div class=fixIssue><strong>'+title+'</strong> '+esc(r.message)+'<div>'+
+     (editable?btn('AI 修正此处','previewFix('+k+')')+btn('手动修改','focusIssue('+k+')'):'')+
+     btn(left===1?'忽略并继续'+next:'仅忽略此项','toggleIgnore('+k+')')+'</div></div>'
+ }).join('')+'<small>AI 修正只生成文字建议，可能产生文字费用。忽略仅对本次审稿有效。</small>'
+}
+function focusIssue(k){
+ const r=reviewCase.issues[k]
+ showConflict(r)
+ $('a'+(r.segment-1)+'-'+(r.shot-1))?.focus({preventScroll:true})
+}
+function toggleIgnore(k){
+ const c=reviewCase
+ if(!c||sending)return
+ if(c.ignored.delete(k))return renderIssues()
+ if(c.ignored.size+1<c.issues.length){c.ignored.add(k);return renderIssues()}
+ const action=c.op==='save'?'仅保存分镜，不生成视频':c.op==='redo'?'付费重做当前段':c.body.trial?'付费试生成前两段':'付费生成全部待处理段'
+ if(!confirm('确认接受所选审稿风险并'+action+'？'))return
+ run(()=>api(c.op,{...c.body,approval:{key:c.key,ignore:[...c.ignored,k]}}))
+}
+const editText=v=>typeof v==='boolean'?(v?'本人离镜继续讲':'本人出镜时同步口型'):v
+function editTitle(id){
+ const [i,j]=id.slice(1).split('-')
+ return '第 '+(+i+1)+' 段'+(j==null?'':' · 镜头 '+(+j+1))+' · '+({a:'画面与动作',f:'说话方式',o:'开场',e:'结束'})[id[0]]
+}
+function fieldValue(id){return id[0]==='f'?$(id).checked:$(id).value.trim()}
+async function previewFix(only){
+ if(sending||!p?.plan)return
+ const c=reviewCase,project=p,dialog=$('fixDialog')
+ const redo=c?.op==='redo'?c.body.index:undefined
+ if(!c&&[...changed].some(i=>i>=0&&p.clips[i]?.status!=='待生成'))return alert('已生成段请使用该段的重做入口。')
+ if(!confirm('只修正画面、衔接和离镜状态，保留台词与音色。会产生文字模型费用，不会生成视频。继续吗？'))return
+ const body={id:p.id,rev:p.rev,only,redo,key:c?.key}
+ if(!c)body.plan={...p.plan,groups:p.plan.groups.map((_,i)=>edit(i))}
+ sending=true;epoch++;revisionPreview=null
+ $('fixApply').disabled=true;$('fixBody').textContent='正在核对当前分镜和相邻镜头…'
+ dialog.showModal()
+ try{
+   const {edits}=await api('suggestEdits',body)
+   if(!dialog.open||project!==p)return
+   if(!edits.length){$('fixBody').textContent=c?'未发现需要调整的画面。可关闭窗口，核对后忽略建议。':'未发现需要调整的画面，已保留原稿。';return}
+   if(edits.some(e=>!$(e.id)||fieldValue(e.id)!==e.before))throw Error('当前分镜与审核稿不同，请重新核对。')
+   revisionPreview={edits,redo,merge:c?.body.merge,wasDirty:dirty,previous:new Set(changed)}
+   $('fixBody').innerHTML=edits.map(e=>'<article><strong>'+editTitle(e.id)+'</strong><p>修改前　'+esc(editText(e.before))+'</p><p class=fixAfter>修改后　'+esc(editText(e.after))+'</p></article>').join('')
+   $('fixApply').disabled=false
+ }catch(e){$('fixBody').textContent=e.message+' 当前稿件未修改。'}
+ finally{sending=false;if(project===p)void refreshBill(project)}
+}
+function applyRevision(undo=false){
+ const data=undo?undoRevision:revisionPreview
+ if(!data||sending)return
+ const {edits,redo}=data
+ const manuallyEdited=data.manual
+ if(edits.some(e=>!$(e.id)||fieldValue(e.id)!==(undo?e.after:e.before)))return alert('相关字段已手动修改，保留当前内容。')
+ $('fixDialog').close()
+ reviewCase=null;revisionPreview=null;undoRevision=null
+ for(const e of edits){
+   const el=$(e.id)
+   el[e.id[0]==='f'?'checked':'value']=undo?e.before:e.after
+   el.dispatchEvent(new Event('input',{bubbles:true}))
+ }
+ fitAllShots()
+ $('detail').querySelectorAll('.mismatch').forEach(el=>el.classList.remove('mismatch'))
+ $('msg').textContent=''
+ if(undo&&!manuallyEdited){
+   dirty=data.wasDirty;changed=data.previous
+   if(dirty)rememberReview()
+   else storeTab(draftKey(current),null)
+ }
+ undoRevision=undo?null:data
+ const panel=$('reviewPanel')
+ panel.hidden=false
+ panel.innerHTML=undo?'已撤销本次 AI 修正，保留之前的编辑。':
+   '已应用 '+edits.length+' 处修正，尚未提交。'+btn('撤销本次修改','applyRevision(true)')+
+   (redo==null?btn('复核并保存','save(undoRevision.merge)'):btn('复核并重做此段',"send('redo',{index:"+redo+",group:edit("+redo+")},true)"))
+}
 function showConflict(issue){
  const shot=$('a'+(issue.segment-1)+'-'+(issue.shot-1))?.closest('.shot')
  if(!shot)return
  shot.classList.add('mismatch')
  shot.scrollIntoView({block:'center'})
 }
-async function run(fn){if(sending)return;$('detail').querySelectorAll('.mismatch').forEach(el=>el.classList.remove('mismatch'));epoch++;sending=true;document.body.classList.add('busy');$('newForm').inert=true;$('detail').inert=true;$('msg').textContent='';banner('正在提交','正在核对本次操作','running');try{await fn();storeTab(draftKey(current),null);dirty=false;$('msg').textContent='';await refresh()}catch(e){if(e.login)reconnect(e.message,true);statusFor(p);$('msg').textContent=e.message;if(e.conflict)showConflict(e.conflict);if(p&&!e.login)void refreshBill(p)}finally{sending=false;document.body.classList.remove('busy');$('newForm').inert=false;$('detail').inert=false}}
+async function run(fn){if(sending)return;$('detail').querySelectorAll('.mismatch').forEach(el=>el.classList.remove('mismatch'));epoch++;sending=true;document.body.classList.add('busy');$('newForm').inert=true;$('detail').inert=true;$('msg').textContent='';banner('正在提交','正在核对本次操作','running');try{await fn();storeTab(draftKey(current),null);dirty=false;$('msg').textContent='';await refresh()}catch(e){if(e.login)reconnect(e.message,true);statusFor(p);$('msg').textContent=e.message;if(e.review)displayIssues(e);else if(e.conflict)showConflict(e.conflict);if(p&&!e.login)void refreshBill(p)}finally{sending=false;document.body.classList.remove('busy');$('newForm').inert=false;$('detail').inert=false}}
 let epoch=0
 async function refresh(poll=false){
  const seq=++epoch
@@ -1101,7 +1216,7 @@ async function refresh(poll=false){
    if(p&&p.id===latest?.id)p.bill=latest.bill
    statusFor(latest)
  }
- if(poll&&($('jobsDialog').open||$('billDialog').open))return
+ if(poll&&(reviewCase||$('fixDialog').open||$('jobsDialog').open||$('billDialog').open))return
  if(poll&&(dirty||p&&($('grabDialog').open||sending||$('historyDialog').open||$('proof').open||document.activeElement.closest('input,textarea,details')||Array.from($('detail').querySelectorAll('video,audio')).some(m=>!m.paused))))return;list=incoming;$('projects').innerHTML='<option value="">＋ 新建项目</option>'+list.map(x=>'<option value="'+x.id+'">'+esc(x.product)+' · '+new Date(x.created).toLocaleString()+' · '+esc(x.phase)+'</option>').join('');$('projects').value=current
  actors=list.flatMap(x=>x.actors).filter((x,i,a)=>a.findIndex(y=>x.image===y.image&&x.voice===y.voice)===i)
  $('actors').innerHTML='<option value="">上传新演员</option>'+actors.map((a,i)=>'<option value="'+i+'">'+esc(a.name)+'</option>').join('')
@@ -1502,6 +1617,7 @@ function save(merge=null){
 }
 function play(id,el){inspectMedia({...remote(id),fast:true},/\.(wav|mp3|m4a)$/.test(id)?'audio':'video',el?.textContent?.trim()||'媒体预览')}
 function draw(poll=false){
+ resetSuggestions()
  const open=poll&&$('originalScript')?.open
  $('detail').classList.toggle('poll',poll)
  dirty=false;changed.clear();
@@ -1531,7 +1647,8 @@ function draw(poll=false){
  if(p.provider==='la')html+='<p>'+cost(p.plan.billable??p.plan.duration)+'</p>'
  html+=roomLibrary(clean)
  html+=reviewPhotos()+roleControls()+voiceReview()
- html+='<p id=reviewHint>首次生成或修改分镜后，会核对全片台词、场景与动作衔接，可能产生文字费用。发现冲突会标出镜头，保留编辑内容，暂停本次提交。</p>'
+ if(p.clips.some(c=>c.status==='待生成'))html+=btn('AI 检查并修正全片','previewFix()')
+ html+='<p id=reviewHint>首次生成或修改分镜后，会核对全片台词、场景与动作衔接，可能产生文字费用。可预览 AI 修正、手动调整或逐项忽略建议。素材与生成参数仍需有效。</p>'
  html+='<details id=originalScript><summary>原稿、局部替换与学习资料</summary>'+p.rows.map((r,i)=>'<p>'+(i+1)+'　'+esc(r.text)+' '+p.plan.patches.filter(x=>x.line===i).map(x=>'<mark>'+esc(x.from)+' → '+esc(x.to)+'</mark>').join(' ')+'</p>').join('')+'<pre>'+esc(p.learning)+'</pre></details>'
  html+=p.plan.groups.map((g,i)=>{
  const x=p.clips[i],v=x.versions[x.selected],k='{index:'+i+'}'

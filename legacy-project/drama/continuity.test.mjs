@@ -95,3 +95,8 @@ test('单人出镜闭唇与离镜续讲冲突，保留原台词、商品特写�
  plan.groups[0].shots[1].speaker='旁白'
  assert.deepEqual(lipFixes(plan),{})
 })
+
+test('移到书桌后露脸讲话按出镜处理，保留前段商品特写',()=>{
+ const shot={speaker:'A女性50岁',offscreen:true,text:'也可以端正摆在书桌上面，家人经常能看到的地方就行。',action:'0—3秒：近景微俯拍，A女性50岁双手从床头柜上抬起已放稳的三羊开泰摆台，移到深色木质书桌；3秒切中景平拍，A女性50岁在书桌后，双手扶摆台边缘，面部入镜，面向镜头自然开口，神态细致温和。'}
+ assert.equal(lipFixes({groups:[{shots:[shot]}]})['0-0'],shot.action)
+})

@@ -99,7 +99,9 @@ export function lipFixes(plan){
    const who=aliases.find(n=>a.includes(n))
    if(!who||!/(?:抬眼|抬头|目光|直视|面向|看向|面对|正对|望向)[^，。；]{0,8}镜头|嘴部可见|口型可见/.test(a))return
    const closed=['双唇闭合','双唇紧闭','嘴唇闭合','闭着嘴'].find(t=>a.includes(who+t))
-   if(!closed&&!a.includes(who+'开口'))return
+   const direct=a.slice(a.lastIndexOf(who)+who.length)
+   const returns=/面部入镜|露脸|正脸入镜/.test(direct)&&/面向镜头(?:自然)?开口|对镜(?:自然)?开口/.test(direct)&&!/未开口|不开口|禁止|避免|闭合/.test(direct)
+   if(!closed&&!a.includes(who+'开口')&&!returns)return
    if([...a.matchAll(/(?:^|[，。；、\s])([A-Z])(?![a-z])/g)].some(m=>!aliases.includes(m[1])))return
    fixes[i+'-'+j]=closed?a.replace(who+closed,who+'自然开口讲述，嘴部可见时口型与台词同步'):a
  }))

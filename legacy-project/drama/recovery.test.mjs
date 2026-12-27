@@ -468,3 +468,48 @@ test('视频成功后下载异常仍累计，重启后按任务去重，不泄�
  assert.equal(events.length,count)
  assert.equal((await a.state()).bill.total,p.bill.total)
 })
+
+test('审稿列出多段，单项修正不改原稿，忽略只允许本项目同一稿的已确认建议',async t=>{
+ let calls=0
+ const a=setup(t,{review:async prompt=>{
+   const data=JSON.parse(prompt.split('\n').at(-1))
+   if(data.editable)return {edits:[{segment:1,shot:1,action:'改为扶稳',speaker:'旁白',text:'不能改台词',seconds:12}]}
+   calls++
+   return {results:data.targets.map(segment=>({segment,shot:1,ok:false,kind:'continuity',reason:'请核对移动位置'}))}
+ }})
+ await a.create('a','relay',{auto:false})
+ const p=await a.state()
+ p.plan.groups[0].shots[0].action='移到书桌'
+ p.plan.groups[1].shots[0].action='扶正摆台'
+ const body={id:p.id,rev:p.rev,plan:p.plan}
+ const r=await a.call('save',body)
+ assert.equal(r.issues.length,2);assert.ok(r.reviewKey)
+ const suggestion=await a.call('suggestEdits',{id:p.id,rev:p.rev,key:r.reviewKey,only:0})
+ assert.deepEqual(suggestion.edits,[{id:'a0-0',before:'移到书桌',after:'改为扶稳'}])
+ assert.equal((await a.state()).plan.groups[0].shots[0].action,'点头')
+ assert.match((await a.call('save',{...body,approval:{key:r.reviewKey,ignore:[0]}})).error,/变化/)
+ const approval={key:r.reviewKey,ignore:[0,1]}
+ const other=structuredClone(body)
+ other.plan.groups[0].shots[0].text='变更后不可绕过审核'
+ assert.match((await a.call('save',{...other,approval})).error,/变化/)
+ assert.ok((await a.call('save',{...body,approval})).ok)
+ assert.equal(calls,1)
+ const next=await a.state()
+ assert.equal(next.plan.groups[0].shots[0].action,'移到书桌')
+ assert.ok(next.clips.every(x=>x.status==='待生成'))
+ assert.ok((await a.call('generate',{id:p.id,rev:next.rev,trial:true})).ok)
+ assert.equal(calls,1)
+})
+test('生成时允许明确忽略创意建议，不可把试生成扩大为全片，不能重复下单',async t=>{
+ const a=setup(t,{review:async()=>({results:[{segment:1,shot:1,ok:false,reason:'重复搬放'}]})})
+ await a.create('a','relay',{auto:false})
+ a.restart(p=>{p.plan.groups[0].shots[0].action='从床头柜搬到书桌'})
+ const p=await a.state(),body={id:p.id,rev:p.rev,trial:true}
+ const r=await a.call('generate',body)
+ assert.ok(r.reviewKey)
+ const approval={key:r.reviewKey,ignore:[0]}
+ assert.match((await a.call('generate',{...body,trial:false,approval})).error,/变化/)
+ assert.ok((await a.call('generate',{...body,approval})).ok)
+ assert.ok((await a.call('generate',{...body,approval})).error)
+ assert.equal((await a.state()).clips.filter(c=>c.status==='排队').length,2)
+})

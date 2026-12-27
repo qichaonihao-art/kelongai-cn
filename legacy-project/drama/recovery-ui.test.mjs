@@ -131,3 +131,39 @@ test('任务历史查看费用、继续和复用仅回填表单，不提交生�
  assert.equal(ctx.linked,x.source);assert.equal($('actor').value,'奶奶')
  assert.equal($('auto').checked,false);assert.equal($('voiceConsent').checked,false)
 })
+
+test('分镜修正先预览，可撤销，保留手工台词，不自动提交视频',async()=>{
+ const nodes={},$=id=>nodes[id]??={value:'',showModal(){this.open=true},close(){this.open=false},querySelectorAll:()=>[],dispatchEvent(){}}
+ const ctx={$,Event,esc:String,confirm:()=>true,alert:assert.fail,refreshBill(){},epoch:0,fitAllShots(){},btn:()=>'',dirty:true,changed:new Set([0]),rememberReview(){},
+   edit:()=>({}),sending:false,p:{plan:{groups:[{}]},clips:[{status:'待生成'}]},api:async op=>{
+     assert.equal(op,'suggestEdits')
+     return {edits:[{id:'a0-0',before:'旧动作',after:'新动作'},{id:'f0-0',before:true,after:false}]}
+   }}
+ $('a0-0').value='旧动作';$('f0-0').checked=true;$('t0-0').value='用户台词'
+ vm.runInNewContext(section('let reviewCase=', 'function showConflict'),ctx)
+ await ctx.previewFix()
+ assert.equal($('a0-0').value,'旧动作')
+ assert.match($('fixBody').innerHTML,/修改后/)
+ ctx.applyRevision()
+ assert.equal($('a0-0').value,'新动作')
+ assert.equal($('f0-0').checked,false)
+ ctx.applyRevision(true)
+ assert.equal($('a0-0').value,'旧动作')
+ assert.equal($('f0-0').checked,true)
+ assert.equal($('t0-0').value,'用户台词')
+})
+
+test('忽略逐项确认且保留试生成范围，取消不会提交',()=>{
+ const nodes={},$=k=>nodes[k]??={}
+ const requests=[]
+ const ctx={$,sending:false,btn:()=>'',esc:String,p:{clips:[{status:'待生成'},{status:'待生成'}]},showConflict(){},confirm:()=>false,run:fn=>fn(),api:(op,b)=>requests.push({op,b})}
+ vm.runInNewContext(section('let reviewCase=', 'function showConflict'),ctx)
+ ctx.displayIssues({review:{op:'generate',key:'case',body:{trial:true},issues:[{segment:1,shot:1},{segment:2,shot:1}]}})
+ ctx.toggleIgnore(0);ctx.toggleIgnore(1)
+ assert.equal(requests.length,0)
+ ctx.confirm=()=>true
+ ctx.toggleIgnore(1)
+ assert.equal(requests.length,1)
+ assert.equal(requests[0].b.trial,true)
+ assert.deepEqual([...requests[0].b.approval.ignore],[0,1])
+})

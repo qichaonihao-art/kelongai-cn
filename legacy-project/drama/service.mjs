@@ -9,7 +9,7 @@ import {expandLines} from './line-order.mjs'
 import {catalog,frames,cleanPrompt,still} from './scenes.mjs'
 import {identity,fitSpeech,lipFixes} from './continuity.mjs'
 import {deviation} from './voice-check.mjs'
-import {reviewEdits} from './consistency.mjs'
+import {reviewEdits,signature,suggestEdits} from './consistency.mjs'
 import {track,stepFor} from './timeline.mjs'
 import {arrange} from './strategy.mjs'
 import {execFile} from 'node:child_process'
@@ -236,12 +236,34 @@ export function createDrama(c){
  const imports=new Set()
  const pending=new Set()
  const reviewing=new Set()
- async function audit(p,plan,scope=p){
+ const reviews=new Map()
+ function activeReview(p,key){
+   const r=reviews.get(key)
+   check(r&&r.id===p.id&&r.rev===p.rev&&r.until>Date.now(),'审稿结果已过期，请重新核对当前稿件')
+   return r
+ }
+ async function audit(p,plan,scope,requestHash,approval){
    const rev=p.rev
    reviewing.add(p.id)
    try{
      enforceSolo(scope,plan)
-     const hash=await reviewEdits(scope,plan,ops)
+     if(approval){
+       const r=activeReview(p,approval.key)
+       check(r.requestHash===requestHash&&r.hash===signature(plan.groups)&&Array.isArray(approval.ignore)&&r.issues.every((_,i)=>approval.ignore.includes(i)),'稿件或审核项已变化，请重新核对')
+       reviews.delete(approval.key)
+       return r.hash
+     }
+     let hash
+     try{hash=await reviewEdits(scope,plan,ops)}
+     catch(e){
+       if(e.issues&&rev===p.rev){
+         for(const [key,r] of reviews)if(r.until<=Date.now())reviews.delete(key)
+         if(reviews.size>=128)reviews.delete(reviews.keys().next().value)
+         e.reviewKey=uid()
+         reviews.set(e.reviewKey,{id:p.id,rev,until:Date.now()+1800000,requestHash,hash:signature(plan.groups),issues:e.issues,plan})
+       }
+       throw e
+     }
      check(p.rev===rev&&!pending.has(p.id)&&p.delivery?.state!=='合成中','审核期间项目发生变化，请刷新后重试')
      return hash
    }finally{reviewing.delete(p.id)}
@@ -920,6 +942,22 @@ export function createDrama(c){
     }
     check(!reviewing.has(p.id)&&!pending.has(p.id)&&d?.state!=='合成中'&&b.rev===p.rev,'任务处理中或版本已更新，请刷新')
     const i=b.index,x=p.clips?.[i]
+    const requestHash=['save','redo','generate'].includes(op)?signature([op,{...b,approval:undefined}]):null
+    if(op==='suggestEdits'){
+      check(p.plan&&p.clips,'尚未生成分镜')
+      const review=b.key?activeReview(p,b.key):null
+      const plan=review?.plan||validate(p,b.plan,true)
+      check(plan.groups.length===p.clips.length,'分镜结构已变化')
+      const redo=b.redo
+      if(redo!=null)check(Number.isInteger(redo)&&['已完成','失败','待核对'].includes(p.clips[redo]?.status),'不能重做该段')
+      const rev=p.rev
+      reviewing.add(p.id)
+      try{
+        const edits=await suggestEdits(p,plan,ops,review?.issues||[],b.only,redo)
+        check(rev===p.rev,'项目已更新，请刷新后重试')
+        return json({edits})
+      }finally{reviewing.delete(p.id)}
+    }
     if((op==='bind'||op==='confirmFailed')&&x&&recover(p,x)){
       save();throw Error('已找到原任务，正在查询，请刷新')
     }
@@ -997,7 +1035,7 @@ export function createDrama(c){
       if(merge||b.photos){
         for(const g of draft.groups)prepare({...scope,bindings:bindings??scope.bindings,plan:draft},g)
       }
-      const hash=await audit(p,draft,scope)
+      const hash=await audit(p,draft,scope,requestHash,b.approval)
       if(merge){
         p.speakerUndo={speakers:p.plan.groups.map(g=>g.shots.map(({speaker,offscreen})=>({speaker,offscreen}))),bindings:p.bindings,solo:p.solo,review:p.speakerReview}
         p.solo=merge.solo;p.bindings=scope.bindings;delete p.speakerReview;p.auto=false
@@ -1010,7 +1048,7 @@ export function createDrama(c){
       if(p.kind==='video'&&speaking(p.plan).includes('旁白')&&speaking(p.plan).length>1&&p.clips.every(x=>x.status==='待生成'))check(b.confirmNarrator===true,'请确认独立旁白，或先合并到主讲人')
       const indices=p.clips.map((_,i)=>i).filter(i=>p.clips[i].status==='待生成').slice(0,b.trial?2:24)
       check(indices.length,'无待生成分段')
-      const hash=await audit(p,p.plan)
+      const hash=await audit(p,p.plan,p,requestHash,b.approval)
       check(!blocked(p)&&indices.every(j=>p.clips[j].status==='待生成'),'分段状态已变化，请刷新')
       p.reviewHash=hash;enqueue(p,indices)
     }else if(op==='redo'&&x&&['已完成','失败','待核对'].includes(x.status)){
@@ -1018,7 +1056,7 @@ export function createDrama(c){
       const draft=structuredClone(p.plan)
       draft.groups[i]=b.group
       const checked=validate(p,draft,true);prepare(p,checked.groups[i])
-      const hash=await audit(p,checked)
+      const hash=await audit(p,checked,p,requestHash,b.approval)
       check(!uncertain(p)&&!p.clips.some(stoppedHD)&&['已完成','失败','待核对'].includes(x.status),'分段状态已变化，请刷新')
       p.plan=checked;p.reviewHash=hash;p.auto=false;enqueue(p,[i])
     }else if(op==='resumeEnhance'&&x?.enhance&&stoppedHD(x)&&!busy.has(x)){
@@ -1061,7 +1099,7 @@ export function createDrama(c){
     else throw Error('当前状态不允许此操作')
     p.timing??={steps:[],partial:true}
     p.rev++;save();json({ok:true})
-  }catch(e){if(!res.headersSent)json({error:msg(e),conflict:e.conflict},400);else res.destroy()}
+  }catch(e){if(!res.headersSent)json({error:msg(e),conflict:e.conflict,issues:e.issues,reviewKey:e.reviewKey},400);else res.destroy()}
  }
  return {handle,tick,cleanupDelivered}
 }
