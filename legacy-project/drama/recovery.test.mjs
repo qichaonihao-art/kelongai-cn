@@ -527,3 +527,17 @@ test('H3 和 LA 共用五个并发名额，重启后保留规格且不重复提�
  assert.equal(posts.length,5)
  assert.equal((await a.state('b')).res,'768p')
 })
+
+test('轻剪可选进度只返回本设备的生成摘要，不占用交付任务',async t=>{
+ const a=setup(t,{submit:async()=> '123',poll:async()=>({status:'running'})})
+ await a.create('a','h3',{res:'1080p'})
+ await a.tick()
+ assert.deepEqual(await a.call('claim',{}),{})
+ assert.deepEqual(await a.call('claim',{progressVersion:1},'b'),{})
+ const {progress}=await a.call('claim',{progressVersion:1})
+ assert.equal(progress.product,'摆件')
+ assert.equal(progress.total,4)
+ assert.equal(progress.done,0)
+ assert.equal(progress.step,'生成与核对')
+ assert.deepEqual(Object.keys(progress).sort(),['done','elapsed','product','step','total'])
+})

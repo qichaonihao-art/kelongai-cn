@@ -923,12 +923,20 @@ export function createDrama(c){
       const untilOf=item=>Math.max(item.delivery?.until||0,leases.get(item.id)||0)
       if(list.some(item=>item.delivery?.state==='合成中'&&untilOf(item)>Date.now()))return json({})
       const p=list.find(p=>(!p.delivery?.inserts?.length||b.overlayVersion===1)&&(p.delivery?.state==='等待轻剪'||p.delivery?.state==='合成中'&&untilOf(p)<Date.now()))
-      if(!p)return json({})
+      // Older clients still receive the exact same claim response.
+      const display=item=>({product:String(item.product||'').slice(0,60),elapsed:Math.max(0,Date.now()-(item.created||Date.now()))})
+      if(!p){
+        if(b.progressVersion!==1)return json({})
+        const item=list.find(x=>x.phase==='分析中'||x.phase==='分段生成'&&!stepFor(x).startsWith('等待'))
+        if(!item)return json({})
+        const clips=item.clips||[]
+        return json({progress:{...display(item),step:stepFor(item,stages.get(item.id)),total:clips.length,done:clips.filter(x=>x.status==='已完成').length}})
+      }
       const until=Date.now()+90000
       Object.assign(p.delivery,{state:'合成中',lease:uid(),until})
       leases.set(p.id,until)
       p.timing??={steps:[],partial:true}
-      p.phase='合成中';save();return json({id:p.id,...p.delivery})
+      p.phase='合成中';save();return json({id:p.id,...p.delivery,...(b.progressVersion===1?{progress:display(p)}:{})})
     }
     const p=list.find(x=>x.id===b.id);check(p,'项目不存在')
     meter.bind(p)
