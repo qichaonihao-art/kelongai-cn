@@ -1,3 +1,4 @@
+import {guidePrompt,readGuide,learningInfo,portrait} from './transfer-guide.mjs'
 import {musicProfile} from './music.mjs'
 import {visionImage,productContent,providerIssue} from './vision-input.mjs'
 import {visualResult} from './finish.mjs'
@@ -92,8 +93,17 @@ export function providers(c,root,file,publish){
    return {rows,duration,visual,music,cuts,samples,musicProfile:profile}
   } finally{await rm(dir,{recursive:true,force:true})}
  },
+ async guide(p){
+   const model=process.env.DRAMA_DEEPSEEK_MODEL||'deepseek-flash'
+   const raw=await chat(deep,keys.deepseekApiKey,model,guidePrompt(p),{response_format:{type:'json_object'}},90000,trackText('drama_guide','deepseek',model))
+   return readGuide(p,JSON.parse(raw))
+ },
+ async portrait(p,person){
+   return portrait(p,person,file,async parts=>JSON.parse(await chat(ark,keys.arkApiKey,vision,parts,{},45000,trackText('drama_portrait','volcengine',vision))))
+ },
  async plan(p,onPlan){
-   p.learning??=learn({target:{name:p.product,category:p.category,theme:p.facts,scenes:p.tip}})
+   p.learning??=learn({target:{name:p.product,category:p.category,theme:p.facts,scenes:p.tip}},{dramaTransfer:!!p.smartTransfer})
+   if(p.smartTransfer)p.learningInfo=learningInfo(p.learning)
    p.productView||=await chat(ark,keys.arkApiKey,vision,await productContent(productRefs(p),file),{},undefined,trackText('drama_product','volcengine',vision))
    onPlan?.()
    const planModel=process.env.DRAMA_DEEPSEEK_MODEL||'deepseek-flash'
@@ -112,7 +122,7 @@ export function providers(c,root,file,publish){
      if(!stdout.length)throw Error('缺少抽帧')
      content.push({type:'image_url',image_url:{url:'data:image/jpeg;base64,'+stdout.toString('base64')}})
    }
-   return visualResult(JSON.parse(await chat(ark,keys.arkApiKey,vision,content,{},45000,trackText('drama_visual_check','volcengine',vision))))
+   return visualResult(JSON.parse(await chat(ark,keys.arkApiKey,vision,content,{},45000,trackText('drama_portrait','volcengine',vision))))
  },
  async review(prompt){
    const model=process.env.DRAMA_DEEPSEEK_MODEL||'deepseek-flash'

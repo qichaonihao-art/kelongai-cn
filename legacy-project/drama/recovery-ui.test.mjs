@@ -184,3 +184,17 @@ test('H3 默认 768P，切换 1080P 同步估价，返回 LA 恢复 480P 增强'
  assert.equal(nodes.res.disabled,true)
  assert.match(ctx.cost(33),/4.158/)
 })
+
+test('转移摘要列出同款和待核对原句，定位对应镜头并转义素材文本',()=>{
+ const ctx={p:{rows:[{text:'开头'},{start:29,text:'穿红袜'}],actors:[{name:'奶奶',frameRef:true}],
+   guide:{zones:[{line:1,type:'product'}],uncertain:[1]},learningInfo:{exact:1,names:['三羊开泰']},
+   plan:{patches:[{line:1,from:'红袜',to:'<新商品>'}],groups:[{shots:[{lines:[0]},{lines:[1]}]}]}},
+   btn:(name,fn)=>name+fn,esc:s=>String(s||'').replaceAll('<','&lt;')}
+ vm.runInNewContext(section('function guideSummary','function reviewPhotos'),ctx)
+ const summary=ctx.guideSummary()
+ assert.match(summary,/保留 1 句，调整 1 句/)
+ assert.match(summary,/约 29 秒/)
+ assert.match(summary,/同款 1 条/)
+ assert.match(summary,/优先核对.*goToSpeech\(0,1\)/)
+ assert.ok(!summary.includes('<新商品>'))
+})

@@ -25366,7 +25366,7 @@ const server = createServer(async (req, res) => {
         relayRuntime:apimartWanRuntime, relayBase:APIMART_API_BASE_URL, lite:DEFAULT_DOUBAO_LITE_MODEL,
         nano:requestNanoImage, mediaBase:MEDIAKIT_API_BASE_URL, deep:DEEPSEEK_API_BASE_URL, wan:DASHSCOPE_VIDEO_BASE_URL,
         asr:transcribeAudioWithVolcWordTimestamps, vision:DEFAULT_DOUBAO_MULTIMODAL_MODEL,
-        learn:profile=>modelLearning.creativeContext(profile),
+        learn:(profile,options)=>modelLearning.creativeContext(profile,options),
         usage:entry=>usageStatsService.recordUsage(entry),
         busy:()=>videoReversals>0 || editorRecognitions>0,
       })).catch(err=>{ dramaInstance = null; throw err; });

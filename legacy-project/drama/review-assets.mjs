@@ -16,7 +16,7 @@ export function withPhotos(p,patch,owns){
    photo(image)
    check(name!=='旁白'&&names.includes(name),'请为当前分镜中的演员选择照片')
    const actor=actors.find(a=>a.name===name)
-   if(actor)actor.image=image
+   if(actor){actor.image=image;delete actor.frameRef}
    else actors.push({name,image,length:0,voiceMode:p.bindings?.some(b=>b.name===name)?'source':'free'})
  }
  check(actors.length<=3,'最多绑定三位演员')

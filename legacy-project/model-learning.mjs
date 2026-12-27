@@ -120,6 +120,9 @@ export function buildLearningContext(records, profile, options = {}) {
   const queryAll = terms(stripCategoryWords(targetAllText));
   const targetCategory = detectCategory(targetAllText);
 
+  const drama = options.dramaTransfer === true;
+  const coreName = name => stripCategoryWords(name).normalize('NFKC').replace(/[\s\p{P}]/gu,'').replace(/三阳开泰/g,'三羊开泰');
+  const targetName = drama ? coreName(targetObj.name) : '';
   const readyRecords = (Array.isArray(records) ? records : []).filter(r => r && r.status === 'ready' && r.analysis);
   const scored = readyRecords.map(r => {
     const p = r.analysis.product || {};
@@ -130,23 +133,29 @@ export function buildLearningContext(records, profile, options = {}) {
     const detailOverlap = overlapCount(terms(stripCategoryWords(`${pCoreText} ${pDetailText}`)), queryAll);
     const sameOrCompatibleCategory = !(targetCategory && pCategory && targetCategory !== pCategory);
     const score = coreOverlap * 3 + detailOverlap + (r.starred ? 6 : 0) + (r.humanEdited ? 2 : 0);
-    return { r, score, coreOverlap, detailOverlap, sameOrCompatibleCategory };
+    const name = drama ? coreName(p.name) : '';
+    const exact = Boolean(targetName && name === targetName && sameOrCompatibleCategory);
+    const theme = drama && targetName.length >= 2 && (coreName(p.theme).includes(targetName) || name.includes(targetName));
+    return { r, score, coreOverlap, detailOverlap, sameOrCompatibleCategory, exact, theme };
   });
 
   // Same/compatible category examples: deduplicate by product name + expressions to prevent near-duplicates monopolizing top 3.
   const compatible = scored
-    .filter(x => x.sameOrCompatibleCategory && (x.coreOverlap > 0 || x.detailOverlap >= 2))
+    .filter(x => x.sameOrCompatibleCategory && (x.exact || x.theme || x.coreOverlap > 0 || x.detailOverlap >= 2 || (drama && targetCategory && detectCategory(x.r.analysis.product?.category) === targetCategory)))
     .sort((a, b) => b.score - a.score || Number(Boolean(b.r.starred)) - Number(Boolean(a.r.starred)) || b.r.updatedAt.localeCompare(a.r.updatedAt));
 
   const bestStar = compatible.findIndex(x => x.r.starred);
   if (bestStar > 0) compatible.unshift(...compatible.splice(bestStar, 1));
+  if (drama) compatible.sort((a,b) => Number(b.exact)-Number(a.exact) || Number(b.theme)-Number(a.theme));
   const seenExampleSignatures = new Set();
   const examples = [];
-  for (const { r } of compatible) {
+  for (const { r, exact, theme } of compatible) {
+    if (drama && compatible[0]?.exact && !exact) break;
     const sig = `${trim(r.analysis.product?.name, 40)}::${(r.analysis.expressions || []).slice(0, 2).join('|')}`;
     if (seenExampleSignatures.has(sig)) continue;
     seenExampleSignatures.add(sig);
     const item = {
+      ...(drama ? {match: exact ? '同款' : theme ? '同主题' : '同类写法'} : {}),
       recordId: r.id,
       ...(r.starred ? { starred: true } : {}),
       product: r.analysis.product,
@@ -163,7 +172,7 @@ export function buildLearningContext(records, profile, options = {}) {
   // Cross-category theme ideas (same theme across 挂画/贴画/摆台): only share abstract blueprint/storytelling, never physical form claims.
   const crossCategoryIdeas = [];
   const crossSources = [];
-  if (targetCategory && queryCore.size > 0) {
+  if (!drama && targetCategory && queryCore.size > 0) {
     const crossCandidates = scored
       .filter(x => !x.sameOrCompatibleCategory && x.coreOverlap >= 2)
       .sort((a, b) => (b.coreOverlap + (b.r.starred ? 2 : 0)) - (a.coreOverlap + (a.r.starred ? 2 : 0)) || b.r.updatedAt.localeCompare(a.r.updatedAt));
@@ -207,7 +216,7 @@ export function buildLearningContext(records, profile, options = {}) {
     if (avoidAiTone.length >= (mode === 'creative' ? 8 : 4)) break;
   }
   const used = new Set(examples.map(x => x.recordId));
-  const fallback = compatible.map(x => x.r);
+  const fallback = compatible.filter(x=>!drama||x.exact).map(x => x.r);
   let teamWriting = [];
   if (stylePlaybook.length > 0) {
     teamSources.push(...stylePlaybook.slice(0, mode === 'creative' ? 10 : 6).map(item => ({ kind: 'playbook', id: item.id, title: '团队通用写法', excerpt: trim(item.content, 180), version: item.updatedAt, referenceType: 'writing' })));

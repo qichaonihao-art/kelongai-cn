@@ -1,3 +1,4 @@
+import {protectDraft} from './transfer-guide.mjs'
 import {projectMeter,billFor} from './billing.mjs'
 import {nanoEstimate} from '../nano-banana-image.mjs'
 import {withPhotos} from './review-assets.mjs'
@@ -296,10 +297,15 @@ export function createDrama(c){
        Object.assign(p,db.cache[k])
        if(p.provider==='h3'&&p.samples)p.samples=p.samples.filter(s=>s.length>=2)
      }
+     if((p.smartTransfer||p.sourceCast)&&(!p.guide||p.guide.failed)){
+       stage(p,'定位商品切入点，保留原话')
+       try{p.guide=await ops.guide(p)}
+       catch{p.guide={zones:[],people:[],uncertain:[],failed:true}}
+     }
      // Accept old saved drafts only if valid. A failed retry must not reuse a rejected draft.
      function acceptDraft(draft){
        try{
-         draft=expandLines(p,draft)
+         draft=expandLines(p,protectDraft(p,draft))
          if(p.solo)for(const g of draft.groups)for(const s of g.shots){
            if(!s.lines?.length)continue
            if(s.speaker==='旁白')s.offscreen=true
@@ -342,6 +348,25 @@ export function createDrama(c){
        acceptDraft(next)
      }
      const draft=p.draft
+     if(p.sourceCast&&!p.actors.length){
+       stage(p,'从原片选取人物造型')
+       const names=speaking(p.plan).filter(x=>x!=='旁白')
+       const people=[]
+       for(const name of names.slice(0,3)){
+         const options=p.guide.people||[]
+         const person=options.length===1&&names.length===1?options[0]:options.find(x=>x.name===name)
+         if(!person?.times.length)continue
+         try{
+           const image=await ops.portrait(p,person)
+           if(!image)continue
+           db.files[image]={owner:p.owner}
+           people.push({name,image,frameRef:true,length:0})
+         }catch{ /* Missing photos are actionable in the review panel. */ }
+       }
+       p.actors=people
+       if(people.length)p.plan=validate(p,draft)
+       if(!people.length||people.length<names.length)p.plan.warnings.push('未找到足够清晰的原片人物照，请在本次生成素材中补选，未自动付费绘制')
+     }
      if(p.art){
        stage(p,'补齐演员与场景')
        if(!p.actors.length){
@@ -356,6 +381,12 @@ export function createDrama(c){
        }
        if(!p.roomMode&&!p.scene)p.scene=await image(p,'scene','按以下设定生成主要场景单张实拍空镜，禁止人物、文字、商品、分屏。'+p.cast)
        p.plan=validate(p,draft)
+     }
+     if(p.smartTransfer&&p.guide){
+       const g=p.guide
+       if(g.failed||!g.zones.length)p.plan.warnings.push('未可靠定位商品切入点，已保留原话，请核对转场和商品介绍')
+       else if(g.missing.length||g.uncertain.length)p.plan.warnings.push('请核对标记的衔接句和商品介绍')
+       if(!p.learningInfo?.exact&&g.zones.some(z=>z.type==='product'))p.plan.warnings.push('未匹配到同款学习文案，请核对商品寓意')
      }
      if(p.roomMode)await buildRooms(p)
      if(p.extract){
@@ -889,6 +920,11 @@ export function createDrama(c){
       p.musicLevel=b.musicLevel??'match'
       check(['match','strong','soft'].includes(p.musicLevel),'请选择背景音乐强度')
       p.speechFlow=p.quality&&p.kind==='video'
+      if(p.speechFlow&&(b.smartTransfer===true||b.sourceCast===true)){
+        p.smartTransfer=b.smartTransfer===true
+        p.sourceCast=b.sourceCast===true&&!actors.length&&!b.art
+        if(p.sourceCast)check(b.portraitConsent===true,'请确认原片人物形象可用于本次生成')
+      }
       if(p.speechFlow&&b.soloTalk===true){
         check(actors.length<=1&&actors[0]?.name!=='旁白','单人连续口播请只指定一位主讲人')
         p.solo=actors[0]?.name||'主讲人'

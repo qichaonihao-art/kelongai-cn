@@ -541,3 +541,47 @@ test('轻剪可选进度只返回本设备的生成摘要，不占用交付任�
  assert.equal(progress.step,'生成与核对')
  assert.deepEqual(Object.keys(progress).sort(),['done','elapsed','product','step','total'])
 })
+
+test('原片造型全程复用、只改商品片段，未授权不可抽取',async t=>{
+ const face='b'.repeat(32)+'.jpg',voice='c'.repeat(32)+'.wav'
+ const a=setup(t,{
+   analyze:async()=>({duration:16,rows:['原话','安静独处','可以买红袜','新年快乐'].map(text=>({text,speakerId:'0'})),samples:[{speakerId:'0',voice,length:4}]}),
+   guide:async()=>({zones:[{line:2,type:'product',span:'买红袜'}],uncertain:[],people:[{name:'奶奶',times:[2]}]}),
+   portrait:async()=>face,
+   plan:p=>{p.learningInfo={exact:1};return {...draft(),patches:[{line:0,from:'原话',to:'乱改'},{line:2,from:'买红袜',to:'摆上摆台'}]}}
+ })
+ const src=await a.call('upload?ext=mp4',Buffer.from('1234ftyp0000'))
+ const cfg={kind:'video',source:src.id,quality:true,actors:[],voiceConsent:true,defaultVoice:'source',auto:false,smartTransfer:true,sourceCast:true}
+ await assert.rejects(a.create('a','wan',cfg),/形象/)
+ await a.create('a','wan',{...cfg,portraitConsent:true})
+ const p=await a.state()
+ assert.equal(p.phase,'待审稿',p.error)
+ assert.deepEqual(p.plan.groups.map(g=>g.shots[0].text),['原话','安静独处','可以摆上摆台','新年快乐'])
+ assert.equal(p.actors[0].image,face)
+ assert.equal(p.bindings[0].voice,voice)
+ assert.equal(p.plan.patches.length,1)
+ assert.equal(p.guide.missing.length,0)
+ assert.ok(!p.plan.warnings.some(x=>x.includes('没有固定演员')))
+})
+
+test('原片选帧的同一参考和声音覆盖口播、特写与回镜，自动审核通过后排队',async t=>{
+ const face='d'.repeat(32)+'.jpg',voice='e'.repeat(32)+'.wav'
+ const a=setup(t,{
+   analyze:async()=>({duration:16,rows:['原话','安静独处','可以买红袜','新年快乐'].map((text,i)=>({text,speakerId:'0',start:i*4,end:i*4+3})),samples:[{speakerId:'0',voice,length:4}]}),
+   guide:async()=>({zones:[{line:2,type:'product',span:'买红袜'}],uncertain:[],people:[{name:'奶奶',times:[2]}]}),
+   portrait:async()=>face,
+   review:async prompt=>({results:JSON.parse(prompt.split('\n').at(-1)).targets.map(segment=>({segment,ok:true}))}),
+   plan:p=>{
+     p.learningInfo={exact:1}
+     const d=draft()
+     Object.assign(d.groups[2].shots[0],{speaker:'旁白',action:'商品正面特写，无人入镜',offscreen:true})
+     return {...d,patches:[{line:2,from:'买红袜',to:'摆上摆台'}]}
+   }
+ })
+ const src=await a.call('upload?ext=mp4',Buffer.from('1234ftyp0000'))
+ await a.create('a','wan',{kind:'video',source:src.id,quality:true,actors:[],voiceConsent:true,portraitConsent:true,defaultVoice:'source',auto:true,smartTransfer:true,sourceCast:true})
+ const p=await a.state()
+ assert.equal(p.phase,'分段生成',JSON.stringify([p.error,p.plan?.warnings]))
+ assert.equal(p.plan.groups[2].shots[0].speaker,'奶奶')
+ assert.ok(p.clips.every(x=>x.ref.images.includes(face)&&x.ref.audio[0]===voice))
+})

@@ -224,6 +224,12 @@ dialog.ledger{width:min(96vw,1040px);max-height:88dvh;padding:clamp(14px,3vw,28p
 .fixHead{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 #fixDialog{max-width:850px}#fixBody p{white-space:pre-wrap;overflow-wrap:anywhere}
 .fixAfter{background:#e3f7f1;padding:12px;border-radius:12px;color:#075c52}
+.guideRow{display:flex;gap:12px;align-items:baseline;border-bottom:1px solid #d6e7f6;padding:12px 0;line-height:1.7;flex-wrap:wrap}
+.guideRow b{color:#107353;font-size:14px;min-width:110px}
+.guideRow div{flex:1;min-width:min(225px,100%);overflow-wrap:anywhere}
+.guideRow.bridge b{color:#985109}.guideRow.product b{color:#1254a0}.guideRow del{color:#92502c}
+.guideRow p{margin:5px 0}.guideRow button,.guide .warn button{font-size:13px;padding:5px 10px}
+#smartBox small{display:block;margin:6px 0 10px}
 </style>
 <header><nav><button onclick="location.href='/'">‹　返回平台</button><div class=row><small id=device></small><button onclick="bind()">绑定轻剪</button></div></nav></header>
 <main><div class=headline><h1>剧情剪辑 <small>（视频转移）</small></h1><div class=row><button onclick="openJobs()">历史任务</button><select id=projects aria-label="切换项目" onchange="switchProject()"><option value="">＋ 新建项目</option></select><button onclick="manualRefresh()">刷新进度</button></div></div>
@@ -258,23 +264,28 @@ dialog.ledger{width:min(96vw,1040px);max-height:88dvh;padding:clamp(14px,3vw,28p
 <div class=dialogTop><label for=facts>商品实情</label><button type=button id=factsHistory>文字历史</button></div><textarea id=facts rows=3 required placeholder="尺寸、材质、用途、图案和不能改动的细节"></textarea>
 <label for=tip>额外调整 <small>选填</small></label><textarea id=tip rows=3 placeholder="保留立意、人物关系和节奏，只调整商品及相关动作"></textarea></section>
 <section><h3><b>02</b>角色与制作</h3>
-<label for=actors>人物库</label><div class=row><select id=actors><option value="">上传新演员</option></select><button type=button onclick="addActor()">＋ 添加演员</button></div><div id=cast></div>
+<div id=smartBox>
+<label for=lookMode>人物形象</label><select id=lookMode onchange="changeLook()"><option value=source>沿用原片人物 · 自动截图</option><option value=manual>从人物库选择或上传</option><option value=draw>AI 重新设计 · Nano 3 另计费</option></select>
+<small id=lookHint></small>
+<label><input type=checkbox id=smartCopy checked onchange="voiceFields()">自动保留原话，只改商品衔接与介绍</label>
+<small>优先参考同款团队文案。新增切入点分析与人物选帧会产生文字、视觉模型费用。</small></div>
+<div id=manualCast><label for=actors>人物库</label><div class=row><select id=actors><option value="">上传新演员</option></select><button type=button onclick="addActor()">＋ 添加演员</button></div><div id=cast></div></div>
 <label id=soloBox><input type=checkbox id=soloTalk>单人连续口播<small>全片由一人讲述，特写和多人画面沿用主讲人声音。多人对话请勿勾选。</small></label>
 <div id=defaultBox><label for=defaultVoice>默认音色来源</label><select id=defaultVoice onchange="voiceFields()"><option value=source>自动提取原视频角色音色</option><option value=free>模型自由生成</option></select></div>
-<label id=consentBox><input type=checkbox id=voiceConsent>我已取得原片人物的声音使用授权，可用于本次视频生成</label>
+<label id=consentBox><input type=checkbox id=voiceConsent><span id=consentText>我有权在本次视频使用原片人物的形象和声音</span></label>
 <p>审稿时可试听和调整音色。每段最多参考 15 秒音频，成片使用新生成人声。音色匹配不确定时会暂停。</p>
 <label id=repairBox><input type=checkbox id=repair checked>自动修复明显偏离的单人画外音</label>
 <small id=repairNote>仅用已授权的原片音色。阿里云克隆和重配另计费，保留原版供试听。露脸对白只提醒。</small>
 <div id=roomControls><label for=roomMode>场景来源</label><select id=roomMode onchange="sceneOptions()"><option value=frame>原片直接截图（默认）</option><option value=auto>参考原片重绘空景 · Nano 3</option><option value=manual>手动指定场景</option><option value=free>自由生成场景</option></select><p id=roomNote></p></div>
 <div id=sceneField><label for=scene>主场景 <small>选填</small></label><input id=scene type=file accept=".jpg,.jpeg,.png,.webp"></div>
-<label><input type=checkbox id=art><span id=artText></span></label>
+<label id=artBox><input type=checkbox id=art><span id=artText></span></label>
 <label for=provider>视频模型与规格</label><div class=specs><select id=provider onchange="resolutionHint(true)"><option value=la selected>万相 3.0 · LA（480P 增强）</option><option value=h3>MiniMax H3 · 普通版</option><option value=relay>第三方万相 3.0</option><option value=wan>官方万相 3.0</option><option value=seed>Seedance 2.5</option></select><select id=ratio aria-label="画面比例"><option>9:16</option><option>16:9</option></select><select id=res aria-label="生成分辨率" onchange="resolutionHint()"><option value=480p selected>480P → 增强至 1080P</option><option value=720p>720P 直出</option><option value=1080p>1080P 直出</option><option value=768p disabled hidden>768P 直出</option></select></div>
 <small id=resolutionHint></small>
 <label for=bgm>背景音乐</label><select id=bgm onchange="toggle()"><option value=source>沿用原片配乐</option><option value=none>无配乐</option><option value=custom>自选音乐</option></select><div id=musicSettings><label for=musicLevel>配乐强度</label><select id=musicLevel><option value=match>跟随原片</option><option value=strong>稍强（+3 dB）</option><option value=soft>稍弱（−3 dB）</option></select><small>按整条视频统一混音，保留音乐自然起伏。缺少原片响度时使用均衡音量。</small></div><input id=music type=file aria-label="自选音乐" accept=".wav,.mp3,.m4a" style="display:none">
 <label><input type=checkbox id=sub checked>按实说内容生成字幕，差异处提供纠错建议</label>
 <label><input type=checkbox id=visualCheck checked>生成后抽检画面 <small>每段另计一次视觉模型费用</small></label>
 <small id=visualNote>抽查首、中、尾画面和商品图，提示界面残留、商品或场景异常。不会自动重做。</small>
-<label><input type=checkbox id=auto onchange="toggle()">全自动生成并交付（异常时暂停）</label>
+<label><input type=checkbox id=auto onchange="toggle()">全自动生成并交付（仅需确认时暂停）</label>
 <div id=budget hidden><small id=estimate></small><label for=limit>全自动上限（含辅助画面，额外最多30%）</label><input type=number id=limit min=4 max=360 value=120></div>
 <p id=mode>先审稿，再试前两段。请使用有权处理的素材。</p>
 <button id=start class=blue>开始分析与转移</button></section></div></form>
@@ -678,7 +689,7 @@ function journey(item){
  if(box.dataset.render!==html){box.innerHTML=html;box.dataset.render=html}
  tickClock()
 }
-const costLabels={drama:'视频生成',drama_product:'商品识别',drama_analyze:'原片分析',drama_visual_check:'画面抽检',drama_plan:'分镜编排',drama_review:'分镜审核',drama_captions:'字幕纠错',drama_separate:'人声分离',drama_enhance:'画质增强',asr:'语音识别',tts:'声音修复'}
+const costLabels={drama_guide:'商品切入点分析',drama_portrait:'人物选帧',drama:'视频生成',drama_product:'商品识别',drama_analyze:'原片分析',drama_visual_check:'画面抽检',drama_plan:'分镜编排',drama_review:'分镜审核',drama_captions:'字幕纠错',drama_separate:'人声分离',drama_enhance:'画质增强',asr:'语音识别',tts:'声音修复'}
 const yuan=n=>Number.isFinite(n)?'¥'+n.toFixed(n>0&&n<.01?4:2):'暂无记录'
 const costFlag=b=>b?.pending?'待核实':b?.partial?'记录不全':''
 const cnDate=t=>new Date(t).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false})
@@ -769,7 +780,9 @@ function jobAction(event){
    if(id)selected.set(el,{id,name:key==='scene'?'主场景':'自选配乐'})
    refreshSlot(el)
  }
- for(const a of x.actors)addActor(a)
+ $('lookMode').value=x.sourceCast?'source':x.art?'draw':'manual'
+ $('smartCopy').checked=x.smartTransfer!==false
+ for(const a of x.actors)if(!x.sourceCast||!a.frameRef)addActor(a)
  $('actors').value='';resolutionHint();toggle();estimate()
  $('reuseNote').textContent='已复用任务资料，请核对演员、声音授权和生成设置。'
 }
@@ -1227,7 +1240,7 @@ async function refresh(poll=false){
  }
  if(poll&&(reviewCase||$('fixDialog').open||$('jobsDialog').open||$('billDialog').open))return
  if(poll&&(dirty||p&&($('grabDialog').open||sending||$('historyDialog').open||$('proof').open||document.activeElement.closest('input,textarea,details')||Array.from($('detail').querySelectorAll('video,audio')).some(m=>!m.paused))))return;list=incoming;$('projects').innerHTML='<option value="">＋ 新建项目</option>'+list.map(x=>'<option value="'+x.id+'">'+esc(x.product)+' · '+new Date(x.created).toLocaleString()+' · '+esc(x.phase)+'</option>').join('');$('projects').value=current
- actors=list.flatMap(x=>x.actors).filter((x,i,a)=>a.findIndex(y=>x.image===y.image&&x.voice===y.voice)===i)
+ actors=list.flatMap(x=>x.actors).filter(x=>!x.frameRef).filter((x,i,a)=>a.findIndex(y=>x.image===y.image&&x.voice===y.voice)===i)
  $('actors').innerHTML='<option value="">上传新演员</option>'+actors.map((a,i)=>'<option value="'+i+'">'+esc(a.name)+'</option>').join('')
  updateLibrary();draw(poll);restoreReview()}catch(e){if(seq===epoch){
    if(!receivedList&&!e.permanent)reconnect(e.login?e.message:'工作平台连接中断，正在自动重连。不会重复提交任务。',!!e.login)
@@ -1315,8 +1328,25 @@ function reuse(id){
  }
  $('reuseNote').textContent=!a?'':(a.autoFields?.length?'已从同款历史补齐'+a.autoFields.join('、')+'。':'')+(a.tip?.trim()?'已带入额外调整，请核对是否适合本次原片。':'这份资料没有额外调整。')
 }
+function changeLook(){
+ if($('cast').children.length&&value('lookMode')!=='manual'){
+   if(!confirm('切换后将移除本次表单中已选的演员，不影响历史资料。')){$('lookMode').value='manual';return}
+   release($('cast'));$('cast').replaceChildren()
+ }
+ $('actors').value='';$('voiceConsent').checked=false
+ voiceFields()
+}
 function voiceFields(){
  const video=value('kind')==='video',cards=[...$('cast').children]
+ if(cards.length)$('lookMode').value='manual'
+ const source=video&&value('lookMode')==='source'
+ $('smartBox').hidden=!video
+ $('manualCast').hidden=video&&value('lookMode')!=='manual'
+ $('artBox').hidden=video
+ if(video)$('art').checked=value('lookMode')==='draw'
+ else if($('art').dataset?.video==='1')$('art').checked=false
+ if($('art').dataset)$('art').dataset.video=video?'1':'0'
+ $('lookHint').textContent=source?'从原片自动选取清晰人物照，跨段固定使用。无法确认时再补照片。':value('lookMode')==='draw'?'按分镜重新设计，最多 3 张，另计费。':'手动指定外形，音色可单独设置。'
  $('soloBox').hidden=!video||cards.length>1
  if($('soloBox').hidden)$('soloTalk').checked=false
  $('defaultBox').hidden=!video||!!cards.length
@@ -1330,10 +1360,13 @@ function voiceFields(){
    file.required=!file.hidden&&!selected.has(file);refreshSlot(file)
    extract ||= mode.value==='source'
  }
- $('voiceConsent').required=video&&extract
- $('repairBox').hidden=$('repairNote').hidden=!$('voiceConsent').required
+ const rights=source?(extract?'形象和声音':'形象'):(extract?'声音':'')
+ if($('consentText').textContent!=='我有权在本次视频中使用原片人物的'+rights)$('voiceConsent').checked=false
+ $('consentText').textContent='我有权在本次视频中使用原片人物的'+rights
+ $('voiceConsent').required=video&&!!rights
+ $('repairBox').hidden=$('repairNote').hidden=!video||!extract
  $('consentBox').hidden=!$('voiceConsent').required
- if(!video||!extract)$('voiceConsent').checked=false
+ if(!video||!rights)$('voiceConsent').checked=false
 }
 let linked='',loadingLink=false
 function resetLink(){
@@ -1419,6 +1452,9 @@ $('newForm').onsubmit=e=>{e.preventDefault();if(!token)return bind()
  b.defaultVoice=b.kind==='video'?value('defaultVoice'):'free'
  b.soloTalk=b.kind==='video'&&$('soloTalk').checked
  b.voiceConsent=$('voiceConsent').checked
+ b.smartTransfer=b.kind==='video'&&$('smartCopy').checked
+ b.sourceCast=b.kind==='video'&&value('lookMode')==='source'
+ b.portraitConsent=b.sourceCast&&b.voiceConsent
  for(const el of $('cast').children){
    const mode=el.querySelector('select').value
    b.actors.push({name:el.querySelector('input').value.trim(),image:el.actor?.image||await upload(el.querySelector('.look')),
@@ -1524,6 +1560,40 @@ function applyLipFix(i,j,button){
 function edit(i){const g=structuredClone(p.plan.groups[i]);if(g.at!=null)g.at=$('b'+i).valueAsNumber;if(p.rooms)g.room=p.rooms[Number(value('r'+i))].id;if(p.quality&&!p.rooms)g.scene=value('c'+i);g.start=$('o'+i).value;g.end=$('e'+i).value;g.shots.forEach((s,j)=>{s.action=value('a'+i+'-'+j);s.text=value('t'+i+'-'+j);s.speaker=value('s'+i+'-'+j);if(p.quality)s.offscreen=$('f'+i+'-'+j).checked});return g}
 function missingPeople(){
  return roleNames().filter(name=>name!=='旁白'&&!p.actors.some(a=>a.name===name))
+}
+function goToSpeech(k,j){
+ const el=$('t'+k+'-'+j)
+ if(el){el.focus({preventScroll:true});el.scrollIntoView({block:'center'})}
+}
+function guideSummary(){
+ const g=p.guide
+ if(!g)return ''
+ const info=p.learningInfo||{},changes=p.plan.patches||[],zones=g.zones
+ const lines=new Set(changes.map(x=>x.line))
+ const focus=[...new Set([...(g.uncertain||[]),...(g.missing||[]),...(!info.exact?zones.filter(z=>z.type==='product').map(z=>z.line):[])])]
+ const first=zones[0]?.line
+ const at=p.rows[first]?.start
+ const link=i=>{
+   for(const [k,group] of p.plan.groups.entries()){
+     const j=group.shots.findIndex(s=>s.lines?.includes(i))
+     if(j>=0)return btn('看第 '+(i+1)+' 句','goToSpeech('+k+','+j+')')
+   }
+   return ''
+ }
+ const types={bridge:'自然衔接',product:'商品介绍'}
+ const refs=p.actors.filter(a=>a.frameRef).map(a=>esc(a.name)).join('、')
+ const rows=p.rows.map((r,i)=>{
+   const z=zones.find(x=>x.line===i),edits=changes.filter(x=>x.line===i)
+   return '<div class="guideRow '+(z?.type||'keep')+'"><b>'+ (i+1)+' · '+(types[z?.type]||'保留原话')+'</b><div>'+esc(r.text)+edits.map(x=>'<p><del>'+esc(x.from)+'</del> → <strong>'+esc(x.to)+'</strong></p>').join('')+'</div>'+link(i)+'</div>'
+ }).join('')
+ let learned={}
+ try{learned=JSON.parse(p.learning)}catch{}
+ const samples=(learned?.examples||[]).map(e=>'<p><b>'+esc(e.match)+' · '+esc(e.product?.name)+'</b>　'+esc([...(e.expressions||[]),...(e.rules||[])].join(' / '))+'</p>').join('')
+ return '<section class="strategy guide"><strong>初稿对照 · 保留 '+(p.rows.length-lines.size)+' 句，调整 '+lines.size+' 句</strong>'+
+ '<p>'+(first==null?'未确定商品切入点':'第 '+(first+1)+' 句开始衔接'+(Number.isFinite(at)?'（原片约 '+Math.round(at)+' 秒）':''))+(refs?'　·　沿用原片人物 '+refs:'')+'</p>'+
+ '<p>分镜参考 · 同款 '+(info.exact||0)+' 条，团队写法 '+(info.team||0)+' 条　'+esc(info.names?.join('、')||'')+'</p>'+
+ (focus.length?'<div class=warn>优先核对　'+focus.map(link).join(' ')+'</div>':'')+
+ '<details id=originalScript><summary>查看原句、替换内容与学习资料</summary>'+rows+samples+'<p>'+esc(learned?.teamWriting?.join(' / '))+'</p></details></section>'
 }
 function reviewPhotos(){
  const missing=missingPeople(),editable=p.phase==='待审稿'&&p.clips.every(x=>x.status==='待生成'&&!x.versions.length)
@@ -1663,7 +1733,8 @@ function draw(poll=false){
  html+=reviewPhotos()+roleControls()+voiceReview()
  if(p.clips.some(c=>c.status==='待生成'))html+=btn('AI 检查并修正全片','previewFix()')
  html+='<p id=reviewHint>首次生成或修改分镜后，会核对全片台词、场景与动作衔接，可能产生文字费用。可预览 AI 修正、手动调整或逐项忽略建议。素材与生成参数仍需有效。</p>'
- html+='<details id=originalScript><summary>原稿、局部替换与学习资料</summary>'+p.rows.map((r,i)=>'<p>'+(i+1)+'　'+esc(r.text)+' '+p.plan.patches.filter(x=>x.line===i).map(x=>'<mark>'+esc(x.from)+' → '+esc(x.to)+'</mark>').join(' ')+'</p>').join('')+'<pre>'+esc(p.learning)+'</pre></details>'
+ if(p.smartTransfer&&p.guide)html+=guideSummary()
+ else html+='<details id=originalScript><summary>原稿、局部替换与学习资料</summary>'+p.rows.map((r,i)=>'<p>'+(i+1)+'　'+esc(r.text)+' '+p.plan.patches.filter(x=>x.line===i).map(x=>'<mark>'+esc(x.from)+' → '+esc(x.to)+'</mark>').join(' ')+'</p>').join('')+'<pre>'+esc(p.learning)+'</pre></details>'
  html+=p.plan.groups.map((g,i)=>{
  const x=p.clips[i],v=x.versions[x.selected],k='{index:'+i+'}'
  const pendingReview=needsReview(x)
