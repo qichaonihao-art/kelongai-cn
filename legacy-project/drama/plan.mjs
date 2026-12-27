@@ -118,13 +118,19 @@ export function prepare(p,g){
   const issue=conflict(p,g)
   check(!issue,issue)
   const refs=productRefs(p)
-  const images=refs.map(([,id])=>id),audio=[],map=refs.map(([label],i)=>'图'+(i+1)+'：同一商品「'+p.product+'」'+label)
+  const images=[],audio=[],map=[]
+  const addImage=(id,desc)=>{
+    const at=images.indexOf(id)
+    if(at>=0){map.push('图'+(at+1)+'：'+desc);return}
+    images.push(id)
+    map.push('图'+images.length+'：'+desc)
+  }
+  for(const [label,id] of refs)addImage(id,'同一商品「'+p.product+'」'+label)
   if(p.quality)map.push('忽略所有参考图的界面、关闭叉、播放键、进度条、字幕、花字、贴纸、红印章与马赛克。商品相对手掌及家具的比例全片稳定，按实情尺寸，底座与支架结构全片保持唯一且与实拍图一致，严禁在不同镜头间变换木质底座、铁丝支架、单钩或无支架悬空。')
   const room=p.rooms?.find(r=>r.id===g.room)
   if(room){
     if(room.image){
-      images.push(room.image)
-      map.push('图'+images.length+'：本镜环境。保留背景布局、陈设和光线，按动作描述调整取景，不复制环境图里的商品、人物、文字、花字、贴纸或印章。')
+      addImage(room.image,'本镜环境。保留背景布局、陈设和光线，按动作描述调整取景，不复制环境图里的商品、人物、文字、花字、贴纸或印章。')
       if(Number.isFinite(room.frameAt))map.push('原片截图仅锁定真实环境、空间比例、家具、透视和光线，不重新设计场地。彻底忽略截图中人物、原商品、居中花字、字幕、角标贴纸、红印章、马赛克及界面元素，画面严禁出现任何内嵌文字或贴纸，主角和新商品以各自独立参考为准。')
     }
     map.push('当前地点：'+room.name+'。'+(room.manual?'以上传环境图为准':room.description))
@@ -133,8 +139,8 @@ export function prepare(p,g){
   if(g.at!=null){
     return {images,audio,prompt:[...map,viewRule(p),room?'':places[scene(g)]||'','独立辅助镜头。只展示同一件商品及指定环境，不出现说话人，不加字幕、音乐、对白或分屏。','商品资料：'+p.facts,g.start,...g.shots.map(s=>s.action),g.end].join('\n')}
   }
-  if(!room&&p.scene&&(!p.quality||scene(g)==='main')){images.push(p.scene);map.push('图'+images.length+'：固定场景')}
-  for(const a of p.actors){images.push(a.image);map.push('图'+images.length+'：'+a.name+(a.frameRef?'，只参考此人的造型、发型、服装，忽略背景及文字。':''))}
+  if(!room&&p.scene&&(!p.quality||scene(g)==='main'))addImage(p.scene,'固定场景')
+  for(const a of p.actors)addImage(a.image,a.name+(a.frameRef?'，只参考此人的造型、发型、服装，忽略背景及文字。':''))
   let time=0,voiceTime=0
   for(const name of new Set(g.shots.filter(s=>s.text).map(s=>s.speaker))){
     const a=p.bindings?.find(r=>r.name===name)??p.actors.find(r=>r.name===name)

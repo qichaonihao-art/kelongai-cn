@@ -5,6 +5,7 @@ import {join} from 'node:path'
 import {tmpdir} from 'node:os'
 import {execFileSync} from 'node:child_process'
 import {createLA,laTask} from './youkou.mjs'
+import {prepare} from './plan.mjs'
 
 const base='https://api.youkou.cc/v1',p={id:'one',res:'480p',ratio:'9:16'},g={seconds:10}
 const catalog=()=>Response.json({data:[{model:'Wan3.0-Video',resolutions:['480P'],endpoint:'/v1/videos'}]})
@@ -201,4 +202,18 @@ test('H3 普通版两档直出，校验时长、素材和调用名，不发送�
    await api.submit({...p,res},g,{...ref,audio:['v.wav']},'sample01')
    assert.deepEqual(sent,{model,resolution:res,aspect_ratio:'9:16',duration_seconds:10,prompt:'@图1：商品',input_images:[{media_id:'image/jpeg'}],input_audios:[{media_id:'audio/wav'}]})
  }
+})
+
+test('场景图与演员造型复用同一原片截图时，prepare 去重并复用同一图号避免 H3 422',()=>{
+ const proj={
+   provider:'h3',res:'1080p',ratio:'9:16',product:'摆台',facts:'实情',productImage:'prod.jpg',views:{},
+   roomMode:'frame',rooms:[{id:'A',name:'客厅',description:'木桌',image:'same.jpg',frameAt:1.5}],
+   actors:[{name:'奶奶',image:'same.jpg',frameRef:true}]
+ }
+ const group={room:'A',seconds:6,start:'开场',end:'结束',shots:[{seconds:6,speaker:'奶奶',text:'你好',action:'对镜头'}]}
+ const built=prepare(proj,group)
+ assert.deepEqual(built.images,['prod.jpg','same.jpg'])
+ assert.match(built.prompt,/图2：本镜环境/)
+ assert.match(built.prompt,/图2：奶奶/)
+ assert.doesNotMatch(built.prompt,/图3：/)
 })
