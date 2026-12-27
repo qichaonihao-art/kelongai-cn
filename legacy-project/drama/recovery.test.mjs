@@ -548,6 +548,7 @@ test('原片造型全程复用、只改商品片段，未授权不可抽取',asy
    analyze:async()=>({duration:16,rows:['原话','安静独处','可以买红袜','新年快乐'].map(text=>({text,speakerId:'0'})),samples:[{speakerId:'0',voice,length:4}]}),
    guide:async()=>({zones:[{line:2,type:'product',span:'买红袜'}],uncertain:[],people:[{name:'奶奶',times:[2]}]}),
    portrait:async()=>face,
+   review:async()=>({ok:true,targetQuote:'摆台',edits:[]}),
    plan:p=>{p.learningInfo={exact:1};return {...draft(),patches:[{line:0,from:'原话',to:'乱改'},{line:2,from:'买红袜',to:'摆上摆台'}]}}
  })
  const src=await a.call('upload?ext=mp4',Buffer.from('1234ftyp0000'))
@@ -570,7 +571,7 @@ test('原片选帧的同一参考和声音覆盖口播、特写与回镜，自�
    analyze:async()=>({duration:16,rows:['原话','安静独处','可以买红袜','新年快乐'].map((text,i)=>({text,speakerId:'0',start:i*4,end:i*4+3})),samples:[{speakerId:'0',voice,length:4}]}),
    guide:async()=>({zones:[{line:2,type:'product',span:'买红袜'}],uncertain:[],people:[{name:'奶奶',times:[2]}]}),
    portrait:async()=>face,
-   review:async prompt=>({results:JSON.parse(prompt.split('\n').at(-1)).targets.map(segment=>({segment,ok:true}))}),
+   review:async prompt=>prompt.startsWith('商品转移独立复核')?{ok:true,targetQuote:'摆台',edits:[]}:({results:JSON.parse(prompt.split('\n').at(-1)).targets.map(segment=>({segment,ok:true}))}),
    plan:p=>{
      p.learningInfo={exact:1}
      const d=draft()
@@ -643,4 +644,42 @@ for(const provider of ['la','h3'])test(provider+' 只审文案：原片取图、
  }
  assert.ok((await a.call('finish',{id:p.id,job:job.job,lease:job.lease,name:'test.mp4'})).ok)
  assert.equal((await a.state()).phase,'已交付')
+})
+
+test('鸿运袜转三羊开泰：分镜已换、台词零替换时自动补改，仅重试文字，双重复核阻止旧品提交',async t=>{
+ const original=['开头保留','五人要穿红','穿一双鸿运袜','七星连珠，脚踏七星']
+ const target=['开头保留','家里添点红','摆上三羊开泰摆台','三只吉羊，寓意新春吉祥']
+ let posts=0,plans=0,mode='bad'
+ const a=setup(t,{
+   analyze:async()=>({duration:16,rows:original.map((text,i)=>({text,speakerId:0,start:i*4,end:i*4+3}))}),
+   guide:async()=>({zones:[{line:2,type:'product',span:'鸿运袜'}],people:[],uncertain:[]}),
+   plan:p=>{plans++;p.learningInfo={exact:3};return {...draft(),patches:[{line:2,from:'不存在的片段',to:'三羊开泰摆台'}]}},
+   submit:async()=>{posts++;return 'unexpected'},
+   review:async prompt=>{
+     if(!prompt.startsWith('商品转移独立复核'))return {results:[1,2,3,4].map(segment=>({segment,ok:true}))}
+     const {input}=JSON.parse(prompt.split('\n').at(-1))
+     if(input[2].current===original[2])return {ok:false,edits:original.slice(1).map((from,i)=>({id:i+2,from,to:target[i+1]}))}
+     return {ok:mode==='good',targetQuote:'三羊开泰摆台',edits:[]}
+   }
+ })
+ const src=await a.call('upload?ext=mp4',Buffer.from('1234ftyp0000'))
+ const cfg={kind:'video',source:src.id,quality:true,product:'三羊开泰摆台',auto:true,smartTransfer:true}
+ await a.create('a','wan',cfg)
+ let p=await a.state()
+ assert.equal(p.phase,'待审稿',p.error)
+ assert.equal(p.productCheck.failed,true)
+ assert.deepEqual(p.plan.groups.map(g=>g.shots[0].text),original)
+ assert.ok((await a.call('generate',{id:p.id,rev:p.rev})).error)
+ await a.tick();assert.equal(posts,0)
+ mode='good'
+ assert.ok((await a.call('repairProduct',{id:p.id,rev:p.rev,confirmed:true})).ok)
+ p=await a.state()
+ assert.equal(p.phase,'待审稿',p.error)
+ assert.deepEqual(p.plan.groups.map(g=>g.shots[0].text),target)
+ assert.equal(plans,1);assert.equal(posts,0)
+ await a.create('a','wan',cfg)
+ p=await a.state()
+ assert.equal(p.phase,'分段生成',JSON.stringify([p.error,p.plan.warnings]))
+ assert.deepEqual(p.plan.groups.map(g=>g.shots[0].text),target)
+ assert.ok(p.clips.every(x=>!/(鸿运袜|脚踏七星|穿红)/.test(x.ref.prompt)))
 })

@@ -1,3 +1,4 @@
+import {checkTransfer,verifyTransfer,copyKey,needsProductCheck} from './product-check.mjs'
 import {approvedCopy,alignPictures} from './copy-review.mjs'
 import {protectDraft} from './transfer-guide.mjs'
 import {projectMeter,billFor} from './billing.mjs'
@@ -303,6 +304,7 @@ export function createDrama(c){
    reviewing.add(p.id)
    try{
      enforceSolo(scope,plan)
+     if(scope.checkProductBeforeSubmit)await verifyTransfer(p,plan,ops)
      if(approval){
        const r=activeReview(p,approval.key)
        check(r.requestHash===requestHash&&r.hash===signature(plan.groups)&&Array.isArray(approval.ignore)&&r.issues.every((_,i)=>approval.ignore.includes(i)),'稿件或审核项已变化，请重新核对')
@@ -331,6 +333,17 @@ export function createDrama(c){
      if(p.rooms&&p.plan?.warnings&&!p.roomReview&&p.plan.groups.every(g=>p.rooms.some(r=>r.id===g.room&&(r.skip||r.image&&r.audited===r.image))))
        p.plan.warnings=p.plan.warnings.filter(s=>!s.startsWith('请核对场景库'))
    }).catch(e=>{p.error=msg(e);if(p.phase==='分析中')p.phase='分析中断'}).finally(()=>{pending.delete(p.id);stages.delete(p.id);save()}).catch(e=>console.warn('剧情计划存储失败',msg(e)))
+ }
+ async function repairProduct(p){
+   stage(p,'核对口播商品和使用方式')
+   const {plan,changes}=await checkTransfer(p,p.plan,ops,true)
+   if(changes.length){
+     p.productChanges=changes
+     delete p.reviewHash
+   }
+   p.plan=plan
+   p.productCheck={key:copyKey(p,plan)}
+   p.plan.warnings=p.plan.warnings.filter(x=>!/^商品转移未完成|^请核对标记的衔接句|^未可靠定位商品/.test(x))
  }
  function launch(p){
    p.timing??={steps:[],partial:true}
@@ -447,12 +460,20 @@ export function createDrama(c){
        if(!p.roomMode&&!p.scene)p.scene=await image(p,'scene','按以下设定生成主要场景单张实拍空镜，禁止人物、文字、商品、分屏。'+p.cast)
        p.plan=validate(p,draft)
      }
-     if(p.smartTransfer&&p.guide){
+     if(needsProductCheck(p)){
+       try{await repairProduct(p)}
+       catch(e){
+         p.productCheck={failed:true};p.auto=false
+         p.plan.warnings.push('商品转移未完成，已暂停生成。请重新转移商品文案或修改台词后核对。')
+       }
+     }
+     if(p.smartTransfer&&p.guide&&!p.productCheck?.key){
        const g=p.guide
        if(g.failed||!g.zones.length)p.plan.warnings.push('未可靠定位商品切入点，已保留原话，请核对转场和商品介绍')
        else if(g.missing.length||g.uncertain.length)p.plan.warnings.push('请核对标记的衔接句和商品介绍')
        if(!p.learningInfo?.exact&&g.zones.some(z=>z.type==='product'))p.plan.warnings.push('未匹配到同款学习文案，请核对商品寓意')
      }
+     if(p.smartTransfer&&p.productCheck?.key&&!p.learningInfo?.exact&&p.guide?.zones?.some(z=>z.type==='product'))p.plan.warnings.push('未匹配到同款学习文案，请核对商品寓意')
      if(p.roomMode)await buildRooms(p)
      if(p.extract){
        stage(p,'匹配角色音色')
@@ -506,6 +527,7 @@ export function createDrama(c){
      const names=new Set(p.plan.groups.flatMap(g=>g.shots.filter(s=>s.text).map(s=>s.speaker)))
      for(const b of p.bindings||[])if(names.has(b.name))check(b.mode!=='pending','请先为'+b.name+'确认音色')
    }
+   if(needsProductCheck(p))check(p.productCheck?.key===copyKey(p,p.plan),'商品文案尚未核对，请重新转移商品文案')
    const refs=indices.map(i=>prepare(p,p.plan.groups[i]))
    indices.forEach((i,j)=>Object.assign(p.clips[i],{status:'排队',retries:0,retryAt:0,lookupAt:0,attempt:uid(),ref:refs[j],task:'',issue:''}))
    p.phase='分段生成';p.delivery=null;save()
@@ -996,6 +1018,8 @@ export function createDrama(c){
       p.musicLevel=b.musicLevel??'match'
       check(['match','strong','soft'].includes(p.musicLevel),'请选择背景音乐强度')
       p.speechFlow=p.quality&&p.kind==='video'
+      // The video-transfer form explicitly sends smartTransfer even when minimal edits are off.
+      if(p.speechFlow&&b.auto===true&&typeof b.smartTransfer==='boolean')p.autoTransfer=true
       if(p.speechFlow&&(b.smartTransfer===true||b.sourceCast===true)){
         p.smartTransfer=b.smartTransfer===true
         p.sourceCast=b.sourceCast===true&&!actors.length&&!b.art
@@ -1184,6 +1208,13 @@ export function createDrama(c){
       if(b.photos){p.views=staged.views;p.actors=staged.actors;p.auto=false}
       if(bindings)p.bindings=bindings
       p.plan=draft;p.reviewHash=hash
+    }else if(op==='repairProduct'){
+      check(b.confirmed===true&&p.kind==='video'&&p.quality&&p.phase==='待审稿'&&p.clips?.length&&p.clips.every(x=>x.status==='待生成'&&!x.versions.length),'仅限未生成的待审项目')
+      p.auto=false
+      queue(p,async()=>{
+        try{await repairProduct(p)}
+        catch(e){p.productCheck={failed:true};throw e}
+      })
     }else if(op==='quoteCopy'){
       check(p.phase==='待审稿'&&p.clips?.every(x=>x.status==='待生成'&&!x.versions.length),'项目状态已改变，请刷新')
       const plan=approvedCopy(p,b.lines,360)
@@ -1194,6 +1225,10 @@ export function createDrama(c){
       enforceSolo(p,draft)
       p.plan=draft;p.auto=false
       queue(p,async()=>{
+        if(needsProductCheck(p)){
+          stage(p,'核对已确认文案中的商品')
+          try{await verifyTransfer(p,draft,ops)}catch(e){p.productCheck={failed:true};throw e}
+        }
         stage(p,'检查场景与人物')
         if(p.roomMode){
           const used=p.rooms.filter(r=>draft.groups.some(g=>g.room===r.id)&&!r.skip)
@@ -1235,7 +1270,7 @@ export function createDrama(c){
       if(p.kind==='video'&&speaking(p.plan).includes('旁白')&&speaking(p.plan).length>1&&p.clips.every(x=>x.status==='待生成'))check(b.confirmNarrator===true,'请确认独立旁白，或先合并到主讲人')
       const indices=p.clips.map((_,i)=>i).filter(i=>p.clips[i].status==='待生成').slice(0,b.trial?2:24)
       check(indices.length,'无待生成分段')
-      const hash=await audit(p,p.plan,p,requestHash,b.approval)
+      const hash=await audit(p,p.plan,{...p,checkProductBeforeSubmit:true},requestHash,b.approval)
       check(!blocked(p)&&indices.every(j=>p.clips[j].status==='待生成'),'分段状态已变化，请刷新')
       p.reviewHash=hash;enqueue(p,indices)
     }else if(op==='redo'&&x&&['已完成','失败','待核对'].includes(x.status)){
@@ -1243,7 +1278,7 @@ export function createDrama(c){
       const draft=structuredClone(p.plan)
       draft.groups[i]=b.group
       const checked=validate(p,draft,true);prepare(p,checked.groups[i])
-      const hash=await audit(p,checked,p,requestHash,b.approval)
+      const hash=await audit(p,checked,{...p,checkProductBeforeSubmit:true},requestHash,b.approval)
       check(!uncertain(p)&&!p.clips.some(stoppedHD)&&['已完成','失败','待核对'].includes(x.status),'分段状态已变化，请刷新')
       p.plan=checked;p.reviewHash=hash;p.auto=false;delete p.copyRun;enqueue(p,[i])
     }else if(op==='resumeEnhance'&&x?.enhance&&stoppedHD(x)&&!busy.has(x)){

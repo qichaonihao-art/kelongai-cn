@@ -1461,7 +1461,7 @@ function addActor(saved){
 $('newForm').onsubmit=e=>{e.preventDefault();if(!token)return bind()
  const picked=value('actors')
  if(picked!==''&&!Array.from($('cast').children).some(card=>card.actor?.image===actors[picked]?.image))return alert('人物库选中了演员，但尚未加入项目。请点「＋ 添加演员」，或改回「上传新演员」取消选择。')
- if(!value('facts')||!value('product'))return alert('请填写商品名称与实情');if(value('kind')!=='video'&&!value('text'))return alert('请填写参考内容');if(loadingLink)return;if(value('kind')==='video'&&!linked&&!$('src').files.length)return alert(value('shareText')?'请先点击「解析视频」':'请粘贴分享链接或上传参考视频');if(!hasView('photo'))return alert('请提供商品正面图');if(!confirm((value('kind')==='video'&&value('roomMode')==='frame'&&$('cleanFrames').checked?'无干净截图时将发送原帧给 Nano 3 修复，最多 5 张，约 0.18 元/张。请确认有权使用截图中的人物及商品。':'')+(['la','h3'].includes(value('provider'))?'选择 '+value('provider').toUpperCase()+' 渠道，生成时会上传所需参考图和参考声音。':'')+($('auto').checked&&value('res')==='480p'?'每段 480P 生成后自动增强至 1080P，增强另计费。':'')+($('art').checked?'启用付费参考图，最多4张。':'')+($('auto').checked?'将调用付费分析及整片视频生成，上限 '+value('limit')+' 秒（含辅助画面）。确认按供应商计费？':'将调用付费分析模型。视频生成需另行确认。')))return
+ if(!value('facts')||!value('product'))return alert('请填写商品名称与实情');if(value('kind')!=='video'&&!value('text'))return alert('请填写参考内容');if(loadingLink)return;if(value('kind')==='video'&&!linked&&!$('src').files.length)return alert(value('shareText')?'请先点击「解析视频」':'请粘贴分享链接或上传参考视频');if(!hasView('photo'))return alert('请提供商品正面图');if(!confirm((value('kind')==='video'&&value('roomMode')==='frame'&&$('cleanFrames').checked?'无干净截图时将发送原帧给 Nano 3 修复，最多 5 张，约 0.18 元/张。请确认有权使用截图中的人物及商品。':'')+(['la','h3'].includes(value('provider'))?'选择 '+value('provider').toUpperCase()+' 渠道，生成时会上传所需参考图和参考声音。':'')+($('auto').checked&&value('res')==='480p'?'每段 480P 生成后自动增强至 1080P，增强另计费。':'')+($('art').checked?'启用付费参考图，最多4张。':'')+($('auto').checked?'将调用付费分析及整片视频生成，上限 '+value('limit')+' 秒（含辅助画面）。确认按供应商计费？':'将调用付费分析模型，含商品文案核对与必要的补改。视频生成需另行确认。')))return
  run(async()=>{
  if(value('kind')==='video'&&value('roomMode')==='manual'&&!chosen($('scene')))throw Error('请先上传主场景图')
  rememberFacts()
@@ -1630,7 +1630,7 @@ function guideSummary(){
  let learned={}
  try{learned=JSON.parse(p.learning)}catch{}
  const samples=(learned?.examples||[]).map(e=>'<p><b>'+esc(e.match)+' · '+esc(e.product?.name)+'</b>　'+esc([...(e.expressions||[]),...(e.rules||[])].join(' / '))+'</p>').join('')
- return '<section class="strategy guide"><strong>初稿对照 · 保留 '+(p.rows.length-lines.size)+' 句，调整 '+lines.size+' 句</strong>'+
+ return '<section class="strategy guide"><strong>分镜初稿（商品复核前） · 保留 '+(p.rows.length-lines.size)+' 句，调整 '+lines.size+' 句</strong>'+
  '<p>'+(first==null?'未确定商品切入点':'第 '+(first+1)+' 句开始衔接'+(Number.isFinite(at)?'（原片约 '+Math.round(at)+' 秒）':''))+(refs?'　·　沿用原片人物 '+refs:'')+'</p>'+
  '<p>分镜参考 · 同款 '+(info.exact||0)+' 条，团队写法 '+(info.team||0)+' 条　'+esc(info.names?.join('、')||'')+'</p>'+
  (focus.length?'<div class=warn>优先核对　'+focus.map(link).join(' ')+'</div>':'')+
@@ -1741,10 +1741,17 @@ function save(merge=null){
  })
 }
 function play(id,el){inspectMedia({...remote(id),fast:true},/\.(wav|mp3|m4a)$/.test(id)?'audio':'video',el?.textContent?.trim()||'媒体预览')}
+function repairProduct(){
+ if(dirty)return alert('你有尚未保存的修改，请先在高级设置保存，或直接确认当前文案。')
+ if(confirm('只核对商品相关的台词和过渡，复用现有分镜与素材。会产生文字模型费用，不生成视频。继续吗？'))send('repairProduct',{confirmed:true})
+}
 function copyDesk(){
  const rows=p.plan.groups.flatMap((g,i)=>g.shots.flatMap((s,j)=>s.text?['<div class="copyLine shot"><b>'+esc(s.speaker)+'<small>第 '+(i+1)+' 段</small></b><div data-copy="t'+i+'-'+j+'"></div></div>']:[]))
  const notes=currentWarnings().filter(x=>/商品寓意|原话|衔接句|漏词|丁未羊年/.test(x))
  return '<div id=copyDesk><h3>确认全片文案</h3><p>'+esc(p.provider.toUpperCase())+' · '+esc(p.res)+' · '+p.plan.duration+' 秒　改完台词直接确认。画面、口型和时长会随文案核对，检查通过后自动交付轻剪。</p>'+
+ (p.kind==='video'?'<p>目标商品　<strong>'+esc(p.product)+'</strong>　<button onclick="repairProduct()">重新转移商品文案</button></p>':'')+
+ (p.productCheck?.failed||p.smartTransfer&&!p.productCheck&&!p.plan.patches?.length?'<p class=warn>商品转移尚未核实，可能仍是原片台词。请先重新转移商品文案。</p>':'')+
+ (p.productChanges?.length?'<details><summary>已修正 '+p.productChanges.length+' 处商品文案，查看对照</summary>'+p.productChanges.map(x=>'<p>'+esc(x.before)+' → '+esc(x.after)+'</p>').join('')+'</details>':'')+
  (notes.length?'<p class=warn>'+esc(notes.join(' / '))+'</p>':'')+rows.join('')+
  '<button class=blue onclick="approveCopy()">确认文案并生成整片</button><p>提交前显示预计费用。遇到无法确定的问题会暂停，不自动重做收费视频。</p></div>'
 }
