@@ -1,3 +1,4 @@
+import {withSubtitleText} from './captions.mjs'
 import {checkPauses} from './speech-flow.mjs'
 import {deviation} from './voice-check.mjs'
 
@@ -8,9 +9,7 @@ export function subtitleRows(rows,texts){
    const text=texts[i]
    if(text===row.text)return row
    if(typeof text!=='string'||!text.trim()||text.length>row.text.length+20||/[{}<>\\\x00-\x1f]/.test(text))throw Error('请检查第'+(i+1)+'行字幕')
-   const result={...row,text:text.trim()}
-   if(result.text.replace(/[\s\p{P}]/gu,'').length!==row.text.replace(/[\s\p{P}]/gu,'').length)delete result.words
-   return result
+   return withSubtitleText(row,text.trim())
  })
 }
 function rate(v){

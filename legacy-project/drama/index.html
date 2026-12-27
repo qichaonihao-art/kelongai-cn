@@ -1750,7 +1750,7 @@ function copyDesk(){
  const notes=currentWarnings().filter(x=>/商品寓意|原话|衔接句|漏词|丁未羊年/.test(x))
  return '<div id=copyDesk><h3>确认全片文案</h3><p>'+esc(p.provider.toUpperCase())+' · '+esc(p.res)+' · '+p.plan.duration+' 秒　改完台词直接确认。画面、口型和时长会随文案核对，检查通过后自动交付轻剪。</p>'+
  (p.kind==='video'?'<p>目标商品　<strong>'+esc(p.product)+'</strong>　<button onclick="repairProduct()">重新转移商品文案</button></p>':'')+
- (p.productCheck?.failed||p.smartTransfer&&!p.productCheck&&!p.plan.patches?.length?'<p class=warn>商品转移尚未核实，可能仍是原片台词。请先重新转移商品文案。</p>':'')+
+ (p.productCheck?.failed||p.smartTransfer&&!p.productCheck&&!p.plan.patches?.length?'<p class=warn>'+esc(p.productCheck?.reason||'商品转移尚未核实，可能仍是原片台词。请先重新转移商品文案。')+'</p>':'')+
  (p.productChanges?.length?'<details><summary>已修正 '+p.productChanges.length+' 处商品文案，查看对照</summary>'+p.productChanges.map(x=>'<p>'+esc(x.before)+' → '+esc(x.after)+'</p>').join('')+'</details>':'')+
  (notes.length?'<p class=warn>'+esc(notes.join(' / '))+'</p>':'')+rows.join('')+
  '<button class=blue onclick="approveCopy()">确认文案并生成整片</button><p>提交前显示预计费用。遇到无法确定的问题会暂停，不自动重做收费视频。</p></div>'

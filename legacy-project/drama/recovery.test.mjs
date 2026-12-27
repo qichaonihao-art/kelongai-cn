@@ -546,7 +546,7 @@ test('原片造型全程复用、只改商品片段，未授权不可抽取',asy
  const face='b'.repeat(32)+'.jpg',voice='c'.repeat(32)+'.wav'
  const a=setup(t,{
    analyze:async()=>({duration:16,rows:['原话','安静独处','可以买红袜','新年快乐'].map(text=>({text,speakerId:'0'})),samples:[{speakerId:'0',voice,length:4}]}),
-   guide:async()=>({zones:[{line:2,type:'product',span:'买红袜'}],uncertain:[],people:[{name:'奶奶',times:[2]}]}),
+   guide:async()=>({zones:[{line:2,type:'product',span:'买红袜'}],uncertain:[],people:[{name:'奶奶',look:'酒红色盘扣上衣',times:[2]}]}),
    portrait:async()=>face,
    review:async()=>({ok:true,targetQuote:'摆台',edits:[]}),
    plan:p=>{p.learningInfo={exact:1};return {...draft(),patches:[{line:0,from:'原话',to:'乱改'},{line:2,from:'买红袜',to:'摆上摆台'}]}}
@@ -569,7 +569,7 @@ test('原片选帧的同一参考和声音覆盖口播、特写与回镜，自�
  const face='d'.repeat(32)+'.jpg',voice='e'.repeat(32)+'.wav'
  const a=setup(t,{
    analyze:async()=>({duration:16,rows:['原话','安静独处','可以买红袜','新年快乐'].map((text,i)=>({text,speakerId:'0',start:i*4,end:i*4+3})),samples:[{speakerId:'0',voice,length:4}]}),
-   guide:async()=>({zones:[{line:2,type:'product',span:'买红袜'}],uncertain:[],people:[{name:'奶奶',times:[2]}]}),
+   guide:async()=>({zones:[{line:2,type:'product',span:'买红袜'}],uncertain:[],people:[{name:'奶奶',look:'酒红色盘扣上衣',times:[2]}]}),
    portrait:async()=>face,
    review:async prompt=>prompt.startsWith('商品转移独立复核')?{ok:true,targetQuote:'摆台',edits:[]}:({results:JSON.parse(prompt.split('\n').at(-1)).targets.map(segment=>({segment,ok:true}))}),
    plan:p=>{
@@ -584,6 +584,7 @@ test('原片选帧的同一参考和声音覆盖口播、特写与回镜，自�
  const p=await a.state()
  assert.equal(p.phase,'分段生成',JSON.stringify([p.error,p.plan?.warnings]))
  assert.equal(p.plan.groups[2].shots[0].speaker,'奶奶')
+ assert.ok(p.clips.every(x=>x.ref.prompt.includes('酒红色盘扣上衣')))
  assert.ok(p.clips.every(x=>x.ref.images.includes(face)&&x.ref.audio[0]===voice))
 })
 
@@ -598,6 +599,7 @@ for(const provider of ['la','h3'])test(provider+' 只审文案：原片取图、
    checkRoomFrame:async()=>({clean:true}),
    plan:()=>({rooms:[{id:'A',name:'卧室',times:[1]}],groups:draft().groups.slice(0,2).map((g,i)=>({...g,room:'A',shots:[{...g.shots[0],action:i?'放在床头柜上':'正面展示'}]}))}),
    review:async prompt=>{
+     if(prompt.startsWith('商品转移独立复核'))return {ok:true,targetQuote:'三羊开泰摆台',edits:[]}
      if(prompt.includes('分镜修订员'))return {edits:[{segment:2,shot:1,action:'放在书桌上',text:'绝不能替换用户台词'}]}
      return {results:[{segment:1,ok:true},++judged<=2?{segment:2,shot:1,ok:false,kind:'dialogue',reason:'位置不符',spoken:lines[1],visualQuote:'床头柜'}:{segment:2,ok:true}]}
    },
@@ -682,4 +684,35 @@ test('鸿运袜转三羊开泰：分镜已换、台词零替换时自动补改�
  assert.equal(p.phase,'分段生成',JSON.stringify([p.error,p.plan.warnings]))
  assert.deepEqual(p.plan.groups.map(g=>g.shots[0].text),target)
  assert.ok(p.clips.every(x=>!/(鸿运袜|脚踏七星|穿红)/.test(x.ref.prompt)))
+})
+
+test('非精简模式也检查商品，误放行后自动重转，保留开场，提交前再查用户编辑',async t=>{
+ const lines=['过年啦','属羊、扭牛的朋友','穿一双鸿运袜','脚踏七星']
+ let calls=0,posts=0
+ const a=setup(t,{
+   analyze:async()=>({duration:16,rows:lines.map((text,i)=>({text,start:i*4,end:i*4+3,speakerId:0}))}),
+   submit:async()=>{posts++;return 'bad'},
+   review:async prompt=>{
+     assert.ok(prompt.startsWith('商品转移独立复核'))
+     calls++
+     const {feedback,input}=JSON.parse(prompt.split('\n').at(-1))
+     if(calls===2){
+       assert.ok(feedback)
+       return {ok:false,edits:[{id:3,from:lines[2],to:'摆上三羊开泰摆台'},{id:4,from:lines[3],to:'新春好彩头'}]}
+     }
+     return {ok:true,targetQuote:input[2].current,edits:[]}
+   }
+ })
+ const src=await a.call('upload?ext=mp4',Buffer.from('1234ftyp0000'))
+ await a.create('a','wan',{kind:'video',source:src.id,quality:true,product:'三羊开泰摆台',auto:false,smartTransfer:false})
+ const p=await a.state()
+ assert.equal(calls,3)
+ assert.deepEqual(p.plan.groups.map(g=>g.shots[0].text),['过年啦','属羊、属牛的朋友','摆上三羊开泰摆台','新春好彩头'])
+ const bad=['过年啦','属羊、属牛的朋友','摆上三羊开泰摆台','脚踏七星']
+ await a.call('approveCopy',{id:p.id,rev:p.rev,confirmed:true,lines:bad,cap:16})
+ await a.tick()
+ const next=await a.state()
+ assert.equal(next.productCheck.failed,true)
+ assert.equal(next.plan.groups[3].shots[0].text,bad[3])
+ assert.equal(posts,0)
 })

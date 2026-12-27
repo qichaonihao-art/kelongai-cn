@@ -115,3 +115,17 @@ test('动态生僻字读音提示按段命中，年份与汉字间仅在视频�
  assert.match(p1,/2027年祝您顺心/)
  assert.doesNotMatch(p1,/重点读音清晰/)
 })
+
+test('跨段意外复读和无声给出提示，正常重复与替换成功后清除提示',()=>{
+ const clip=(text,actual,i)=>({status:'已完成',selected:0,versions:[{seconds:5,rows:[{text:actual,start:0,end:4.7}],group:{shots:[{speaker:'奶奶',text,lines:[i]}]}}]})
+ const p={speechFlow:true,rows:[{end:4},{start:4}],clips:[clip('给家里添喜气','给家里添喜气',0),clip('新年好彩头','给家里添喜气，新年好彩头',1)]}
+ const v=p.clips[1].versions[0]
+ checkPauses(p)
+ assert.match(v.warning,/重复/)
+ v.group.shots[0].text=v.rows[0].text
+ checkPauses(p)
+ assert.equal(v.warning,'')
+ v.rows=[]
+ checkPauses(p)
+ assert.match(v.warning,/未识别到人声/)
+})

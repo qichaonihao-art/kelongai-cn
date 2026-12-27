@@ -30,6 +30,20 @@ export async function suggest(rows,product,keys,model,request=fetch,expected='',
 // and similarity is high: ASR supplies exact timing, approved script supplies spelling.
 const READABLE_RE=/[^\s\p{P}]/u
 const ASCII_DIGIT_RE=/[0-9]/
+export function withSubtitleText(row,text){
+ const result={...row,text}
+ if(!row.words?.length||row.text===text)return result
+ const chars=t=>Array.from(String(t||'')).filter(c=>READABLE_RE.test(c))
+ const original=chars(row.text),next=chars(text)
+ if(original.length!==next.length||!Array.isArray(row.words)||
+    chars(row.words.map(w=>w.text).join('')).join('')!==original.join('')){
+   delete result.words
+   return result
+ }
+ let i=0
+ result.words=row.words.map(w=>({...w,text:Array.from(w.text||'',c=>READABLE_RE.test(c)?next[i++]:c).join('')}))
+ return result
+}
 function alignApproved(rows,expected,norm){
  const expChars=Array.from(norm(expected))
  const asrChars=Array.from(norm(rows.map(r=>r.text).join('')))
@@ -48,24 +62,11 @@ function alignApproved(rows,expected,norm){
  for(const [line,row] of rows.entries()){
    const chars=Array.from(String(row.text||''))
    const nextChars=chars.slice()
-   const rowStart=cursor
    for(let i=0;i<chars.length;i++){
      if(READABLE_RE.test(chars[i])){nextChars[i]=rawExpChars[cursor++]??chars[i]}
    }
    const nextText=nextChars.join('')
-   let words=row.words
-   if(Array.isArray(row.words)&&row.words.length){
-     let wCursor=rowStart
-     const mapped=row.words.map(w=>{
-       const wChars=Array.from(String(w.text||''))
-       for(let i=0;i<wChars.length;i++){
-         if(READABLE_RE.test(wChars[i]))wChars[i]=rawExpChars[wCursor++]??wChars[i]
-       }
-       return {...w,text:wChars.join('')}
-     })
-     if(wCursor===cursor)words=mapped
-   }
-   approvedRows.push({...row,text:nextText,...(words?{words}:{})})
+   approvedRows.push(withSubtitleText(row,nextText))
    // Also extract compact Han-only diff spans for UI summary and legacy edit path.
    let i=0
    while(i<chars.length){
@@ -102,10 +103,11 @@ export async function inspectSpeech(p,g,v,ops){
  if(p.speechFlow||p.quality){
    const aligned=alignApproved(v.rows,expected,norm)
    // Text similarity alone cannot distinguish a typo from a changed instruction.
-   const familiar=norm(text).replaceAll('三阳开泰','三羊开泰')
+   const familiar=s=>norm(s).replaceAll('三阳开泰','三羊开泰')
      .replaceAll('定位羊年','丁未羊年').replaceAll('百田面','摆台面')
      .replaceAll('减下的底气','攒下的底气').replaceAll('锦里聚财','锦鲤聚财')
-   if(aligned&&familiar===norm(expected)){
+     .replace(/(属[鼠牛虎兔龙蛇马羊猴鸡狗猪])扭牛(?=的朋友|属)/g,'$1属牛')
+   if(aligned&&familiar(text)===familiar(expected)){
      if(!aligned.droppedCount&&aligned.edits.length){
        v.edits=aligned.edits;v.applyEdits=true;v.warning='';return
      }
@@ -134,7 +136,7 @@ export async function inspectSpeech(p,g,v,ops){
 
 // One source of truth for the preview, proofreading form and editor handoff.
 export function finalRows(v,correct=v.applyEdits,manual=v.customRows){
- if(manual)return manual
+ if(manual)return manual.map((r,i)=>v.rows?.[i]?withSubtitleText(v.rows[i],r.text):r)
  const rows=v.rows||[]
  if(!correct)return rows
  if(v.approvedRows)return v.approvedRows
@@ -147,7 +149,7 @@ export function finalRows(v,correct=v.applyEdits,manual=v.customRows){
    const start=Array.from(lines[line].slice(0,lines[line].indexOf(from))).length
    buffers[line].splice(start,Array.from(from).length,...Array.from(to))
  }
- return rows.map((r,i)=>({...r,text:buffers[i].join('')}))
+ return rows.map((r,i)=>withSubtitleText(r,buffers[i].join('')))
 }
 export function subtitlePreview(clip){
  const v=clip.versions?.[clip.selected]

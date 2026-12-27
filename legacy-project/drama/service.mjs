@@ -463,7 +463,7 @@ export function createDrama(c){
      if(needsProductCheck(p)){
        try{await repairProduct(p)}
        catch(e){
-         p.productCheck={failed:true};p.auto=false
+         p.productCheck={failed:true,reason:e.message?.includes('商品文案未通过核对')?msg(e):''};p.auto=false
          p.plan.warnings.push('商品转移未完成，已暂停生成。请重新转移商品文案或修改台词后核对。')
        }
      }
@@ -496,7 +496,13 @@ export function createDrama(c){
      if(p.auto&&!p.plan.warnings.length){
        if(p.quality){
          stage(p,'审核全片连续性')
-         try{p.reviewHash=await reviewEdits(p,p.plan,ops)}
+         try{
+           if(needsProductCheck(p)){
+             const fixed=await alignPictures(p,ops)
+             check(copyKey(p,fixed.plan)===p.productCheck.key,'修订后文案已变化，请重新核对')
+             p.plan=fixed.plan;p.reviewHash=fixed.hash
+           }else p.reviewHash=await reviewEdits(p,p.plan,ops)
+         }
          catch(e){p.plan.warnings.push(msg(e));p.auto=false;return}
        }
        enqueue(p,p.clips.map((_,i)=>i))
@@ -1019,7 +1025,7 @@ export function createDrama(c){
       check(['match','strong','soft'].includes(p.musicLevel),'请选择背景音乐强度')
       p.speechFlow=p.quality&&p.kind==='video'
       // The video-transfer form explicitly sends smartTransfer even when minimal edits are off.
-      if(p.speechFlow&&b.auto===true&&typeof b.smartTransfer==='boolean')p.autoTransfer=true
+      if(p.speechFlow&&typeof b.smartTransfer==='boolean')p.autoTransfer=true
       if(p.speechFlow&&(b.smartTransfer===true||b.sourceCast===true)){
         p.smartTransfer=b.smartTransfer===true
         p.sourceCast=b.sourceCast===true&&!actors.length&&!b.art
@@ -1224,6 +1230,7 @@ export function createDrama(c){
       const draft=approvedCopy(p,b.lines,b.cap)
       enforceSolo(p,draft)
       p.plan=draft;p.auto=false
+      if(p.kind==='video')p.autoTransfer=true
       queue(p,async()=>{
         if(needsProductCheck(p)){
           stage(p,'核对已确认文案中的商品')

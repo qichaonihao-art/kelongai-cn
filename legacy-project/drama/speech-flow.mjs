@@ -78,7 +78,18 @@ export function checkPauses(p){
    if(v.group.at!=null)continue
    const shots=v.group.shots.filter(s=>s.text)
    const rows=v.rows||[],notes=[]
+   if(shots.length&&!rows.length)notes.push('本段有台词但未识别到人声')
    if(shots.length&&rows.length){
+     const clean=s=>s.replace(/[\s\p{P}]/gu,'')
+     const actual=clean(rows.map(r=>r.text).join('')),planned=clean(shots.map(s=>s.text).join(''))
+     if(prev&&prev.shot.speaker===shots[0].speaker){
+       for(let n=Math.min(32,actual.length,prev.actual.length);n>=5;n--){
+         const prefix=actual.slice(0,n)
+         if(!prev.actual.endsWith(prefix))continue
+         if(!(planned.startsWith(prefix)&&prev.planned.endsWith(prefix)))notes.push('与上段疑似重复说了“'+prefix+'”')
+         break
+       }
+     }
      if(prev){
        const pause=prev.tail+rows[0].start
        if(pause>=1.4&&gap(p,prev.shot,shots[0])<.7)notes.push('接上段停了'+pause.toFixed(1)+'秒')
@@ -89,7 +100,7 @@ export function checkPauses(p){
        const d=rows[j].start-rows[j-1].end
        if(d>=1.4&&d>longest+.6)notes.push('段内'+rows[j-1].end.toFixed(1)+'秒处停了'+d.toFixed(1)+'秒')
      }
-     prev={tail:Math.max(0,v.seconds-rows.at(-1).end),shot:shots.at(-1)}
+     prev={actual,planned,tail:Math.max(0,v.seconds-rows.at(-1).end),shot:shots.at(-1)}
    }else if(!shots.length&&prev)prev.tail+=v.seconds
    else prev=null
    const note=notes.length?notes.join('，')+'，请试听人声衔接':''

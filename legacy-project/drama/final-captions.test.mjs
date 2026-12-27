@@ -69,3 +69,16 @@ test('不因模型建议自动翻转方位',async()=>{
  assert.ok(v.warning)
  assert.equal(finalRows(v)[0].text,'摆在左边')
 })
+
+test('等长纠错和手改同步逐字时间，保留成语，原始识别记录不变',async()=>{
+ const raw='三阳开泰，2027定位羊年'
+ const row={text:raw,start:0,end:4,words:[{text:'三阳开泰',start:0,end:1},{text:'2027定位羊年',start:1,end:4}]}
+ const v={rows:[row],group:{shots:[{text:'三阳开泰，2027丁未羊年'}]}}
+ await inspect(v)
+ assert.equal(finalRows(v)[0].words[1].text,'2027丁未羊年')
+ assert.equal(finalRows(v)[0].words[1].start,1)
+ assert.equal(finalRows(v)[0].words[0].text,'三阳开泰')
+ assert.equal(subtitleRows([row],[raw.replace('阳','羊')])[0].words[0].text,'三羊开泰')
+ assert.equal(subtitleRows([{...row,words:[{text:'不对应'}]}],[raw.replace('阳','羊')])[0].words,undefined)
+ assert.equal(row.words[1].text,'2027定位羊年')
+})
