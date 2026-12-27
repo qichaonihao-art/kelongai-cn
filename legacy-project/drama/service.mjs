@@ -1,3 +1,4 @@
+import {lessons,retryChoice,remedies,safeEffects} from './director.mjs'
 import {checkTransfer,verifyTransfer,copyKey,needsProductCheck} from './product-check.mjs'
 import {approvedCopy,alignPictures} from './copy-review.mjs'
 import {protectDraft} from './transfer-guide.mjs'
@@ -368,6 +369,16 @@ export function createDrama(c){
          if(profile)db.cache[k].musicProfile=profile
        }
        Object.assign(p,db.cache[k])
+       if(p.keepEffects){
+         stage(p,'辨认原片无字装饰')
+         const prior=db.projects.find(x=>x!==p&&x.owner===p.owner&&x.keepEffects&&Array.isArray(x.effects)&&db.files[x.source]?.hash&&db.files[x.source].hash===db.files[p.source].hash)
+         try{
+           p.effects=safeEffects({effects:prior?.effects??await ops.effects(p)},p.duration)
+           delete p.effectError
+         }catch{delete p.effects;p.effectError='未能识别原片装饰，本次按干净画面制作'}
+       }
+       const samples=lessons(db.projects,p)
+       if(samples.lines.length||samples.actions.length)p.lessons=samples
        if(p.provider==='h3'&&p.samples)p.samples=p.samples.filter(s=>s.length>=2)
      }
      if((p.smartTransfer||p.sourceCast)&&(!p.guide||p.guide.failed)){
@@ -525,7 +536,7 @@ export function createDrama(c){
      }
    }
  }
- function enqueue(p,indices){
+ function enqueue(p,indices,correction){
    check(!uncertain(p)&&!p.clips.some(stoppedHD),'请先处理本项目中未确认的分段或增强任务')
    check(p.res!=='480p'||c.mock||c.keys?.mediakitApiKey,'缺少 MediaKit 增强配置，尚未生成')
    if(p.roomMode)for(const i of indices){
@@ -539,6 +550,7 @@ export function createDrama(c){
    }
    if(needsProductCheck(p))check(p.productCheck?.key===copyKey(p,p.plan),'商品文案尚未核对，请重新转移商品文案')
    const refs=indices.map(i=>prepare(p,p.plan.groups[i]))
+   if(correction)refs[0].prompt+='\n本次修正：'+correction
    indices.forEach((i,j)=>Object.assign(p.clips[i],{status:'排队',retries:0,retryAt:0,lookupAt:0,attempt:uid(),ref:refs[j],task:'',issue:''}))
    p.phase='分段生成';p.delivery=null;save()
  }
@@ -606,6 +618,46 @@ export function createDrama(c){
        if(p.provider==='h3'&&canTransfer(p,fixed))transfer.warm(fixed.id)
      }catch{rmSync(path(id),{force:true});warn('音色修复未通过或服务不可用，已保留原声，不自动重试')}
    }catch{warn('声音检测未完成，请试听原声')}
+ }
+ async function finishReview(p){
+   if(pending.has(p.id))return
+   pending.add(p.id)
+   const selected=i=>p.clips[i].versions[p.clips[i].selected]
+   try{
+     stage(p,'对照原片检查全片衔接')
+     const report=await ops.direct(p)
+     for(const [i,issues] of report.entries()){
+       const v=selected(i)
+       const other=(v.warning||'').split(' · ').filter(t=>t&&t!==v.directorNote)
+       v.directorNote=issues.length?'全片对照：'+issues.map(x=>x.reason).join('、'):''
+       v.warning=[...other,v.directorNote].filter(Boolean).join(' · ')
+       if(v.directorNote)v.accepted=false
+     }
+     p.directorResult=report.some(r=>r.length)?'全片对照发现异常，详见对应段落':'全片抽帧对照通过'
+     const retry=retryChoice(p,report)
+     if(retry){
+       const {i,kind}=retry
+       p.redoUsed=retry
+       enqueue(p,[i],remedies[kind])
+       p.directorResult='第 '+(i+1)+' 段两次检查均发现问题，已安排一次局部重做，保留原版'
+       return
+     }
+     if(p.auto&&p.redoUsed&&!p.redoUsed.decided){
+       const {i,previous}=p.redoUsed,c=p.clips[i],before=c.versions[previous],after=selected(i)
+       const score=v=>Number(!!v.directorNote)+Number(!!v.visualIssue)+
+         3*Number((v.warning||'').split(' · ').some(s=>s&&s!==v.directorNote&&!s.startsWith('画面抽检')))
+       if(score(after)>score(before)){
+         c.selected=previous;c.ref=before.ref;c.task=before.task
+         compareCast(p)
+         p.directorResult='重做版问题较多，已恢复原版，请核对第 '+(i+1)+' 段'
+       }else p.directorResult+='，已选用第 '+(i+1)+' 段重做版'
+       p.redoUsed.decided=true
+     }
+     if(p.auto&&p.clips.every((_,i)=>!selected(i).warning))deliver(p)
+   }catch{
+     p.auto=false
+     p.directorResult='全片对照未完成，已保留素材，可重新检查或手动预览后交付'
+   }finally{pending.delete(p.id);stages.delete(p.id);save()}
  }
  function deliver(p){
    compareCast(p)
@@ -718,7 +770,10 @@ export function createDrama(c){
      await inspect(p,g,clip,v)
      clip.status='已完成'
      compareCast(p)
-     if(p.auto&&p.clips.every(x=>x.status==='已完成')&&p.clips.every(x=>!x.versions[x.selected].warning))deliver(p)
+     if(p.auto&&p.clips.every(x=>x.status==='已完成')){
+       if(p.director)await finishReview(p)
+       else if(p.clips.every(x=>!x.versions[x.selected].warning))deliver(p)
+     }
    }catch(e){
      if(partial){try{rmSync(partial,{force:true})}catch{}}
      clip.issue=msg(e)
@@ -1039,6 +1094,8 @@ export function createDrama(c){
       p.musicLevel=b.musicLevel??'match'
       check(['match','strong','soft'].includes(p.musicLevel),'请选择背景音乐强度')
       p.speechFlow=p.quality&&p.kind==='video'
+      p.keepEffects=p.speechFlow&&b.keepEffects===true
+      p.director=p.speechFlow&&p.visualCheck&&b.director===true
       // The video-transfer form explicitly sends smartTransfer even when minimal edits are off.
       if(p.speechFlow&&typeof b.smartTransfer==='boolean')p.autoTransfer=true
       if(p.speechFlow&&(b.smartTransfer===true||b.sourceCast===true)){
@@ -1244,6 +1301,9 @@ export function createDrama(c){
       check(b.confirmed===true&&p.quality&&p.phase==='待审稿'&&p.clips?.length&&p.clips.every(x=>x.status==='待生成'&&!x.versions.length),'请在首次生成前确认文案')
       const draft=approvedCopy(p,b.lines,b.cap)
       enforceSolo(p,draft)
+      const priorLines=p.plan.groups.flatMap(g=>g.shots.filter(s=>s.text).map(s=>s.text))
+      p.confirmedEdits=b.lines.map(s=>s.trim()).filter((s,i)=>s!==priorLines[i]||p.confirmedEdits?.includes(s))
+      p.redoSeconds=p.director&&b.allowOneRedo===true&&['la','h3'].includes(p.provider)?Math.min(15,Math.max(...draft.groups.map(g=>g.seconds))):0
       p.plan=draft;p.auto=false
       if(p.kind==='video')p.autoTransfer=true
       queue(p,async()=>{
@@ -1302,7 +1362,7 @@ export function createDrama(c){
       const checked=validate(p,draft,true);prepare(p,checked.groups[i])
       const hash=await audit(p,checked,{...p,checkProductBeforeSubmit:true},requestHash,b.approval)
       check(!uncertain(p)&&!p.clips.some(stoppedHD)&&['已完成','失败','待核对'].includes(x.status),'分段状态已变化，请刷新')
-      p.plan=checked;p.reviewHash=hash;p.auto=false;delete p.copyRun;enqueue(p,[i])
+      p.plan=checked;p.reviewHash=hash;p.auto=false;delete p.copyRun;delete p.directorResult;enqueue(p,[i])
     }else if(op==='resumeEnhance'&&x?.enhance&&stoppedHD(x)&&!busy.has(x)){
       const job=x.enhance
       if(x.status==='增强结果未知'&&b.task){
@@ -1344,12 +1404,17 @@ export function createDrama(c){
       queue(p,async()=>{await inspect(p,p.plan.groups[i],x,x.versions[x.selected]);x.status='已完成';x.issue='';compareCast(p)})
     }else if(op==='select'&&Number.isInteger(b.version)&&x?.versions[b.version]&&['已完成','待核对','失败'].includes(x.status)){
       const custom=(b.accept||b.subtitleOnly)&&b.texts!=null?subtitleRows(x.versions[b.version].rows,b.texts):null
+      if(!b.subtitleOnly&&!b.accept&&x.selected!==b.version)x.userChoice=x.versions[b.version].id
+      if(x.selected!==b.version)delete p.directorResult
       x.selected=b.version;p.delivery=null;p.auto=false
       const v=x.versions[x.selected]
       if(b.accept||b.subtitleOnly)chooseSubtitle(v,b,custom)
       p.plan.groups[i]=structuredClone(v.group);x.ref=v.ref;x.task=v.task;x.issue=''
       p.plan=validate(p,p.plan,true)
       x.status=v.rows?'已完成':'待核对';p.phase='分段生成';compareCast(p)
+    }else if(op==='recheckDirector'&&p.director&&p.phase==='分段生成'&&p.clips.every(c=>c.status==='已完成')){
+      p.auto=false
+      await finishReview(p)
     }else if(op==='deliver'&&!['合成中','等待轻剪','已交付'].includes(p.phase)&&p.clips.every(x=>x.status==='已完成'))deliver(p)
     else throw Error('当前状态不允许此操作')
     p.timing??={steps:[],partial:true}

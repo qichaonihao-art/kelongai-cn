@@ -1,6 +1,7 @@
 // Use wall time across queues, manual reviews, restarts and editor handoffs.
 export function stepFor(p,stage){
  const phase=p.phase
+ if(phase==='分段生成'&&stage==='对照原片检查全片衔接')return stage
  if(phase==='分析中')return stage||'等待分析'
  if(phase==='待审稿')return stage||'等待审稿'
  if(phase==='合成中'||phase==='合成失败')return '轻剪合成'

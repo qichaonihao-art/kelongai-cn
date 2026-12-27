@@ -721,3 +721,36 @@ test('非精简模式也检查商品，误放行后自动重转，保留开场�
  assert.equal(next.plan.groups[3].shots[0].text,bad[3])
  assert.equal(posts,0)
 })
+
+test('只审文案授权一次局部返工，保留原版并复核新版本，干净段不重生成',async t=>{
+ const {execFileSync}=await import('node:child_process')
+ const media=execFileSync('ffmpeg',['-loglevel','error','-f','lavfi','-i','color=blue:s=180x320:d=4','-c:v','libx264','-f','mp4','-movflags','frag_keyframe+empty_moov','pipe:1'])
+ let directs=0
+ const posts=[]
+ const a=setup(t,{
+   analyze:async()=>({duration:16,rows:['三羊开泰摆台','摆在桌上','新年快乐','阖家幸福'].map((text,i)=>({text,start:i*4,end:i*4+3,speakerId:0}))}),
+   effects:async()=>[{style:'烟花',position:'顶部',start:0,end:4}],
+   checkFrames:async(p,g)=>g===p.plan.groups[1]&&directs===0?'商品变形':'',
+   direct:async()=>[[],directs++?[]:[{kind:'product',reason:'商品变形'}],[],[]],
+   review:async prompt=>prompt.startsWith('商品转移独立复核')?{ok:true,targetQuote:'三羊开泰摆台',edits:[]}:({results:[1,2,3,4].map(segment=>({segment,ok:true}))}),
+   submit:async(p,g,ref)=>{posts.push(ref.prompt);return String(posts.length)},poll:async()=>({url:'test'}),
+   download:async(url,path)=>writeFileSync(path,media),
+   captions:async id=>{
+     const p=await a.state(),i=p.clips.findIndex(c=>c.versions.some(v=>v.id===id))
+     return [{text:p.rows[i].text,start:.1,end:3.6}]
+   }
+ })
+ const source=(await a.call('upload?ext=mp4',Buffer.from('1234ftyp0000'))).id
+ await a.create('a','h3',{source,product:'三羊开泰摆台',kind:'video',quality:true,visualCheck:true,director:true,keepEffects:true,res:'1080p',auto:false})
+ const p=await a.state()
+ assert.ok((await a.call('approveCopy',{id:p.id,rev:p.rev,lines:p.rows.map(r=>r.text),confirmed:true,cap:16,allowOneRedo:true})).ok)
+ for(let n=0;n<200;n++){await a.tick();await new Promise(r=>setTimeout(r,15));if((await a.state()).phase==='等待轻剪')break}
+ const done=await a.state()
+ assert.equal(done.phase,'等待轻剪',JSON.stringify([done.error,done.directorResult,done.clips.map(c=>[c.status,c.issue])]))
+ assert.equal(posts.length,5)
+ assert.match(posts[0],/无字烟花/)
+ assert.match(posts[4],/本次修正/)
+ assert.deepEqual(done.clips.map(c=>c.versions.length),[1,2,1,1])
+ assert.equal(done.clips[1].selected,1)
+ assert.equal(directs,2)
+})

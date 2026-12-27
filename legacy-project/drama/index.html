@@ -298,10 +298,16 @@ dialog.ledger{width:min(96vw,1040px);max-height:88dvh;padding:clamp(14px,3vw,28p
 <label id=artBox><input type=checkbox id=art><span id=artText></span></label>
 <label for=provider>视频模型与规格</label><div class=specs><select id=provider onchange="resolutionHint(true)"><option value=la selected>万相 3.0 · LA（480P 增强）</option><option value=h3>MiniMax H3 · 普通版</option><option value=relay>第三方万相 3.0</option><option value=wan>官方万相 3.0</option><option value=seed>Seedance 2.5</option></select><select id=ratio aria-label="画面比例"><option>9:16</option><option>16:9</option></select><select id=res aria-label="生成分辨率" onchange="resolutionHint()"><option value=480p selected>480P → 增强至 1080P</option><option value=720p>720P 直出</option><option value=1080p>1080P 直出</option><option value=768p disabled hidden>768P 直出</option></select></div>
 <small id=resolutionHint></small>
+<div id=referenceStyle>
+<label for=effectMode>原片装饰效果</label>
+<select id=effectMode><option value=clean>干净画面 · 去除贴纸和特效</option><option value=keep>保留氛围 · 还原无字贴纸和光效</option></select>
+<small>两种模式都排除原片字幕、标题和水印。保留氛围时按原片时间和位置重新生成装饰，另计视觉分析费，无法分离的带字效果不保留。</small>
+</div>
 <label for=bgm>背景音乐</label><select id=bgm onchange="toggle()"><option value=source>沿用原片配乐</option><option value=none>无配乐</option><option value=custom>自选音乐</option></select><div id=musicSettings><label for=musicLevel>配乐强度</label><select id=musicLevel><option value=match>跟随原片</option><option value=strong>稍强（+3 dB）</option><option value=soft>稍弱（−3 dB）</option></select><small>新版轻剪会平滑调整持续偏轻的配乐，保留自然起伏。缺少原片响度时使用均衡音量。</small></div><input id=music type=file aria-label="自选音乐" accept=".wav,.mp3,.m4a" style="display:none">
 <label><input type=checkbox id=sub checked>按实说内容生成字幕，自动校正常见错字，存疑时提醒试听</label>
-<label><input type=checkbox id=visualCheck checked>生成后抽检画面 <small>H3 加查首帧闪图和顶部字幕。每段抽取 6 帧检查商品遮挡、涂抹和字幕残留，另计视觉模型费用</small></label>
+<label><input type=checkbox id=visualCheck onchange="updateMode()" checked>生成后抽检画面 <small>H3 加查首帧闪图和顶部字幕。每段抽取 6 帧检查商品遮挡、涂抹和字幕残留，另计视觉模型费用</small></label>
 <small id=visualNote>抽查首、中、尾画面和商品图，提示界面残留、商品或场景异常。不会自动重做。</small>
+<label id=directorOption><input type=checkbox id=director checked>交付前对照原片检查全片 <small>按段对比人物、商品、字幕残留及镜头衔接，另计视觉核对费。需开启画面抽检。</small></label>
 <h3>自动制作</h3>
 <label><input type=checkbox id=auto onchange="toggle()">跳过文案确认，检查通过后直接生成（会产生视频费用）</label>
 <div id=budget hidden><small id=estimate></small><label for=limit>全自动上限（含辅助画面，额外最多30%）</label><input type=number id=limit min=4 max=360 value=120></div>
@@ -338,7 +344,7 @@ dialog.ledger{width:min(96vw,1040px);max-height:88dvh;padding:clamp(14px,3vw,28p
 
 const $=id=>document.getElementById(id),value=id=>$(id).value.trim(),esc=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 let dirty=false,changed=new Set()
-$('detail').oninput=e=>{if($('advancedReview')&&!/^t\d+-\d+$/.test(e.target.id))$('advancedReview').dataset.modified='1';reviewChanged();dirty=true;changed.add(e.target.closest('#voiceReview')?-1:Number(e.target.id.slice(1).split('-')[0]));rememberReview()}
+$('detail').oninput=e=>{if(e.target.id==='allowOneRedo')return;if($('advancedReview')&&!/^t\d+-\d+$/.test(e.target.id))$('advancedReview').dataset.modified='1';reviewChanged();dirty=true;changed.add(e.target.closest('#voiceReview')?-1:Number(e.target.id.slice(1).split('-')[0]));rememberReview()}
 
 let token=localStorage.dramaDevice||'',list=[],current='',libraryId='',actors=[],sending=false,p,urls=[]
 const selected=new WeakMap(),uploaded=new WeakMap(),pool=new Map()
@@ -786,6 +792,8 @@ function jobAction(event){
  $('library').value=x.id;reuse(x.id)
  for(const k of ['kind','provider','ratio','res','bgm','musicLevel','roomMode','defaultVoice'])if(x[k])$(k).value=x[k]
  $('text').value=x.kind==='text'?x.rows.map(r=>r.text).join('\n'):x.idea||''
+ $('effectMode').value=x.keepEffects?'keep':'clean'
+ $('director').checked=x.director!==false
  $('auto').checked=false;$('soloTalk').checked=!!x.solo
  for(const k of ['sub','visualCheck','repair','art'])$(k).checked=!!x[k]
  if(x.source){
@@ -1084,6 +1092,9 @@ function drawRoom(i){
 function updateMode(){
  sceneOptions()
  const v=value('kind')
+ $('referenceStyle').hidden=v!=='video'
+ $('directorOption').hidden=v!=='video'
+ $('director').disabled=!$('visualCheck').checked
  $('text').required=v!=='video'
  $('text').placeholder=v==='idea'?'人物关系、开场冲突、想表达的利益点和结尾':'按原片顺序粘贴逐字稿，每句一行'
  $('hint').textContent=v==='video'?'MP4 或 MOV，最长 3 分钟，最大 180 MB':v==='idea'?'可补充建议时长和拍摄场景。':'保留原句顺序，优先替换与商品有关的内容。'
@@ -1478,6 +1489,8 @@ $('newForm').onsubmit=e=>{e.preventDefault();if(!token)return bind()
  b.defaultVoice=b.kind==='video'?value('defaultVoice'):'free'
  b.soloTalk=b.kind==='video'&&$('soloTalk').checked
  b.voiceConsent=$('voiceConsent').checked
+ b.keepEffects=b.kind==='video'&&value('effectMode')==='keep'
+ b.director=b.kind==='video'&&b.visualCheck&&$('director').checked
  b.smartTransfer=b.kind==='video'&&$('smartCopy').checked
  b.sourceCast=b.kind==='video'&&value('lookMode')==='source'
  b.portraitConsent=b.sourceCast&&b.voiceConsent
@@ -1754,7 +1767,8 @@ function copyDesk(){
  (p.productCheck?.failed||p.smartTransfer&&!p.productCheck&&!p.plan.patches?.length?'<p class=warn>'+esc(p.productCheck?.reason||'商品转移尚未核实，可能仍是原片台词。请先重新转移商品文案。')+'</p>':'')+
  (p.productChanges?.length?'<details><summary>已修正 '+p.productChanges.length+' 处商品文案，查看对照</summary>'+p.productChanges.map(x=>'<p>'+esc(x.before)+' → '+esc(x.after)+'</p>').join('')+'</details>':'')+
  (notes.length?'<p class=warn>'+esc(notes.join(' / '))+'</p>':'')+rows.join('')+
- '<button class=blue onclick="approveCopy()">确认文案并生成整片</button><p>提交前显示预计费用。遇到无法确定的问题会暂停，不自动重做收费视频。</p></div>'
+ (p.director&&['la','h3'].includes(p.provider)&&!p.redoUsed?'<label><input type=checkbox id=allowOneRedo>两次画面检查确认同类问题时，允许自动重做一段（最多 15 秒，另计费，保留原版）</label>':'')+
+ '<button class=blue onclick="approveCopy()">确认文案并生成整片</button><p>提交前显示预计费用。未授权不会自动重做收费视频。</p></div>'
 }
 // Both views share the original input nodes, including draft recovery and undo.
 function switchReview(){
@@ -1782,8 +1796,10 @@ function approveCopy(){
    const repairScenes=!!p.cleanFrames&&p.rooms?.some(r=>!r.skip&&!r.cleanup&&(!r.image||r.image!==r.audited))
    const repairs=repairScenes?'必要时修复未通过检查的场景，约 ¥0.18/张，全项目最多自动处理 5 张。':''
    const price=['la','h3'].includes(p.provider)?cost(quote.seconds,p.provider,p.res):'按所选模型计费。'
-   if(!confirm(materialSummary(p.plan.groups)+'成片预计 '+quote.duration+' 秒，计费生成 '+quote.seconds+' 秒。'+price+repairs+'\n将发送所需素材给所选服务商。自动修正画面并复核，检查通过后生成并交付轻剪。文字与视觉核对另计，画面抽检失败、语音识别暂时异常各最多补查一次，可能产生识别费用。确认提交？'))throw Error('已取消，文案修改已保留')
-   return api('approveCopy',{...body,confirmed:true,repairScenes,cap:quote.seconds})
+   const allowOneRedo=!!(p.director&&$('allowOneRedo')?.checked)
+   const extra=allowOneRedo?'允许额外生成一段，最多 15 秒。'+cost(15,p.provider,p.res)+'可能另计增强、复查费用。':''
+   if(!confirm(extra+materialSummary(p.plan.groups)+'成片预计 '+quote.duration+' 秒，计费生成 '+quote.seconds+' 秒。'+price+repairs+'\n将发送所需素材给所选服务商。自动修正画面并复核，检查通过后生成并交付轻剪。文字与视觉核对另计，画面抽检失败、语音识别暂时异常各最多补查一次，可能产生识别费用。确认提交？'))throw Error('已取消，文案修改已保留')
+   return api('approveCopy',{...body,confirmed:true,repairScenes,allowOneRedo,cap:quote.seconds})
  })
 }
 function draw(poll=false){
@@ -1798,6 +1814,13 @@ function draw(poll=false){
  $('linkPreview').querySelector('video')?.pause()
  const clean=p.clips?.every(x=>x.status==='待生成')
  let html='<section><h3>'+esc(p.product)+'<time>'+new Date(p.created).toLocaleString()+'</time></h3><p>'+esc(p.tip)+'</p><div class=warn>'+esc(p.error)+'</div>'
+ if(p.kind==='video'&&p.plan){
+   const styles=[...new Set((p.effects||[]).map(e=>e.style))]
+   html+='<p>原片装饰 · '+esc(p.keepEffects?(p.effectError||styles.join('、')||'未发现可保留的无字装饰'):'干净画面')+'　原片字幕不沿用</p>'
+   if(p.lessons)html+='<p>已参考同款已交付项目的 '+p.lessons.lines.length+' 句人工修订和 '+p.lessons.actions.length+' 条镜头选择</p>'
+   if(p.directorResult)html+='<p>'+esc(p.directorResult)+'</p>'
+   if(p.director&&!p.working&&p.phase==='分段生成'&&p.clips?.every(c=>c.status==='已完成'))html+=btn('重新对照全片（另计视觉费）',"if(confirm('只重新检查，不生成视频。继续吗？'))send('recheckDirector')")
+ }
  if(p.phase==='分析中')html+='<p>正在分析参考内容并规划分镜，可稍后回到此项目。</p>'
  if(p.phase==='分析中断')html+=btn(p.planError?'重新生成分镜':'重新分析','send(\'retryAnalysis\',{},true)')
  if(p.working&&p.phase==='待审稿')html+='<p>正在处理，请稍候。完成后会自动更新。</p>'

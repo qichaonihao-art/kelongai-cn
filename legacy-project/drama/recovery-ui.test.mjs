@@ -219,3 +219,18 @@ test('简洁审稿和高级分镜共享同一个台词输入框，切换不丢�
  assert.equal(calls[1][1].lines[0],field.value)
  assert.equal(calls[1][1].cap,8)
 })
+
+test('局部返工必须主动勾选，勾选不触发高级编辑，也不改动台词',async()=>{
+ const nodes={detail:{},allowOneRedo:{checked:true},advancedReview:{dataset:{}},copyDesk:{querySelectorAll:()=>[]}}
+ const ctx={$:id=>nodes[id],p:{id:'p',rev:3,director:true,provider:'h3',plan:{groups:[]}},sending:false,
+   cost:()=>'',materialSummary:()=>'',confirm:text=>text.includes('额外生成一段')}
+ ctx.api=async(op,b)=>{if(op==='approveCopy')ctx.body=b;return {duration:10,seconds:10}}
+ ctx.run=fn=>ctx.pending=fn()
+ vm.runInNewContext(section("$('detail').oninput=",'let token=')+section('function approveCopy()', 'function draw(poll'),ctx)
+ nodes.detail.oninput({target:{id:'allowOneRedo'}})
+ assert.equal(nodes.advancedReview.dataset.modified,undefined)
+ ctx.approveCopy();await ctx.pending
+ assert.equal(ctx.body.allowOneRedo,true)
+ assert.doesNotMatch(html.match(/<input [^>]*id=allowOneRedo[^>]*>/)[0],/checked/)
+ assert.match(html,/value=clean>干净画面.*value=keep>保留氛围/)
+})
