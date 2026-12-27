@@ -7,7 +7,7 @@ import {secondLook,mergeRoles,enforceSolo,speaking} from './speaker-review.mjs'
 import {mixFor} from './music.mjs'
 import {dramaTransfer} from './transfer.mjs'
 import {expandLines} from './line-order.mjs'
-import {catalog,frames,cleanPrompt,still} from './scenes.mjs'
+import {catalog,sceneCandidates,frames,cleanPrompt,still} from './scenes.mjs'
 import {identity,fitSpeech,lipFixes} from './continuity.mjs'
 import {deviation} from './voice-check.mjs'
 import {reviewEdits,signature,suggestEdits} from './consistency.mjs'
@@ -157,6 +157,12 @@ export function createDrama(c){
      if(r.cleanup)return cleanRoom(p,r)
      if(r.pendingImage)throw Error('请检查场景或换图')
      reserve()
+     if(!r.times?.length){
+       r.times=sceneCandidates(p,r)
+       if(!r.times.length)throw Error('缺少该场景的原片时间，请点「从原片取图」指定秒数')
+       r.estimatedTimes=true
+       if(p.phase==='分析中'){p.auto=false;p.roomReview=true}
+     }
      let fallback,failed=false
      for(const time of r.times){
        const [id]=await (ops.frames||frames)(p.source,[time],path).catch(()=>[])
@@ -174,7 +180,7 @@ export function createDrama(c){
        delete r.warning;delete r.error;delete r.pendingImage
        return
      }
-     if(!fallback)throw Error(failed?'场景检查未完成，请重试选帧或换图':'没有可用截图，请换图或仅用描述')
+     if(!fallback)throw Error(failed?'场景检查未完成，请重试选帧或换图':'原片取图失败，请点「从原片取图」换个时间，或上传场景照片')
      const {id,time,reason}=fallback
      db.files[id]={owner:p.owner}
      Object.assign(r,{pendingImage:id,frameAt:time,warning:'已拦截：'+reason,message:'原片截图未用于生成'})
@@ -483,7 +489,7 @@ export function createDrama(c){
    check(p.res!=='480p'||c.mock||c.keys?.mediakitApiKey,'缺少 MediaKit 增强配置，尚未生成')
    if(p.roomMode)for(const i of indices){
      const r=p.rooms.find(r=>r.id===p.plan.groups[i].room)
-     check(r&&(r.image||r.skip),'请先处理第'+(i+1)+'段的场景图')
+     check(r&&(r.image||r.skip),'第'+(i+1)+'段「'+(r?.name||'场景')+'」缺少场景图。'+(r?.pendingImage?'请在项目场景库修复或换图':!r?.times?.length?'请在项目场景库点「自动选帧」或「从原片取图」':'请在项目场景库重新检查或手动取图'))
    }
    enforceSolo(p,p.plan)
    if(p.speechFlow){

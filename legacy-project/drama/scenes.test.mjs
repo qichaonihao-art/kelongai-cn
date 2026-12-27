@@ -1,5 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
+import {sceneCandidates} from './scenes.mjs'
 import {createDrama} from './service.mjs'
 import {prepare} from './plan.mjs'
 import {providers} from './providers.mjs'
@@ -128,6 +129,12 @@ test('真实抽帧、五张上限、旧项目复用、按张确认、设备隔�
  assert.equal(draws,17)
  assert.equal(p.rooms[0].frameAt,.9)
  assert.ok(p.rooms.every(r=>r.audited&&r.image===r.audited))
+ mock.plan=async()=>({groups:structuredClone(groups)})
+ mock.checkRoomFrame=async()=>({clean:true})
+ await call('new',{...body,roomMode:'frame'});p=await state()
+ assert.equal(p.rooms.length,1)
+ assert.ok(p.rooms[0].estimatedTimes&&p.rooms[0].image)
+ assert.equal(prepare(p,p.plan.groups[0]).images[1],p.rooms[0].image)
 })
 test('画面检查使用真实抽帧、正确计费分类，拒绝不完整的场景检查结果',async t=>{
  const root=mkdtempSync(join(tmpdir(),'drama-check-'))
@@ -149,4 +156,11 @@ test('画面检查使用真实抽帧、正确计费分类，拒绝不完整的�
  assert.equal(await ops.checkFrames({provider:'h3',productImage:'front.png'},{shots:[]},{seconds:1,id:'part.mp4'}),'中间商品被涂抹')
  assert.equal(usage[0].subType,'drama_visual_check')
  await assert.rejects(ops.checkRoomFrame('front.png'),/场景检查返回异常/)
+})
+test('补选时间只取本场景的原话区间，多场景缺少证据不乱选',()=>{
+ const p={duration:34,rooms:[{},{}],rows:[{start:2,end:8},{start:28,end:32}],cuts:[2.9],plan:{groups:[
+   {room:'A',shots:[{lines:[0]}]},{room:'B',shots:[{lines:[1]}]}]}}
+ const times=sceneCandidates(p,{id:'A'})
+ assert.ok(times.length&&times.every(t=>t>=2&&t<8&&Math.abs(t-2.9)>=.19))
+ assert.deepEqual(sceneCandidates(p,{id:'C'}),[])
 })

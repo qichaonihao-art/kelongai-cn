@@ -1043,12 +1043,13 @@ function roomLibrary(clean){
    const parts=p.plan.groups.flatMap((g,j)=>g.room===r.id?[j+1]:[])
    html+='<div class=roomCard><b>'+esc(r.name)+'</b><small id=roomParts'+i+'>'+(parts.length?'第 '+parts.join('、')+' 段':'未使用')+'</small><div id=roomPic'+i+'></div><small>'+esc(r.message||(r.image?'已就绪':'未生成'))+'</small><p>'+esc(r.description)+'</p>'
    if(r.times.length&&['auto','frame'].includes(p.roomMode))html+='<small>原片参考 · '+r.times.map(t=>Number(t.toFixed(2))+' 秒').join(' / ')+'</small>'
+   if(r.estimatedTimes&&!r.manual&&!r.skip)html+='<small>已根据原片时间补选，请确认地点与分镜一致。</small>'
    if(r.warning)html+='<div class=warn>'+esc(r.warning.replace(/，请局部打码.*|，如需去除可点.*/, '，请修复或换图'))+'</div>'
-  if(r.error)html+='<div class=warn>'+esc(r.error)+'</div>'
+  if(r.error)html+='<div class=warn>'+esc(!r.times.length&&!r.image&&!r.pendingImage&&p.roomMode==='frame'?'缺少场景时间，请点「自动选帧」或手动从原片取图。':r.error)+'</div>'
    if(!locked){
      if(r.image&&r.audited!==r.image)html+='<small>旧场景图需检查通过后才能用于重做。</small>'
      if(r.pendingImage||r.image&&r.audited!==r.image||!r.skip&&!r.image&&p.roomMode==='frame'){
-       if(!r.cleanup)html+=btn('重新检查场景',"send('room',{roomIndex:"+i+",recheck:true},true)")
+       if(!r.cleanup)html+=btn(!r.times.length&&!r.pendingImage&&!r.image?'自动选帧':'重新检查场景',"send('room',{roomIndex:"+i+",recheck:true},true)")
        if(r.cleanup||r.pendingImage||r.image)html+=btn(r.cleanup?'继续查询并复检':'检查并局部修复 · 约 ¥0.18',"send('room',{roomIndex:"+i+",clean:true,confirmed:true},true)")
      }
      if(clean&&p.source)html+=btn('从原片取图','openGrab('+i+')')
