@@ -1,3 +1,4 @@
+import {speechRules} from './speech-flow.mjs'
 // Keep speech on one timeline. Cutaway times use seconds on the planned main timeline.
 import {identity,fitSpeech,budget,scene} from './continuity.mjs'
 const styles={talk:'单人主场景',dialogue:'同场对话',drama:'多人剧情',scenes:'多场景',product:'商品展示',standard:'按原分镜'}
@@ -6,8 +7,8 @@ export function strategyPrompt(p){
  return [
  '先基于人物、画面变化、说话人和动作判断整片类型，新增顶层 strategy 字段，取 talk 单人同场连续讲述（允许短暂插画面）、dialogue 同场对话、drama 多人复杂剧情、scenes 实质性多场景切换、product 纯商品展示。不要因偶尔商品特写误判为换场。另写 reason 一句具体依据。',
  '主线 groups 按完整句、动作结束和自然停顿划分基础段，每段4到15秒、最多4镜。talk 不足15秒的连续句子可合成一镜。系统会按镜头和停顿将相邻主讲段组合到最多'+p.segmentMax+'秒，同场对话至多20秒。不要强行凑满。人物位置、朝向、服装、相机、手和商品状态在段尾和下段开场衔接。多人剧情不拆动作，多场景在换场切开，纯商品依展示动作分段。',
- '仅 talk 发现主讲声音连续但画面短暂离开人物展示商品/环境，单独输出顶层 inserts 数组，例如 [{"at":25,"seconds":5,"action":"玄关桌上商品正面特写，镜头推进"}]。at 为新主线从0开始的秒数，seconds 为2至15整数秒。按原片实际切镜映射，短于2秒不单独生成。严禁自行添加原片没有的插镜，其他类型给空数组。辅助总秒数不超过主线30%，每个镜头按可选秒数安排，优先真实使用环境。所有插镜不得重叠，不得超出主线。',
- '有插镜时主线依然完整拍摄主讲人，原句与台词时长全部保留，不在主线重复安排该特写，不改为旁白；插镜无台词、无口型、不占主线时间。尽量让主线自然停顿的段界落在插镜内。原台词不变，只替换必要商品信息。',
+ ...(p.speechFlow?[speechRules]:['仅 talk 发现主讲声音连续但画面短暂离开人物展示商品/环境，单独输出顶层 inserts 数组，例如 [{"at":25,"seconds":5,"action":"玄关桌上商品正面特写，镜头推进"}]。at 为新主线从0开始的秒数，seconds 为2至15整数秒。按原片实际切镜映射，短于2秒不单独生成。严禁自行添加原片没有的插镜，其他类型给空数组。辅助总秒数不超过主线30%，每个镜头按可选秒数安排，优先真实使用环境。所有插镜不得重叠，不得超出主线。',
+ '有插镜时主线依然完整拍摄主讲人，原句与台词时长全部保留，不在主线重复安排该特写，不改为旁白；插镜无台词、无口型、不占主线时间。尽量让主线自然停顿的段界落在插镜内。原台词不变，只替换必要商品信息。']),
  JSON.stringify({allowedSeconds:p.allowedSeconds,sourceSeconds:p.duration,candidateCuts:p.cuts||[]})].join('\n')
 }
 function boundaryScore(p,g,time,inserts,scale){

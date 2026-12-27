@@ -65,7 +65,9 @@ test('分镜校验失败后仅重跑分镜，旧版本错误草稿也能恢复',
  const a=setup(t,{analyze:async()=>{analysis++;return {rows:['甲','乙','丙','丁'].map(text=>({text}))}},plan:p=>{
    if(++plans===1)return {groups:draft().groups.slice(0,1)}
    assert.match(p.planError,/遗漏/)
-   return draft()
+   const next=draft()
+   next.groups.forEach(({shots:[shot]},i)=>{delete shot.lines;shot.endLine=i})
+   return next
  }})
  const source=(await a.call('upload?ext=mp4',Buffer.from('0000ftypisom'))).id
  await a.create('a','wan',{kind:'video',source,auto:false})
@@ -76,6 +78,9 @@ test('分镜校验失败后仅重跑分镜，旧版本错误草稿也能恢复',
  assert.equal(plans,2);assert.equal(analysis,1)
 })
 test('商品图与学习资料只读一次，错误信息进入修正提示',async t=>{
+ const dir=mkdtempSync(join(tmpdir(),'drama-recovery-'))
+ t.after(()=>rmSync(dir,{recursive:true,force:true}))
+ writeFileSync(join(dir,'test.ppm'),Buffer.concat([Buffer.from('P6 64 64 255\n'),Buffer.alloc(64*64*3,150)]))
  let vision=0,learning=0,plans=0
  t.mock.method(globalThis,'fetch',async(_,o)=>{
    const b=JSON.parse(o.body)
@@ -83,8 +88,8 @@ test('商品图与学习资料只读一次，错误信息进入修正提示',asy
    else if(++plans===2)assert.match(b.messages[0].content,/遗漏/)
    return Response.json({choices:[{message:{content:b.model==='vision'?'摆件':'{}'}}]})
  })
- const ops=providers({keys:{deepseekApiKey:'test',arkApiKey:'test'},vision:'vision',deep:'https://mock.invalid',learn:()=>{learning++;return 'example'}},'',null,()=> 'https://mock.invalid/img')
- const p={actors:[]}
+ const ops=providers({keys:{deepseekApiKey:'test',arkApiKey:'test'},vision:'vision',deep:'https://mock.invalid',learn:()=>{learning++;return 'example'}},dir,id=>join(dir,id),()=>assert.fail('识别商品无需外链'))
+ const p={kind:'video',rows:[{text:'摆件'}],actors:[],productImage:'test.ppm'}
  await ops.plan(p);p.planError='原句有遗漏';await ops.plan(p)
  assert.deepEqual([vision,learning,plans],[1,1,2])
 })

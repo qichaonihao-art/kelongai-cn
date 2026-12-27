@@ -1,3 +1,4 @@
+import {joinDetails} from './speech-flow.mjs'
 // Identity belongs to the speaker. Off-screen is a camera choice.
 export function identity(p,draft){
  const shots=draft.groups.flatMap(g=>g.shots).filter(s=>s.lines?.length)
@@ -15,7 +16,7 @@ export function identity(p,draft){
    if(s.speaker!=='旁白')continue
    const ids=new Set(s.lines.map(i=>p.rows[i]?.unknownSpeaker?null:p.rows[i]?.speakerId))
    const names=owners.get([...ids][0])
-   if(ids.size===1&&names?.size===1&&(p.extract||draft.strategy==='talk')){
+   if(ids.size===1&&names?.size===1&&(p.speechFlow||p.extract||draft.strategy==='talk')){
      s.speaker=[...names][0];s.offscreen=true
    }
  }
@@ -44,6 +45,7 @@ export function context(p,g){
 }
 const length=s=>Array.from(String(s).replace(/[\s\p{P}]/gu,'')).length
 export function fitSpeech(p,draft){
+ joinDetails(p,draft)
  const texts=p.rows.map(x=>x.text)
  for(const x of draft.patches||[])if(texts[x.line])texts[x.line]=texts[x.line].replace(x.from,()=>x.to)
  let offset=0

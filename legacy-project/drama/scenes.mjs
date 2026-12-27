@@ -8,6 +8,7 @@ export function roomPrompt(p){
  if(!p.roomMode)return ''
  return [
   '输出顶层 rooms 数组，按主要场景优先，例如 [{"id":"A","name":"客厅","description":"左窗暖光、右侧屏风、木桌","times":[1.5,9.2]}]。每个 group 和 insert 都填写 room 字段对应 id。同一地点不同机位共用 id，返回原地点必须复用，不得按镜头重复建场景。不同地点不能在同一组。按原片分析提供每个地点1至3个清晰无遮挡的原视频秒数，远离转场，主体全景优先。description 只写环境，不含人和商品。逐镜 action 保留原片机位、镜头运动方向、动作完成点、人物情绪和空间关系。',
+  p.roomMode==='frame'?'场景将直接截图作为视频模型环境参考，不重绘。每个地点必须提供真实的原片秒数 times，先选环境完整、画面清楚、脸和旧商品遮挡少、无界面及字幕的帧，备选尽量分散。':'',
   p.roomMode==='free'?'环境根据新商品和用户要求自由设计，不需要原片时间。':'根据原片实际可见空间布局、光线和家具填写，勿因台词提及某个地点而添加原片没有的空间。'
  ].join('\n')
 }
@@ -32,18 +33,24 @@ export function catalog(p,draft){
  for(const g of entries){
    if(aliases.has(g.room))g.room=aliases.get(g.room)
    if(!rooms.some(r=>r.id===g.room)){
-     if(rooms.length>1||p.roomMode==='auto'&&!rooms[0].times.length)p.roomReview=true
+     if(rooms.length>1||['auto','frame'].includes(p.roomMode)&&!rooms[0].times.length)p.roomReview=true
      g.room=rooms[0].id
    }
  }
  return rooms.filter(r=>!aliases.has(r.id))
+}
+export async function still(source,t,file){
+ if(!Number.isFinite(t)||t<0)throw Error('截图时间不正确')
+ const {stdout}=await exec('ffmpeg',['-nostdin','-v','error','-protocol_whitelist','file,pipe','-threads','1','-filter_threads','1','-ss',String(t),'-i',file(source),'-frames:v','1','-an','-vf',"scale='min(1920,iw)':'min(1920,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",'-q:v','2','-c:v','mjpeg','-f','image2pipe','pipe:1'],{timeout:30000,maxBuffer:5e6,encoding:'buffer'})
+ if(stdout.length<100)throw Error('此处无画面，请另选时间')
+ return stdout
 }
 export async function frames(source,times,file){
  const ids=[]
  for(const t of times){
    const id=randomBytes(16).toString('hex')+'.jpg'
    try{
-     const {stdout}=await exec('ffmpeg',['-nostdin','-v','error','-protocol_whitelist','file,pipe','-threads','1','-filter_threads','1','-ss',String(t),'-i',file(source),'-frames:v','1','-an','-vf','scale=1280:1280:force_original_aspect_ratio=decrease:force_divisible_by=2','-q:v','3','-c:v','mjpeg','-f','image2pipe','pipe:1'],{timeout:30000,maxBuffer:5e6,encoding:'buffer'})
+     const stdout=await still(source,t,file)
      if(stdout.length>100){await writeFile(file(id),stdout,{flag:'wx',mode:0o600});ids.push(id)}
    }catch{await rm(file(id),{force:true}).catch(()=>{})}
  }

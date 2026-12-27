@@ -1,4 +1,6 @@
-import {catalog,frames,cleanPrompt} from './scenes.mjs'
+import {dramaTransfer} from './transfer.mjs'
+import {expandLines} from './line-order.mjs'
+import {catalog,frames,cleanPrompt,still} from './scenes.mjs'
 import {identity,fitSpeech} from './continuity.mjs'
 import {deviation} from './voice-check.mjs'
 import {reviewEdits} from './consistency.mjs'
@@ -42,8 +44,10 @@ export function createDrama(c){
    const disk=statfsSync(root)
    check(disk.bavail*disk.bsize>5*1024**3,'磁盘剩余不足5GB，已暂停新素材写入')
  }
+ const taking=new Set()
  const pins=new Map()
  const path=id=>{check(asset.test(id),'无效文件');return join(root,id)}
+ const transfer=dramaTransfer({db,path,save,disabled:c.mock})
  function publish(id){
    check(c.base?.startsWith('https://'),'缺少 PUBLIC_BASE_URL')
    const pin=uid();pins.set(pin,{id,expires:Date.now()+3600000})
@@ -81,6 +85,18 @@ export function createDrama(c){
    throw Error('图片仍在生成，可稍后继续查询')
  }
  async function makeRoom(p,r){
+   if(p.roomMode==='frame'){
+     reserve()
+     for(const time of r.times){
+       const [id]=await frames(p.source,[time],path).catch(()=>[])
+       if(!id)continue
+       db.files[id]={owner:p.owner}
+       Object.assign(r,{image:id,frameAt:time,generated:false,manual:false,skip:false,message:'原片截图 · '+time+' 秒'})
+       delete r.error
+       return
+     }
+     throw Error('没有可用的原片截图，请点击「从原片取图」或上传替换')
+   }
    const task=r.job??={state:'new'}
    const auto=p.roomMode==='auto'
    if(auto&&!r.times.length)throw Error('没有可靠的原片时间，请上传场景图或改用分镜描述')
@@ -96,7 +112,7 @@ export function createDrama(c){
      for(const ref of task.refs||[])rmSync(path(ref),{force:true})
      delete task.refs
    }
-   r.image=id;r.manual=false;r.generated=true;r.message='已生成';r.skip=false
+   delete r.frameAt;r.image=id;r.manual=false;r.generated=true;r.message='已生成';r.skip=false
    delete r.error
    save()
  }
@@ -119,7 +135,7 @@ export function createDrama(c){
          r.message='已复用同一原片场景';continue
        }
      }
-     if(jobs.length>=5){r.error='超过自动生成上限，请单独确认或上传';continue}
+     if(p.roomMode!=='frame'&&jobs.length>=5){r.error='超过自动生成上限，请单独确认或上传';continue}
      jobs.push(r)
    }
    const total=jobs.length
@@ -167,7 +183,7 @@ export function createDrama(c){
    }
    if(changed)save()
  }
- if(!c.mock)setInterval(()=>{try{expirePreviews();cleanupDelivered()}catch(e){console.warn('剧情预览清理失败',msg(e))}},3600000).unref()
+ if(!c.mock)setInterval(()=>{try{expirePreviews();cleanupDelivered();void transfer.cleanup()}catch(e){console.warn('剧情预览清理失败',msg(e))}},3600000).unref()
  const leases=new Map()
  const stages=new Map()
  function stage(p,label){
@@ -210,6 +226,7 @@ export function createDrama(c){
      // Accept old saved drafts only if valid. A failed retry must not reuse a rejected draft.
      function acceptDraft(draft){
        try{
+         draft=expandLines(p,draft)
          if(p.roomMode&&!p.rooms){
            p.rooms=catalog(p,draft)
            if(p.scene)Object.assign(p.rooms[0],{image:p.scene,manual:true,message:'已指定主场景'})
@@ -297,6 +314,10 @@ export function createDrama(c){
      const r=p.rooms.find(r=>r.id===p.plan.groups[i].room)
      check(r&&(r.image||r.skip),'请先处理第'+(i+1)+'段的场景图')
    }
+   if(p.speechFlow){
+     const names=new Set(p.plan.groups.flatMap(g=>g.shots.filter(s=>s.text).map(s=>s.speaker)))
+     for(const b of p.bindings||[])if(names.has(b.name))check(b.mode!=='pending','请先为'+b.name+'确认音色')
+   }
    const refs=indices.map(i=>prepare(p,p.plan.groups[i]))
    indices.forEach((i,j)=>Object.assign(p.clips[i],{status:'排队',retries:0,retryAt:0,lookupAt:0,attempt:uid(),ref:refs[j],task:'',issue:''}))
    p.phase='分段生成';p.delivery=null;save()
@@ -349,6 +370,7 @@ export function createDrama(c){
      const v=clip.versions[clip.selected]
      check(p.res!=='480p'||v?.enhanced===true,'必须先完成 1080P 增强')
      check(v&&Array.isArray(v.rows)&&(!v.warning||v.accepted),'请检查各段台词与版本')
+     if(v.enhanced)transfer.warm(v.id)
      return {id:v.id,rows:v.customRows||v.rows,edits:!v.customRows&&v.applyEdits?v.edits:[],seconds:v.seconds}
    })
    const count=p.plan.layout?.mainCount??parts.length
@@ -446,6 +468,7 @@ export function createDrama(c){
      const source=clip.enhance?.source
      if(enhanced){v.enhanced=true;v.enhanceTask=clip.enhance.task;delete clip.enhance}
      clip.selected=clip.versions.push(v)-1;clip.status='核对中';save()
+     if(v.enhanced)transfer.warm(id)
      if(source){try{rmSync(path(source),{force:true})}catch{}}
      await inspect(p,g,clip,v)
      clip.status='已完成'
@@ -623,6 +646,12 @@ export function createDrama(c){
       check(owns(owner,id),'素材不可用')
       return await poster(id,res)
     }
+    if(op==='fast'&&req.method==='GET'){
+      const id=url.searchParams.get('id')
+      check(owns(owner,id),'文件不可用')
+      const enhanced=list.some(p=>p.clips?.some(x=>x.versions?.some(v=>v.id===id&&v.enhanced===true)))
+      return json(enhanced?await transfer.link(id):{})
+    }
     if(op==='file'){const id=url.searchParams.get('id');check(owns(owner,id),'文件不可用');return preview(res,id)}
     if(op==='list')return json(list.map(p=>({...p,dramaVoices:undefined,enrolling:undefined,serverNow:Date.now(),currentStep:stepFor(p,stages.get(p.id)),stage:stages.get(p.id),working:pending.has(p.id),delivery:p.delivery?{state:p.delivery.state,result:p.delivery.result}:null})))
     check(req.method==='POST','不支持的请求')
@@ -730,15 +759,16 @@ export function createDrama(c){
       }
       const p={visualCheck:b.quality===true&&b.visualCheck===true,quality:b.quality===true,repair:b.quality===true&&b.repair===true,owner,id:uid(),actors,views,rev:0,rows:[],created:Date.now(),timing:{steps:[]}}
       for(const key of ['product','category','productImage','facts','tip','kind','scene','bgm','provider','ratio','res'])p[key]=String(b[key]||'')
-      if(p.kind==='video'&&p.quality&&['auto','manual','free'].includes(b.roomMode)){
+      if(p.kind==='video'&&p.quality&&['frame','auto','manual','free'].includes(b.roomMode)){
         p.roomMode=b.roomMode
         if(p.roomMode==='free')p.scene=''
         if(p.roomMode==='manual')check(p.scene,'请上传指定的主场景图片')
       }
+      p.speechFlow=p.quality&&p.kind==='video'
       p.defaultVoice=!actors.length&&b.defaultVoice==='source'?'source':'free'
       p.extract=p.defaultVoice==='source'||actors.some(a=>a.voiceMode==='source')
       if(p.provider==='la'&&!c.mock){
-        const plannedImages=1+Object.keys(views).length+actors.length+Number(Boolean(p.scene||['auto','free'].includes(p.roomMode)))
+        const plannedImages=1+Object.keys(views).length+actors.length+Number(Boolean(p.scene||['frame','auto','free'].includes(p.roomMode)))
         const plannedAudios=Number(Boolean(p.extract||actors.some(a=>a.voice)))
         const fields=await ops.la.ready({ratio:p.ratio,images:plannedImages,audios:plannedAudios})
         if(p.kind==='video'){
@@ -792,18 +822,31 @@ export function createDrama(c){
     if((op==='bind'||op==='confirmFailed')&&x&&recover(p,x)){
       save();throw Error('已找到原任务，正在查询，请刷新')
     }
+    if(op==='still'){
+      check(p.kind==='video'&&p.source&&p.rooms&&p.phase==='待审稿'&&p.clips.every(c=>c.status==='待生成'),'请在生成视频前选择原片截图')
+      check(Number.isFinite(b.time)&&b.time>=0&&b.time<p.duration,'截图时间超出原片')
+      check(!taking.has(owner)&&taking.size<2,'正在截图，请稍后再试')
+      taking.add(owner)
+      try{
+        const jpg=await still(p.source,b.time,path).catch(()=>null)
+        check(jpg,'无法读取此帧，请更换时间')
+        res.writeHead(200,{'Content-Type':'image/jpeg','Cache-Control':'private,no-store'})
+        return res.end(jpg)
+      }finally{taking.delete(owner)}
+    }
     if(op==='room'){
       const r=Number.isInteger(b.roomIndex)&&p.rooms?.[b.roomIndex]
       check(r&&p.clips?.every(c=>c.status==='待生成')&&p.phase==='待审稿','请在视频生成前处理场景')
       if(b.file){
         check(owns(owner,b.file)&&/\.(jpg|webp|png)$/.test(b.file),'请上传本设备的场景图片')
-        Object.assign(r,{image:b.file,manual:true,generated:false,message:'手动替换',skip:false})
+        const direct=Number.isFinite(b.frameAt)&&b.frameAt>=0&&b.frameAt<p.duration
+        Object.assign(r,{image:b.file,manual:true,generated:false,frameAt:direct?b.frameAt:null,message:direct?'原片截图 · '+b.frameAt+' 秒'+(b.masked?' · 已打码':''):'手动替换',skip:false})
         delete r.error
       }else if(b.skip===true){
-        delete r.image;delete r.error
+        delete r.image;delete r.error;delete r.frameAt
         Object.assign(r,{manual:false,generated:false,skip:true,message:'仅按分镜描述'})
       }else{
-        check(p.roomMode!=='manual','手动模式请上传图片')
+        check(['auto','free'].includes(p.roomMode),'请从原片取图或上传替换')
         check(p.roomMode!=='auto'||r.times.length,'请上传该地点的参考图')
         if(b.resume)check(r.job?.remote&&!r.job.id,'无可恢复的场景任务')
         else{check(b.confirmed===true,'请确认单张生成费用');delete r.job}
@@ -828,6 +871,10 @@ export function createDrama(c){
         bindings=await revisedVoices(p,b.bindings,measure)
         check(rev===p.rev&&!reviewing.has(p.id)&&!pending.has(p.id),'项目已更新，请刷新')
         for(const [i,g] of draft.groups.entries())if(p.clips[i].status==='待生成')prepare({...p,bindings},g)
+      }
+      if(p.speechFlow&&bindings)for(const [j,old] of p.bindings.entries()){
+        if(old.voice===bindings[j].voice&&old.mode===bindings[j].mode)continue
+        check(!p.plan.groups.some((g,k)=>p.clips[k].status!=='待生成'&&g.shots.some(s=>s.text&&s.speaker===old.name)),old.name+'已有生成段，不能中途更换参考音色')
       }
       const hash=await audit(p,draft)
       if(bindings)p.bindings=bindings

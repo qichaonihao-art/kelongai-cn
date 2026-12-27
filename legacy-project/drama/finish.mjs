@@ -1,3 +1,4 @@
+import {checkPauses} from './speech-flow.mjs'
 import {deviation} from './voice-check.mjs'
 
 // Keep recognition, approved dialogue and explicitly edited subtitles separate.
@@ -19,6 +20,7 @@ function rate(v){
 }
 export function compareCast(p){
  if(!p.quality)return
+ checkPauses(p)
  const first=new Map(),prev=new Map()
  for(const [i,x] of p.clips.entries()){
    const v=x.versions[x.selected]

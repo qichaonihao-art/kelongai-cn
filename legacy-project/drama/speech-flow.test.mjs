@@ -1,0 +1,76 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {arrange} from './strategy.mjs'
+import {prepare,validate,instructions} from './plan.mjs'
+import {matchVoices} from './voices.mjs'
+import {checkPauses} from './speech-flow.mjs'
+import {inspectSpeech} from './captions.mjs'
+
+function project(ids){
+ return {speechFlow:true,quality:true,kind:'video',adaptive:true,segmentMax:30,extract:true,defaultVoice:'free',
+   actors:['A','B'].map(name=>({name,image:name+'.jpg',voiceMode:'source'})),
+   rows:ids.map((speakerId,i)=>({speakerId,start:i*3,end:i*3+2.9,text:'这是第'+i+'句话'})),
+   samples:[...new Set(ids)].map(speakerId=>({speakerId,voice:speakerId+'.wav',length:3}))}
+}
+const shot=(speaker,i)=>({speaker,seconds:3,lines:[i],action:'自然讲话'})
+const group=shots=>({shots,seconds:shots.reduce((t,s)=>t+s.seconds,0),start:'站立',end:'微笑'})
+function plan(p,groups){
+ p.plan=validate(p,arrange(p,{strategy:'scenes',groups}))
+ p.bindings=matchVoices(p)
+ return p.plan.groups
+}
+test('单人跨场景与多人同框仍锁定原声，独立旁白单独绑定，重做不读取成片',()=>{
+ const p=project(['a','b','a','n'])
+ const [one,two]=plan(p,[group([shot('A',0),shot('B',1)]),group([shot('旁白',2),shot('旁白',3)])])
+ assert.equal(two.shots[0].speaker,'A')
+ assert.ok(two.shots[0].offscreen)
+ assert.equal(two.shots[1].speaker,'旁白')
+ p.clips=[{versions:[{id:'previous.mp4'}]}]
+ for(const g of [one,two,one,two])assert.deepEqual(prepare(p,g).audio,g===one?['a.wav','b.wav']:['a.wav','n.wav'])
+ p.bindings[0].voice='previous.mp4'
+ assert.throws(()=>prepare(p,one),/原片声音缺失/)
+})
+test('中途特写共同计时，保留原片有意停顿',()=>{
+ for(const pause of [false,true]){
+   const p=project(['a','a'])
+   if(pause)p.rows[1].start+=2
+   const [g]=plan(p,[group([shot('A',0),{action:'摆台特写',seconds:2,lines:[]},shot('A',1)])])
+   assert.equal(g.shots.length,pause?3:2)
+   assert.equal(p.plan.billable,8)
+   assert.match(prepare(p,g).prompt,/摆台特写/)
+   assert.equal(prepare(p,g).prompt.includes('无台词'),pause)
+   assert.doesNotMatch(instructions(p),/单独输出顶层 inserts/)
+ }
+})
+test('跨段和段内断声标出秒数，重复核验不重复提示',()=>{
+ const p=project(['a','a','a','a'])
+ const gs=plan(p,[group([shot('A',0),shot('A',1)]),group([shot('A',2),shot('A',3)])])
+ p.clips=gs.map(group=>({selected:0,status:'已完成',versions:[{seconds:6,group,rows:[{start:1,end:2},{start:4,end:5}]}]}))
+ const v=p.clips[1].versions[0]
+ checkPauses(p);checkPauses(p)
+ assert.match(v.warning,/接上段停了2.0秒/)
+ assert.equal(v.warning.split('段内').length,2)
+})
+test('同音词严格对照审定稿，只动字幕，不掩盖实说缺字',async()=>{
+ const p={speechFlow:true,sub:true},g={shots:[{text:'2027丁未羊年，三羊开泰'}]}
+ const v={rows:[{text:'2027定位羊年'},{text:'三阳开泰'}]}
+ await inspectSpeech(p,g,v,{})
+ assert.equal(v.edits.length,2);assert.equal(v.warning,'');assert.ok(v.applyEdits)
+ assert.equal(v.rows[0].text,'2027定位羊年')
+ v.rows[1].text='三阳开'
+ await inspectSpeech(p,g,v,{})
+ assert.match(v.warning,/差异/)
+})
+test('独立特写并回同场景，异地特写不强并，改名不能丢失绑定',()=>{
+ for(const room of ['bed','desk']){
+   const p=project(['a','a'])
+   const detail={...group([{action:'商品特写',lines:[],seconds:4}]),room,scene:'detail'}
+   const side=i=>({...group([{...shot('A',i),seconds:6}]),room:'bed'})
+   const groups=plan(p,[side(0),detail,side(1)])
+   assert.equal(groups.length,room==='bed'?2:3)
+   assert.equal(p.plan.billable,16)
+   if(room==='desk')assert.match(p.plan.warnings.join(''),/无声画面/)
+   groups[0].shots[0].speaker='旁白'
+   assert.throws(()=>prepare(p,groups[0]),/没有对应/)
+ }
+})
