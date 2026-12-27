@@ -5,6 +5,19 @@ import {scene,context,places} from './continuity.mjs'
 import {strategyPrompt} from './strategy.mjs'
 export function check(ok, msg){ if(!ok)throw Error(msg) }
 const count=t=>[...t.replace(/[\s\p{P}]/gu,'')].length
+const speakText=t=>String(t||'').replace(/(20\d{2})(?!年)([\p{Script=Han}])/gu,'$1，$2')
+function normalizePronunciations(list){
+  if(!Array.isArray(list))return []
+  const seen=new Set(),out=[]
+  for(const item of list){
+    const term=typeof item?.term==='string'?item.term.trim().slice(0,12):''
+    const reading=typeof item?.reading==='string'?item.reading.trim().slice(0,32):''
+    if(!term||!reading||seen.has(term))continue
+    seen.add(term);out.push({term,reading})
+    if(out.length>=8)break
+  }
+  return out
+}
 const labels={side:'侧面',back:'背面',detail:'细节'}
 export function productRefs(p){
   return [['正面',p.productImage],...Object.entries(labels).map(([k,label])=>[label,p.views?.[k]]).filter(([,id])=>id)]
@@ -97,7 +110,8 @@ export function validate(p,plan,manual=false){
     if(!p.actors.some(a=>a.name===name))warnings.push(name+'尚未绑定演员照片')
   }
   if(!p.actors.length)warnings.push('没有固定演员，审稿时可从历史选择人物照片。声音按角色音色设置。')
-  return {groups:result,patches,duration,warnings,...(layout?{layout,billable}:{})}
+  const pronunciations=normalizePronunciations(plan.pronunciations??(manual?p.plan?.pronunciations:[]))
+  return {groups:result,patches,duration,warnings,...(pronunciations.length?{pronunciations}:{}),...(layout?{layout,billable}:{})}
 }
 export function prepare(p,g){
   const issue=conflict(p,g)
@@ -137,9 +151,13 @@ export function prepare(p,g){
   if(p.speechFlow&&g.shots.some(s=>s.text))map.push('按姓名使用对应声音。切到物件、环境、多人时主讲本人继续说，音高、语速、口音和距离感不变，不另配解说。只在说话人嘴部可见时同步口型，回到本人立即对口型，其他人不接话。')
   const shots=g.shots.map(s=>{
     const at=time;time+=s.seconds
-    return at+'–'+time+'秒 '+s.action+'。'+(s.text?(s.speaker==='旁白'?'独立旁白，画内人物闭口':s.offscreen?s.speaker+'本人离镜继续讲，画内人物闭口':s.speaker+(p.speechFlow?'本人讲述，入镜时同步口型，其他人闭口自然回应':'本人开口，嘴部可见，其他人闭口自然回应'))+'：“'+s.text+'”':'无台词')
+    return at+'–'+time+'秒 '+s.action+'。'+(s.text?(s.speaker==='旁白'?'独立旁白，画内人物闭口':s.offscreen?s.speaker+'本人离镜继续讲，画内人物闭口':s.speaker+(p.speechFlow?'本人讲述，入镜时同步口型，其他人闭口自然回应':'本人开口，嘴部可见，其他人闭口自然回应'))+'：“'+speakText(s.text)+'”':'无台词')
   })
+  const segmentSpeech=g.shots.map(s=>s.text||'').join('')
+  const hints=(p.plan?.pronunciations||[]).filter(x=>x?.term&&x?.reading&&segmentSpeech.includes(x.term)).slice(0,3)
+  const pronunciationLine=hints.length?'重点读音清晰：'+hints.map(x=>'“'+x.term+'”读作 '+x.reading).join('；')+'，吐字清楚不念偏。':''
   const prompt=[...map,viewRule(p),...(p.quality?context(p,g):[]),...(p.plan?.layout?.style==='talk'&&scene(g)==='main'&&!room?['保持主讲人、固定机位、光线与背景一致。连续讲话，句间自然停顿，镜头中不插入其他场景。']:[]),'商品资料：'+p.facts,room||p.quality&&scene(g)!=='main'?'按指定环境拍摄，角色沿用参考形象':'角色与空间：'+p.cast,'开场：'+g.start,...shots,'结束：'+g.end,
+    ...(pronunciationLine?[pronunciationLine]:[]),
     '保持原商品文字、结构、底座支架形态和尺寸比例不变，无人接触时商品静止。人物出镜口播时保持中景或中近景、头部完整且头顶留白，禁止裁切额头、眼睛或半张脸；纯商品或手部特写镜头不露半截嘴或半张脸。动作做完再切，保持人物左右位置。只生成指定台词与自然环境声，严禁生成任何内嵌文字、花字、字幕、角标贴纸、红印章、水印、音乐或分屏。'].join('\n')
   return {images,audio,prompt}
 }
@@ -149,7 +167,7 @@ export function instructions(p){
  (p.solo?'用户明确指定全片唯一说话人为'+p.solo+'，即使原稿 speakerId 改变也只填这个姓名，离镜续讲填 offscreen:true，回到本人开口填 false，不得创建旁白角色。':p.extract?'同一 speakerId 的台词对应同一角色，不同说话人必须分镜。结合视觉与原句判断角色，不要按演员列表顺序猜测。':'')+
  (p.kind==='idea'?'原创模式自行写text，lines为空。':
  '原稿 source 共 '+p.rows.length+' 句，唯一编号为 line。每个主线镜头只填 endLine（含本句的整数截止编号），不要输出 lines 或重写原句。首镜从 0 开始，后续自动接上个有声镜头的下一句，全片不重置。无声镜头填 null，不消耗原句。每人单独一镜，不跨 speakerId。一句话跨画面只引用一次，在同一镜动作中注明画面切点，保持本人连续讲话。所有非空截止编号严格递增，最后必须为 '+(p.rows.length-1)+'。patches.line 使用相同编号。')+
- '适配家庭剧情、单人口播、创意互动；原片若展示摆放地点，台词说到具体位置时同步展示能辨认的环境物，保持对应插镜。原片纯口播提及地点时不另造房间。连续展示同一商品时不要每段都伸手扶正，已完成的动作不重演，保持原片确有的重复。全片统一服装、站位、音色，每段4到15整数秒、1至4镜，动作在段内完成，每镜最多一个说话者，姓名严格用演员名或旁白。每镜约每秒3到4字，切特写不打断台词。各镜时长合计必须等于段时长。事实和表现方式不冲突，不凭空承诺。仅输出JSON，结构如下',
- JSON.stringify({...(p.adaptive?{strategy:'talk|dialogue|drama|scenes|product 只选一个',reason:'原片人物、切镜与台词依据',inserts:[]}:{}),cast:'人物及空间固定描述',patches:[{line:0,from:'红布',to:'摆台'}],groups:[{seconds:12,start:'初始状态',end:'结束状态',shots:[{seconds:12,speaker:'婆婆',...(p.kind==='idea'?{lines:[],text:''}:{endLine:0}),action:'镜头、人物动作与表情，不写台词'}]}]}),
+ '适配家庭剧情、单人口播、创意互动；原片若展示摆放地点，台词说到具体位置时同步展示能辨认的环境物，保持对应插镜。原片纯口播提及地点时不另造房间。连续展示同一商品时不要每段都伸手扶正，已完成的动作不重演，保持原片确有的重复。全片统一服装、站位、音色，每段4到15整数秒、1至4镜，动作在段内完成，每镜最多一个说话者，姓名严格用演员名或旁白。每镜约每秒3到4字，切特写不打断台词。各镜时长合计必须等于段时长。事实和表现方式不冲突，不凭空承诺。若台词含生僻字、干支词、多音字或易念歪商品名，在顶层 pronunciations 列出最多5个读音提示（无则填 []），常用白话不要列。仅输出JSON，结构如下',
+ JSON.stringify({...(p.adaptive?{strategy:'talk|dialogue|drama|scenes|product 只选一个',reason:'原片人物、切镜与台词依据',inserts:[]}:{}),cast:'人物及空间固定描述',pronunciations:[{term:'丁未',reading:'dīng wèi'}],patches:[{line:0,from:'红布',to:'摆台'}],groups:[{seconds:12,start:'初始状态',end:'结束状态',shots:[{seconds:12,speaker:'婆婆',...(p.kind==='idea'?{lines:[],text:''}:{endLine:0}),action:'镜头、人物动作与表情，不写台词'}]}]}),
  JSON.stringify({kind:p.kind,idea:p.idea,source:p.rows.map(({text,start,end,speakerId,unknownSpeaker},line)=>({line,text,start,end,speakerId,unknownSpeaker})),visual:p.visual,product:p.product,facts:p.facts,actors:p.actors.map(a=>a.name),adjust:p.tip,examples:p.learning})].join('\n')
 }

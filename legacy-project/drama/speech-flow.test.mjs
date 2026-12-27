@@ -97,3 +97,21 @@ test('ASR管时间+审定稿管文字：同音/近音含百字自动对齐，原
  assert.match(prompt,/底座与支架结构全片保持唯一/)
  assert.match(prompt,/禁止裁切额头/)
 })
+test('动态生僻字读音提示按段命中，年份与汉字间仅在视频提示词加轻停顿',()=>{
+ const proj=project(['a','a'])
+ proj.rows[0].text='2027丁未羊年备好貔貅摆件'
+ proj.rows[1].text='2027年祝您顺心'
+ proj.bindings=[{name:'A',mode:'auto'}]
+ proj.plan=validate(proj,{
+   pronunciations:[{term:'丁未',reading:'dīng wèi'},{term:'貔貅',reading:'pí xiū'},{term:'',reading:'bad'}],
+   groups:[{...group([{...shot('A',0),seconds:6}]),room:'A'},{...group([{...shot('A',1),seconds:6}]),room:'A'}]
+ })
+ assert.equal(proj.plan.pronunciations.length,2)
+ const p0=prepare(proj,proj.plan.groups[0]).prompt
+ const p1=prepare(proj,proj.plan.groups[1]).prompt
+ assert.equal(proj.plan.groups[0].shots[0].text,'2027丁未羊年备好貔貅摆件')
+ assert.match(p0,/2027，丁未羊年/)
+ assert.match(p0,/“丁未”读作 dīng wèi；“貔貅”读作 pí xiū/)
+ assert.match(p1,/2027年祝您顺心/)
+ assert.doesNotMatch(p1,/重点读音清晰/)
+})
