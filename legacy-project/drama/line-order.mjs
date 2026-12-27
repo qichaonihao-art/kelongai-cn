@@ -14,7 +14,7 @@ export function expandLines(p,draft){
    if(s.lines!==undefined&&JSON.stringify(s.lines)!==JSON.stringify(lines))throw Error(where+'原句列表与截止编号不符')
    if(!lines.length&&String(s.text??'').trim())throw Error(where+'无声镜头不应包含台词')
    const speakers=new Set(lines.map(k=>p.rows[k]).filter(r=>!r.unknownSpeaker&&r.speakerId!=null).map(r=>r.speakerId))
-   if(speakers.size>1)throw Error(where+'原句编号 '+cursor+' 到 '+endLine+' 有多个说话人，请按角色分镜')
+   if(!p.solo&&speakers.size>1)throw Error(where+'原句编号 '+cursor+' 到 '+endLine+' 有多个说话人，请按角色分镜')
    cursor+=lines.length
    return {...shot,lines}
  })}))

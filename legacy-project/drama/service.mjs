@@ -1,3 +1,4 @@
+import {secondLook,mergeRoles,enforceSolo,speaking} from './speaker-review.mjs'
 import {mixFor} from './music.mjs'
 import {dramaTransfer} from './transfer.mjs'
 import {expandLines} from './line-order.mjs'
@@ -158,7 +159,7 @@ export function createDrama(c){
  function referencedFile(id,skip){
    return db.projects.some(p=>p!==skip&&(p.source===id||p.productImage===id||p.scene===id||p.track===id||p.music===id||
      Object.values(p.views||{}).includes(id)||p.actors?.some(a=>a.image===id||a.voice===id)||
-     p.rooms?.some(r=>r.image===id)||p.bindings?.some(b=>b.voice===id)||p.samples?.some(s=>s.voice===id)||
+     p.rooms?.some(r=>r.image===id)||p.speakerUndo?.bindings?.some(b=>b.voice===id)||p.bindings?.some(b=>b.voice===id)||p.samples?.some(s=>s.voice===id)||
      p.clips?.some(x=>x.enhance?.source===id||x.versions?.some(v=>v.id===id))))
  }
  function cleanupDelivered(now=Date.now()){
@@ -194,11 +195,12 @@ export function createDrama(c){
  const imports=new Set()
  const pending=new Set()
  const reviewing=new Set()
- async function audit(p,plan){
+ async function audit(p,plan,scope=p){
    const rev=p.rev
    reviewing.add(p.id)
    try{
-     const hash=await reviewEdits(p,plan,ops)
+     enforceSolo(scope,plan)
+     const hash=await reviewEdits(scope,plan,ops)
      check(p.rev===rev&&!pending.has(p.id)&&p.delivery?.state!=='合成中','审核期间项目发生变化，请刷新后重试')
      return hash
    }finally{reviewing.delete(p.id)}
@@ -232,6 +234,11 @@ export function createDrama(c){
      function acceptDraft(draft){
        try{
          draft=expandLines(p,draft)
+         if(p.solo)for(const g of draft.groups)for(const s of g.shots){
+           if(!s.lines?.length)continue
+           if(s.speaker==='旁白')s.offscreen=true
+           s.speaker=p.solo
+         }
          if(p.roomMode&&!p.rooms){
            p.rooms=catalog(p,draft)
            if(p.scene)Object.assign(p.rooms[0],{image:p.scene,manual:true,message:'已指定主场景'})
@@ -287,6 +294,11 @@ export function createDrama(c){
          if(!p.bindings.some(a=>a.mode==='pending'))p.plan.warnings.push(msg(e))
        }
      }
+     if(p.speechFlow&&speaking(p.plan).includes('旁白')&&speaking(p.plan).length>1){
+       stage(p,'复核主讲人与旁白')
+       p.speakerReview=await secondLook(p,ops)
+       p.plan.warnings.push('检测到主讲和旁白，请试听并确认是否同一人')
+     }
      p.clips=p.plan.groups.map(()=>({versions:[],selected:-1,status:'待生成'}))
      p.phase='待审稿'
      if(p.auto&&(p.plan.billable??p.plan.duration)>p.limit)p.plan.warnings.push('超过自动生成秒数上限，请审稿')
@@ -319,6 +331,7 @@ export function createDrama(c){
      const r=p.rooms.find(r=>r.id===p.plan.groups[i].room)
      check(r&&(r.image||r.skip),'请先处理第'+(i+1)+'段的场景图')
    }
+   enforceSolo(p,p.plan)
    if(p.speechFlow){
      const names=new Set(p.plan.groups.flatMap(g=>g.shots.filter(s=>s.text).map(s=>s.speaker)))
      for(const b of p.bindings||[])if(names.has(b.name))check(b.mode!=='pending','请先为'+b.name+'确认音色')
@@ -772,6 +785,10 @@ export function createDrama(c){
       p.musicLevel=b.musicLevel??'match'
       check(['match','strong','soft'].includes(p.musicLevel),'请选择背景音乐强度')
       p.speechFlow=p.quality&&p.kind==='video'
+      if(p.speechFlow&&b.soloTalk===true){
+        check(actors.length<=1&&actors[0]?.name!=='旁白','单人连续口播请只指定一位主讲人')
+        p.solo=actors[0]?.name||'主讲人'
+      }
       p.defaultVoice=!actors.length&&b.defaultVoice==='source'?'source':'free'
       p.extract=p.defaultVoice==='source'||actors.some(a=>a.voiceMode==='source')
       if(p.provider==='la'&&!c.mock){
@@ -867,27 +884,51 @@ export function createDrama(c){
     }else if(op==='halt'&&p.clips?.some(x=>x.status==='排队')){
       hold(p)
     }else if(op==='retryAnalysis'&&p.phase==='分析中断')launch(p)
+    else if(op==='undoSpeaker'&&p.speakerUndo){
+      check(p.clips.every(c=>c.status==='待生成'&&!c.versions.length),'已提交生成，无法撤销')
+      const prev=p.speakerUndo
+      const plan=structuredClone(p.plan)
+      for(const [i,g] of plan.groups.entries())for(const [j,s] of g.shots.entries()){
+        const old=prev.speakers[i]?.[j]
+        check(old,'分镜结构发生变化，无法撤销')
+        s.speaker=old.speaker;s.offscreen=old.offscreen
+      }
+      p.plan=validate(p,plan,true)
+      p.bindings=prev.bindings;p.solo=prev.solo;p.speakerReview=prev.review
+      delete p.speakerUndo;delete p.reviewHash;p.auto=false
+    }
     else if(op==='save'&&p.plan){
       check(p.clips.some(x=>x.status==='待生成'),'已生成段请使用单段重做')
+      const merge=b.merge?mergeRoles(p,b.plan,b.merge):null
       const draft=validate(p,b.plan,true)
+      const scope=merge?{...p,bindings:p.bindings?.filter(x=>!merge.removed.includes(x.name)),solo:merge.solo}:p
+      if(merge)check(!scope.bindings?.length||b.bindings,'请确认保留的角色音色')
       check(draft.groups.length===p.clips.length,'分组数量变化')
       check(p.clips.every((x,i)=>x.status==='待生成'||JSON.stringify(draft.groups[i])===JSON.stringify(p.plan.groups[i])),'已生成段有改动，请选择该段重做，或先刷新')
       let bindings
       if(b.bindings){
         const rev=p.rev
-        bindings=await revisedVoices(p,b.bindings,measure)
+        bindings=await revisedVoices(scope,b.bindings,measure)
         check(rev===p.rev&&!reviewing.has(p.id)&&!pending.has(p.id),'项目已更新，请刷新')
-        for(const [i,g] of draft.groups.entries())if(p.clips[i].status==='待生成')prepare({...p,bindings},g)
+        if(!merge)for(const [i,g] of draft.groups.entries())if(p.clips[i].status==='待生成')prepare({...p,bindings},g)
       }
-      if(p.speechFlow&&bindings)for(const [j,old] of p.bindings.entries()){
+      if(p.speechFlow&&bindings)for(const [j,old] of scope.bindings.entries()){
         if(old.voice===bindings[j].voice&&old.mode===bindings[j].mode)continue
         check(!p.plan.groups.some((g,k)=>p.clips[k].status!=='待生成'&&g.shots.some(s=>s.text&&s.speaker===old.name)),old.name+'已有生成段，不能中途更换参考音色')
       }
-      const hash=await audit(p,draft)
+      if(merge){
+        for(const g of draft.groups)prepare({...scope,bindings:bindings??scope.bindings,plan:draft},g)
+      }
+      const hash=await audit(p,draft,scope)
+      if(merge){
+        p.speakerUndo={speakers:p.plan.groups.map(g=>g.shots.map(({speaker,offscreen})=>({speaker,offscreen}))),bindings:p.bindings,solo:p.solo,review:p.speakerReview}
+        p.solo=merge.solo;p.bindings=scope.bindings;delete p.speakerReview;p.auto=false
+      }
       if(bindings)p.bindings=bindings
       p.plan=draft;p.reviewHash=hash
     }else if(op==='generate'){
       check(!blocked(p),'请先核对当前项目的异常分段')
+      if(p.kind==='video'&&speaking(p.plan).includes('旁白')&&speaking(p.plan).length>1&&p.clips.every(x=>x.status==='待生成'))check(b.confirmNarrator===true,'请确认独立旁白，或先合并到主讲人')
       const indices=p.clips.map((_,i)=>i).filter(i=>p.clips[i].status==='待生成').slice(0,b.trial?2:24)
       check(indices.length,'无待生成分段')
       const hash=await audit(p,p.plan)

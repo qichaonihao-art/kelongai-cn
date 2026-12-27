@@ -346,3 +346,69 @@ test('LA 试前两段仍只提交两段',async t=>{
  assert.ok((await a.call('generate',{...await a.state(),trial:true})).ok)
  await a.tick();await a.tick();assert.equal(posts,2)
 })
+
+test('奶奶和旁白误拆为两份原声：待审稿合并、撤销、重启和五段提交',async t=>{
+ const samples=['a','b'].map(speakerId=>({speakerId,voice:speakerId.repeat(32)+'.wav',length:4.8}))
+ let reviews=0
+ const a=setup(t,{
+   analyze:async()=>({samples,rows:['a','a','a','b','b'].map((speakerId,i)=>({speakerId,text:'第'+i+'句'}))}),
+   plan:()=>({groups:[0,1,2,3,4].map(i=>({seconds:6,start:'坐',end:'笑',shots:[{action:i>=3?'展示商品':'对镜头说话',speaker:i>=3?'旁白':'奶奶',seconds:6,lines:[i]}]}))}),
+   tone:async()=>({pitch:193,brightness:.2}),
+   review:async prompt=>{
+     reviews++
+     if(prompt.startsWith('复核原片'))return {kind:'same',name:'奶奶'}
+     return {results:JSON.parse(prompt.split('\n').at(-1)).targets.map(segment=>({segment,ok:true}))}
+   }
+ })
+ const src=await a.call('upload?ext=mp4',Buffer.from('1234ftyp0000'))
+ const pic=await a.call('upload?ext=jpg',Buffer.from([255,216,255,217]))
+ await a.create('a','wan',{kind:'video',source:src.id,quality:true,actors:[{name:'奶奶',image:pic.id,voiceMode:'source'}],voiceConsent:true})
+ let p=await a.state()
+ assert.equal(p.phase,'待审稿')
+ assert.equal(p.speakerReview.kind,'same')
+ assert.equal(p.bindings.length,2)
+ assert.match((await a.call('generate',p)).error,/独立旁白/)
+ a.restart(x=>{delete x.speakerReview})
+ p=await a.state()
+ const merge=()=>a.call('save',{id:p.id,rev:p.rev,plan:p.plan,merge:{single:true,target:'奶奶'},bindings:p.bindings.slice(0,1)})
+ assert.ok((await merge()).ok)
+ p=await a.state()
+ assert.equal(p.solo,'奶奶')
+ assert.equal(p.bindings.length,1)
+ assert.equal(p.plan.groups[4].shots[0].offscreen,true)
+ assert.equal(p.plan.groups[0].shots[0].offscreen,undefined)
+ assert.ok((await a.call('undoSpeaker',p)).ok)
+ p=await a.state()
+ assert.equal(p.bindings.length,2)
+ assert.equal(p.plan.groups[4].shots[0].speaker,'旁白')
+ assert.ok((await merge()).ok)
+ a.restart()
+ p=await a.state()
+ assert.ok((await a.call('generate',p)).ok)
+ p=await a.state()
+ for(const clip of p.clips){
+   assert.deepEqual(clip.ref.audio,[samples[0].voice])
+   assert.match(clip.ref.prompt,/唯一说话人是奶奶/)
+ }
+ assert.match((await a.call('undoSpeaker',p)).error,/撤销/)
+ assert.ok(reviews>=2)
+})
+test('新建单人连续口播：多声纹待手选，不按识别编号创建旁白',async t=>{
+ const samples=['a','b'].map(speakerId=>({speakerId,voice:speakerId.repeat(32)+'.wav',length:4.8}))
+ const a=setup(t,{
+   analyze:async()=>({samples,rows:['a','a','b','b'].map(speakerId=>({speakerId,text:'讲述'}))}),
+   plan:()=>{const d=draft();d.groups[3].shots[0].speaker='旁白';return d},
+   review:async()=>({results:[1,2,3,4].map(segment=>({segment,ok:true}))})
+ })
+ const src=await a.call('upload?ext=mp4',Buffer.from('1234ftyp0000'))
+ const pic=await a.call('upload?ext=jpg',Buffer.from([255,216,255,217]))
+ await a.create('a','wan',{kind:'video',source:src.id,quality:true,actors:[{name:'奶奶',image:pic.id,voiceMode:'source'}],voiceConsent:true,soloTalk:true})
+ const p=await a.state()
+ assert.equal(p.solo,'奶奶')
+ assert.deepEqual(p.bindings.map(b=>b.mode),['pending'])
+ assert.equal(p.plan.groups[3].shots[0].offscreen,true)
+ const body={id:p.id,rev:p.rev,plan:p.plan,bindings:[{name:'奶奶',mode:'source',voice:samples[1].voice}]}
+ assert.ok((await a.call('save',body)).ok)
+ assert.ok((await a.call('generate',await a.state())).ok)
+ for(const x of (await a.state()).clips)assert.deepEqual(x.ref.audio,[samples[1].voice])
+})

@@ -238,6 +238,7 @@ html{scroll-padding-top:170px}
 <label for=tip>额外调整 <small>选填</small></label><textarea id=tip rows=3 placeholder="保留立意、人物关系和节奏，只调整商品及相关动作"></textarea></section>
 <section><h3><b>02</b>角色与制作</h3>
 <label for=actors>人物库</label><div class=row><select id=actors><option value="">上传新演员</option></select><button type=button onclick="addActor()">＋ 添加演员</button></div><div id=cast></div>
+<label id=soloBox><input type=checkbox id=soloTalk>单人连续口播<small>全片由一人讲述，特写和多人画面沿用主讲人声音。多人对话请勿勾选。</small></label>
 <div id=defaultBox><label for=defaultVoice>默认音色来源</label><select id=defaultVoice onchange="voiceFields()"><option value=source>自动提取原视频角色音色</option><option value=free>模型自由生成</option></select></div>
 <label id=consentBox><input type=checkbox id=voiceConsent>我已取得原片人物的声音使用授权，可用于本次视频生成</label>
 <p>审稿时可试听和调整音色。每段最多参考 15 秒音频，成片使用新生成人声。音色匹配不确定时会暂停。</p>
@@ -944,6 +945,8 @@ function reuse(id){
 }
 function voiceFields(){
  const video=value('kind')==='video',cards=[...$('cast').children]
+ $('soloBox').hidden=!video||cards.length>1
+ if($('soloBox').hidden)$('soloTalk').checked=false
  $('defaultBox').hidden=!video||!!cards.length
  let extract=!cards.length&&value('defaultVoice')==='source'
  for(const card of cards){
@@ -1039,6 +1042,7 @@ $('newForm').onsubmit=e=>{e.preventDefault();if(!token)return bind()
  b.scene=b.roomMode==='free'?'':await upload($('scene'))
  if(b.bgm==='custom')b.track=await upload($('music'))
  b.defaultVoice=b.kind==='video'?value('defaultVoice'):'free'
+ b.soloTalk=b.kind==='video'&&$('soloTalk').checked
  b.voiceConsent=$('voiceConsent').checked
  for(const el of $('cast').children){
    const mode=el.querySelector('select').value
@@ -1095,6 +1099,10 @@ function send(op,b={},paid=false){
  if(n>=0){$('detail').querySelectorAll('article')[n]?.scrollIntoView({block:'center'});$('msg').textContent='请先核对第 '+(n+1)+' 段的提示并确认';return}
  }
  if(dirty&&!['save','redo'].includes(op))return alert('请先保存修改或刷新放弃编辑');if(paid){
+ if(op==='generate'&&p.kind==='video'&&p.clips.every(c=>c.status==='待生成')&&roleNames().includes('旁白')&&roleNames().length>1){
+   if(!confirm('当前仍有独立旁白。确定是另外一位解说者吗？如果是同一人，请取消并在说话人核对处合并。'))return
+   b.confirmNarrator=true
+ }
  const clips=op==='generate'?p.plan.groups.filter((g,i)=>p.clips[i].status==='待生成').slice(0,b.trial?2:24):op==='redo'?[b.group]:[]
  const summary=clips.length?(p.res==='480p'?'按 480P 生成，逐段增强至 1080P，增强另计费。':p.res+' 直出。')+'将生成 '+clips.length+' 段，共 '+clips.reduce((a,g)=>a+g.seconds,0)+' 秒。':''
  if(!confirm((clips.length&&p.provider==='la'?'将向 LA 上传分段参考图及声音。':'')+summary+(clips.length&&p.rooms?.some(r=>Number.isFinite(r.frameAt))?'将发送所选原片截图，请先确认人脸和原商品遮挡。':'')+(clips.length&&p.visualCheck?'每段另计一次视觉抽检费用。':'')+(clips.length&&p.provider==='la'?cost(clips.reduce((n,g)=>n+g.seconds,0)):'')+'本次操作会产生模型费用，确认提交？'))return
@@ -1127,24 +1135,56 @@ if(!nativeSizing){
  document.fonts?.ready.then(fitAllShots)
 }
 function edit(i){const g=structuredClone(p.plan.groups[i]);if(g.at!=null)g.at=$('b'+i).valueAsNumber;if(p.rooms)g.room=p.rooms[Number(value('r'+i))].id;if(p.quality&&!p.rooms)g.scene=value('c'+i);g.start=$('o'+i).value;g.end=$('e'+i).value;g.shots.forEach((s,j)=>{s.action=value('a'+i+'-'+j);s.text=value('t'+i+'-'+j);s.speaker=value('s'+i+'-'+j);if(p.quality)s.offscreen=$('f'+i+'-'+j).checked});return g}
+function roleNames(){
+ return [...new Set(p.plan.groups.flatMap(g=>g.shots.filter(s=>s.text).map(s=>s.speaker)))]
+}
+function roleControls(){
+ if(p.kind!=='video')return ''
+ const names=roleNames(),targets=names.filter(n=>n!=='旁白')
+ const editable=p.clips.every(c=>c.status==='待生成'&&!c.versions.length)
+ if(!targets.length||!editable&&!p.solo)return ''
+ const undo=editable&&p.speakerUndo?btn('撤销上次合并',"send('undoSpeaker')"):''
+ if(p.solo)return '<div class=strategy><strong>单人连续口播 · '+esc(p.solo)+'</strong><p>全片只由该角色讲述。下方试听音频是备选样本，不会轮流使用。</p>'+undo+'</div>'
+ const review=p.speakerReview
+ let message=names.includes('旁白')?'分镜中有独立旁白。若是本人离镜继续讲，请合并到主讲人。':'多人对话请保留各自角色。'
+ if(review?.kind==='same')message='复核提示：旁白可能是'+esc(review.name)+'本人在继续讲，请试听后决定。'
+ if(review?.kind==='separate')message='复核倾向于独立解说。请试听确认，确实不同就保留。'
+ const suggested=targets.includes(review?.name)?review.name:targets[0]
+ const opts=(list,sel)=>list.map(n=>'<option value="'+names.indexOf(n)+'" '+(n===sel?'selected':'')+'>'+esc(n)+'</option>').join('')
+ const target='<label>保留主讲人与音色<select id=roleTarget>'+opts(targets,suggested)+'</select></label>'
+ const simple=names.length===2&&targets.length===1
+ let actions=simple?btn('将旁白合并到'+esc(suggested),'mergeVoice(true)'):target+
+   (names.length>1?'<label>待合并角色<select id=roleFrom>'+opts(names,names.includes('旁白')?'旁白':names[1])+'</select></label>'+btn('仅合并所选角色','mergeVoice(false)'):'')+
+   btn('全片使用单人连续口播','mergeVoice(true)')
+ return '<div class=strategy><strong>说话人核对 · '+names.length+' 个角色</strong><p>'+message+'</p>'+actions+undo+'<small>合并会保存当前分镜并核对台词，可能产生文字审核费用。不会提交视频。</small></div>'
+}
+function mergeVoice(single){
+ const names=roleNames(),target=$('roleTarget')?names[Number(value('roleTarget'))]:names.find(n=>n!=='旁白')
+ const from=single?null:names[Number(value('roleFrom'))]
+ if(!target||from===target)return alert('请选择两个不同的角色')
+ if(!confirm((single?'全片仅由「'+target+'」讲述':'将「'+from+'」的台词全部交给「'+target+'」')+'，沿用该角色当前选择的音色。原旁白镜头设为本人离镜续讲。保存并核对分镜？'))return
+ save({target,from,single})
+}
 function voiceReview(){
  if(!p.bindings?.length)return ''
  const lock=!p.clips.some(x=>x.status==='待生成')
  let html='<div id=voiceReview><h3>角色音色</h3><p>'+(lock?'当前项目已提交的音色设置':'同一角色每段都用最初选定的声音。商品特写仍填本人姓名，只有独立解说才填旁白。请在生成前试听并保存。')+'</p>'
  if(!p.samples.length)html+='<p class=warn>没有提取到清晰的独立声音，请手动上传或选择模型自由生成。</p>'
- html+=p.samples.map((s,i)=>'<div class=row>'+btn('试听声音 '+(i+1),"play('"+s.voice+"',this)")+'<small>'+s.length.toFixed(1)+' 秒 · '+esc(s.text)+'</small></div>').join('')
+ html+=p.samples.map((s,i)=>'<div class=row>'+btn('试听样本 '+(i+1),"play('"+s.voice+"',this)")+'<small>'+s.length.toFixed(1)+' 秒 · '+esc(s.text)+'</small></div>').join('')
  const lockedVoice=name=>lock||p.speechFlow&&p.plan.groups.some((g,k)=>p.clips[k].status!=='待生成'&&g.shots.some(s=>s.text&&s.speaker===name))
  html+=p.bindings.map((a,i)=>'<label for="v'+i+'">'+esc(a.name)+'</label><select id="v'+i+'" '+(lockedVoice(a.name)?'disabled':'')+' onchange="this.nextElementSibling.hidden=this.value!==&quot;upload&quot;;refreshSlot(this.nextElementSibling)">'+
  [['pending','请选择音色'],...p.samples.map((s,j)=>[s.voice,'原片声音 '+(j+1)+' · '+s.text]),...(a.mode==='upload'?[['keep','保留已上传声音']]:[]),['upload','手动上传参考音频'],['free','模型自由生成']].map(([v,t])=>'<option value="'+v+'" '+(v===(a.mode==='source'?a.voice:a.mode==='upload'?'keep':a.mode)?'selected':'')+(v==='pending'?' disabled':'')+'>'+esc(t)+'</option>').join('')+
  '</select><input hidden id="u'+i+'" type=file accept=".wav,.mp3,.m4a" aria-label="补传参考声音">'+(a.mode==='upload'?btn('试听上传声音',"play('"+a.voice+"',this)"):'')).join('')
  return html+'</div>'
 }
-function save(){
+function save(merge=null){
  run(async()=>{
    const body={id:p.id,rev:p.rev,plan:{...p.plan,groups:p.plan.groups.map((_,i)=>edit(i))}}
+   if(merge)body.merge=merge
    if(p.bindings?.length){
      body.bindings=[]
      for(const [i,a] of p.bindings.entries()){
+       if(merge&&roleNames().includes(a.name)&&a.name!==merge.target&&(merge.single||a.name===merge.from))continue
        const v=value('v'+i)
        if(v==='pending')throw Error('请为'+a.name+'选择音色')
        const voice=v==='upload'?await upload($('u'+i)):v==='keep'?a.voice:v
@@ -1186,7 +1226,7 @@ function draw(poll=false){
  if(p.music)html+=btn('试听分离配乐',"play('"+p.music+"',this)")
  if(p.provider==='la')html+='<p>'+cost(p.plan.billable??p.plan.duration)+'</p>'
  html+=roomLibrary(clean)
- html+=voiceReview()
+ html+=roleControls()+voiceReview()
  html+='<p id=reviewHint>首次生成或修改分镜后，会核对全片台词、场景与动作衔接，可能产生文字费用。发现冲突会标出镜头，保留编辑内容，暂停本次提交。</p>'
  html+='<details><summary>原稿、局部替换与学习资料</summary>'+p.rows.map((r,i)=>'<p>'+(i+1)+'　'+esc(r.text)+' '+p.plan.patches.filter(x=>x.line===i).map(x=>'<mark>'+esc(x.from)+' → '+esc(x.to)+'</mark>').join(' ')+'</p>').join('')+'<pre>'+esc(p.learning)+'</pre></details>'
  html+=p.plan.groups.map((g,i)=>{
