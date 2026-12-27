@@ -1,3 +1,4 @@
+import {mixFor} from './music.mjs'
 import {dramaTransfer} from './transfer.mjs'
 import {expandLines} from './line-order.mjs'
 import {catalog,frames,cleanPrompt,still} from './scenes.mjs'
@@ -221,6 +222,10 @@ export function createDrama(c){
          if(a.music)db.files[a.music]={owner:p.owner}
          db.cache[k]=a;save()
        }
+       if(p.bgm==='source'&&db.cache[k].music&&!db.cache[k].musicProfile&&ops.estimateMusic){
+         const profile=await ops.estimateMusic(p.source,db.cache[k].music)
+         if(profile)db.cache[k].musicProfile=profile
+       }
        Object.assign(p,db.cache[k])
      }
      // Accept old saved drafts only if valid. A failed retry must not reuse a rejected draft.
@@ -375,7 +380,7 @@ export function createDrama(c){
    })
    const count=p.plan.layout?.mainCount??parts.length
    const inserts=parts.splice(count).map((part,i)=>({id:part.id,at:p.plan.groups[count+i].at,seconds:p.plan.groups[count+i].seconds}))
-   p.delivery={job:uid(),parts,...(inserts.length?{inserts}:{}),bgm:p.bgm==='source'?p.music:p.track,sub:p.sub,state:'等待轻剪'}
+   p.delivery={job:uid(),parts,...(inserts.length?{inserts}:{}),bgm:p.bgm==='source'?p.music:p.track,musicMix:mixFor(p),sub:p.sub,state:'等待轻剪'}
    p.phase='等待轻剪'
  }
  async function downloadVideo(url,file,laId){
@@ -764,6 +769,8 @@ export function createDrama(c){
         if(p.roomMode==='free')p.scene=''
         if(p.roomMode==='manual')check(p.scene,'请上传指定的主场景图片')
       }
+      p.musicLevel=b.musicLevel??'match'
+      check(['match','strong','soft'].includes(p.musicLevel),'请选择背景音乐强度')
       p.speechFlow=p.quality&&p.kind==='video'
       p.defaultVoice=!actors.length&&b.defaultVoice==='source'?'source':'free'
       p.extract=p.defaultVoice==='source'||actors.some(a=>a.voiceMode==='source')

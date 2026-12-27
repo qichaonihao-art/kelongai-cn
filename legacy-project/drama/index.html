@@ -248,7 +248,7 @@ html{scroll-padding-top:170px}
 <label><input type=checkbox id=art><span id=artText></span></label>
 <label for=provider>视频模型与规格</label><div class=specs><select id=provider onchange="resolutionHint()"><option value=la selected>万相 3.0 · LA（480P 增强）</option><option value=relay>第三方万相 3.0</option><option value=wan>官方万相 3.0</option><option value=seed>Seedance 2.5</option></select><select id=ratio aria-label="画面比例"><option>9:16</option><option>16:9</option></select><select id=res aria-label="生成分辨率" onchange="resolutionHint()"><option value=480p selected>480P → 增强至 1080P</option><option value=720p>720P 直出</option><option value=1080p>1080P 直出</option></select></div>
 <small id=resolutionHint></small>
-<label for=bgm>背景音乐</label><select id=bgm onchange="toggle()"><option value=source>沿用原片配乐</option><option value=none>无配乐</option><option value=custom>自选音乐</option></select><input id=music type=file aria-label="自选音乐" accept=".wav,.mp3,.m4a" style="display:none">
+<label for=bgm>背景音乐</label><select id=bgm onchange="toggle()"><option value=source>沿用原片配乐</option><option value=none>无配乐</option><option value=custom>自选音乐</option></select><div id=musicSettings><label for=musicLevel>配乐强度</label><select id=musicLevel><option value=match>跟随原片</option><option value=strong>稍强（+3 dB）</option><option value=soft>稍弱（−3 dB）</option></select><small>按整条视频统一混音，保留音乐自然起伏。缺少原片响度时使用均衡音量。</small></div><input id=music type=file aria-label="自选音乐" accept=".wav,.mp3,.m4a" style="display:none">
 <label><input type=checkbox id=sub checked>按实说内容生成字幕，差异处提供纠错建议</label>
 <label><input type=checkbox id=visualCheck checked>生成后抽检画面 <small>每段另计一次视觉模型费用</small></label>
 <small id=visualNote>抽查首、中、尾画面和商品图，提示界面残留、商品或场景异常。不会自动重做。</small>
@@ -645,7 +645,7 @@ function statusFor(item){
  banner(text,item.product+(info?' · '+info:''),tone,done,clips.length)
 }
 
-function toggle(){if(value('kind')!=='video')$('linkPreview').querySelector('video')?.pause();$('videoSources').hidden=value('kind')!=='video';updateMode();voiceFields();const v=value('kind')==='video';$('src').style.display=v?'block':'none';$('text').hidden=v;$('text').style.display=v?'none':'block';$('bgm').options[0].disabled=!v;if(!v&&value('bgm')==='source')$('bgm').value='none';$('music').style.display=value('bgm')==='custom'?'block':'none';refreshSlot($('music'))}
+function toggle(){if(value('kind')!=='video')$('linkPreview').querySelector('video')?.pause();$('videoSources').hidden=value('kind')!=='video';updateMode();voiceFields();const v=value('kind')==='video';$('src').style.display=v?'block':'none';$('text').hidden=v;$('text').style.display=v?'none':'block';$('bgm').options[0].disabled=!v;if(!v&&value('bgm')==='source')$('bgm').value='none';$('musicSettings').hidden=value('bgm')==='none';$('musicLevel').options[0].textContent=value('bgm')==='custom'?'均衡音量':'跟随原片';$('music').style.display=value('bgm')==='custom'?'block':'none';refreshSlot($('music'))}
 
 function switchProject(){
  epoch++
@@ -1030,7 +1030,7 @@ $('newForm').onsubmit=e=>{e.preventDefault();if(!token)return bind()
  if(value('kind')==='video'&&value('roomMode')==='manual'&&!chosen($('scene')))throw Error('请先上传主场景图')
  rememberFacts()
  const b={quality:true,visualCheck:$('visualCheck').checked,repair:$('repair').checked&&$('voiceConsent').checked,art:$('art').checked,limit:+value('limit'),sub:$('sub').checked,auto:$('auto').checked,actors:[]}
- for(const k of ['kind','category','product','facts','text','tip','provider','res','ratio','bgm'])b[k]=value(k)
+ for(const k of ['kind','category','product','facts','text','tip','provider','res','ratio','bgm','musicLevel'])b[k]=value(k)
  if(b.kind==='video')b.source=linked||await upload($('src'))
  b.productImage=await upload($('photo'))||savedViews.photo
  b.views={}
