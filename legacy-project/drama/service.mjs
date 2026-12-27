@@ -79,6 +79,8 @@ export function createDrama(c){
  }
  const pins=new Map()
  const path=id=>{check(asset.test(id),'无效文件');return join(root,id)}
+ // Only completed output versions qualify, never raw uploads or pre-enhancement sources.
+ const canTransfer=(p,v)=>v.enhanced===true||(p.provider==='h3'&&['768p','1080p'].includes(p.res))
  const transfer=dramaTransfer({db,path,save,disabled:c.mock})
  function publish(id){
    check(c.base?.startsWith('https://'),'缺少 PUBLIC_BASE_URL')
@@ -451,6 +453,7 @@ export function createDrama(c){
        fixed.warning=['已生成统一音色候选，请试听后确认。上一版保留原声',picture].filter(Boolean).join(' · ')
        db.files[id]={owner:p.owner}
        clip.selected=clip.versions.push(fixed)-1
+       if(p.provider==='h3'&&canTransfer(p,fixed))transfer.warm(fixed.id)
      }catch{rmSync(path(id),{force:true});warn('音色修复未通过或服务不可用，已保留原声，不自动重试')}
    }catch{warn('声音检测未完成，请试听原声')}
  }
@@ -460,7 +463,7 @@ export function createDrama(c){
      const v=clip.versions[clip.selected]
      check(p.res!=='480p'||v?.enhanced===true,'必须先完成 1080P 增强')
      check(v&&Array.isArray(v.rows)&&(!v.warning||v.accepted),'请检查各段台词与版本')
-     if(v.enhanced)transfer.warm(v.id)
+     if(canTransfer(p,v))transfer.warm(v.id)
      const rows=v.customRows||(v.applyEdits&&v.approvedRows)||v.rows
      return {id:v.id,rows,edits:!v.customRows&&!v.approvedRows&&v.applyEdits?v.edits:[],seconds:v.seconds}
    })
@@ -560,7 +563,7 @@ export function createDrama(c){
      const source=clip.enhance?.source
      if(enhanced){v.enhanced=true;v.enhanceTask=clip.enhance.task;delete clip.enhance}
      clip.selected=clip.versions.push(v)-1;clip.status='核对中';save()
-     if(v.enhanced)transfer.warm(id)
+     if(canTransfer(p,v))transfer.warm(id)
      if(source){try{rmSync(path(source),{force:true})}catch{}}
      await inspect(p,g,clip,v)
      clip.status='已完成'
@@ -766,8 +769,8 @@ export function createDrama(c){
     if(op==='fast'&&req.method==='GET'){
       const id=url.searchParams.get('id')
       check(owns(owner,id),'文件不可用')
-      const enhanced=list.some(p=>p.clips?.some(x=>x.versions?.some(v=>v.id===id&&v.enhanced===true)))
-      return json(enhanced?await transfer.link(id):{})
+      const eligible=list.some(p=>p.clips?.some(x=>x.versions?.some(v=>v.id===id&&canTransfer(p,v))))
+      return json(eligible?await transfer.link(id):{})
     }
     if(op==='file'){const id=url.searchParams.get('id');check(owns(owner,id),'文件不可用');return preview(res,id)}
     if(op==='list')return json(list.map(p=>({...p,book:undefined,bill:billFor(p),lipFixes:p.quality&&p.phase==='待审稿'&&p.plan?lipFixes(p.plan):undefined,angleIssues:p.phase==='待审稿'?p.plan?.groups.map(g=>conflict(p,g)):undefined,dramaVoices:undefined,enrolling:undefined,serverNow:Date.now(),currentStep:stepFor(p,stages.get(p.id)),stage:stages.get(p.id),working:pending.has(p.id),delivery:p.delivery?{state:p.delivery.state,result:p.delivery.result}:null})))

@@ -1,6 +1,6 @@
 import {resolveOssMediaConfig, uploadFileToOss, deleteOssObject, buildOssSignedInlineUrl} from '../oss-psd-transfer.mjs'
 
-// Only immutable enhanced outputs. Keep the platform copy for fallback.
+// Only immutable delivery outputs. Keep the platform copy for fallback.
 export function dramaTransfer({db,path,save,disabled,env=process.env}){
  const cfg=disabled?null:resolveOssMediaConfig(env)
  const enabled=cfg&&env.DRAMA_OSS!=='0'&&cfg.publicOrigin.startsWith('https://')
@@ -21,7 +21,7 @@ export function dramaTransfer({db,path,save,disabled,env=process.env}){
      const result=await uploadFileToOss(cfg,{filePath:path(id),objectKey:key(id),contentType:'video/mp4',timeoutMs:30000})
      records[id].size=result.size
      save()
-   }).catch(()=>{retryAfter=Date.now()+60000;console.warn('剧情增强片段 OSS 暂不可用，保留平台下载')}).finally(()=>busy.delete(id))
+   }).catch(()=>{retryAfter=Date.now()+60000;console.warn('剧情视频片段 OSS 暂不可用，保留平台下载')}).finally(()=>busy.delete(id))
    busy.set(id,task)
    tail=task
    return task
