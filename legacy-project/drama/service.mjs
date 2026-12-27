@@ -123,6 +123,7 @@ export function createDrama(c){
  async function makeRoom(p,r){
    if(p.roomMode==='frame'){
      reserve()
+     let fallback
      for(const time of r.times){
        const [id]=await frames(p.source,[time],path).catch(()=>[])
        if(!id)continue
@@ -130,6 +131,12 @@ export function createDrama(c){
        if(ops.checkRoomFrame){
          try{audit=await ops.checkRoomFrame(id)}catch{audit=null}
        }
+       if(p.provider==='h3'&&(audit?.clean===false||(!audit&&fallback))){
+         if(!fallback)fallback={id,time,reason:String(audit?.reason||'原片文字或贴纸').slice(0,60)}
+         else rmSync(path(id),{force:true})
+         continue
+       }
+       if(fallback)rmSync(path(fallback.id),{force:true})
        db.files[id]={owner:p.owner}
        if(audit&&audit.clean===false){
          const warn='参考帧含'+String(audit.reason||'原片文字或贴纸').slice(0,60)+'，如需去除可点「局部打码」或切换帧'
@@ -138,6 +145,13 @@ export function createDrama(c){
          Object.assign(r,{image:id,frameAt:time,generated:false,manual:false,skip:false,message:'原片截图 · '+time+' 秒'})
          delete r.warning
        }
+       delete r.error
+       return
+     }
+     if(fallback){
+       const {id,time,reason}=fallback
+       db.files[id]={owner:p.owner}
+       Object.assign(r,{image:id,frameAt:time,generated:false,manual:false,skip:false,warning:'参考帧含'+reason+'，请局部打码或换图',message:'原片截图 · '+time+' 秒'})
        delete r.error
        return
      }

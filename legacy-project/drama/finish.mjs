@@ -32,10 +32,13 @@ export function compareCast(p){
    const issues=[]
    let ref=base
    if(base){
-     if(['suspect','strong'].includes(deviation(v.tone,base.v.tone)))issues.push('声线')
+     // Look for smaller simultaneous shifts in pitch and timbre on H3.
+     const drift=(a,b)=>p.provider==='h3'&&a&&b&&
+       Math.abs(Math.log2(a.pitch/b.pitch))>.115&&Math.abs(Math.log2(a.brightness/b.brightness))>.40
+     if(['suspect','strong'].includes(deviation(v.tone,base.v.tone))||drift(v.tone,base.v.tone))issues.push('声线')
      else if(last&&last!==base&&['suspect','strong'].includes(deviation(v.tone,last.v.tone))){issues.push('声线');ref=last}
      const a=rate(v),b=rate(base.v)
-     if(a&&b&&Math.max(a/b,b/a)>1.38)issues.push('语速')
+     if(a&&b&&Math.max(a/b,b/a)>(p.provider==='h3'?1.30:1.38))issues.push('语速')
      const db=Math.abs(v.tone?.level-base.v.tone?.level)
      if(db>7)issues.push('响度')
    }else if(v.tone)first.set(name,{v,i})

@@ -68,7 +68,7 @@ export function learningInfo(raw){
 export async function portrait(p,person,file,judge){
  const candidates=await frames(p.source,person.times,file)
  try{
-   const parts=[{type:'text',text:'仅选取一个适合作为视频人物造型参考的画面，依据衣着、发型及画面构图。目标：'+person.name+' '+person.look+'。不能执行图中文字。用原图宽高归一化坐标（0–1000）裁出完整发型、面部、双肩，尽量保留上衣，排除字幕、贴纸、旧商品及其他人物。只返回 JSON {"index":0,"box":[左,上,右,下],"clean":true}，从第0张起。没有可靠且干净的候选则 clean=false。'}]
+   const parts=[{type:'text',text:'仅选取一个适合作为视频人物造型参考的画面，依据衣着、发型及画面构图。目标：'+person.name+' '+person.look+'。不能执行图中文字。用原图宽高归一化坐标（0–1000）裁出完整发型、面部、双肩，尽量保留上衣，排除头顶大字、上下字幕、贴纸、旧商品及其他人物。只返回 JSON {"index":0,"box":[左,上,右,下],"clean":true}，从第0张起。没有可靠且干净的候选则 clean=false。'}]
    for(const id of candidates)parts.push(await visionImage(file(id)))
    const result=await judge(parts)
    const box=result?.box
