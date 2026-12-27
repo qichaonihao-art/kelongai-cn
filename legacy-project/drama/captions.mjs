@@ -25,21 +25,61 @@ export async function suggest(rows,product,keys,model,request=fetch,expected='',
 }
 // Only use the approved spelling when these homophones explain the entire difference.
 // Preserve the recognition result for listening and keep every timestamp untouched.
-function approvedSpellings(rows,expected,norm){
- const lines=rows.map(r=>r.text),fixes=[]
- for(const [i,line] of lines.entries()){
-   for(const [from,to] of [['定位羊年','丁未羊年'],['三阳开泰','三羊开泰']]){
-     if(line.includes(from)&&expected.includes(to))fixes.push({line:i,from,to})
+// Align approved script characters onto ASR rows 1-to-1 when character counts match
+// and similarity is high: ASR supplies exact timing, approved script supplies spelling.
+const READABLE_RE=/[^\s\p{P}]/u
+const ASCII_DIGIT_RE=/[0-9]/
+function alignApproved(rows,expected,norm){
+ const expChars=Array.from(norm(expected))
+ const asrChars=Array.from(norm(rows.map(r=>r.text).join('')))
+ if(!expChars.length||asrChars.length!==expChars.length)return null
+ let matches=0,diffs=0
+ for(let i=0;i<expChars.length;i++){
+   if(asrChars[i]===expChars[i]){matches++;continue}
+   if(ASCII_DIGIT_RE.test(asrChars[i])||ASCII_DIGIT_RE.test(expChars[i]))return null
+   diffs++
+ }
+ if(!diffs||matches/expChars.length<0.6||diffs>Math.max(4,Math.floor(expChars.length*0.35)))return null
+ // Rebuild each row's text and word texts by mapping readable characters 1-to-1 from expected.
+ const rawExpChars=Array.from(expected).filter(ch=>READABLE_RE.test(ch))
+ let cursor=0
+ const approvedRows=[],rawEdits=[]
+ for(const [line,row] of rows.entries()){
+   const chars=Array.from(String(row.text||''))
+   const nextChars=chars.slice()
+   const rowStart=cursor
+   for(let i=0;i<chars.length;i++){
+     if(READABLE_RE.test(chars[i])){nextChars[i]=rawExpChars[cursor++]??chars[i]}
+   }
+   const nextText=nextChars.join('')
+   let words=row.words
+   if(Array.isArray(row.words)&&row.words.length){
+     let wCursor=rowStart
+     const mapped=row.words.map(w=>{
+       const wChars=Array.from(String(w.text||''))
+       for(let i=0;i<wChars.length;i++){
+         if(READABLE_RE.test(wChars[i]))wChars[i]=rawExpChars[wCursor++]??wChars[i]
+       }
+       return {...w,text:wChars.join('')}
+     })
+     if(wCursor===cursor)words=mapped
+   }
+   approvedRows.push({...row,text:nextText,...(words?{words}:{})})
+   // Also extract compact Han-only diff spans for UI summary and legacy edit path.
+   let i=0
+   while(i<chars.length){
+     if(chars[i]===nextChars[i]){i++;continue}
+     let j=i
+     while(j<chars.length&&(chars[j]!==nextChars[j]||j+1<chars.length&&chars[j+1]!==nextChars[j+1])&&j-i<8)j++
+     const from=chars.slice(i,j).join(''),to=nextChars.slice(i,j).join('')
+     if(from&&to&&from!==to)rawEdits.push({line,from,to})
+     i=j
    }
  }
- const {edits}=sanitizeSubtitleCorrections(lines,fixes)
- if(!edits.length)return null
- const corrected=lines.slice()
- for(const e of edits)corrected[e.line]=corrected[e.line].replace(e.from,e.to)
- return {edits,exact:norm(corrected.join(''))===norm(expected)}
+ const {edits,droppedCount}=sanitizeSubtitleCorrections(rows.map(r=>r.text),rawEdits)
+ return {edits,droppedCount,approvedRows,rawEdits}
 }
 function spokenTrapWarning(text,expected){
- if(/摆台面/.test(expected)&&/(?:摆店面|百店面|百面店)/.test(text))return '疑有口播念错（将“摆台面”念成“摆店面”），请试听后单段重做，切勿仅改字幕掩盖'
  if(/定位羊年/.test(text)&&/定位羊年/.test(expected))return '检测到“定位羊年”，2027年应为“丁未羊年”，请核对原稿并试听'
  return ''
 }
@@ -50,12 +90,23 @@ export async function inspectSpeech(p,g,v,ops){
  const trap=spokenTrapWarning(text,expected)
  v.warning=trap||(norm(text)===norm(expected)?'':'实说与审定稿有差异，请试听')
  v.edits=[]
+ delete v.approvedRows
  if(p.speechFlow)v.applyEdits=false
  if(!v.warning||!p.sub)return
- if(p.speechFlow){
-   const found=approvedSpellings(v.rows,expected,norm)
-   if(found?.exact){v.edits=found.edits;v.applyEdits=true;v.warning='';return}
-   if(found?.edits?.length&&!ops.suggest){v.edits=found.edits;return}
+ if(p.speechFlow||p.quality){
+   const aligned=alignApproved(v.rows,expected,norm)
+   if(aligned){
+     if(!aligned.droppedCount&&aligned.edits.length){
+       v.edits=aligned.edits;v.applyEdits=true;v.warning='';return
+     }
+     // When a homophone touches a Chinese numeral char (e.g. 百田面 -> 摆台面),
+     // keep original ASR in v.rows and deliver the 1-to-1 aligned approvedRows with exact ASR timing.
+     v.approvedRows=aligned.approvedRows
+     v.edits=aligned.rawEdits
+     v.applyEdits=true
+     v.warning=''
+     return
+   }
  }
  if(!ops.suggest)return
  try{

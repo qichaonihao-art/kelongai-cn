@@ -74,6 +74,7 @@ export function validate(p,plan,manual=false){
       check(!text||!p.actors.length||s.speaker==='旁白'||p.plan?.groups.some(x=>x.shots.some(t=>t.text&&t.speaker===s.speaker))||p.actors.some(a=>a.name===s.speaker),'未绑定演员 '+s.speaker)
       if(count(text)>(s.seconds-(p.quality&&s===g.shots.at(-1)?0.4:0))*4.5)warnings.push('第'+n+'段可能说不完，'+s.seconds+'秒内有'+count(text)+'字')
       if(p.quality&&/2027年?定位羊年/.test(text))warnings.push('第'+n+'段请核对“丁未羊年”')
+      if(p.quality&&/(?:摆|放)在家里上面/.test(text))warnings.push('第'+n+'段疑似漏词“在家里上面”，请补全如“台面/桌面”')
       return {...(s.offscreen===true?{offscreen:true}:{}),speaker:s.speaker||'',text,action:s.action,seconds:s.seconds,lines:s.lines}
     })
     check(Math.abs(total-g.seconds)<.01,'第'+n+'段各镜时长之和不符')

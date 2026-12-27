@@ -120,7 +120,6 @@ export function createDrama(c){
  async function makeRoom(p,r){
    if(p.roomMode==='frame'){
      reserve()
-     let fallback=null
      for(const time of r.times){
        const [id]=await frames(p.source,[time],path).catch(()=>[])
        if(!id)continue
@@ -128,23 +127,15 @@ export function createDrama(c){
        if(ops.checkRoomFrame){
          try{audit=await ops.checkRoomFrame(id)}catch{audit=null}
        }
-       if(audit&&audit.clean===false){
-         if(!fallback)fallback={id,time,reason:String(audit.reason||'原片文字或贴纸').slice(0,60)}
-         else rmSync(path(id),{force:true})
-         continue
-       }
-       if(fallback)rmSync(path(fallback.id),{force:true})
        db.files[id]={owner:p.owner}
-       Object.assign(r,{image:id,frameAt:time,generated:false,manual:false,skip:false,message:'原片截图 · '+time+' 秒'})
-       delete r.error;delete r.warning
-       return
-     }
-     if(fallback){
-       db.files[fallback.id]={owner:p.owner}
-       const warn='参考帧含'+fallback.reason+'，建议局部打码、重选无字帧或改用无人空景'
-       Object.assign(r,{image:fallback.id,frameAt:fallback.time,generated:false,manual:false,skip:false,warning:warn,message:'原片截图 · '+fallback.time+' 秒（'+warn+'）'})
+       if(audit&&audit.clean===false){
+         const warn='参考帧含'+String(audit.reason||'原片文字或贴纸').slice(0,60)+'，如需去除可点「局部打码」或切换帧'
+         Object.assign(r,{image:id,frameAt:time,generated:false,manual:false,skip:false,warning:warn,message:'原片截图 · '+time+' 秒'})
+       }else{
+         Object.assign(r,{image:id,frameAt:time,generated:false,manual:false,skip:false,message:'原片截图 · '+time+' 秒'})
+         delete r.warning
+       }
        delete r.error
-       p.roomReview=true
        return
      }
      throw Error('没有可用的原片截图，请点击「从原片取图」或上传替换')
@@ -447,7 +438,8 @@ export function createDrama(c){
      check(p.res!=='480p'||v?.enhanced===true,'必须先完成 1080P 增强')
      check(v&&Array.isArray(v.rows)&&(!v.warning||v.accepted),'请检查各段台词与版本')
      if(v.enhanced)transfer.warm(v.id)
-     return {id:v.id,rows:v.customRows||v.rows,edits:!v.customRows&&v.applyEdits?v.edits:[],seconds:v.seconds}
+     const rows=v.customRows||(v.applyEdits&&v.approvedRows)||v.rows
+     return {id:v.id,rows,edits:!v.customRows&&!v.approvedRows&&v.applyEdits?v.edits:[],seconds:v.seconds}
    })
    const count=p.plan.layout?.mainCount??parts.length
    const inserts=parts.splice(count).map((part,i)=>({id:part.id,at:p.plan.groups[count+i].at,seconds:p.plan.groups[count+i].seconds}))

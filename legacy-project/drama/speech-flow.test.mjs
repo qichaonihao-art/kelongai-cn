@@ -74,18 +74,24 @@ test('独立特写并回同场景，异地特写不强并，改名不能丢失�
    assert.throws(()=>prepare(p,groups[0]),/没有对应/)
  }
 })
-test('口播念错提醒不掩盖，原稿定位羊年告警，提示词锁定支架、构图与禁花字',async()=>{
- const p={speechFlow:true,sub:true},g={shots:[{text:'老话说三羊开泰摆台面'}]}
- const v={rows:[{text:'老话说三羊开泰摆店面'}]}
+test('ASR管时间+审定稿管文字：同音/近音含百字自动对齐，原稿定位羊年告警，漏词提示',async()=>{
+ const p={speechFlow:true,sub:true},g={shots:[{text:'老话说三羊开泰摆台面，家人幸福过羊年'}]}
+ const v={rows:[{start:0,end:2.4,text:'老话说三阳开泰百田面',words:[{text:'老话说',begin_time:0,end_time:600},{text:'三阳开泰',begin_time:600,end_time:1500},{text:'百田面',begin_time:1500,end_time:2400}]},{start:2.5,end:4.5,text:'家人幸福过羊年'}]}
  await inspectSpeech(p,g,v,{})
- assert.match(v.warning,/口播念错|摆店面/)
- assert.equal(v.applyEdits,false)
+ assert.equal(v.warning,'')
+ assert.equal(v.applyEdits,true)
+ assert.equal(v.rows[0].text,'老话说三阳开泰百田面')
+ assert.equal(v.approvedRows[0].text,'老话说三羊开泰摆台面')
+ assert.equal(v.approvedRows[0].words[2].text,'摆台面')
+ assert.equal(v.approvedRows[0].words[2].begin_time,1500)
  const v2={rows:[{text:'2027定位羊年'}]}
  await inspectSpeech(p,{shots:[{text:'2027定位羊年'}]},v2,{})
  assert.match(v2.warning,/丁未羊年/)
  const proj=project(['a'])
+ proj.rows[0].text='摆在家里上面'
  proj.rooms=[{id:'A',name:'卧室',description:'暖光',image:'frame-1',frameAt:1.2}]
  const gs=plan(proj,[{...group([{...shot('A',0),seconds:6}]),room:'A'}])
+ assert.match(proj.plan.warnings.join(''),/在家里上面/)
  const prompt=prepare(proj,gs[0]).prompt
  assert.match(prompt,/严禁生成任何内嵌文字/)
  assert.match(prompt,/底座与支架结构全片保持唯一/)
