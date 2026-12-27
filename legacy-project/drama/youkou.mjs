@@ -5,7 +5,7 @@ import {check} from './plan.mjs'
 
 const exec=promisify(execFile)
 const root='https://api.youkou.cc/v1'
-const model='Wan3.0-Video'
+export const isYoukou=p=>p.provider==='la'||p.provider==='h3'
 const mime={jpg:'image/jpeg',png:'image/png',webp:'image/webp',mp3:'audio/mpeg',wav:'audio/wav'}
 export function laTask(value){
  const id=String(value??'').replace(/^video_/,'')
@@ -47,13 +47,14 @@ function errorHint(error,key){
 function reason(status){
  return ({401:'密钥无效',402:'余额不足',403:'请检查密钥权限',404:'未找到模型、素材或任务',413:'素材过大',429:'请求过于频繁'})[status]||'请核对服务商记录'
 }
-export function createLA(file,key,request=fetch){
+export function createLA(file,key,request=fetch,{h3=false,gate={next:0}}={}){
+ const model=h3?'MiniMax H3视频生成':'Wan3.0-Video'
  const media=new Map()
  // Space actual POSTs after shared uploads resolve. Never wait for video generation.
- let nextOrder=0
- let validUntil=0,checking,contract
+
+ let validUntil=0,checking,contract,resolutions
  async function call(route,options={},timeout=60000){
-   check(key,'请先配置剧情剪辑的 LA 密钥 DRAMA_YOUKOU_API_KEY')
+   check(key,'请先配置剧情剪辑的第三方密钥 DRAMA_YOUKOU_API_KEY')
    const r=await request(root+route,{...options,headers:{Authorization:'Bearer '+key,...options.headers},redirect:'manual',signal:AbortSignal.timeout(timeout)})
    if(!r.ok){
      const detail=await r.json().catch(()=>null)
@@ -99,7 +100,8 @@ export function createLA(file,key,request=fetch){
        const keys=Object.keys(fields[0]||{}).filter(k=>/^[a-z_]{1,32}$/.test(k)).slice(0,10)
        throw Error('LA 目录缺少分辨率列表，未提交。resolution 字段：'+(keys.join('、')||'无'))
      }
-     check(lists.every(options=>options.includes('480P')),'LA 目录未列出 480P，已停止，不切换其他规格')
+     resolutions=lists[0].filter(r=>lists.every(options=>options.includes(r)))
+     if(!h3)check(lists.every(options=>options.includes('480P')),'LA 目录未列出 480P，已停止，不切换其他规格')
      contract=item.parameters?.['/v1/videos']?.fields??item.parameters?.['/videos']?.fields??{}
      validUntil=Date.now()+300000
      return contract
@@ -108,7 +110,12 @@ export function createLA(file,key,request=fetch){
  }
  async function ready(input={}){
    const fields=await readCatalog()
-   verifyInput(fields,input)
+   if(h3){
+     check(['768p','1080p'].includes(input.res)&&resolutions.includes(input.res),'H3 目录未开放所选清晰度，未提交')
+     check((input.images||0)<=9&&(input.audios||0)<=3&&(!input.audios||input.images),'H3 最多 9 张图、3 段音频，音频需要搭配图片')
+     check(input.seconds==null||Number.isInteger(input.seconds)&&input.seconds>=4&&input.seconds<=15,'H3 每段仅支持 4 至 15 秒')
+   }
+   verifyInput({...fields,duration_seconds:fields.duration_seconds??fields.seconds},input)
    return fields
  }
  async function upload(id){
@@ -143,24 +150,25 @@ export function createLA(file,key,request=fetch){
  async function submit(p,g,ref,attempt){
    let body
    try{
-     check(p.res==='480p'&&['9:16','16:9'].includes(p.ratio),'LA 仅允许 480P')
+     if(h3)check(['768p','1080p'].includes(p.res)&&['9:16','16:9'].includes(p.ratio),'H3 仅允许 768P 或 1080P')
+     else check(p.res==='480p'&&['9:16','16:9'].includes(p.ratio),'LA 仅允许 480P')
      check(Number.isInteger(g.seconds)&&g.seconds>=(g.at!=null?2:4)&&g.seconds<=(p.adaptive?Math.min(30,p.segmentMax):15),'分段时长不符')
      check(ref.images.length<=10&&ref.audio.length<=5&&attempt,'请检查 LA 参考素材和分段编号')
      const prompt=ref.prompt.replace(/^(图\d+：|音频\d+仅参考)/gm,'@$1')
-     const fields=await ready({ratio:p.ratio,seconds:g.seconds,images:ref.images.length,audios:ref.audio.length,prompt})
+     const fields=await ready({res:p.res,ratio:p.ratio,seconds:g.seconds,images:ref.images.length,audios:ref.audio.length,prompt})
      check(prompt.trim()&&[...prompt].length<=20000&&Buffer.byteLength(prompt)<=80000,'请检查 LA 提示词长度')
      const input_images=[],input_audios=[]
      for(const id of ref.images)input_images.push(await reference(p.id,id))
      for(const id of ref.audio)input_audios.push(await reference(p.id,id))
-     const payload={model,prompt,resolution:'480P',aspect_ratio:p.ratio,duration_seconds:g.seconds}
+     const payload={model,prompt,resolution:h3?p.res:'480P',aspect_ratio:p.ratio,duration_seconds:g.seconds}
      if(input_images.length)payload.input_images=input_images
      if(input_audios.length)payload.input_audios=input_audios
-     if(fields.count?.status==='supported')payload.count=1
-     if(fields.output_format?.status==='supported'&&choices(fields.output_format)?.includes('mp4'))payload.output_format='mp4'
+     if(!h3&&fields.count?.status==='supported')payload.count=1
+     if(!h3&&fields.output_format?.status==='supported'&&choices(fields.output_format)?.includes('mp4'))payload.output_format='mp4'
      body=JSON.stringify(payload)
    }catch(e){throw Object.assign(e,{beforeSend:true})}
-   const slot=Math.max(Date.now(),nextOrder)
-   nextOrder=slot+2000
+   const slot=Math.max(Date.now(),gate.next)
+   gate.next=slot+2000
    const delay=slot-Date.now()
    if(delay>0)await new Promise(resolve=>setTimeout(resolve,delay))
    if(p.phase==='已暂停')throw Object.assign(Error('项目已暂停，本段未提交'),{laCancelled:true,beforeSend:true})
@@ -196,5 +204,14 @@ export function createLA(file,key,request=fetch){
    }catch{/* Fall back to the original task's authenticated stream, never another order. */}
    return call('/tasks/'+laTask(task)+'/content?delivery=stream',{},180000)
  }
- return {ready,submit,poll,content}
+ function label(fn){
+   if(!h3)return fn
+   return async(...args)=>{
+     try{return await fn(...args)}catch(e){
+       if(typeof e.message==='string'&&e.message.includes('LA '))e.message=e.message.replace('LA ','MiniMax H3 ')
+       throw e
+     }
+   }
+ }
+ return {ready:label(ready),submit:label(submit),poll:label(poll),content:label(content)}
 }

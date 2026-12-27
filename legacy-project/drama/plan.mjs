@@ -66,7 +66,7 @@ export function validate(p,plan,manual=false){
     const insert=i>=mainCount
     const min=insert?2:4,max=insert?15:layout?.max??15
     check(Number.isInteger(g.seconds)&&g.seconds>=min&&g.seconds<=max&&Array.isArray(g.shots)&&g.shots.length&&g.shots.length<=4,'第'+n+'段需要'+min+'–'+max+'秒、1–4镜')
-    if(p.allowedSeconds)check(p.allowedSeconds.includes(g.seconds),'第'+n+'段秒数不在 LA 可选范围内')
+    if(p.allowedSeconds)check(p.allowedSeconds.includes(g.seconds),'第'+n+'段秒数不在所选模型的可选范围内')
     if(insert){
       check(Number.isFinite(g.at)&&g.at>=previousEnd&&g.at+g.seconds<=duration,'辅助镜头时间重叠或超出主线，请调整')
       previousEnd=g.at+g.seconds
@@ -144,8 +144,10 @@ export function prepare(p,g){
       if(a?.voice)check(!audio.includes(a.voice)&&![...p.actors,...(p.bindings||[])].some(other=>other.name!==name&&other.voice===a.voice),'不同说话人使用了同一份参考，请检查'+name)
     }
     check(a?.mode!=='pending','请先为'+name+'确认音色')
+    if(p.provider==='h3'&&a?.voice)check(a.length>=2,'H3 参考声音每段至少 2 秒，请更换'+name+'的音频')
     if(a?.voice){audio.push(a.voice);voiceTime+=a.length;map.push('音频'+audio.length+'仅参考'+name+'音色，不复述样本'+(p.speechFlow?'。该角色全程固定此声音，出镜与离镜一致':''))}
   }
+  if(p.provider==='h3')check(images.length<=9,'H3 每段最多 9 张参考图')
   check(voiceTime<=15&&audio.length<=3,'本段参考声音合计超15秒或超过3人')
   if(p.solo)map.push('全片唯一说话人是'+p.solo+'。所有离镜解说仍由本人持续讲述，分镜中提到的旁白均指本人，其他人物不开口。')
   if(p.speechFlow&&g.shots.some(s=>s.text))map.push('按姓名使用对应声音。切到物件、环境、多人时主讲本人继续说，音高、语速、口音和距离感不变，不另配解说。只在说话人嘴部可见时同步口型，回到本人立即对口型，其他人不接话。')

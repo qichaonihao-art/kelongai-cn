@@ -513,3 +513,17 @@ test('生成时允许明确忽略创意建议，不可把试生成扩大为全�
  assert.ok((await a.call('generate',{...body,approval})).error)
  assert.equal((await a.state()).clips.filter(c=>c.status==='排队').length,2)
 })
+
+test('H3 和 LA 共用五个并发名额，重启后保留规格且不重复提交',async t=>{
+ const posts=[]
+ const a=setup(t,{submit:async p=>String(posts.push([p.provider,p.res])),poll:async()=>({status:'running'})})
+ await a.create('a','la',{res:'480p'})
+ await a.create('b','h3',{res:'768p'})
+ await a.tick();await a.tick()
+ assert.equal(posts.length,5)
+ assert.ok(posts.some(([model,res])=>model==='h3'&&res==='768p'))
+ assert.ok(posts.some(([model,res])=>model==='la'&&res==='480p'))
+ a.restart();await a.tick()
+ assert.equal(posts.length,5)
+ assert.equal((await a.state('b')).res,'768p')
+})

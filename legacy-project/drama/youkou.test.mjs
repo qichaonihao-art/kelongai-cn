@@ -180,3 +180,25 @@ test('LA 503 受理未知不自动重发，项目暂停后取消尚未发出的�
  await assert.rejects(second,e=>e.laCancelled&&e.beforeSend)
  assert.deepEqual(posts,['first'])
 })
+
+test('H3 普通版两档直出，校验时长、素材和调用名，不发送万相专用参数',async()=>{
+ const model='MiniMax H3视频生成'
+ const row={model,parameters:{'/v1/videos':{fields:{resolution:{values:['768p','1080p']},seconds:{min:4,max:15},count:{status:'supported'}}}}}
+ const other={...row,model:model+'自部署30s'}
+ await assert.rejects(createLA(null,'test',async()=>Response.json({data:[other]}),{h3:true}).ready({res:'768p'}),/未找到调用名/)
+ for(const res of ['768p','1080p']){
+   let sent
+   const api=createLA(()=>new URL('youkou.test.mjs',import.meta.url),'test',async(url,o)=>{
+     if(url===base+'/catalog')return Response.json({data:[other,row]})
+     if(url===base+'/media/uploads')return Response.json({media_id:o.body.get('file').type,status:'ready'},{status:201})
+     assert.equal(url,base+'/videos')
+     sent=JSON.parse(o.body)
+     return Response.json({id:123,status_url:'/v1/tasks/123'},{status:202})
+   },{h3:true})
+   for(const bad of [{res:'480p'},{seconds:16},{seconds:3},{images:10},{audios:1,images:0},{images:2,audios:4}])
+     await assert.rejects(api.ready({res,...bad}))
+   assert.equal(sent,undefined)
+   await api.submit({...p,res},g,{...ref,audio:['v.wav']},'sample01')
+   assert.deepEqual(sent,{model,resolution:res,aspect_ratio:'9:16',duration_seconds:10,prompt:'@图1：商品',input_images:[{media_id:'image/jpeg'}],input_audios:[{media_id:'audio/wav'}]})
+ }
+})

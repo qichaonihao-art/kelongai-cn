@@ -61,3 +61,14 @@ test('字幕纠错缺少用量、Nano 缺价格与千问 TTS token 计费正确�
    assert.equal(b2.total,0.93)
  })
 })
+
+test('第三方 H3 两档按秒计费，独立于其他 MiniMax 渠道',async t=>{
+ const db=new DatabaseSync(':memory:')
+ t.after(()=>db.close())
+ const meter=projectMeter(createUsageStatsService({getDb:()=>db,minDate:null}).recordUsage,()=>{})
+ for(const [resolution,expected] of [['768p',.252],['1080p',.49]]){
+   const p={id:resolution,book:{items:[]}}
+   await meter.run(p,()=>meter.usage({category:'video',subType:'drama',provider:'h3',model:'youkou-minimax-h3',resolution,durationSeconds:10,eventKey:resolution}))
+   assert.equal(billFor(p).total,expected)
+ }
+})

@@ -16,7 +16,7 @@ import {execFile} from 'node:child_process'
 import {promisify} from 'node:util'
 const runPoster=promisify(execFile)
 const cleanName=v=>String(v||'').replace(/[\/\\\x00-\x1f]/g,' ').trim().slice(0,160)
-import {laTask} from './youkou.mjs'
+import {laTask,isYoukou} from './youkou.mjs'
 import {enhancer,finishEnhance,checkSource} from './enhance.mjs'
 import {importShare} from './link.mjs'
 import {matchVoices,revisedVoices} from './voices.mjs'
@@ -292,6 +292,7 @@ export function createDrama(c){
          if(profile)db.cache[k].musicProfile=profile
        }
        Object.assign(p,db.cache[k])
+       if(p.provider==='h3'&&p.samples)p.samples=p.samples.filter(s=>s.length>=2)
      }
      // Accept old saved drafts only if valid. A failed retry must not reuse a rejected draft.
      function acceptDraft(draft){
@@ -468,10 +469,10 @@ export function createDrama(c){
    p.delivery={job:uid(),parts,...(inserts.length?{inserts}:{}),bgm:p.bgm==='source'?p.music:p.track,musicMix:mixFor(p),sub:p.sub,state:'等待轻剪'}
    p.phase='等待轻剪'
  }
- async function downloadVideo(url,file,laId){
+ async function downloadVideo(url,file,laId,provider){
    if(c.mock)return ops.download(url,file)
    check(new URL(url).protocol==='https:','不支持的结果地址')
-   const r=laId?await ops.la.content(laId):await fetch(url,{signal:AbortSignal.timeout(180000)})
+   const r=laId?await ops[provider].content(laId):await fetch(url,{signal:AbortSignal.timeout(180000)})
    check(laId?r.status===200:r.ok,'下载失败')
    await pipeline(r.body,limited(220e6),createWriteStream(file,{flags:'wx'}))
  }
@@ -481,7 +482,7 @@ export function createDrama(c){
  const laLimit=5
  function fillLA(){
    if(c.busy?.())return
-   const projects=db.projects.filter(p=>p.provider==='la'&&p.clips)
+   const projects=db.projects.filter(p=>isYoukou(p)&&p.clips)
    let slots=laLimit
    for(const p of projects)for(const x of p.clips){
      if(['提交中','生成中','查询暂停','结果未知'].includes(x.status))slots--
@@ -494,7 +495,7 @@ export function createDrama(c){
        if(x.status!=='排队'||busy.has(x))continue
        slots--
        laSubmitting.add(x)
-       void processOne(p,i).catch(e=>console.warn('剧情 LA 提交失败',msg(e)))
+       void processOne(p,i).catch(e=>console.warn('剧情视频提交失败',msg(e)))
      }
    }
  }
@@ -538,12 +539,12 @@ export function createDrama(c){
      }else{
        const result=await ops.poll(p,clip.task)
        clip.issue=''
-       if(['failed','error','cancelled','canceled','expired'].includes(result.status)){clip.status='失败';if(p.provider==='la')clip.issue='LA 原任务'+clip.task+' 未完成，请核实费用后再重做'+(result.issue?' · '+result.issue:'');return}
+       if(['failed','error','cancelled','canceled','expired'].includes(result.status)){clip.status='失败';if(isYoukou(p))clip.issue=(p.provider==='h3'?'H3':'LA')+' 原任务'+clip.task+' 未完成，请核实费用后再重做'+(result.issue?' · '+result.issue:'');return}
        if(!result.url){check(['queued','pending','running','in_queue','processing','submitted','waiting'].includes(result.status),'未获得有效结果，暂停查询');clip.retries=0;clip.retryAt=0;return}
-       const vModel=({la:'la-wan3.0-video',relay:'apimart-wan3.0-video',wan:'wan3.0-video',seed:'doubao-seedance-2-5-260628'})[p.provider]||p.provider
+       const vModel=({h3:'youkou-minimax-h3',la:'la-wan3.0-video',relay:'apimart-wan3.0-video',wan:'wan3.0-video',seed:'doubao-seedance-2-5-260628'})[p.provider]||p.provider
        meter.usage({eventKey:'drama:video:'+p.provider+':'+clip.task,category:'video',subType:'drama',provider:p.provider,model:vModel,status:'succeeded',durationSeconds:g.seconds,resolution:p.res,unit:'second'})
        reserve();id=uid()+'.mp4';partial=path(id)
-       await downloadVideo(result.url,partial,p.provider==='la'?clip.task:null)
+       await downloadVideo(result.url,partial,isYoukou(p)?clip.task:null,p.provider)
        seconds=await probe(partial)
        check(seconds>0,'成片不可读取')
        if(p.res==='480p'){
@@ -588,10 +589,10 @@ export function createDrama(c){
        clip.retryAt=clip.retries<=3?Date.now()+15000*2**(clip.retries-1):0
      }
    }finally{
-     const retryQuery=p.provider==='la'&&clip.status==='查询暂停'&&clip.retryAt
+     const retryQuery=isYoukou(p)&&clip.status==='查询暂停'&&clip.retryAt
      if(!retryQuery&&(stoppedHD(clip)||['结果未知','查询暂停','失败','待核对'].includes(clip.status)))hold(p)
      busy.delete(clip);laSubmitting.delete(clip);save()
-     if(!c.mock&&p.provider==='la'&&clip.status==='待增强')fillLA()
+     if(!c.mock&&isYoukou(p)&&clip.status==='待增强')fillLA()
    }
  }
  for(const p of db.projects){
@@ -623,7 +624,7 @@ export function createDrama(c){
    let free=2,hdFree=2,updated=false
    const workersFull=()=>busy.size-laSubmitting.size>=2
    for(const {x,p} of all){
-     if(p.provider!=='la'&&(busy.has(x)||runningHD(x)||['提交中','生成中','核对中'].includes(x.status)))free--
+     if(!isYoukou(p)&&(busy.has(x)||runningHD(x)||['提交中','生成中','核对中'].includes(x.status)))free--
      if(x.status==='提交增强中'||x.status==='增强中'||(x.status==='待增强'&&busy.has(x)))hdFree--
      if(p.provider==='relay'&&x.status==='结果未知'&&!busy.has(x)&&(x.lookupAt||0)<=Date.now()){
        x.lookupAt=Date.now()+60000
@@ -642,14 +643,14 @@ export function createDrama(c){
        hdFree--
      }
      if(x.status==='查询暂停'&&x.task&&x.retryAt&&Date.now()>=x.retryAt){
-       x.status='生成中';x.retryAt=0;if(p.provider!=='la')free--
+       x.status='生成中';x.retryAt=0;if(!isYoukou(p))free--
      }
      polled.set(x,++order)
      if(x.status==='生成中'||runningHD(x))void processOne(p,i).catch(e=>console.warn('剧情查询失败',msg(e)))
    }
    for(const {x,p,i} of all){
      if(free<=0||workersFull()||c.busy?.())break
-     if(p.provider==='la')continue
+     if(isYoukou(p))continue
      if(x.status!=='排队'||pending.has(p.id)||p.phase==='已暂停'||uncertain(p))continue
      const count=used.get(p.provider)||0
      if(count>=2)continue
@@ -840,7 +841,8 @@ export function createDrama(c){
     }
     if(op==='new'){
       reserve()
-      b.res??='480p'
+      b.res??=b.provider==='h3'?'768p':'480p'
+      if(b.provider==='h3')check(['768p','1080p'].includes(b.res),'H3 仅支持 768P 和 1080P')
       check(b.provider!=='la'||b.res==='480p','LA 仅允许 480P 生成后增强至 1080P')
       check(b.res!=='480p'||c.mock||c.keys?.mediakitApiKey,'480P 自动增强需配置 MEDIAKIT_API_KEY')
       if(!c.mock){
@@ -848,10 +850,10 @@ export function createDrama(c){
         check(c.keys?.arkApiKey && c.keys.deepseekApiKey,'缺少豆包或 DeepSeek 配置，未提交分析')
         check(b.kind!=='video'||c.keys.mediakitApiKey,'缺少人声分离配置')
         check(!(b.art||b.kind==='video'&&['auto','free'].includes(b.roomMode))||c.keys.gptImageApiKey,'缺少参考图生成配置')
-        if(b.provider!=='la')check(({relay:c.keys.gptImageApiKey,wan:c.keys.dashscopeApiKey,seed:c.keys.seedanceApiKey})[b.provider],'所选视频渠道未配置')
+        if(!isYoukou(b))check(({relay:c.keys.gptImageApiKey,wan:c.keys.dashscopeApiKey,seed:c.keys.seedanceApiKey})[b.provider],'所选视频渠道未配置')
       }
       check(b.product?.trim()&&owns(owner,b.productImage),'缺少商品或图片')
-      check(['video','idea','text'].includes(b.kind)&&['wan','seed','relay','la'].includes(b.provider)&&['9:16','16:9'].includes(b.ratio)&&['480p','720p','1080p'].includes(b.res)&&!(b.provider==='seed'&&b.res==='1080p'),'设置错误')
+      check(['video','idea','text'].includes(b.kind)&&['wan','seed','relay','la','h3'].includes(b.provider)&&['9:16','16:9'].includes(b.ratio)&&(b.provider==='h3'||['480p','720p','1080p'].includes(b.res))&&!(b.provider==='seed'&&b.res==='1080p'),'设置错误')
       check(b.kind==='video'?owns(owner,b.source):b.text?.trim(),b.kind==='video'?'原片不存在或已过期，请清除后重新解析或上传':'缺少稿件')
       check(['none','source','custom'].includes(b.bgm)&&(b.bgm!=='custom'||owns(owner,b.track)),'请选择配乐')
       check(!b.scene||owns(owner,b.scene),'场景图片不存在')
@@ -871,6 +873,7 @@ export function createDrama(c){
         check(['source','upload','free'].includes(voiceMode),'音色来源无效')
         const voice=voiceMode==='upload'?a.voice:undefined
         const length=voiceMode==='upload'?await measure(voice):0
+        if(b.provider==='h3'&&voice)check(length>=2,'H3 参考音频每段至少 2 秒')
         actors.push({name:a.name,image:a.image,voiceMode,voice,length})
       }
       const p={book:{items:[]},visualCheck:b.quality===true&&b.visualCheck===true,quality:b.quality===true,repair:b.quality===true&&b.repair===true,owner,id:uid(),actors,views,rev:0,rows:[],created:Date.now(),timing:{steps:[]}}
@@ -889,16 +892,17 @@ export function createDrama(c){
       }
       p.defaultVoice=!actors.length&&b.defaultVoice==='source'?'source':'free'
       p.extract=p.defaultVoice==='source'||actors.some(a=>a.voiceMode==='source')
-      if(p.provider==='la'&&!c.mock){
+      if(isYoukou(p)&&!c.mock){
         const plannedImages=1+Object.keys(views).length+actors.length+Number(Boolean(p.scene||['frame','auto','free'].includes(p.roomMode)))
         const plannedAudios=Number(Boolean(p.extract||actors.some(a=>a.voice)))
-        const fields=await ops.la.ready({ratio:p.ratio,images:plannedImages,audios:plannedAudios})
-        if(p.kind==='video'){
+        const fields=await ops[p.provider].ready({res:p.res,ratio:p.ratio,images:plannedImages,audios:plannedAudios})
+        if(p.kind==='video'||p.provider==='h3'){
           const d=fields.duration_seconds??fields.seconds
           const values=d?.values??d?.enum??d?.allowed_values
           const allowed=Array.from({length:29},(_,i)=>i+2).filter(n=>Array.isArray(values)?values.some(v=>Number(v)===n):n>=(d?.min??4)&&n<=(d?.max??15))
-          check(allowed.some(n=>n>=4),'LA 没有可用的主线时长')
-          p.adaptive=true;p.allowedSeconds=allowed;p.segmentMax=Math.max(...allowed)
+          .filter(n=>p.provider!=='h3'||(n>=4&&n<=15))
+          check(allowed.some(n=>n>=4),'所选模型没有可用的主线时长')
+          p.adaptive=p.kind==='video';p.allowedSeconds=allowed;p.segmentMax=Math.max(...allowed)
         }
       }
       check(!p.extract||(p.kind==='video'&&b.voiceConsent===true),'提取音色需要参考视频和声音使用授权确认')
@@ -1073,7 +1077,7 @@ export function createDrama(c){
       if(!p.clips.some(stoppedHD)&&!uncertain(p))p.phase='分段生成'
     }else if(op==='resume'&&x?.status==='查询暂停'){
       x.status='生成中'
-      if(p.provider==='la'){
+      if(isYoukou(p)){
         x.retryAt=0;x.retries=0
         if(!uncertain(p)&&!p.clips.some(stoppedHD))p.phase='分段生成'
       }
@@ -1081,9 +1085,9 @@ export function createDrama(c){
     else if(op==='confirmFailed'&&x?.status==='结果未知'&&b.confirmed===true){
       if(p.provider==='relay')ops.channel.release(x.attempt)
       x.status='失败';x.issue='已人工核对未受理，未自动重提';p.auto=false
-    }else if(op==='bind'&&x?.status==='结果未知'&&typeof b.task==='string'&&(p.provider==='la'||/^[\w-]{4,150}$/.test(b.task||''))){
+    }else if(op==='bind'&&x?.status==='结果未知'&&typeof b.task==='string'&&(isYoukou(p)||/^[\w-]{4,150}$/.test(b.task||''))){
       if(p.provider==='relay')ops.channel.bind(x.attempt,b.task)
-      x.task=p.provider==='la'?laTask(b.task):b.task;x.status='生成中'
+      x.task=isYoukou(p)?laTask(b.task):b.task;x.status='生成中'
     }
     else if(op==='inspect'&&x?.status==='待核对'){
       queue(p,async()=>{await inspect(p,p.plan.groups[i],x,x.versions[x.selected]);x.status='已完成';x.issue='';compareCast(p)})

@@ -167,3 +167,20 @@ test('忽略逐项确认且保留试生成范围，取消不会提交',()=>{
  assert.equal(requests[0].b.trial,true)
  assert.deepEqual([...requests[0].b.approval.ignore],[0,1])
 })
+
+test('H3 默认 768P，切换 1080P 同步估价，返回 LA 恢复 480P 增强',()=>{
+ const nodes={provider:{value:'h3'},res:{value:'1080p',options:['480p','720p','1080p','768p'].map(value=>({value}))},resolutionHint:{}}
+ const ctx={$:k=>nodes[k],value:k=>nodes[k].value}
+ vm.runInNewContext(section('function resolutionHint','function sceneOptions')+section('function cost(','function estimate('),ctx)
+ ctx.resolutionHint(true)
+ assert.equal(nodes.res.value,'768p')
+ assert.match(ctx.cost(33,'h3',nodes.res.value),/0.8316/)
+ nodes.res.value='1080p'
+ ctx.resolutionHint()
+ assert.match(ctx.cost(33,'h3',nodes.res.value),/1.6170/)
+ nodes.provider.value='la'
+ ctx.resolutionHint(true)
+ assert.equal(nodes.res.value,'480p')
+ assert.equal(nodes.res.disabled,true)
+ assert.match(ctx.cost(33),/4.158/)
+})
