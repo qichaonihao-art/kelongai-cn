@@ -1,6 +1,7 @@
 import {musicProfile} from './music.mjs'
 import {visionImage,productContent,providerIssue} from './vision-input.mjs'
 import {visualResult} from './finish.mjs'
+import {nanoActualCost} from '../nano-banana-image.mjs'
 import {measureTone,makeRepair} from './voice-check.mjs'
 import {createLA} from './youkou.mjs'
 import {samplesFor} from './voices.mjs'
@@ -27,30 +28,31 @@ async function api(url,key,body,headers={},timeout=300000,stage){
 async function chat(url,key,model,content,extra={},timeout,onUsage){
   const stage={drama_product:'豆包识别商品',drama_analyze:'豆包分析原片',drama_visual_check:'豆包画面抽检',drama_plan:'DeepSeek 编排分镜',drama_review:'DeepSeek 审核分镜'}[onUsage?.step]
   const r=await api(url+'/chat/completions',key,{model,messages:[{role:'user',content}],...extra},{},timeout,stage)
-  if(onUsage&&r.usage)onUsage(r.usage)
+  if(onUsage)onUsage(r.usage||{})
   const value=r.choices?.[0]?.message?.content?.trim()
   check(value,'模型未返回有效内容')
   return value.replace(/^```(?:json)?\s*|\s*```$/g,'')
 }
 export function providers(c,root,file,publish){
  const {keys,mediaBase,deep,wan,asr,learn,vision,usage}=c
- const trackText=(subType,provider,model)=>Object.assign(u=>usage?.({category:'text',subType,provider,model,status:'succeeded',inputTokens:Number(u.prompt_tokens)||0,outputTokens:Number(u.completion_tokens)||0,unit:'token'}),{step:subType})
- const speech=audioUrl=>asr({audioUrl,diarizationEnabled:true,enablePunc:true,enableItn:true,requireWords:false,useDefaultWavParams:false,parentDeadlineAt:Date.now()+240000})
+ const trackText=(subType,provider,model)=>Object.assign(u=>usage?.({category:'text',subType,provider,model,status:'succeeded',inputTokens:Number(u.prompt_tokens??u.input_tokens)||0,outputTokens:Number(u.completion_tokens??u.output_tokens)||0,unit:'token',meta:{cachedTokens:u.prompt_cache_hit_tokens??u.prompt_tokens_details?.cached_tokens??0,missingUsage:!(u.prompt_tokens||u.input_tokens||u.completion_tokens||u.output_tokens)}}),{step:subType})
+ const speech=audioUrl=>asr({audioUrl,recordAsrUsage:usage,diarizationEnabled:true,enablePunc:true,enableItn:true,requireWords:false,useDefaultWavParams:false,parentDeadlineAt:Date.now()+240000})
  const run=(...args)=>exec('ffmpeg',['-v','error','-nostdin','-threads','1','-protocol_whitelist','file,pipe',...args],{timeout:180000,maxBuffer:4000000})
  const channel=relay(c)
  const la=createLA(file,process.env.DRAMA_YOUKOU_API_KEY?.trim())
  return {
  estimateMusic:(source,music)=>musicProfile(file(source),file(music),true),
- channel,la,tone:id=>measureTone(file(id)),repair:makeRepair(keys,file,probe),
+ channel,la,tone:id=>measureTone(file(id)),repair:makeRepair(keys,file,probe,undefined,usage),
  suggest:(rows,product,expected)=>suggest(rows,product,keys,c.lite,fetch,expected,usage),
  async draw(prompt,size,refs=[]){
   const task=await c.nano('/images/generations',keys.gptImageApiKey,{model:'gemini-nano-banana-3',n:1,output_format:'png',...(refs.length?{image_urls:refs.map(publish)}:{}),size,prompt,resolution:'1K',thinking_level:'minimal'})
   return task?.task_id
  },
- async picture(id){
+ async picture(id,job){
   const task=await c.nano('/tasks/'+encodeURIComponent(id),keys.gptImageApiKey)
   check(!['failed','cancelled','canceled'].includes(task?.status),'参考图生成失败')
   if(task?.status!=='completed')return
+  if(job)job.costCny=nanoActualCost(task)
   return task.result?.images?.flatMap(i=>i.url||[])[0]
  },
  async analyze(id,extract=false){

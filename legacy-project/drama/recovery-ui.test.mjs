@@ -101,3 +101,33 @@ test('一键出镜同步修改动作和离镜勾选，保护手动修改',()=>{
  ctx.applyLipFix(0,0,{})
  assert.equal(nodes['a0-0'].value,'自定义动作')
 })
+
+test('历史任务按北京时间筛选，均价排除旧账和未交付任务',()=>{
+ const ctx={}
+ vm.runInNewContext(section('function elapsed(', 'function tickClock')+section('const costFlag','let costProject'),ctx)
+ const now=Date.parse('2026-12-27T00:01:00+08:00')
+ const item={product:'三羊开泰',created:now,phase:'已交付',bill:{total:3,duration:30},timing:{finishedAt:now+60000}}
+ const all=[item,{...item,created:now-120000,bill:{total:null,partial:true}},{...item,phase:'待审稿',bill:{total:2}}]
+ const stats=ctx.costStats(all)
+ assert.equal(stats.count,2);assert.equal(stats.total,5);assert.equal(stats.average,3);assert.equal(stats.minute,6)
+ assert.equal(ctx.filterJobs(all,1,'三羊',now).length,2)
+ assert.equal(ctx.filterJobs(all,7,'三羊',now).length,3)
+ assert.equal(ctx.filterJobs(all,0,'锦鲤',now).length,0)
+})
+
+test('任务历史查看费用、继续和复用仅回填表单，不提交生成或继承声音授权',()=>{
+ const nodes={},$=k=>nodes[k]??={value:'',showModal(){this.open=true},close(){this.open=false}}
+ const x={id:'1',product:'三羊开泰',actors:[{name:'奶奶'}],kind:'video',source:'one.mp4',phase:'已交付',created:1000,serverNow:41000,timing:{finishedAt:41000},bill:{total:4.158,rows:[{model:'LA',type:'drama',cost:4.158,count:4,seconds:33}],duration:33}}
+ const ctx={list:[x],token:'a',sending:false,loadingLink:false,current:'',linked:'',value:k=>$(k).value,$,esc:String,confirm:()=>true,release(){},clearShare(){$('voiceConsent').checked=false},reuse:id=>{$('product').value=id},display(){},remote:String,refreshSlot(){},selected:new WeakMap(),addActor:a=>{$('actor').value=a.name},resolutionHint(){},toggle(){},estimate(){},switchProject:()=>true}
+ vm.runInNewContext(section('function elapsed(','function tickClock')+section('const costLabels=', 'function statusFor'),ctx)
+ ctx.openJobs()
+ assert.match($('jobRows').innerHTML,/三羊开泰/)
+ const click=act=>ctx.jobAction({target:{closest:()=>({dataset:{act},closest:()=>({dataset:{id:'1'}})})}})
+ click('bill')
+ assert.match($('billBody').innerHTML,/4.1580/)
+ click('open');assert.equal($('projects').value,'1')
+ $('voiceConsent').checked=true
+ click('reuse')
+ assert.equal(ctx.linked,x.source);assert.equal($('actor').value,'奶奶')
+ assert.equal($('auto').checked,false);assert.equal($('voiceConsent').checked,false)
+})

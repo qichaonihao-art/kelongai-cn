@@ -204,10 +204,24 @@ html{scroll-padding-top:170px}
 #grabDialog label{margin:0}#frameAt{width:115px}
 #frameCanvas{max-width:100%;max-height:49dvh;touch-action:none;cursor:crosshair;margin:auto}
 #frameCanvas:not([hidden]){display:block}
+#costButton:not([hidden]){display:grid;text-align:right;color:white;border:1px solid #ffffff59;background:#ffffff12;padding:6px 12px;border-radius:13px;gap:2px;margin:0}
+#costButton:hover{background:#ffffff26}#costLabel{font-size:13px}#costValue{font-size:20px;font-variant-numeric:tabular-nums}
+dialog.ledger{width:min(96vw,1040px);max-height:88dvh;padding:clamp(14px,3vw,28px);background:linear-gradient(150deg,#eef8ff,white 54%);color:#173c63}
+#billDialog{width:min(94vw,570px)}#jobDays{width:auto}#jobSearch{flex:1;min-width:120px}
+#jobStats,.jobRow{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;align-items:center;margin:14px 0}
+#jobStats div{border:1px solid #cbe5fb;background:#e7f4ff;border-radius:14px;padding:14px;font-size:14px;color:#35608b}
+#jobStats strong{display:block;font-size:clamp(16px,2vw,21px);color:#124a83;margin-top:5px}
+.jobRow{grid-template-columns:1.6fr 1fr 1fr 1fr 1.5fr}
+.charge{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.jobRow,.charge{border-bottom:1px solid #dce9f5;padding:13px 0;margin:0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.ledger small{display:block;color:#506983;font-size:13px;line-height:1.55}
+.jobRow button{padding:7px 10px;margin:2px 0}
+.charge:first-child{font-size:20px;color:#10559a}
+@media(max-width:800px){#activity:not([hidden]){flex-wrap:wrap}.taskLabel{flex-basis:56%}#jobStats,.jobRow{grid-template-columns:repeat(2,minmax(0,1fr))}.jobRow>div:last-child{grid-column:1/-1}#jobStats div{padding:10px}}
 </style>
 <header><nav><button onclick="location.href='/'">‹　返回平台</button><div class=row><small id=device></small><button onclick="bind()">绑定轻剪</button></div></nav></header>
-<main><div class=headline><h1>剧情剪辑 <small>（视频转移）</small></h1><div class=row><select id=projects aria-label="切换项目" onchange="switchProject()"><option value="">＋ 新建项目</option></select><button onclick="manualRefresh()">刷新进度</button></div></div>
-<div id=notice><div id=activity role=status hidden><i></i><div class=taskLabel><strong id=activityTitle></strong><span id=activityText></span></div><div id=elapsedBox hidden aria-live=off><span id=timeLabel></span><time id=totalTime></time></div><div class=taskCount><b id=meterCount></b><progress hidden id=meter></progress></div></div><div id=msg role=alert></div></div>
+<main><div class=headline><h1>剧情剪辑 <small>（视频转移）</small></h1><div class=row><button onclick="openJobs()">历史任务</button><select id=projects aria-label="切换项目" onchange="switchProject()"><option value="">＋ 新建项目</option></select><button onclick="manualRefresh()">刷新进度</button></div></div>
+<div id=notice><div id=activity role=status hidden><i></i><div class=taskLabel><strong id=activityTitle></strong><span id=activityText></span></div><div id=elapsedBox hidden aria-live=off><span id=timeLabel></span><time id=totalTime></time></div><button id=costButton hidden onclick="showBill(costProject)"><span id=costLabel></span><strong id=costValue></strong></button><div class=taskCount><b id=meterCount></b><progress hidden id=meter></progress></div></div><div id=msg role=alert></div></div>
 <div id=connection class=warn role=status hidden><span id=connectionText></span> <a id=loginLink href="/" target="_blank" rel="noopener" hidden>打开平台登录</a></div>
 <div id=journey hidden></div>
 <div id=gallery hidden aria-label="当前项目参考素材"></div>
@@ -270,6 +284,10 @@ html{scroll-padding-top:170px}
 <dialog id=factsDialog aria-labelledby=factsTitle><div class=dialogTop><h3 id=factsTitle>商品实情历史</h3><button type=button onclick="$('factsDialog').close()">关闭</button></div>
 <input id=factsSearch type=search placeholder="搜索商品名称或实情内容" aria-label="搜索商品实情" autofocus>
 <p>只填入文字，保留当前图片和商品名称。已提交的项目可复用，未提交的内容在本浏览器按绑定设备保留最近 50 条。</p><div id=factsList></div></dialog>
+<dialog id=jobsDialog class=ledger aria-labelledby=jobsTitle><div class=dialogTop><h3 id=jobsTitle>历史任务</h3><button onclick="$('jobsDialog').close()">关闭</button></div>
+<div class=row><input type=search id=jobSearch placeholder="搜索商品名称" aria-label="搜索商品名称" oninput="drawJobs()"><select id=jobDays aria-label="按创建日期筛选" onchange="drawJobs()"><option value=0>全部时间</option><option value=1>今天</option><option value=7>近 7 天</option><option value=30>近 30 天</option></select></div>
+<div id=jobStats></div><small id=jobScope></small><div id=jobRows onclick="jobAction(event)"></div></dialog>
+<dialog id=billDialog class=ledger aria-labelledby=billTitle><div class=dialogTop><h3 id=billTitle>费用明细</h3><button onclick="$('billDialog').close()">关闭</button></div><small id=billName></small><div id=billBody></div></dialog>
 <dialog id=historyDialog aria-labelledby=historyTitle><div class=dialogTop><h3 id=historyTitle>素材历史</h3><button onclick="$('historyDialog').close()">关闭</button></div>
 <input type=search id=filter aria-label="搜索历史" placeholder="搜索文件名、商品或用途" oninput="historyPage(0)">
 <p id=historyNote></p><div id=historyList></div><div class=row><small id=count></small><button id=prev onclick="historyPage(-1)">上一页</button><button id=next onclick="historyPage(1)">下一页</button></div></dialog>
@@ -652,7 +670,103 @@ function journey(item){
  if(box.dataset.render!==html){box.innerHTML=html;box.dataset.render=html}
  tickClock()
 }
+const costLabels={drama:'视频生成',drama_product:'商品识别',drama_analyze:'原片分析',drama_visual_check:'画面抽检',drama_plan:'分镜编排',drama_review:'分镜审核',drama_captions:'字幕纠错',drama_separate:'人声分离',drama_enhance:'画质增强',asr:'语音识别',tts:'声音修复'}
+const yuan=n=>Number.isFinite(n)?'¥'+n.toFixed(n>0&&n<.01?4:2):'暂无记录'
+const costFlag=b=>b?.pending?'待核实':b?.partial?'记录不全':''
+const cnDate=t=>new Date(t).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false})
+function costStats(items){
+ const done=items.filter(x=>x.phase==='已交付')
+ const priced=done.filter(x=>Number.isFinite(x.bill?.total)&&!costFlag(x.bill))
+ const timed=done.filter(x=>x.timing?.finishedAt>=x.created)
+ const measured=priced.filter(x=>x.bill.duration>0)
+ const known=items.filter(x=>Number.isFinite(x.bill?.total))
+ const sum=a=>a.reduce((n,x)=>n+x.bill.total,0)
+ return {count:done.length,samples:priced.length,total:known.length?sum(known):null,
+   average:priced.length?sum(priced)/priced.length:null,
+   minute:measured.length?sum(measured)*60/measured.reduce((n,x)=>n+x.bill.duration,0):null,
+   time:timed.length?elapsed(timed.reduce((n,x)=>n+x.timing.finishedAt-x.created,0)/timed.length):'—'}
+}
+function filterJobs(items,days,term,now){
+ const day=t=>Math.floor((t+8*3600000)/86400000)
+ return items.filter(x=>(!days||day(x.created)>day(now)-days)&&x.product.toLowerCase().includes(term.toLowerCase()))
+}
+let costProject
+async function refreshBill(project){
+ try{
+   const data=await api('bill?id='+encodeURIComponent(project.id))
+   if(project!==p)return
+   project.bill=data;costBar(project)
+ }catch{}
+}
+function costBar(item){
+ costProject=item
+ $('costButton').hidden=!item?.bill
+ if(!item?.bill)return
+ $('costValue').textContent=yuan(item.bill.total)
+ $('costLabel').textContent=costFlag(item.bill)||(item.phase==='已交付'?'成片费用':'累计费用')+' ›'
+}
+function showBill(x){
+ const b=x?.bill
+ if(!b)return
+ $('billName').textContent=x.product+' · '+cnDate(x.created)
+ const rows=b.rows.map(r=>'<div class=charge><div><strong>'+esc(costLabels[r.type]||'参考图生成')+'</strong><small>'+esc(r.model)+' · '+r.count+' 次'+(r.seconds?' · '+Number(r.seconds.toFixed(2))+' 秒':r.tokens?' · '+r.tokens+' tokens':'')+'</small></div><b>'+(r.unknown?'待核价':'¥'+r.cost.toFixed(4))+'</b></div>').join('')
+ $('billBody').innerHTML='<div class=charge><strong>已记录费用</strong><b>'+yuan(b.total)+'</b></div>'+
+ (x.phase==='已交付'&&b.duration>0&&b.total!=null&&!costFlag(b)?'<small>成片约 '+Number(b.duration.toFixed(1))+' 秒 · 平均 ¥'+(b.total/b.duration).toFixed(4)+' / 秒</small>':'')+rows+
+ (b.partial?'<p class=warn>历史记录缺失或模型未定价，仅展示已知费用。</p>':'')+
+ (b.pending?'<p class=warn>有异常任务，未确认的扣费请对照供应商账单。</p>':'')+
+ '<p>按调用时动态监测单价估算，含重做。复用已有素材不重复计费。仅统计本项目模型调用，最终以供应商账单为准。</p>'
+ $('billDialog').showModal()
+}
+function drawJobs(){
+ const items=filterJobs(list,+value('jobDays'),value('jobSearch'),list[0]?.serverNow||Date.now())
+ const s=costStats(items)
+ $('jobStats').innerHTML=[['已交付',s.count+' 条'],['累计已记',yuan(s.total)],['平均每条',yuan(s.average)],['平均每分钟',yuan(s.minute)],['平均总耗时',s.time]].map(([k,v])=>'<div>'+k+'<strong>'+v+'</strong></div>').join('')
+ $('jobScope').textContent='按北京时间创建日期筛选，共 '+items.length+' 个任务。累计含未完成项目，均价仅含账目完整的 '+s.samples+' 条成片。耗时含排队和审稿。'
+ $('jobRows').innerHTML=items.map(x=>{
+   const b=x.bill,done=x.phase==='已交付',end=x.timing?.finishedAt
+   return '<div class=jobRow data-id="'+esc(x.id)+'"><div><strong>'+esc(x.product)+'</strong><small>'+cnDate(x.created)+'</small></div><div>'+esc(x.phase)+'<small>'+(b?.duration?(done?'成片约 ':'计划 ')+Number(b.duration.toFixed(1))+' 秒':'—')+'</small></div><div>'+(done&&!end?'—':elapsed((end||x.serverNow)-x.created))+'<small>'+(done?'总耗时':'已用时')+'</small></div><button data-act="bill">'+yuan(b?.total)+'<small>'+(costFlag(b)||'费用明细')+'</small></button><div><button data-act="open">'+(done?'查看':'继续')+'</button> <button data-act="reuse">复用资料</button></div></div>'
+ }).join('')||'<p>没有符合条件的任务。</p>'
+}
+function openJobs(){
+ if(!token)return bind()
+ if(sending||loadingLink)return
+ drawJobs();$('jobsDialog').showModal()
+}
+function jobAction(event){
+ const button=event.target.closest('button[data-act]')
+ if(!button||sending||loadingLink)return
+ const x=list.find(a=>a.id===button.closest('.jobRow').dataset.id)
+ if(!x)return
+ const act=button.dataset.act
+ if(act==='bill')return showBill(x.id===costProject?.id?costProject:x)
+ if(act==='open'&&current===x.id)return $('jobsDialog').close()
+ if(act==='reuse'&&!confirm('将替换新建表单里的原片、商品、演员和创作设置。仅填入资料，不自动提交。继续吗？'))return
+ $('projects').value=act==='reuse'?'':x.id
+ if(!switchProject())return
+ $('jobsDialog').close()
+ if(act!=='reuse')return
+ clearShare();release($('cast'))
+ $('library').value=x.id;reuse(x.id)
+ for(const k of ['kind','provider','ratio','res','bgm','musicLevel','roomMode','defaultVoice'])if(x[k])$(k).value=x[k]
+ $('text').value=x.kind==='text'?x.rows.map(r=>r.text).join('\n'):x.idea||''
+ $('auto').checked=false;$('soloTalk').checked=!!x.solo
+ for(const k of ['sub','visualCheck','repair','art'])$(k).checked=!!x[k]
+ if(x.source){
+   linked=x.source;$('clearVideo').hidden=false;$('resolveVideo').disabled=true
+   $('linkState').textContent='复用原片 · '+x.product
+   display($('linkPreview'),remote(x.source),'video','参考原片')
+ }
+ for(const [key,id] of [['scene',x.scene],['music',x.track]]){
+   const el=$(key);el.value='';selected.delete(el)
+   if(id)selected.set(el,{id,name:key==='scene'?'主场景':'自选配乐'})
+   refreshSlot(el)
+ }
+ for(const a of x.actors)addActor(a)
+ $('actors').value='';resolutionHint();toggle();estimate()
+ $('reuseNote').textContent='已复用任务资料，请核对演员、声音授权和生成设置。'
+}
 function statusFor(item){
+ costBar(item)
  journey(item)
  if(!item)return banner('')
  const clips=item.clips||[],done=clips.filter(x=>x.status==='已完成').length
@@ -736,7 +850,7 @@ function switchProject(){
  epoch++
  if(sending||dirty&&!confirm('切换项目将放弃尚未保存的分镜修改，继续吗？')){$('projects').value=current;return}
  if(dirty)storeTab(draftKey(current),null)
- current=value('projects');storeTab(projectKey,current);if(!current)defaultModel();$('msg').textContent='';draw()
+ current=value('projects');storeTab(projectKey,current);if(!current)defaultModel();$('msg').textContent='';draw();return true
 }
 function manualRefresh(){
  if(!sending){if(dirty)rememberReview();refresh(dirty)}
@@ -969,7 +1083,7 @@ function showConflict(issue){
  shot.classList.add('mismatch')
  shot.scrollIntoView({block:'center'})
 }
-async function run(fn){if(sending)return;$('detail').querySelectorAll('.mismatch').forEach(el=>el.classList.remove('mismatch'));epoch++;sending=true;document.body.classList.add('busy');$('newForm').inert=true;$('detail').inert=true;$('msg').textContent='';banner('正在提交','正在核对本次操作','running');try{await fn();storeTab(draftKey(current),null);dirty=false;$('msg').textContent='';await refresh()}catch(e){if(e.login)reconnect(e.message,true);statusFor(p);$('msg').textContent=e.message;if(e.conflict)showConflict(e.conflict)}finally{sending=false;document.body.classList.remove('busy');$('newForm').inert=false;$('detail').inert=false}}
+async function run(fn){if(sending)return;$('detail').querySelectorAll('.mismatch').forEach(el=>el.classList.remove('mismatch'));epoch++;sending=true;document.body.classList.add('busy');$('newForm').inert=true;$('detail').inert=true;$('msg').textContent='';banner('正在提交','正在核对本次操作','running');try{await fn();storeTab(draftKey(current),null);dirty=false;$('msg').textContent='';await refresh()}catch(e){if(e.login)reconnect(e.message,true);statusFor(p);$('msg').textContent=e.message;if(e.conflict)showConflict(e.conflict);if(p&&!e.login)void refreshBill(p)}finally{sending=false;document.body.classList.remove('busy');$('newForm').inert=false;$('detail').inert=false}}
 let epoch=0
 async function refresh(poll=false){
  const seq=++epoch
@@ -981,7 +1095,12 @@ async function refresh(poll=false){
  receivedList=true;offline=false;clearTimeout(retryTimer);$('connection').hidden=true
  if(current&&!incoming.some(x=>x.id===current)){current='';storeTab(projectKey,null);dirty=false}
  for(const x of incoming)received.set(x,(x.serverNow||Date.now())-performance.now())
- if(poll)statusFor(incoming.find(x=>x.id===current))
+ if(poll){
+   const latest=incoming.find(x=>x.id===current)
+   if(p&&p.id===latest?.id)p.bill=latest.bill
+   statusFor(latest)
+ }
+ if(poll&&($('jobsDialog').open||$('billDialog').open))return
  if(poll&&(dirty||p&&($('grabDialog').open||sending||$('historyDialog').open||$('proof').open||document.activeElement.closest('input,textarea,details')||Array.from($('detail').querySelectorAll('video,audio')).some(m=>!m.paused))))return;list=incoming;$('projects').innerHTML='<option value="">＋ 新建项目</option>'+list.map(x=>'<option value="'+x.id+'">'+esc(x.product)+' · '+new Date(x.created).toLocaleString()+' · '+esc(x.phase)+'</option>').join('');$('projects').value=current
  actors=list.flatMap(x=>x.actors).filter((x,i,a)=>a.findIndex(y=>x.image===y.image&&x.voice===y.voice)===i)
  $('actors').innerHTML='<option value="">上传新演员</option>'+actors.map((a,i)=>'<option value="'+i+'">'+esc(a.name)+'</option>').join('')
@@ -1143,13 +1262,14 @@ async function loadShare(){
  finally{loadingLink=false;banner('');for(const id of controls)$(id).disabled=false;$('resolveVideo').disabled=!!linked}
 }
 function removeActor(el){release(el);el.remove();$('actors').value='';voiceFields()}
-function addActor(){
+function addActor(saved){
  if($('cast').children.length>=3)return alert('最多3位')
- const a=actors[value('actors')],el=document.createElement('article');el.actor=a
+ const a=saved||actors[value('actors')],el=document.createElement('article');el.actor=a
  el.innerHTML='<input placeholder="演员名，如婆婆" required value="'+esc(a?.name)+'">'+(a?'已绑定造型':'造型<input class=look required type=file accept=".jpg,.jpeg,.png,.webp">')+
  '<label>音色来源<select onchange="this.restore=false;voiceFields()"><option value=source>自动提取原视频角色音色</option>'+(a?.voice?'<option value=existing>沿用人物库音色</option>':'')+'<option value=upload>手动上传参考音频</option><option value=free>模型自由生成</option></select></label><input class=voiceFile type=file accept=".wav,.mp3,.m4a" aria-label="参考声音">'+
  '<button type=button onclick="removeActor(this.parentNode)">移除</button>'
  if(value('kind')!=='video')el.querySelector('select').value=a?.voice?'existing':'free'
+ if(saved)el.querySelector('select').value=saved.voice?'existing':saved.voiceMode==='source'?'source':'free'
  $('cast').append(el)
  if(a){const box=document.createElement('div');el.querySelector('input').after(box);display(box,remote(a.image),'image',a.name)}
  else makeSlot(el.querySelector('.look'))
@@ -1182,7 +1302,7 @@ $('newForm').onsubmit=e=>{e.preventDefault();if(!token)return bind()
  current=(await api('new',b)).id;storeTab(projectKey,current);historyCache=null
  })}
 function cost(seconds){
- return '按 LA 480P 参考单价 0.126 点/秒，预计 '+(seconds*.126).toFixed(3)+' 点（不含增强、语音和审核，实际以服务商为准）。'
+ return '按 LA 480P 参考单价 0.126 元/秒，预计 '+(seconds*.126).toFixed(3)+' 元（不含增强、语音和审核，实际以服务商为准）。'
 }
 function estimate(){
  $('estimate').textContent=value('provider')==='la'?cost(+value('limit')||0):''

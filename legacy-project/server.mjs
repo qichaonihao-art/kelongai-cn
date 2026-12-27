@@ -12202,6 +12202,7 @@ async function transcribeAudioWithVolcWordTimestamps(options) {
 
 async function recognizeVolcAudio({
   audioUrl,
+  recordAsrUsage = usageStatsService.recordUsage,
   text = '',
   contextText = '',
   parentDeadlineAt = 0,
@@ -12294,7 +12295,7 @@ async function recognizeVolcAudio({
     if (queried.statusCode === '20000000') {
       const result = normalizeVolcAsrSentences(queried.payload, { requireWords, stats: metrics });
       const lastEndMs = result.reduce((max, item) => Math.max(max, Number(item.end_time) || 0), 0);
-      usageStatsService.recordUsage({
+      recordAsrUsage({
         category: 'audio',
         subType: 'asr',
         provider: 'volcengine',

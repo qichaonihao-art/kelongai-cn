@@ -38,7 +38,13 @@ export function deviation(a,b){
  if(pitch>.25&&color>.55)return 'strong'
  return pitch>.18||color>.85?'suspect':'ok'
 }
-export function makeRepair(keys,file,probe,service=createAliyunVoiceService({apiBase:process.env.ALIYUN_VOICE_API_BASE_URL||process.env.DASHSCOPE_API_BASE_URL||undefined,createRetryDelaysMs:[]})){
+export function makeRepair(keys,file,probe,service,record){
+ service??=createAliyunVoiceService({onUsage:({model,usage,textLength})=>record?.({
+   category:'audio',provider:'aliyun',subType:'tts',unit:'char',model,status:'succeeded',
+   quantity:Number(usage?.characters)||textLength,inputTokens:Number(usage?.input_tokens??usage?.input_tokens_details?.text_tokens)||0,
+   outputTokens:Number(usage?.output_tokens??usage?.output_tokens_details?.audio_tokens)||0,
+   meta:{exactUsage:!!usage,missingUsage:!(usage?.input_tokens||usage?.input_tokens_details?.text_tokens||usage?.output_tokens||usage?.output_tokens_details?.audio_tokens)}
+ }),apiBase:process.env.ALIYUN_VOICE_API_BASE_URL||process.env.DASHSCOPE_API_BASE_URL||undefined,createRetryDelaysMs:[]})
  const inflight=new Map()
  return async function repair(p,ref,v,target,text,save){
    const apiKey=keys.aliyunApiKey||keys.dashscopeApiKey

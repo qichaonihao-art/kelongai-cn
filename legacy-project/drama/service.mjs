@@ -1,3 +1,5 @@
+import {projectMeter,billFor} from './billing.mjs'
+import {nanoEstimate} from '../nano-banana-image.mjs'
 import {withPhotos} from './review-assets.mjs'
 import {conflict} from './plan.mjs'
 import {secondLook,mergeRoles,enforceSolo,speaking} from './speaker-review.mjs'
@@ -83,7 +85,8 @@ export function createDrama(c){
    const pin=uid();pins.set(pin,{id,expires:Date.now()+3600000})
    return c.base+'/api/drama/out/'+pin
  }
- const ops=c.mock||providers(c,root,path,publish)
+ const meter=projectMeter(c.usage,save)
+ const ops=c.mock||providers({...c,usage:meter.usage},root,path,publish)
  const hd=c.mock||enhancer(c)
  const stoppedHD=x=>['增强失败','增强暂停','增强结果未知'].includes(x.status)
  const runningHD=x=>['待增强','提交增强中','增强中'].includes(x.status)
@@ -98,8 +101,9 @@ export function createDrama(c){
    check(task.remote,'图片提交状态不明，禁止重复提交，请核对供应商后台')
    for(let i=0;i<90;i++){
      if(!c.mock)await new Promise(r=>setTimeout(r,8000))
-     const url=await ops.picture(task.remote)
+     const url=await ops.picture(task.remote,task)
      if(!url)continue
+     meter.usage({meta:{nanoCostCny:task.costCny??nanoEstimate('1K')},eventKey:'drama:image:'+task.remote,category:'image',subType:'drama_'+key,provider:'apimart',model:'gemini-nano-banana-3',status:'succeeded',quantity:1,unit:'count'})
      const id=uid()+'.png'
      if(c.mock)await ops.download(url,path(id))
      else{
@@ -109,7 +113,6 @@ export function createDrama(c){
        await pipeline(r.body,limited(20e6),createWriteStream(path(id)))
      }
      task.id=id;task.state='ready';db.files[id]={owner:p.owner};save()
-     c.usage?.({eventKey:'drama:image:'+task.remote,category:'image',subType:'drama_'+key,provider:'apimart',model:'gemini-nano-banana-3',status:'succeeded',quantity:1,unit:'count'})
      return id
    }
    throw Error('图片仍在生成，可稍后继续查询')
@@ -236,7 +239,7 @@ export function createDrama(c){
  function queue(p,work){
    check(!pending.has(p.id),'任务处理中')
    p.error='';pending.add(p.id);save()
-   analysis=analysis.then(work).catch(e=>{p.error=msg(e);if(p.phase==='分析中')p.phase='分析中断'}).finally(()=>{pending.delete(p.id);stages.delete(p.id);save()}).catch(e=>console.warn('剧情计划存储失败',msg(e)))
+   analysis=analysis.then(()=>meter.run(p,work)).catch(e=>{p.error=msg(e);if(p.phase==='分析中')p.phase='分析中断'}).finally(()=>{pending.delete(p.id);stages.delete(p.id);save()}).catch(e=>console.warn('剧情计划存储失败',msg(e)))
  }
  function launch(p){
    p.timing??={steps:[],partial:true}
@@ -462,7 +465,8 @@ export function createDrama(c){
      }
    }
  }
- async function processOne(p,i){
+ function processOne(p,i){return meter.run(p,()=>processClip(p,i))}
+ async function processClip(p,i){
    const clip=p.clips[i],g=p.plan.groups[i]
    busy.add(clip)
    let partial
@@ -496,19 +500,19 @@ export function createDrama(c){
          await downloadVideo(result.url,cloud)
          seconds=await finishEnhance(path(job.source),cloud,partial,p.ratio,g.at!=null)
        }finally{rmSync(cloud,{force:true})}
-       c.usage?.({eventKey:'drama:enhance:'+job.task,category:'media',subType:'drama_enhance',provider:'volcengine',model:'mediakit-enhance-video',status:'succeeded',durationSeconds:seconds,unit:'second'})
+       meter.usage({eventKey:'drama:enhance:'+job.task,category:'media',subType:'drama_enhance',provider:'volcengine',model:'mediakit-enhance-video',status:'succeeded',durationSeconds:seconds,unit:'second'})
        enhanced=true
      }else{
        const result=await ops.poll(p,clip.task)
        clip.issue=''
        if(['failed','error','cancelled','canceled','expired'].includes(result.status)){clip.status='失败';if(p.provider==='la')clip.issue='LA 原任务'+clip.task+' 未完成，请核实费用后再重做'+(result.issue?' · '+result.issue:'');return}
        if(!result.url){check(['queued','pending','running','in_queue','processing','submitted','waiting'].includes(result.status),'未获得有效结果，暂停查询');clip.retries=0;clip.retryAt=0;return}
+       const vModel=({la:'la-wan3.0-video',relay:'apimart-wan3.0-video',wan:'wan3.0-video',seed:'doubao-seedance-2-5-260628'})[p.provider]||p.provider
+       meter.usage({eventKey:'drama:video:'+p.provider+':'+clip.task,category:'video',subType:'drama',provider:p.provider,model:vModel,status:'succeeded',durationSeconds:g.seconds,resolution:p.res,unit:'second'})
        reserve();id=uid()+'.mp4';partial=path(id)
        await downloadVideo(result.url,partial,p.provider==='la'?clip.task:null)
        seconds=await probe(partial)
        check(seconds>0,'成片不可读取')
-       const vModel=({la:'la-wan3.0-video',relay:'apimart-wan3.0-video',wan:'wan3.0-video',seed:'doubao-seedance-2-5-260628'})[p.provider]||p.provider
-       c.usage?.({eventKey:'drama:video:'+p.provider+':'+clip.task,category:'video',subType:'drama',provider:p.provider,model:vModel,status:'succeeded',durationSeconds:g.seconds,resolution:p.res,unit:'second'})
        if(p.res==='480p'){
          try{await checkSource(partial,p.ratio,g.at!=null)}catch(e){
            clip.status='失败';clip.issue=msg(e);rmSync(partial,{force:true});return
@@ -682,7 +686,8 @@ export function createDrama(c){
    res.writeHead(200,{'Content-Length':statSync(file).size,'Content-Type':({jpg:'image/jpeg',png:'image/png',webp:'image/webp',wav:'audio/wav',mp3:'audio/mpeg',m4a:'audio/mp4',mp4:'video/mp4',mov:'video/quicktime'})[id.split('.')[1]],'Cache-Control':'private,no-store','X-Content-Type-Options':'nosniff'})
    createReadStream(file).on('error',()=>res.destroy()).pipe(res)
  }
- async function handle(req,res,url){
+ function handle(req,res,url){return meter.run(null,()=>request(req,res,url))}
+ async function request(req,res,url){
   const op=url.pathname.slice('/api/drama/'.length)
   const json=(o,code=200)=>{res.writeHead(code,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(o))}
   try{
@@ -713,6 +718,11 @@ export function createDrama(c){
       streams.set(key,{id,owner,session:sha(req.headers.cookie||''),expires:now+900000})
       return json({url:'/api/drama/stream/'+key})
     }
+    if(op==='bill'&&req.method==='GET'){
+      const project=list.find(x=>x.id===url.searchParams.get('id'))
+      check(project,'项目不存在')
+      return json(billFor(project))
+    }
     if(op==='history'&&req.method==='GET')return json(history(owner,list))
     if(op==='poster'&&req.method==='GET'){
       const id=url.searchParams.get('id')
@@ -726,7 +736,7 @@ export function createDrama(c){
       return json(enhanced?await transfer.link(id):{})
     }
     if(op==='file'){const id=url.searchParams.get('id');check(owns(owner,id),'文件不可用');return preview(res,id)}
-    if(op==='list')return json(list.map(p=>({...p,lipFixes:p.quality&&p.phase==='待审稿'&&p.plan?lipFixes(p.plan):undefined,angleIssues:p.phase==='待审稿'?p.plan?.groups.map(g=>conflict(p,g)):undefined,dramaVoices:undefined,enrolling:undefined,serverNow:Date.now(),currentStep:stepFor(p,stages.get(p.id)),stage:stages.get(p.id),working:pending.has(p.id),delivery:p.delivery?{state:p.delivery.state,result:p.delivery.result}:null})))
+    if(op==='list')return json(list.map(p=>({...p,book:undefined,bill:billFor(p),lipFixes:p.quality&&p.phase==='待审稿'&&p.plan?lipFixes(p.plan):undefined,angleIssues:p.phase==='待审稿'?p.plan?.groups.map(g=>conflict(p,g)):undefined,dramaVoices:undefined,enrolling:undefined,serverNow:Date.now(),currentStep:stepFor(p,stages.get(p.id)),stage:stages.get(p.id),working:pending.has(p.id),delivery:p.delivery?{state:p.delivery.state,result:p.delivery.result}:null})))
     check(req.method==='POST','不支持的请求')
     if(op==='upload'){
       reserve()
@@ -830,7 +840,7 @@ export function createDrama(c){
         const length=voiceMode==='upload'?await measure(voice):0
         actors.push({name:a.name,image:a.image,voiceMode,voice,length})
       }
-      const p={visualCheck:b.quality===true&&b.visualCheck===true,quality:b.quality===true,repair:b.quality===true&&b.repair===true,owner,id:uid(),actors,views,rev:0,rows:[],created:Date.now(),timing:{steps:[]}}
+      const p={book:{items:[]},visualCheck:b.quality===true&&b.visualCheck===true,quality:b.quality===true,repair:b.quality===true&&b.repair===true,owner,id:uid(),actors,views,rev:0,rows:[],created:Date.now(),timing:{steps:[]}}
       for(const key of ['product','category','productImage','facts','tip','kind','scene','bgm','provider','ratio','res'])p[key]=String(b[key]||'')
       if(p.kind==='video'&&p.quality&&['frame','auto','manual','free'].includes(b.roomMode)){
         p.roomMode=b.roomMode
@@ -881,6 +891,7 @@ export function createDrama(c){
       p.phase='合成中';save();return json({id:p.id,...p.delivery})
     }
     const p=list.find(x=>x.id===b.id);check(p,'项目不存在')
+    meter.bind(p)
     const d=p.delivery
     if(['beat','finish'].includes(op)){
       check(d&&d.state==='合成中'&&d.job===b.job&&d.lease===b.lease,'任务已失效')

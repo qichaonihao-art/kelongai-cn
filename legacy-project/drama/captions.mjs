@@ -10,7 +10,13 @@ export async function suggest(rows,product,keys,model,request=fetch,expected='',
  })
  if(!r.ok)throw Error('纠错服务 '+r.status)
  const json=await r.json()
- if(usage&&json?.usage)usage({category:'text',subType:'drama_captions',provider:'volcengine',model,status:'succeeded',inputTokens:Number(json.usage.input_tokens||json.usage.prompt_tokens)||0,outputTokens:Number(json.usage.output_tokens||json.usage.completion_tokens)||0,unit:'token'})
+ if(usage){
+  const u=json?.usage||{}
+  const inputTokens=Number(u.input_tokens??u.prompt_tokens)||0
+  const outputTokens=Number(u.output_tokens??u.completion_tokens)||0
+  const cachedTokens=Number(u.input_tokens_details?.cached_tokens??u.prompt_tokens_details?.cached_tokens??u.prompt_cache_hit_tokens)||0
+  usage({category:'text',subType:'drama_captions',provider:'volcengine',model,status:'succeeded',inputTokens,outputTokens,unit:'token',meta:{cachedTokens,missingUsage:!(inputTokens||outputTokens)}})
+ }
  const raw=json.output_text||json.output?.filter(x=>x.role==='assistant').flatMap(x=>x.content||[]).filter(x=>x.type==='output_text').map(x=>x.text).join('')
  const result=sanitizeSubtitleCorrections(lines,JSON.parse(raw).edits,new Set())
  const edits=[...result.edits]

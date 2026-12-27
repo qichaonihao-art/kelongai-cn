@@ -42,6 +42,7 @@ export const USAGE_CATEGORIES = [
 ];
 
 export const ERROR_MODULE_LABELS = {
+  drama: '剧情剪辑',
   creative_reverse: '创意反推（豆包/千问）',
   creative: '创意创作',
   video_generate: '创意创作（视频生成）',
@@ -202,6 +203,7 @@ export const DEFAULT_PRICING_CATALOG = [
   { key: 'video:doubao-seedance-2-5-260628:720p', category: 'video', provider: '火山引擎', label: 'Seedance 2.5 (720P)', unitLabel: '元/秒', defaultPrice: 1.5 },
   { key: 'video:doubao-seedance-2-6-flash-261215:480p', category: 'video', provider: '火山引擎', label: 'Seedance 2.6 Flash (480P·8折至2027-01-31)', unitLabel: '元/秒', defaultPrice: 0.29 },
   { key: 'video:doubao-seedance-2-6-flash-261215:720p', category: 'video', provider: '火山引擎', label: 'Seedance 2.6 Flash (720P·8折至2027-01-31)', unitLabel: '元/秒', defaultPrice: 0.62 },
+  { key: 'video:la-wan3.0-video:480p', category: 'video', provider: 'LA', label: '万相 3.0 LA (480P)', unitLabel: '元/秒', defaultPrice: 0.126 },
   { key: 'video:wan3.0-video:480p', category: 'video', provider: '阿里云千问', label: '万相 3.0 (480P)', unitLabel: '元/秒', defaultPrice: 0.3 },
   { key: 'video:wan3.0-video:720p', category: 'video', provider: '阿里云千问', label: '万相 3.0 (720P)', unitLabel: '元/秒', defaultPrice: 0.6 },
   { key: 'video:wan3.0-video:1080p', category: 'video', provider: '阿里云千问', label: '万相 3.0 (1080P)', unitLabel: '元/秒', defaultPrice: 1.2 },
@@ -271,6 +273,7 @@ export function getModelDisplayName(model) {
     'doubao-seedance-2-0-260128': 'Seedance 2.0 稳定版',
     'doubao-seedance-2-5-260628': 'Seedance 2.5',
     'doubao-seedance-2-6-flash-261215': 'Seedance 2.6 Flash',
+    'la-wan3.0-video': '万相 3.0 LA',
     'wan3.0-video': '万相 3.0 (Wan3.0)',
     'apimart-wan3.0-video': '万相3（第三方测试）',
     'MiniMax-H3': 'MiniMax H3',
@@ -584,7 +587,8 @@ export function createUsageStatsService({ getDb, minDate = USAGE_STATS_MIN_DATE 
         resolution: String(entry?.resolution || ''),
         meta: entry?.meta && typeof entry.meta === 'object' ? entry.meta : {},
       };
-      const costCny = computeRecordCostCny(normalized, getEffectivePriceLookup());
+      const lookup = getEffectivePriceLookup();
+      const costCny = computeRecordCostCny(normalized, lookup);
       const stmt = getDb().prepare(`
         INSERT OR IGNORE INTO ai_usage_ledger (
           event_key, created_at, created_date, category, sub_type, provider, model,
@@ -592,7 +596,7 @@ export function createUsageStatsService({ getDb, minDate = USAGE_STATS_MIN_DATE 
           resolution, cost_cny, meta_json
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
-      stmt.run(
+      const receipt = stmt.run(
         normalized.event_key,
         normalized.created_at,
         normalized.created_date,
@@ -611,6 +615,23 @@ export function createUsageStatsService({ getDb, minDate = USAGE_STATS_MIN_DATE 
         JSON.stringify(normalized.meta),
       );
       invalidateDailyCache(createdDate);
+      if (normalized.meta.dramaProjectId) {
+        const {category,model,resolution,unit} = normalized;
+        const keys = {
+          text: ['text:' + model + ':input_1m', 'text:' + model + ':output_1m'],
+          video: ['video:' + model + ':' + resolution.toLowerCase()],
+          media: ['media:' + model + ':per_minute'],
+          audio: unit === 'second'
+            ? ['audio:' + model + ':per_hour']
+            : model === 'qwen-audio-3.1-tts-flash'
+              ? ['audio:' + model + ':input_1m', 'audio:' + model + ':output_1m']
+              : ['audio:' + model + ':per_10k_chars'],
+        };
+        const imageOk = category !== 'image' || model !== 'gemini-nano-banana-3' || Number.isFinite(normalized.meta.nanoCostCny);
+        const priced = imageOk && (keys[category] || []).every(key => Number.isFinite(lookup(key)))
+          && !normalized.meta.missingUsage;
+        return { costCny: priced ? costCny : null, duplicate: Number(receipt.changes) === 0 };
+      }
     } catch (error) {
       console.warn('[usage-stats] recordUsage failed (non-blocking):', error?.message || error);
     }

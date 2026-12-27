@@ -9,11 +9,11 @@ import {providers} from './providers.mjs'
 
 const draft=()=>({groups:[0,1,2,3].map(i=>({seconds:4,start:'坐',end:'笑',shots:[{action:'点头',speaker:'奶奶',seconds:4,lines:[i]}]}))})
 const flush=()=>new Promise(r=>setImmediate(r))
-function setup(t,overrides={},lookupDramaTask){
+function setup(t,overrides={},lookupDramaTask,usage){
  const root=mkdtempSync(join(tmpdir(),'drama-safe-'))
  t.after(()=>rmSync(root,{force:true,recursive:true}))
  const file=join(root,'drama-v1','projects.json')
- const opts={root,lookupDramaTask,mock:{plan:draft,...overrides}}
+ const opts={root,lookupDramaTask,usage,mock:{plan:draft,...overrides}}
  let app=createDrama(opts)
  async function call(op,body,owner='a'){
    const req=Readable.from([Buffer.isBuffer(body)?body:Buffer.from(JSON.stringify(body||{}))])
@@ -444,4 +444,27 @@ test('待审稿补图与合并旁白同时保存，保留原声，不改其他�
    assert.deepEqual(x.ref.audio,[samples[0].voice])
  }
  assert.equal(analyses,1)
+})
+
+test('视频成功后下载异常仍累计，重启后按任务去重，不泄露其他设备账目',async t=>{
+ const events=[]
+ let id=0
+ const a=setup(t,{
+   submit:async()=>String(++id),poll:async()=>({url:'https://test.invalid/video'}),
+   download:async()=>{throw Error('下载异常')}
+ },undefined,e=>{events.push(e);return {costCny:0.504}})
+ await a.create('a','la',{res:'480p'})
+ await a.tick();await a.tick()
+ const p=await a.state()
+ assert.ok(events.length>0)
+ assert.ok(events.every(e=>e.meta.dramaProjectId===p.id))
+ assert.equal(p.book,undefined)
+ assert.equal(p.bill.total,Number((events.length*.504).toFixed(4)))
+ assert.equal(p.bill.pending,true)
+ assert.deepEqual(await a.call('list',null,'b'),[])
+ const count=events.length
+ a.restart(p=>{for(const clip of p.clips)if(clip.task)clip.status='生成中';else clip.status='待生成'})
+ await a.tick()
+ assert.equal(events.length,count)
+ assert.equal((await a.state()).bill.total,p.bill.total)
 })
