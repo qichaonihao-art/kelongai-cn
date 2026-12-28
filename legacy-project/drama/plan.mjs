@@ -117,6 +117,8 @@ export function validate(p,plan,manual=false){
   const pronunciations=normalizePronunciations(plan.pronunciations??(manual?p.plan?.pronunciations:[]))
   return {groups:result,patches,duration,warnings,...(pronunciations.length?{pronunciations}:{}),...(layout?{layout,billable}:{})}
 }
+// Keep the physical print separate from screen overlays, including in insert shots.
+const productFocus='商品出镜时，以商品实拍图为准。印字、印章、图案及图中面孔均属实物，随商品同步运动，逐帧保留位置、纹理和轮廓。人物与商品同框用深景深，两者同时清晰，仅远处背景可虚化。中景让商品外缘完整可辨，按真实尺寸调整机位，手扶边缘避开主图。切回中景或拉远时保持可见图案清晰连续，不与衣服或背景融合。'
 export function prepare(p,g,{draftOnly=false}={}){
   const issue=conflict(p,g)
   check(!issue,issue)
@@ -124,10 +126,10 @@ export function prepare(p,g,{draftOnly=false}={}){
   const refs=productRefs(p)
   const images=[],audio=[],map=[]
   const view=s=>p.provider==='h3'||p.speechFlow?cleanAction(s):s
-  if(p.provider==='h3')map.push('交付无字幕的摄影原片。第0帧直接进入指定场景和动作，绝不先展示参考照片、商品白底图、封面或拼图。参考图仅用于外观和空间，忽略图上的叠字。上中下全屏无标题、歌词、字幕或贴纸，保留商品实物原有印字。台词仅发声，不显示在画面。')
+  if(p.provider==='h3')map.push('交付无字幕的摄影原片。第0帧直接进入指定场景和动作，绝不先展示参考照片、商品白底图、封面或拼图。全屏不叠加标题、歌词、字幕或贴纸，保留商品实物原有印字。台词仅发声，不显示在画面。')
   if(fx){
     if(map.length)map[0]=map[0].replace('或贴纸','或带字贴纸')
-    map.push('仅按以下时间和位置还原无字装饰效果：'+fx+'。按标注动静还原，避开脸、商品和底部字幕区域。禁止添加任何字母、文字贴纸、原片字幕、水印和界面。')
+    map.push('仅按以下时间和位置还原无字装饰效果：'+fx+'。按标注动静还原，避开脸、商品和底部字幕区域。装饰层禁止添加任何字母、文字贴纸、原片字幕、水印和界面。')
   }
   const addImage=(id,desc)=>{
     const at=images.indexOf(id)
@@ -136,14 +138,15 @@ export function prepare(p,g,{draftOnly=false}={}){
     map.push('图'+images.length+'：'+desc)
   }
   for(const [label,id] of refs)addImage(id,'同一商品「'+p.product+'」'+label)
-  if(p.quality)map.push('同一角色跨镜沿用人物参考的发型、上衣主色、衣领和配饰，换场或群像不换装，除非明确要求换装。用柔光，避免高光盖住商品印字和主体图案。承接起始动作与手持状态，已放稳的商品不重复落桌，换地点可直接切到新环境。','忽略所有参考图的界面、关闭叉、播放键、进度条、字幕、花字、贴纸、红印章与马赛克。商品正面全程清晰，保持图案和边缘纹理完整，禁止出现局部模糊、遮挡条、涂抹或擦字痕迹。商品相对手掌及家具的比例全片稳定，按实情尺寸，底座与支架结构全片保持唯一且与实拍图一致，严禁在不同镜头间变换木质底座、铁丝支架、单钩或无支架悬空。')
+  map.push(productFocus)
+  if(p.quality)map.push('同一角色跨镜沿用人物参考的发型、上衣主色、衣领和配饰，换场或群像不换装，除非明确要求换装。用柔光，避免高光盖住商品印字和主体图案。承接起始动作与手持状态，已放稳的商品不重复落桌，换地点可直接切到新环境。','只忽略屏幕叠加层及播放器界面，不对实物做擦字、涂抹或局部模糊。商品相对手掌及家具的比例全片稳定，按实情尺寸，底座与支架结构全片保持唯一且与实拍图一致，严禁在不同镜头间变换木质底座、铁丝支架、单钩或无支架悬空。')
   const sourceRoom=p.rooms?.find(r=>r.id===g.room)
   const room=sourceRoom?.skip?{name:sourceRoom.name,description:sourceRoom.description}:sourceRoom
   if(room){
     if(!draftOnly)check(!room.pendingImage&&!room.warning&&(!room.image||room.audited===room.image||(!room.masked&&!/已打码/.test(room.message||'')&&room.frameAt==null&&!room.manual&&!p.roomMode)),'场景「'+room.name+'」需先检查或修复，也可选择仅用描述')
     if(room.image){
       addImage(room.image,'本镜环境。保留背景布局、陈设和光线，按动作描述调整取景，不复制环境图里的商品、人物、文字、花字、贴纸或印章。')
-      if(Number.isFinite(room.frameAt))map.push('原片截图仅锁定真实环境、空间比例、家具、透视和光线，不重新设计场地。彻底忽略截图中人物、原商品、居中花字、字幕、角标贴纸、红印章、马赛克及界面元素，画面严禁出现任何内嵌文字或带字贴纸，主角和新商品以各自独立参考为准。')
+      if(Number.isFinite(room.frameAt))map.push('原片截图仅锁定真实环境、空间比例、家具、透视和光线，不重新设计场地。仅舍弃该环境截图中的人物、旧商品、界面及叠加元素，主角和新商品以各自独立参考为准。')
     }
     map.push('当前地点：'+room.name+'。'+(room.manual?'以上传环境图为准':room.description))
     map.push('本地点各段以同一机位方向为基准，门窗、书架、屏风和桌椅保持原有相对位置，切近景不重新布景，不镜像翻转。')
@@ -198,7 +201,7 @@ export function prepare(p,g,{draftOnly=false}={}){
   const pronunciationLine=hints.length?'重点读音清晰：'+hints.map(x=>'“'+x.term+'”读作 '+x.reading).join('；')+'，吐字清楚不念偏。':''
   const prompt=[...map,viewRule(p),...(p.quality?context(p,g):[]),...(p.plan?.layout?.style==='talk'&&scene(g)==='main'&&!room?['保持主讲人、固定机位、光线与背景一致。连续讲话，句间自然停顿，镜头中不插入其他场景。']:[]),'商品资料：'+p.facts,room||p.quality&&scene(g)!=='main'?'按指定环境拍摄，角色沿用参考形象':'角色与空间：'+p.cast,'开场：'+view(g.start),...shots,'结束：'+view(g.end),
     ...(pronunciationLine?[pronunciationLine]:[]),
-    '保持原商品文字、结构、底座支架形态和尺寸比例不变，无人接触时商品静止。人物出镜口播时保持中景或中近景、头部完整且头顶留白，禁止裁切额头、眼睛或半张脸；纯商品或手部特写镜头不露半截嘴或半张脸。动作做完再切，保持人物左右位置。只生成指定台词与自然环境声，严禁生成任何内嵌文字、花字、字幕、带字贴纸、红印章、水印、音乐或分屏。'].join('\n')
+    '保持目标商品文字、结构、底座支架形态和尺寸比例不变，无人接触时商品静止。人物出镜口播时保持中景或中近景、头部完整且头顶留白，禁止裁切额头、眼睛或半张脸；纯商品或手部特写镜头不露半截嘴或半张脸。动作做完再切，保持人物左右位置。只生成指定台词与自然环境声，不加音乐或分屏。后期叠加层禁止添加字幕、花字、带字贴纸和水印，商品本身的印字与印章须完整保留。'].join('\n')
   return {images,audio,prompt}
 }
 export function instructions(p){
@@ -207,7 +210,7 @@ export function instructions(p){
  (p.solo?'用户明确指定全片唯一说话人为'+p.solo+'，即使原稿 speakerId 改变也只填这个姓名，离镜续讲填 offscreen:true，回到本人开口填 false，不得创建旁白角色。':p.extract?'同一 speakerId 的台词对应同一角色，不同说话人必须分镜。结合视觉与原句判断角色，不要按演员列表顺序猜测。':'')+
  (p.kind==='idea'?'原创模式自行写text，lines为空。':
  '原稿 source 共 '+p.rows.length+' 句，唯一编号为 line。每个主线镜头只填 endLine（含本句的整数截止编号），不要输出 lines 或重写原句。首镜从 0 开始，后续自动接上个有声镜头的下一句，全片不重置。无声镜头填 null，不消耗原句。每人单独一镜，不跨 speakerId。一句话跨画面只引用一次，在同一镜动作中注明画面切点，保持本人连续讲话。所有非空截止编号严格递增，最后必须为 '+(p.rows.length-1)+'。patches.line 使用相同编号。')+
- '适配家庭剧情、单人口播、创意互动；原片若展示摆放地点，台词说到具体位置时同步展示能辨认的环境物，保持对应插镜。原片纯口播提及地点时不另造房间。连续展示同一商品时不要每段都伸手扶正，已完成的动作不重演，保持原片确有的重复。全片统一服装、站位、音色，每段4到15整数秒、1至4镜，动作在段内完成，每镜最多一个说话者，姓名严格用演员名或旁白。每镜约每秒3到4字，切特写不打断台词。各镜时长合计必须等于段时长。事实和表现方式不冲突，不凭空承诺。若台词含生僻字、干支词、多音字或易念歪商品名，在顶层 pronunciations 列出最多5个读音提示（无则填 []），常用白话不要列。仅输出JSON，结构如下',
+ productFocus+'保留原片节奏与台词。区分实物图案和屏幕叠字，商品特写切回人物时仍要看清商品，不照搬原片对商品的虚焦处理。适配家庭剧情、单人口播、创意互动；原片若展示摆放地点，台词说到具体位置时同步展示能辨认的环境物，保持对应插镜。原片纯口播提及地点时不另造房间。连续展示同一商品时不要每段都伸手扶正，已完成的动作不重演，保持原片确有的重复。全片统一服装、站位、音色，每段4到15整数秒、1至4镜，动作在段内完成，每镜最多一个说话者，姓名严格用演员名或旁白。每镜约每秒3到4字，切特写不打断台词。各镜时长合计必须等于段时长。事实和表现方式不冲突，不凭空承诺。若台词含生僻字、干支词、多音字或易念歪商品名，在顶层 pronunciations 列出最多5个读音提示（无则填 []），常用白话不要列。仅输出JSON，结构如下',
  JSON.stringify({...(p.roomMode?{rooms:[{id:'A',name:'原片地点名称',description:'环境布局及光线',times:[1.5,3.2]}]}:{}),...(p.adaptive?{strategy:'talk|dialogue|drama|scenes|product 只选一个',reason:'原片人物、切镜与台词依据',inserts:[]}:{}),cast:'人物及空间固定描述',pronunciations:[{term:'丁未',reading:'dīng wèi'}],patches:p.guide?[{line:'zones中的数字行号',from:'span原文',to:'仅替换此处'}]:[{line:0,from:'红布',to:'摆台'}],groups:[{...(p.roomMode?{room:'A'}:{}),seconds:12,start:'初始状态',end:'结束状态',shots:[{seconds:12,speaker:'婆婆',...(p.kind==='idea'?{lines:[],text:''}:{endLine:0}),action:'镜头、人物动作与表情，不写台词'}]}]}),
  JSON.stringify({kind:p.kind,idea:p.idea,source:p.rows.map(({text,start,end,speakerId,unknownSpeaker},line)=>({line,text,start,end,speakerId,unknownSpeaker})),visual:p.visual,product:p.product,facts:p.facts,actors:p.actors.map(a=>a.name),adjust:p.tip,examples:p.learning})].join('\n')
 }

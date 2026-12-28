@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {sceneCandidates,rankFrames,rankPrompt,frameAuditPrompt} from './scenes.mjs'
 import {createDrama} from './service.mjs'
 import {prepare} from './plan.mjs'
-import {providers} from './providers.mjs'
+import {providers,pictureTimes} from './providers.mjs'
 import {arrange} from './strategy.mjs'
 import {mkdtempSync,writeFileSync,rmSync,readFileSync,readdirSync} from 'node:fs'
 import {execFileSync} from 'node:child_process'
@@ -186,6 +186,9 @@ test('画面检查使用真实抽帧、正确计费分类，拒绝不完整的�
    if(content.length>2){
      assert.equal(content.length,8)
      assert.match(content[0].text,/涂抹/)
+     assert.match(content[0].text,/与衣服背景融合/)
+     assert.match(content[0].text,/段内秒数/)
+     assert.doesNotMatch(content[0].text,/自然反光、景深虚化、合理手持不算错误/)
      for(const img of content.slice(1))assert.match(img.image_url.url,/^data:image\/jpeg;base64,\/9j/)
    }
    return Response.json({choices:[{message:{content:content.length>2?'{"issues":["中间商品被涂抹"]}':'{}'}}]})
@@ -222,5 +225,18 @@ test('批量评估排除错场景，优先干净原帧，同级按环境分排�
      assert.match(prompt,/烧录字幕/)
      assert.match(prompt,keep?/允许不遮挡主体/:/装饰也要拦截/)
    }
+ }
+})
+
+test('六帧预算覆盖首尾、短插镜和拉远后的商品中景',()=>{
+ for(const lengths of [[7,1,7],[3,3,3,6],[8,7],[15],[],[5,1,2,1],[14.7,.3]]){
+   const times=pictureTimes(lengths.map(seconds=>({seconds})),15)
+   assert.equal(times.length,6)
+   assert.equal(times[0],0)
+   assert.ok(times[5]>=14.25&&times[5]<=14.85)
+   if(lengths.at(-1)===.3)assert.ok(times[5]>14.7)
+   assert.ok(times.every((x,i)=>!i||x>times[i-1]))
+   if(lengths.join()==='7,1,7')assert.ok(times.some(t=>t>7&&t<8))
+   assert.ok(times.some(t=>t>8&&t<14))
  }
 })

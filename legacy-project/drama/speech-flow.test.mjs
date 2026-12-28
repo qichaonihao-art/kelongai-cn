@@ -93,7 +93,7 @@ test('ASR管时间+审定稿管文字：同音/近音含百字自动对齐，原
  const gs=plan(proj,[{...group([{...shot('A',0),seconds:6}]),room:'A'}])
  assert.match(proj.plan.warnings.join(''),/在家里上面/)
  const prompt=prepare(proj,gs[0]).prompt
- assert.match(prompt,/严禁生成任何内嵌文字/)
+ assert.match(prompt,/后期叠加层禁止添加字幕/)
  assert.match(prompt,/底座与支架结构全片保持唯一/)
  assert.match(prompt,/禁止裁切额头/)
 })
