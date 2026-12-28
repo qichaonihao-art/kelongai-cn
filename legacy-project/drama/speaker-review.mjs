@@ -21,7 +21,7 @@ export async function secondLook(p,ops){
      }
    }catch{/* No reliable measurements. Keep the review available. */}
  }
- const uncertain={kind:'uncertain'}
+ const uncertain={kind:'uncertain',strong:similarities.some(x=>x.delta==='strong')}
  if(!ops.review)return uncertain
  try{
    const evidence={candidates,similarities,visual:p.visual,lines:p.rows.map(({text,speakerId,start,end})=>({text,speakerId,start,end})),

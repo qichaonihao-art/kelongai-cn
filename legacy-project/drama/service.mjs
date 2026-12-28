@@ -1559,13 +1559,27 @@ export function createDrama(c){
             check(r.image&&r.audited===r.image,'场景「'+r.name+'」'+(r.error||'需要补图')+'。请展开高级设置处理，已保存文案。')
           }
         }
-        if(p.speakerReview&&speaking(draft).includes('旁白')&&p.speakerReview.kind!=='separate'){
-          const target=p.speakerReview.name
-          const targetBinding=p.bindings?.find(b=>b.name===target)
-          check(p.speakerReview.kind==='same'&&speaking(draft).includes(target)&&targetBinding?.mode==='source'&&targetBinding.voice&&p.bindings.every(b=>b.name!=='旁白'||b.mode==='source'),'旁白身份存疑，请在高级设置核对说话人')
-          mergeRoles(p,draft,{from:'旁白',target})
-          p.bindings=p.bindings.filter(b=>b.name!=='旁白')
-          delete p.speakerReview;delete p.reviewHash
+        const review=p.speakerReview
+        const names=speaking(draft)
+        if(review&&names.includes('旁白')&&review.kind!=='separate'){
+          const choice=b.narratorChoice
+          const target=choice??review.name
+          const binding=p.bindings?.find(v=>v.name===target)
+          const auto=review.kind==='same'&&binding?.mode==='source'&&binding.voice&&p.bindings.every(v=>v.name!=='旁白'||v.mode==='source')
+          if(choice==='旁白'){
+            p.speakerReview={kind:'separate'}
+          }else{
+            check((choice!==undefined||auto)&&typeof target==='string'&&names.includes(target)&&target!=='旁白','请在确认全片文案处选择由谁继续讲，或保留独立旁白')
+            check(binding?.mode!=='pending','请在高级设置确认「'+target+'」的音色')
+            const speakers=draft.groups.map(g=>g.shots.map(({speaker,offscreen})=>({speaker,offscreen})))
+            const merged=mergeRoles(p,draft,{from:'旁白',target})
+            p.speakerUndo={speakers,bindings:p.bindings,solo:p.solo,review}
+            p.solo=merged.solo
+            p.bindings=p.bindings?.filter(v=>v.name!=='旁白')
+            delete p.speakerReview
+          }
+          draft.warnings=draft.warnings.filter(w=>w!=='检测到主讲和旁白，请试听并确认是否同一人')
+          delete p.reviewHash
         }
         const pendingVoice=p.bindings?.find(v=>v.mode==='pending')
         check(!pendingVoice,'请在高级设置确认「'+pendingVoice?.name+'」的音色')

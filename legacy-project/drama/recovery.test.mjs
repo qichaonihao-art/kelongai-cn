@@ -963,3 +963,26 @@ test('第2段超过15秒，报价不改原稿，确认后自动扩容排队且�
  assert.ok(ready.clips.every(c=>c.status==='排队'))
  assert.equal(ready.plan.groups.flatMap(g=>g.shots).map(s=>s.text).join(''),lines.join(''))
 })
+
+for(const choice of ['奶奶','旁白'])test('简洁审稿直接处理不确定的旁白，使用已确认音色：'+choice,async t=>{
+ const samples=['a','b'].map(speakerId=>({speakerId,voice:speakerId.repeat(32)+'.wav',length:4.8}))
+ const lines=['第一句','第二句','第三句','这个摆件']
+ const a=setup(t,{
+   analyze:async()=>({samples,rows:lines.map((text,i)=>({speakerId:i<2?'a':'b',text}))}),
+   plan:()=>{const d=draft();for(const g of d.groups.slice(2))Object.assign(g.shots[0],{speaker:'旁白',action:'商品正面特写，无人入镜'});return d},
+   review:async prompt=>prompt.startsWith('商品转移独立复核')?{ok:true,targetQuote:'摆件',edits:[]}:prompt.startsWith('复核原片')?{kind:'uncertain'}:{results:[1,2,3,4].map(segment=>({segment,ok:true}))}
+ })
+ const src=await a.call('upload?ext=mp4',Buffer.from('1234ftyp0000'))
+ const pic=await a.call('upload?ext=jpg',Buffer.from([255,216,255,217]))
+ await a.create('a','wan',{kind:'video',source:src.id,quality:true,actors:[{name:'奶奶',image:pic.id,voiceMode:'source'}],voiceConsent:true,auto:false})
+ let p=await a.state()
+ assert.equal(p.speakerReview?.kind,'uncertain')
+ const body={id:p.id,rev:p.rev,confirmed:true,cap:16,narratorChoice:choice,lines}
+ assert.ok((await a.call('approveCopy',body)).ok)
+ p=await a.state()
+ assert.equal(p.phase,'分段生成',p.error)
+ assert.deepEqual(p.plan.groups.map(g=>g.shots[0].text),lines)
+ assert.equal(p.plan.groups[2].shots[0].speaker,choice)
+ assert.equal(p.clips[2].ref.audio[0],samples[choice==='奶奶'?0:1].voice)
+ if(choice==='奶奶')assert.ok(p.plan.groups[2].shots[0].offscreen)
+})
