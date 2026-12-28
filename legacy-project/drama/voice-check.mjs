@@ -38,6 +38,11 @@ export function deviation(a,b){
  if(pitch>.25&&color>.55)return 'strong'
  return pitch>.18||color>.85?'suspect':'ok'
 }
+// Never replace a visible line or another speaker's performance.
+export function uniformVoice(p,shots,ref){
+ return !!(p.uniformNarrator&&p.voiceConsent&&p.extract&&ref?.name==='旁白'&&ref.mode==='source'&&ref.voice&&
+   shots.length&&shots.every(s=>s.speaker==='旁白'))
+}
 export function makeRepair(keys,file,probe,service,record){
  service??=createAliyunVoiceService({onUsage:({model,usage,textLength})=>record?.({
    category:'audio',provider:'aliyun',subType:'tts',unit:'char',model,status:'succeeded',

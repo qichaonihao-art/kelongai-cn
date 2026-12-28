@@ -12,7 +12,7 @@ import {dramaTransfer} from './transfer.mjs'
 import {expandLines} from './line-order.mjs'
 import {catalog,sceneCandidates,frames,cleanPrompt,still} from './scenes.mjs'
 import {identity,fitSpeech,lipFixes} from './continuity.mjs'
-import {deviation} from './voice-check.mjs'
+import {deviation,uniformVoice} from './voice-check.mjs'
 import {reviewEdits,signature,suggestEdits} from './consistency.mjs'
 import {track,stepFor} from './timeline.mjs'
 import {arrange} from './strategy.mjs'
@@ -276,6 +276,16 @@ export function createDrama(c){
        continue
      }
      if(p.roomMode==='manual'){r.skip=true;r.message='按分镜描述，可上传替换';continue}
+     if(p.roomMode==='frame'&&!r.manual&&!r.pendingImage&&!r.cleanup&&r.times?.length&&db.files[p.source]?.hash){
+       const reusable=db.projects.filter(x=>x!==p&&x.owner===p.owner&&x.phase==='已交付'&&x.roomMode==='frame'&&
+         x.ratio===p.ratio&&!!x.keepEffects===!!p.keepEffects&&db.files[x.source]?.hash===db.files[p.source].hash)
+         .flatMap(x=>x.rooms||[]).find(a=>a.name===r.name&&a.image&&a.audited===a.image&&!a.warning&&!a.skip&&!a.manual&&
+           Number.isFinite(a.frameAt)&&r.times.some(t=>Math.abs(t-a.frameAt)<.5)&&db.files[a.image]?.owner===p.owner&&existsSync(path(a.image)))
+       if(reusable){
+         Object.assign(r,{image:reusable.image,audited:reusable.image,frameAt:reusable.frameAt,generated:!!reusable.generated,reused:true,message:'已复用同一原片的已检查场景'})
+         continue
+       }
+     }
      if(p.roomMode==='auto'&&!r.job){
        const match=db.projects.find(x=>x!==p&&x.owner===p.owner&&x.source===p.source&&x.ratio===p.ratio&&x.roomMode==='auto'&&
          x.rooms?.some(prev=>sameRoom(prev,r)))
@@ -440,20 +450,22 @@ export function createDrama(c){
      }
      const errors=[]
      for(let i=0;!image&&i<choices.length&&i<2;i++){
-       const candidate=choices[i]
+       const candidate=choices[i],started=Date.now()
        const compact=errors.length>0
        if(compact){
          markFailure()
          stage(p,'缩小候选图重试人物识别 · '+name)
        }
        try{
-         image=await ops.portrait(p,{...candidate,compact,times:compact?candidate.times.slice(0,2):candidate.times})
+         const times=compact?candidate.times.slice(0,2):candidate.times
+         image=await ops.portrait(p,{...candidate,compact,times,legacy:errors.some(x=>/HTTP (400|422)/.test(x))})
+         flow.record(p,'选取人物',image?'完成':'提醒',{attempt:i+1,candidates:times.length,ms:Date.now()-started,compact:Number(compact)},image?undefined:'未找到人物图')
        }catch(e){
-         flow.record(p,'选取人物','提醒',{attempt:i+1},e)
+         flow.record(p,'选取人物','提醒',{attempt:i+1,ms:Date.now()-started,compact:Number(compact)},e)
          const reason=e.portraitStep?e.message:'人物选帧服务异常'
          errors.push(reason)
          if(/HTTP (401|403)|密钥未配置/.test(reason))break
-         if(i===0&&choices.length===1&&e.portraitStep==='视觉识别')choices.push(candidate)
+         if(i===0&&choices.length===1&&e.portraitStep==='视觉识别')choices.push({...candidate,times:candidate.times.slice(-2)})
        }
      }
      if(image){
@@ -480,10 +492,23 @@ export function createDrama(c){
    p.phase='分析中'
    queue(p,async()=>{
      if(p.source){
-       const k=sha(p.owner+db.files[p.source].hash+(p.roomMode?'rooms-v1':'')+(p.extract?'voice-v1':'v1'))
+       const k=sha(p.owner+(db.files[p.source].hash||p.source)+(p.roomMode?'rooms-v1':'')+(p.extract?'voice-v1':'v1'))
        stage(p,db.cache[k]?'复用原片分析':'解析原片、识别台词与镜头')
        if(!db.cache[k]){
-         const a=await ops.analyze(p.source,p.extract,label=>stage(p,label))
+         // Same device, source hash, extraction consent and analysis mode as the full cache.
+         const key='audio:'+k
+         const prior=db.cache[key]
+         const intact=prior&&[prior.music,...(prior.samples||[]).map(x=>x.voice)].filter(Boolean)
+           .every(id=>db.files[id]?.owner===p.owner&&existsSync(path(id)))
+         const a=await ops.analyze(p.source,p.extract,(label,e)=>{
+           if(e)flow.record(p,'原片视觉分析','提醒',{attempt:1},e)
+           stage(p,label)
+         },intact?prior:undefined,part=>{
+           for(const s of part.samples||[])db.files[s.voice]={owner:p.owner,sample:true}
+           if(part.music)db.files[part.music]={owner:p.owner}
+           db.cache[key]=part;save()
+         })
+         delete db.cache[key]
          for(const sample of a.samples||[])db.files[sample.voice]={owner:p.owner,sample:true}
          if(a.music)db.files[a.music]={owner:p.owner}
          db.cache[k]=a;save()
@@ -732,13 +757,17 @@ export function createDrama(c){
    try{
      const tone=v.tone=await ops.tone(v.id)
      const base=ref?.voice?await ops.tone(ref.voice):null
-     const delta=deviation(tone,base)
-     if(delta==='unknown'||delta==='ok')return
-     warn('音高或音色与参考差异较大，请试听')
+     const delta=v.toneDelta=deviation(tone,base)
+     if(tone?.pitch>0&&base?.pitch>0)v.pitchShift=Math.round(120*Math.log2(tone.pitch/base.pitch))/10
+     const uniform=uniformVoice(p,shots,ref)
+     if(uniform&&delta==='unknown'){warn('声音检测未完成，保留原声');return}
+     if(delta==='unknown'||delta==='ok'){
+       if(!uniform)return
+     }else warn('音高或音色与参考差异较大，请试听')
      const norm=s=>String(s||'').replace(/[\s\p{P}]/gu,'')
      const expLen=norm(shots.map(s=>s.text).join('')).length,gotLen=norm(v.rows.map(r=>r.text).join('')).length
      const majorMismatch=expLen>0&&(gotLen===0||Math.abs(gotLen-expLen)>Math.max(4,Math.ceil(expLen*.2)))
-     if(delta!=='strong'||!p.repair||!p.voiceConsent||ref?.mode!=='source'||!ref.voice||!ops.repair||
+     if((!uniform&&(delta!=='strong'||!p.repair))||!p.voiceConsent||ref?.mode!=='source'||!ref.voice||!ops.repair||
        v.repairAttempt||v.repaired||shots.some(s=>!s.offscreen&&s.speaker!=='旁白')||majorMismatch)return
      reserve()
      v.repairAttempt=true;save()
@@ -748,7 +777,9 @@ export function createDrama(c){
        const fixed={...v,id,repaired:true,accepted:false,applyEdits:false,rows:await ops.captions(id),tone:await ops.tone(id)}
        await inspectSpeech(p,g,fixed,ops)
        if(fixed.warning||fixed.seconds-fixed.rows.at(-1)?.end<.15||deviation(fixed.tone,base)!=='ok')throw Error('未通过复核')
-       fixed.warning=['已生成统一音色候选，请试听后确认。上一版保留原声',picture].filter(Boolean).join(' · ')
+       fixed.toneDelta='ok'
+       fixed.pitchShift=Math.round(120*Math.log2(fixed.tone.pitch/base.pitch))/10
+       fixed.warning=[uniform?'':'已生成统一音色候选，请试听后确认。上一版保留原声',picture].filter(Boolean).join(' · ')
        db.files[id]={owner:p.owner}
        clip.selected=clip.versions.push(fixed)-1
        if(p.provider==='h3'&&canTransfer(p,fixed))transfer.warm(fixed.id)
@@ -1329,6 +1360,7 @@ export function createDrama(c){
       }
       check(!p.extract||(p.kind==='video'&&b.voiceConsent===true),'提取音色需要参考视频和声音使用授权确认')
       if(p.extract)p.voiceConsent=true
+      p.uniformNarrator=!!(p.speechFlow&&p.extract&&p.voiceConsent&&b.uniformNarrator===true)
       if(b.kind==='video'){check(/\.(mov|mp4)$/.test(b.source),'原片格式异常');p.source=b.source;p.sourceTitle=db.files[b.source].title||''}
       if(b.kind==='text')p.rows=b.text.split(/\n+/).filter(s=>s.trim()).map(text=>({text}))
       if(b.kind==='idea')p.idea=b.text
@@ -1429,13 +1461,13 @@ export function createDrama(c){
       }else if(b.file){
         check(owns(owner,b.file)&&/\.(jpg|webp|png)$/.test(b.file),'请上传本设备的场景图片')
         const direct=Number.isFinite(b.frameAt)&&b.frameAt>=0&&b.frameAt<p.duration
-        Object.assign(r,{image:b.file,manual:true,generated:false,frameAt:direct?b.frameAt:null,message:direct?'原片截图 · '+b.frameAt+' 秒'+(b.masked?' · 已打码':''):'手动替换',skip:false})
+        Object.assign(r,{image:b.file,reused:false,manual:true,generated:false,frameAt:direct?b.frameAt:null,message:direct?'原片截图 · '+b.frameAt+' 秒'+(b.masked?' · 已打码':''):'手动替换',skip:false})
         delete r.error;delete r.warning;delete r.cleanup;delete r.pendingImage;delete r.sampleCount;delete r.repairCount;delete r.rankNote;delete r.firstCleanup
         r.masked=!!b.masked
         queue(p,async()=>{try{await verifyRoom(p,r,false,r.masked)}catch(e){r.error=msg(e)}})
       }else if(b.skip===true){
         delete r.pendingImage;delete r.cleanup;delete r.warning;delete r.masked
-        delete r.image;delete r.error;delete r.frameAt
+        delete r.image;delete r.error;delete r.frameAt;delete r.reused
         Object.assign(r,{manual:false,generated:false,skip:true,message:'仅按分镜描述'})
       }else{
         check(['auto','free'].includes(p.roomMode),'请从原片取图或上传替换')

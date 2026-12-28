@@ -3,20 +3,25 @@
 import {appendFileSync,readFileSync,renameSync,statSync} from 'node:fs'
 import {join} from 'node:path'
 import {billFor} from './billing.mjs'
+import {sameMeasurement} from './captions.mjs'
 import {stepFor} from './timeline.mjs'
 
 const phases='分析中 分析中断 待审稿 分段生成 已暂停 等待轻剪 合成中 合成失败 已交付'.split(' ')
 const states='待生成 排队 提交中 生成中 待增强 提交增强中 增强中 核对中 待核对 查询暂停 结果未知 增强暂停 增强失败 增强结果未知 失败 已完成'.split(' ')
-const steps=[...phases,...states,...'等待分析 解析原片、识别台词与镜头 复用原片分析 辨认原片无字装饰 定位商品切入点，保留原话 复用商品识别 识别商品 编排分镜 从原片选取人物造型 从原片补选主讲人出镜画面 缩小候选图重试人物识别 补齐演员与场景 核对口播商品和使用方式 准备场景图 局部修复场景 换帧局部修复 匹配角色音色 复核主讲人与旁白 审核全片连续性 等待审稿 核对已确认文案中的商品 检查场景与人物 按确认文案核对并修正画面 对照原片检查全片衔接 分段已齐 生成、增强与核对 生成与核对 等待处理异常 等待继续生成 轻剪合成 原片预处理 人声与音乐分离 原片视觉分析 原片音色与配乐 上传原片 链接解析'.split(' ')]
+const steps=[...phases,...states,...'等待分析 解析原片、识别台词与镜头 复用原片分析 辨认原片无字装饰 定位商品切入点，保留原话 复用商品识别 识别商品 编排分镜 从原片选取人物造型 从原片补选主讲人出镜画面 缩小候选图重试人物识别 补齐演员与场景 核对口播商品和使用方式 准备场景图 局部修复场景 换帧局部修复 匹配角色音色 复核主讲人与旁白 审核全片连续性 等待审稿 核对已确认文案中的商品 检查场景与人物 按确认文案核对并修正画面 对照原片检查全片衔接 分段已齐 生成、增强与核对 生成与核对 等待处理异常 等待继续生成 轻剪合成 复用人声与音乐分离 精简预览重试视觉分析 原片预处理 人声与音乐分离 原片视觉分析 原片音色与配乐 上传原片 链接解析'.split(' ')]
 const actions={new:'新建任务',upload:'素材上传','import-link':'链接解析',quoteCopy:'文案报价',approveCopy:'确认文案',repairProduct:'重新转移商品',retryPortrait:'重选人物',retryAnalysis:'重新分析',save:'保存分镜',redo:'单段重做',generate:'生成分段',inspect:'重查语音',select:'切换版本或字幕',resumeEnhance:'恢复增强',resume:'恢复查询',deliver:'交给轻剪',claim:'轻剪接单',finish:'轻剪合成',room:'处理场景',bind:'绑定原任务',halt:'停止排队',suggestEdits:'修正分镜',recheckPicture:'复查画面',recheckDirector:'复查衔接'}
 const labels=[...steps,...Object.values(actions),...'分段下载 增强下载 语音识别 画面抽检 商品复核 选取人物 场景回退 文案手动放行 分段排队 分镜自动拆段 成片检查 轻剪重新接单'.split(' ')]
 const rules=[
+ [/旁白身份|核对说话人/,'说话人待核对'],[/末尾几乎无停顿|尾字/,'尾音风险'],[/语速|响度/,'语速或响度异常'],
+ [/人物裁剪|人物图保存|识别结果解析|未返回有效 JSON/,'人物选帧处理失败'],[/抽检未完成/,'未完成抽检'],[/小数点/,'数字读法差异'],
+ [/(商品|摆台|图案|边框|印字).{0,30}(虚化|模糊|不完整|缺失|消失|失焦|半透明|涂抹|融合|遮挡)/,'商品清晰度风险'],
+ [/乱码|叠字|内嵌文字|花字|马赛克|水印|双字幕/,'画面文字或残留'],[/全片对照|画面抽检/,'画面一致性'],
  [/台词太长|可能说不完|模型单段最多/,'台词超时'],[/本款名称|商品名|商品品类/,'商品名称或品类不符'],[/商品文案|商品转移|原商品|旧品/,'商品转移未通过'],
  [/原句|遗漏|乱序/,'原句顺序或覆盖'],[/画面与台词|分镜衔接|审核引用|审核结果/,'分镜一致性'],[/口型|闭唇/,'口型冲突'],[/音色|声线/,'音色异常'],[/未识别到人声|没有音轨|无人声/,'缺少人声或音轨'],
  [/实说|字幕|语音识别/,'语音或字幕差异'],[/密钥|鉴权|授权|未配置/,'配置或权限'],[/超时|timeout|timed out/i,'服务超时'],[/限流|并发|容量/,'服务限流'],[/media_processing_pending/i,'素材处理中'],[/validation_error|InvalidParameter|参数/i,'参数校验'],
  [/取帧|截图|抽帧/,'取帧失败'],[/人物照|人物图|出镜|选帧/,'人物参考不足'],[/遮挡|场景图|场景库/,'场景参考异常'],[/描述生成|仅用描述/,'改用文字描述'],[/增强/,'增强异常'],[/磁盘|空间不足/,'存储空间不足'],[/网络|fetch failed|ECONN/i,'网络异常'],[/版本已更新|状态已|请刷新/,'任务状态变化'],[/计费秒数|预算/,'超出预算'],[/HTTP/i,'服务返回错误'],[/缺少|不存在|过期/,'素材或配置缺失']
 ]
-const reasons=[...rules.map(([,name])=>name),'其他异常','阶段中断','识别结果为空','未完成抽检']
+const reasons=[...rules.map(([,name])=>name),'其他异常','阶段中断','识别结果为空']
 const pick=(value,values)=>values.includes(value)?value:'其他'
 const num=v=>Number.isFinite(v)?v:null
 const stamp=v=>Math.max(0,num(v)||0)
@@ -24,14 +29,14 @@ const normalized=s=>typeof s==='string'?s.replace(/[\s\p{P}]/gu,''):''
 const count=s=>[...normalized(s)].length
 const step=s=>pick(String(s||'').split(' · ')[0].replace(/^准备场景图 .*/,'准备场景图'),labels)
 export function classify(error){
- const message=String(error?.message||error||'')
+ const message=['TimeoutError','AbortError'].includes(error?.name)?'服务超时':String(error?.message||error||'')
  const http=message.match(/(?:HTTP\s*|异常\s*|状态码\s*)([45]\d\d)\b/i)
  return {reason:rules.find(([re])=>re.test(message))?.[1]||'其他异常',...(http?{http:Number(http[1])}:{})}
 }
 function eventFields(e){
  const row={at:stamp(e.at),step:step(e.step),result:pick(e.result,['完成','开始','异常','提醒','人工操作','恢复'])}
  if(e.reason)row.reason=pick(e.reason,reasons)
- for(const k of ['http','segment','shot','ms','attempt','seconds','characters','requiredSeconds','segments','bytes','changes','maxSeconds'])
+ for(const k of ['http','segment','shot','ms','attempt','seconds','characters','requiredSeconds','segments','bytes','changes','maxSeconds','candidates','compact'])
    if(Number.isFinite(e[k]))row[k]=e[k]
  return row
 }
@@ -108,10 +113,14 @@ function snapshot(p,index,events,now){
    status:s.failed?'中断':s.end==null?'进行中':'结束'
  }))
  const clips=(p.clips||[]).map((c,i)=>{
-   const v=c.versions?.[c.selected],g=p.plan?.groups?.[i]
+   const v=c.versions?.[c.selected],g=v?.group||p.plan?.groups?.[i]
    const history=events.filter(e=>e.segment===i+1)
-   const expected=normalized(g?.shots.map(s=>s.text).join(''))
-   const recognized=normalized(v?.rows?.map(r=>r.text).join(''))
+   const script=g?.shots.map(s=>s.text).join('')||'',raw=v?.rows?.map(r=>r.text).join('')||''
+   const expected=normalized(script),recognized=normalized(raw)
+   const sameSize=sameMeasurement(script,raw)
+   const heard=[...recognized]
+   const mismatch=[...expected].findIndex((x,i)=>x!==heard[i])
+   const voiced=g?.shots.filter(s=>s.text)||[]
    const began=history.findLast(e=>e.step===c.status&&e.result==='开始')
    const elapsedToDownload=state=>{
      const start=history.findLast(e=>e.step===state&&e.result==='开始')
@@ -121,25 +130,29 @@ function snapshot(p,index,events,now){
    return {segment:i+1,stageMs:began?Math.max(0,now-began.at):null,status:pick(c.status,states),seconds:num(g?.seconds),actualSeconds:num(v?.seconds),
      generationWaitMs:elapsedToDownload('生成中'),enhancementWaitMs:elapsedToDownload('增强中'),
      overlay:g?.at!=null,versions:c.versions?.length||0,selected:v?c.selected+1:null,
-     speech:!expected?'无台词':!Array.isArray(v?.rows)?'待识别':!recognized?'未识别':expected===recognized?'文字一致':'识别有差异',
+     speech:!expected?'无台词':!Array.isArray(v?.rows)?'待识别':!recognized?'未识别':expected===recognized?'文字一致':sameSize?'尺寸读法一致':'识别有差异',
+     expectedChars:count(script),recognizedChars:count(raw),
+     firstDifference:!expected||!recognized||expected===recognized||sameSize?null:(mismatch<0?count(script):mismatch)+1,
+     narratorOnly:!!voiced.length&&voiced.every(s=>s.speaker==='旁白'),voiceRepaired:!!v?.repaired,
+     pitchShiftSemitones:num(v?.pitchShift),toneDelta:pick(v?.toneDelta,['ok','suspect','strong','unknown']),
      subtitleMode:!p.sub?'关闭':!v?'待生成':v.customRows?'手动校对':v.applyEdits?'已纠错':expected&&!recognized?'估算时间':'随识别',
      retries:stamp(c.retries),enhanced:!!v?.enhanced,visualChecked:!!v?.visualDone,voiceRows:v?.rows?.length??null,
-     ...(c.issue?{issue:classify(c.issue)}:{}),warnings:[...new Set([v?.visualIssue,v?.warning,v?.directorNote].filter(Boolean).map(x=>classify(x).reason))]}
+     ...(c.issue?{issue:classify(c.issue)}:{}),warnings:[...new Set([v?.visualIssue,v?.warning,v?.directorNote].filter(Boolean).flatMap(x=>String(x).split(' · ').filter(y=>y!=='画面抽检')).map(x=>classify(x).reason))]}
  })
  const last=timeline.at(-1)
  return {index,created:stamp(p.created),phase:pick(p.phase,phases),current:last?.status==='进行中'?last.step:current,
    model:pick(p.provider,['h3','la','relay','wan','seed']),resolution:pick(p.res,['480p','720p','768p','1080p']),
    elapsedMs:Math.max(0,(num(p.timing?.finishedAt)??now)-stamp(p.created)),reviewMs:timeline.filter(t=>t.step==='等待审稿').reduce((n,x)=>n+x.ms,0),
    sourceSeconds:num(p.duration),plannedSeconds:num(p.plan?.duration),billableSeconds:num(p.plan?.billable??p.plan?.duration),
-   settings:{subtitles:!!p.sub,sourceCast:!!p.sourceCast,copyRun:!!p.copyRun,visualCheck:!!p.visualCheck,keepEffects:!!p.keepEffects,music:pick(p.bgm,['source','custom','none'])},
-   assets:{actors:p.actors?.length||0,voices:p.bindings?.length||0,descriptionRoles:p.descriptionRoles?.length||0,
-     rooms:(p.rooms||[]).map(r=>({image:!!r.image,descriptionOnly:!!r.skip,repairs:stamp(r.repairCount),...(r.error?{issue:classify(r.error)}:{})}))},
+   settings:{uniformNarrator:!!p.uniformNarrator,subtitles:!!p.sub,sourceCast:!!p.sourceCast,copyRun:!!p.copyRun,visualCheck:!!p.visualCheck,keepEffects:!!p.keepEffects,music:pick(p.bgm,['source','custom','none'])},
+   assets:{sourcePortraits:p.actors?.filter(a=>a.frameRef&&a.image).length||0,actors:p.actors?.length||0,voices:p.bindings?.length||0,descriptionRoles:p.descriptionRoles?.length||0,
+     rooms:(p.rooms||[]).map(r=>({image:!!r.image,reused:!!r.reused,descriptionOnly:!!r.skip,repairs:stamp(r.repairCount),...(r.error?{issue:classify(r.error)}:{})}))},
    copy:{editedLines:p.confirmedEdits?.length||0,productCorrections:p.productChanges?.length||0,
      exactProductMention:p.product&&p.plan?normalized(p.plan.groups.flatMap(g=>g.shots.map(s=>s.text)).join('')).includes(normalized(p.product)):null},
    productCheck:p.productCheck?.manual?'人工放行':p.productCheck?.failed?'未通过':p.productCheck?.key?'通过':'未记录',
    ...(p.error?{issue:classify(p.error)}:{}),outputs:p.outputs?.length||0,
    cost:{yuan:num(bill.total),partial:!!bill.partial,pending:!!bill.pending,items:bill.rows.map(r=>({
-     type:pick(r.type,['drama','drama_enhance','drama_guide','drama_analyze','drama_portrait','drama_plan','drama_product','drama_review','drama_separate','drama_visual_check']),
+     type:pick(r.type,['drama','drama_enhance','drama_guide','drama_analyze','drama_portrait','drama_plan','drama_product','drama_review','drama_separate','drama_visual_check','drama_room','drama_scene','drama_person0','drama_person1','drama_person2','drama_captions','asr','tts']),
      count:r.count,tokens:num(r.tokens),seconds:num(r.seconds),yuan:num(r.cost),unknown:!!r.unknown}))},
    shots:lengths(p.plan),clips,timeline,events}
 }

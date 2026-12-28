@@ -4,7 +4,7 @@ const exec=promisify(execFile)
 
 // Bounded, in-memory copies for vision only. Do not replace assets used for generation.
 export async function visionImage(path,label,preview=false){
- for(const [size,q] of preview?[[768,4],[512,5]]:[[1536,3],[1024,5]]){
+ for(const [size,q] of preview==='portrait'?[[896,4],[640,5]]:preview==='single'?[[640,4],[512,5]]:preview?[[768,4],[512,5]]:[[1536,3],[1024,5]]){
    try{
      const {stdout}=await exec('ffmpeg',['-nostdin','-v','error','-threads','1','-protocol_whitelist','file,pipe',
        '-i',path,'-frames:v','1','-an','-filter_threads','1','-vf',

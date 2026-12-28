@@ -309,6 +309,7 @@ dialog.ledger{width:min(96vw,1040px);max-height:88dvh;padding:clamp(14px,3vw,28p
 <label id=consentBox><input type=checkbox id=voiceConsent><span id=consentText>我有权在本次视频使用原片人物的形象和声音</span></label>
 <p>审稿时可试听和调整音色。每段最多参考 15 秒音频，成片使用新生成人声。音色匹配不确定时会暂停。</p>
 <label id=repairBox><input type=checkbox id=repair>自动修复明显偏离的单人画外音</label>
+<label id=uniformBox><input type=checkbox id=uniformNarrator>用原片固定音色重配所有纯旁白段（另计费，保留原版）</label>
 <small id=repairNote>仅用已授权的原片音色。阿里云克隆和重配另计费，保留原版供试听。露脸对白只提醒。</small>
 <div id=roomControls><label for=roomMode>场景来源</label><select id=roomMode onchange="sceneOptions()"><option value=frame>原片直接截图（默认）</option><option value=auto>参考原片重绘空景 · Nano 3</option><option value=manual>手动指定场景</option><option value=free>自由生成场景</option></select><label id=cleanOption><input type=checkbox id=cleanFrames checked> 无干净截图时自动局部修复（Nano 3 约 ¥0.18/张，每处最多 2 张，全项目最多 5 张）</label><p id=roomNote></p></div>
 <div id=sceneField><label for=scene>主场景 <small>选填</small></label><input id=scene type=file accept=".jpg,.jpeg,.png,.webp"></div>
@@ -902,7 +903,7 @@ function jobAction(event){
  for(const k of ['kind','provider','ratio','res','bgm','musicLevel','roomMode','defaultVoice'])if(x[k])$(k).value=x[k]
  $('text').value=x.kind==='text'?x.rows.map(r=>r.text).join('\n'):x.idea||''
  $('effectMode').value=x.keepEffects?'keep':'clean'
- $('director').checked=$('visualCheck').checked=$('repair').checked=false
+ $('director').checked=$('visualCheck').checked=$('repair').checked=$('uniformNarrator').checked=false
  $('auto').checked=false;$('soloTalk').checked=!!x.solo
  for(const k of ['sub','art'])$(k).checked=!!x[k]
  if(x.source){
@@ -1576,7 +1577,8 @@ function voiceFields(){
  if($('consentText').textContent!=='我有权在本次视频中使用原片人物的'+rights)$('voiceConsent').checked=false
  $('consentText').textContent='我有权在本次视频中使用原片人物的'+rights
  $('voiceConsent').required=video&&!!rights
- $('repairBox').hidden=$('repairNote').hidden=!video||!extract
+ $('uniformBox').hidden=$('repairBox').hidden=$('repairNote').hidden=!video||!extract
+ if(!video||!extract)$('uniformNarrator').checked=false
  $('consentBox').hidden=!$('voiceConsent').required
  if(!video||!rights)$('voiceConsent').checked=false
 }
@@ -1664,6 +1666,7 @@ $('newForm').onsubmit=e=>{e.preventDefault();if(!token)return bind()
  b.defaultVoice=b.kind==='video'?value('defaultVoice'):'free'
  b.soloTalk=b.kind==='video'&&$('soloTalk').checked
  b.voiceConsent=$('voiceConsent').checked
+ b.uniformNarrator=b.kind==='video'&&b.voiceConsent&&$('uniformNarrator').checked
  b.keepEffects=b.kind==='video'&&value('effectMode')==='keep'
  b.director=b.kind==='video'&&b.visualCheck&&$('director').checked
  b.smartTransfer=b.kind==='video'&&$('smartCopy').checked

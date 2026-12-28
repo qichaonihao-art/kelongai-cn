@@ -122,3 +122,15 @@ test('模型对比区分已恢复的拦截、人工放行与重做，语音仅�
  assert.equal(r.tasks[0].clips[0].speech,'识别有差异')
  assert.ok(!JSON.stringify(r).includes('私密识别'))
 })
+test('诊断区分尺寸等价、原声差异和尾音风险，隐藏台词',t=>{
+ const m=monitor(setup(t)),p=project()
+ p.plan.groups[0].shots=[{speaker:'旁白',text:secret+'20×25公分'}]
+ p.clips=[{status:'已完成',selected:0,versions:[{toneDelta:'strong',pitchShift:4.2,rows:[{text:secret+'20乘以25厘米'}],warning:'末尾几乎无停顿 · 音色与参考差异较大'}]}]
+ const task=m.report(owner,[p],7).tasks[0],c=task.clips[0]
+ assert.ok(!JSON.stringify(task).includes(secret))
+ assert.equal(c.pitchShiftSemitones,4.2)
+ assert.equal(c.firstDifference,null)
+ assert.equal(c.speech,'尺寸读法一致')
+ assert.equal(c.narratorOnly,true)
+ assert.deepEqual(c.warnings,['尾音风险','音色异常'])
+})

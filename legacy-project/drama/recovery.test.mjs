@@ -1008,3 +1008,24 @@ for(const choice of ['奶奶','旁白',undefined,'高级设置'])test('审稿处
  assert.equal(p.clips[2].ref.audio[0],samples[choice==='奶奶'?0:1].voice)
  if(choice==='奶奶')assert.ok(p.plan.groups[2].shots[0].offscreen)
 })
+test('视觉分析失败重启后复用已完成的分离和逐字稿',async t=>{
+ let separated=0,resumed=0
+ const a=setup(t,{analyze:async(id,extract,onStage,saved,checkpoint)=>{
+   if(!saved){
+     separated++
+     checkpoint({duration:16,rows:['甲','乙','丙','丁'].map(text=>({text}))})
+     throw Error('视觉超时')
+   }
+   resumed++
+   return {...saved,visual:'ok'}
+ }})
+ const source=(await a.call('upload?ext=mp4',Buffer.from('1234ftyp0000'))).id
+ await a.create('a','wan',{kind:'video',source,auto:false})
+ const p=await a.state()
+ assert.equal(p.phase,'分析中断')
+ a.restart()
+ await a.call('retryAnalysis',p)
+ assert.equal((await a.state()).phase,'待审稿')
+ assert.equal(separated,1)
+ assert.equal(resumed,1)
+})

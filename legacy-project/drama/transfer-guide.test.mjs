@@ -57,3 +57,31 @@ test('补选只用主讲人出镜时段并避开切镜，不将多人姓名硬�
  p.guide.people.push({name:'孙女',times:[10]})
  assert.deepEqual(portraitChoices(p,'主讲人',true),[])
 })
+test('选人时过滤黑帧，精简轮只送一张，保存时从原分辨率裁剪',async t=>{
+ const root=mkdtempSync(join(tmpdir(),'portrait-'))
+ t.after(()=>rmSync(root,{recursive:true,force:true}))
+ const path=id=>join(root,id)
+ execFileSync('ffmpeg',['-v','error','-f','lavfi','-i','testsrc2=s=720x1280:d=2:r=5','-vf',"drawbox=color=black:t=fill:enable='lt(t,0.6)'",'-c:v','libx264',path('s.mp4')])
+ const run=(times,compact)=>portrait({source:'s.mp4'},{name:'主讲人',times,compact},path,async parts=>{
+   assert.equal(parts.length,compact?2:3)
+   return {clean:true,index:0,box:[100,100,900,900]}
+ })
+ assert.equal(await run([.2],false),null)
+ await run([.2,.8,1.4],false)
+ const id=await run([.8,1.4],true)
+ const height=execFileSync('ffprobe',['-v','error','-show_entries','stream=height','-of','csv=p=0',path(id)])
+ assert.ok(Number(height)>900)
+})
+test('无推荐帧时两轮候选错开，跳过转场、其他人和离镜段',async()=>{
+ const {portraitChoices}=await import('./transfer-guide.mjs')
+ const p={duration:12,rows:[0,4,8].map(start=>({start,end:start+4})),cuts:[2],
+  guide:{people:[{name:'甲',times:[2,6,11]},{name:'乙',times:[6]}]},
+  plan:{groups:[{shots:['甲','乙','甲'].map((speaker,i)=>({speaker,lines:[i],text:'话',offscreen:i===2}))}]}}
+ const choices=portraitChoices(p,'甲')
+ assert.equal(choices.length,2)
+ const times=choices.flatMap(c=>c.times)
+ assert.equal(new Set(times).size,times.length)
+ assert.ok(times.every(t=>t<4&&Math.abs(t-2)>=.18))
+ p.plan.groups[0].shots[0].offscreen=true
+ assert.deepEqual(portraitChoices(p,'甲'),[])
+})

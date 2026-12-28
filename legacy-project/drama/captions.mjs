@@ -81,10 +81,31 @@ function alignApproved(rows,expected,norm){
  const {edits,droppedCount}=sanitizeSubtitleCorrections(rows.map(r=>r.text),rawEdits)
  return {edits,droppedCount,approvedRows,rawEdits}
 }
+// Compare explicit measurements only. Preserve the order, units and decimal point.
+const digits='零一二三四五六七八九'
+const numeric=value=>{
+ if(/^\d/.test(value))return value
+ if(value.length===1&&value!=='十')return String(digits.indexOf(value))
+ if(!/^[一二三四五六七八九]?十[一二三四五六七八九]?$/.test(value))return value
+ const [a,b]=value.split('十')
+ return String((a?digits.indexOf(a):1)*10+(b?digits.indexOf(b):0))
+}
+const unit=u=>/^(厘米|公分|cm)$/.test(u)?'cm':'mm'
+function measurementKey(text){
+ return String(text).normalize('NFKC').toLowerCase().replace(/[\s，。！？、,!?]/gu,'')
+   .replace(/(\d+(?:\.\d+)?|[零一二三四五六七八九十]+)(厘米|公分|cm|毫米|mm)?(?:乘以?|[x×*])(\d+(?:\.\d+)?|[零一二三四五六七八九十]+)(厘米|公分|cm|毫米|mm)/g,
+    (_,a,u,b,w)=>numeric(a)+unit(u||w)+'×'+numeric(b)+unit(w))
+}
+export function sameMeasurement(a,b){
+ const key=measurementKey(a)
+ return /(?:cm|mm)×/.test(key)&&key===measurementKey(b)
+}
 function spokenTrapWarning(text,expected){
  if(/定位羊年/.test(text)&&/定位羊年/.test(expected))return '检测到“定位羊年”，2027年应为“丁未羊年”，请核对原稿并试听'
  return ''
 }
+const decimalRisk=(a,b)=>/\d[.．]\d/.test(a+b)&&!sameMeasurement(a,b)&&
+ (a.normalize('NFKC').match(/\d+\.\d+/g)||[]).join('|')!==(b.normalize('NFKC').match(/\d+\.\d+/g)||[]).join('|')
 export async function inspectSpeech(p,g,v,ops){
  const expected=g.shots.map(s=>s.text).join('')
  const text=v.rows.map(r=>r.text).join('')
@@ -98,8 +119,9 @@ export async function inspectSpeech(p,g,v,ops){
  v.edits=[]
  delete v.approvedRows
  v.applyEdits=false
+ if(decimalRisk(text,expected)){v.warning='数字小数点有差异，请试听';return}
  if(clockRisk){v.warning='时间可能被逐位念出，请试听是否读清几点几分';return}
- if(!trap&&norm(spoken(text))===norm(spoken(expected)))v.warning=''
+ if(!trap&&(sameMeasurement(text,expected)||norm(spoken(text))===norm(spoken(expected))))v.warning=''
  if(!v.warning||!p.sub)return
  if(p.speechFlow||p.quality){
    const aligned=alignApproved(v.rows,expected,norm)
@@ -189,7 +211,8 @@ export function deliveryReview(p,v){
  const expected=content(v.group.shots),raw=content(v.rows)
  if(expected&&!speechKey(raw))return {block:'未识别到人声，请重试语音核对或重做本段',silent:true}
  if(!v.accepted&&/时间可能被逐位念出/.test(v.warning||''))return {block:'请试听时间是否读对'}
- if(!expected||raw===expected)return {block:''}
+ if(!expected||raw===expected||sameMeasurement(raw,expected))return {block:''}
+ if(!v.accepted&&decimalRisk(raw,expected))return {block:'数字小数点有差异，请试听'}
  if(speechKey(raw)===speechKey(expected)){
    if(p.sub&&!v.customRows&&!v.subtitleChoice&&!v.applyEdits){
      const aligned=alignApproved(v.rows,expected,s=>s.toLowerCase().replace(/[\s\p{P}]/gu,''))

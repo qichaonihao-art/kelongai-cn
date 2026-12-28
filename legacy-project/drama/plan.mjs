@@ -118,7 +118,7 @@ export function validate(p,plan,manual=false){
   return {groups:result,patches,duration,warnings,...(pronunciations.length?{pronunciations}:{}),...(layout?{layout,billable}:{})}
 }
 // Keep the physical print separate from screen overlays, including in insert shots.
-const productFocus='商品出镜时，以商品实拍图为准。印字、印章、图案及图中面孔均属实物，随商品同步运动，逐帧保留位置、纹理和轮廓。人物与商品同框用深景深，两者同时清晰，仅远处背景可虚化。中景让商品外缘完整可辨，按真实尺寸调整机位，手扶边缘避开主图。切回中景或拉远时保持可见图案清晰连续，不与衣服或背景融合。'
+const productFocus='背景不新增招牌、题字、标语或乱码，优先无字装饰，不改动商品原有文字和印章。商品出镜时，以商品实拍图为准。印字、印章、图案及图中面孔均属实物，随商品同步运动，逐帧保留位置、纹理和轮廓。人物与商品同框用深景深，两者同时清晰，仅远处背景可虚化。中景让商品外缘完整可辨，按真实尺寸调整机位，手扶边缘避开主图。切回中景或拉远时保持可见图案清晰连续，不与衣服或背景融合。'
 export function prepare(p,g,{draftOnly=false}={}){
   const issue=conflict(p,g)
   check(!issue,issue)
@@ -210,7 +210,7 @@ export function instructions(p){
  (p.solo?'用户明确指定全片唯一说话人为'+p.solo+'，即使原稿 speakerId 改变也只填这个姓名，离镜续讲填 offscreen:true，回到本人开口填 false，不得创建旁白角色。':p.extract?'同一 speakerId 的台词对应同一角色，不同说话人必须分镜。结合视觉与原句判断角色，不要按演员列表顺序猜测。':'')+
  (p.kind==='idea'?'原创模式自行写text，lines为空。':
  '原稿 source 共 '+p.rows.length+' 句，唯一编号为 line。每个主线镜头只填 endLine（含本句的整数截止编号），不要输出 lines 或重写原句。首镜从 0 开始，后续自动接上个有声镜头的下一句，全片不重置。无声镜头填 null，不消耗原句。每人单独一镜，不跨 speakerId。一句话跨画面只引用一次，在同一镜动作中注明画面切点，保持本人连续讲话。所有非空截止编号严格递增，最后必须为 '+(p.rows.length-1)+'。patches.line 使用相同编号。')+
- productFocus+'保留原片节奏与台词。区分实物图案和屏幕叠字，商品特写切回人物时仍要看清商品，不照搬原片对商品的虚焦处理。适配家庭剧情、单人口播、创意互动；原片若展示摆放地点，台词说到具体位置时同步展示能辨认的环境物，保持对应插镜。原片纯口播提及地点时不另造房间。连续展示同一商品时不要每段都伸手扶正，已完成的动作不重演，保持原片确有的重复。全片统一服装、站位、音色，每段4到15整数秒、1至4镜，动作在段内完成，每镜最多一个说话者，姓名严格用演员名或旁白。每镜约每秒3到4字，切特写不打断台词。各镜时长合计必须等于段时长。事实和表现方式不冲突，不凭空承诺。若台词含生僻字、干支词、多音字或易念歪商品名，在顶层 pronunciations 列出最多5个读音提示（无则填 []），常用白话不要列。仅输出JSON，结构如下',
+ productFocus+(p.kind==='video'&&p.duration>0?'参考原片 '+p.duration+' 秒，尽量不超过 '+Math.ceil(p.duration*1.15)+' 秒。优先合并同场景连续口播，减少空等和重复动作，不删句、不加快到抢话。':'')+'保留原片节奏与台词。区分实物图案和屏幕叠字，商品特写切回人物时仍要看清商品，不照搬原片对商品的虚焦处理。适配家庭剧情、单人口播、创意互动；原片若展示摆放地点，台词说到具体位置时同步展示能辨认的环境物，保持对应插镜。原片纯口播提及地点时不另造房间。连续展示同一商品时不要每段都伸手扶正，已完成的动作不重演，保持原片确有的重复。全片统一服装、站位、音色，每段4到15整数秒、1至4镜，动作在段内完成，每镜最多一个说话者，姓名严格用演员名或旁白。每镜约每秒3到4字，切特写不打断台词。各镜时长合计必须等于段时长。事实和表现方式不冲突，不凭空承诺。若台词含生僻字、干支词、多音字或易念歪商品名，在顶层 pronunciations 列出最多5个读音提示（无则填 []），常用白话不要列。仅输出JSON，结构如下',
  JSON.stringify({...(p.roomMode?{rooms:[{id:'A',name:'原片地点名称',description:'环境布局及光线',times:[1.5,3.2]}]}:{}),...(p.adaptive?{strategy:'talk|dialogue|drama|scenes|product 只选一个',reason:'原片人物、切镜与台词依据',inserts:[]}:{}),cast:'人物及空间固定描述',pronunciations:[{term:'丁未',reading:'dīng wèi'}],patches:p.guide?[{line:'zones中的数字行号',from:'span原文',to:'仅替换此处'}]:[{line:0,from:'红布',to:'摆台'}],groups:[{...(p.roomMode?{room:'A'}:{}),seconds:12,start:'初始状态',end:'结束状态',shots:[{seconds:12,speaker:'婆婆',...(p.kind==='idea'?{lines:[],text:''}:{endLine:0}),action:'镜头、人物动作与表情，不写台词'}]}]}),
  JSON.stringify({kind:p.kind,idea:p.idea,source:p.rows.map(({text,start,end,speakerId,unknownSpeaker},line)=>({line,text,start,end,speakerId,unknownSpeaker})),visual:p.visual,product:p.product,facts:p.facts,actors:p.actors.map(a=>a.name),adjust:p.tip,examples:p.learning})].join('\n')
 }
