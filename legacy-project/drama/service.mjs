@@ -406,6 +406,7 @@ export function createDrama(c){
  async function fillPortraits(p,retry){
    const names=speaking(p.plan).filter(n=>n!=='旁白')
    const missing=names.filter(n=>!p.actors.some(a=>a.name===n&&a.image))
+   if(p.portraitIssue)p.plan.warnings=p.plan.warnings.filter(x=>x!==p.portraitIssue)
    delete p.portraitIssue
    if(!missing.length)return
    stage(p,retry?'从原片补选主讲人出镜画面':'从原片选取人物造型')
@@ -423,18 +424,26 @@ export function createDrama(c){
          if(ref&&db.files[ref.image]?.owner===p.owner&&existsSync(path(ref.image))){image=ref.image;break}
        }
      }
-     let failed=false
-     for(const candidate of choices){
-       if(image)break
-       try{image=await ops.portrait(p,candidate)}
-       catch{failed=true}
+     const errors=[]
+     for(let i=0;!image&&i<choices.length&&i<2;i++){
+       const candidate=choices[i]
+       const compact=errors.length>0
+       if(compact)stage(p,'缩小候选图重试人物识别 · '+name)
+       try{
+         image=await ops.portrait(p,{...candidate,compact,times:compact?candidate.times.slice(0,2):candidate.times})
+       }catch(e){
+         const reason=e.portraitStep?e.message:'人物选帧服务异常'
+         errors.push(reason)
+         if(/HTTP (401|403)|密钥未配置/.test(reason))break
+         if(i===0&&choices.length===1&&e.portraitStep==='视觉识别')choices.push(candidate)
+       }
      }
      if(image){
        db.files[image]??={owner:p.owner}
        p.actors.push({name,image,frameRef:true,length:0})
        continue
      }
-     const why=!choices.length?'没有可靠的出镜时间或角色对应关系':failed?'原片取帧或视觉服务异常':'未选到清晰无遮挡的正脸'
+     const why=!choices.length?'没有可靠的出镜时间或角色对应关系':errors.length?[...new Set(errors)].join('、'):'未选到清晰无遮挡的正脸'
      problems.push('「'+name+'」'+why)
    }
    if(problems.length)p.portraitIssue=problems.join('；')
@@ -1387,7 +1396,13 @@ export function createDrama(c){
       const draft=approvedCopy(p,b.lines,b.cap)
       const manual=b.manualProduct===true
       if(manual)check(b.manualKey&&b.manualKey===manualProductKey(p,draft),'文案或项目状态已变化，请重新确认当前文案')
-      enforceSolo(p,draft)
+      const photos=b.portraits
+      if(photos){
+        check(p.sourceCast&&Array.isArray(photos)&&photos.length>0&&photos.length<=3&&new Set(photos.map(a=>a.name)).size===photos.length&&photos.every(a=>!p.actors.some(old=>old.name===a.name&&old.image)),'只能补选缺失的人物照')
+      }
+      const staged=photos?withPhotos(p,{actors:photos},owns):p
+      enforceSolo(staged,draft)
+      if(photos){p.actors=staged.actors;delete p.reviewHash}
       const priorLines=p.plan.groups.flatMap(g=>g.shots.filter(s=>s.text).map(s=>s.text))
       p.confirmedEdits=b.lines.map(s=>s.trim()).filter((s,i)=>s!==priorLines[i]||p.confirmedEdits?.includes(s))
       p.redoSeconds=p.director&&b.allowOneRedo===true&&['la','h3'].includes(p.provider)?Math.min(15,Math.max(...draft.groups.map(g=>g.seconds))):0
@@ -1403,7 +1418,7 @@ export function createDrama(c){
         }
         if(p.sourceCast){
           await fillPortraits(p,true)
-          check(!p.portraitIssue,p.portraitIssue+'。已保存文案，未提交视频。可重新选帧，或在「本次生成素材」用历史照片补选。')
+          check(!p.portraitIssue,p.portraitIssue+'。已保存文案，未提交视频。请在文案上方重新选帧或选择历史人物照。')
         }
         stage(p,'检查场景与人物')
         if(p.roomMode){

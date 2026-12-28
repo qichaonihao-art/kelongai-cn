@@ -29,7 +29,7 @@ async function api(url,key,body,headers={},timeout=300000,stage){
   return data
 }
 async function chat(url,key,model,content,extra={},timeout,onUsage){
-  const stage={drama_product:'豆包识别商品',drama_analyze:'豆包分析原片',drama_visual_check:'豆包画面抽检',drama_plan:'DeepSeek 编排分镜',drama_review:'DeepSeek 审核分镜'}[onUsage?.step]
+  const stage={drama_portrait:'主讲人选帧',drama_product:'豆包识别商品',drama_analyze:'豆包分析原片',drama_visual_check:'豆包画面抽检',drama_plan:'DeepSeek 编排分镜',drama_review:'DeepSeek 审核分镜'}[onUsage?.step]
   const r=await api(url+'/chat/completions',key,{model,messages:[{role:'user',content}],...extra},{},timeout,stage)
   if(onUsage)onUsage(r.usage||{})
   const value=r.choices?.[0]?.message?.content?.trim()
@@ -111,7 +111,7 @@ export function providers(c,root,file,publish){
    return readGuide(p,JSON.parse(raw))
  },
  async portrait(p,person){
-   return portrait(p,person,file,async parts=>JSON.parse(await chat(ark,keys.arkApiKey,vision,parts,{},45000,trackText('drama_portrait','volcengine',vision))))
+   return portrait(p,person,file,async parts=>JSON.parse(await chat(ark,keys.arkApiKey,vision,parts,{},person.compact?60000:45000,trackText('drama_portrait','volcengine',vision))))
  },
  async plan(p,onPlan){
    p.learning??=learn({target:{name:p.product,category:p.category,theme:p.facts,scenes:p.tip}},{dramaTransfer:!!p.smartTransfer})

@@ -828,3 +828,34 @@ test('旧任务商品核对误报，人工放行绑定本稿，保留分镜审�
  assert.equal(audits,1)
  assert.ok((await a.call('approveCopy',body)).error)
 })
+
+test('选帧超时自动缩图重试，历史人物照随确认稿绑定，拒绝跨设备素材',async t=>{
+ const lines=['三羊开泰摆台','摆在桌上','新春快乐','阖家幸福']
+ const attempts=[]
+ const a=setup(t,{
+   analyze:async()=>({duration:16,rows:lines.map((text,i)=>({text,start:i*4,end:i*4+3,speakerId:0}))}),
+   guide:async()=>({people:[{name:'奶奶',times:[2]}],zones:[],uncertain:[]}),
+   portrait:async(p,c)=>{
+     attempts.push(c)
+     throw Object.assign(Error('视觉识别超时'),{portraitStep:'视觉识别'})
+   },
+   review:async prompt=>prompt.startsWith('商品转移独立复核')?{ok:true,targetQuote:'三羊开泰摆台',edits:[]}:({results:[1,2,3,4].map(segment=>({segment,ok:true}))})
+ })
+ const source=(await a.call('upload?ext=mp4',Buffer.from('1234ftyp0000'))).id
+ await a.create('a','wan',{source,kind:'video',actors:[],product:'三羊开泰摆台',quality:true,soloTalk:true,portraitConsent:true,sourceCast:true,auto:false})
+ const p=await a.state()
+ assert.match(p.portraitIssue,/视觉识别超时/)
+ assert.equal(attempts.length,2)
+ assert.ok(attempts[1].compact&&attempts[1].times.length<=2)
+ const submit=async owner=>{
+   const image=(await a.call('upload?ext=jpg',Buffer.from([255,216,255,218,255,217]),owner)).id
+   return a.call('approveCopy',{id:p.id,rev:p.rev,confirmed:true,cap:16,lines,portraits:[{name:'主讲人',image}]})
+ }
+ assert.ok((await submit('b')).error)
+ assert.ok((await submit('a')).ok)
+ const next=await a.state()
+ assert.equal(next.phase,'分段生成',next.error)
+ assert.ok(next.clips.every(c=>c.ref.images.includes(next.actors[0].image)))
+ assert.equal(next.portraitIssue,undefined)
+ assert.equal(attempts.length,2)
+})
