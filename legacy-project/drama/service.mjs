@@ -1,5 +1,5 @@
 import {lessons,retryChoice,remedies,safeEffects} from './director.mjs'
-import {checkTransfer,verifyTransfer,copyKey,needsProductCheck} from './product-check.mjs'
+import {checkTransfer,verifyTransfer,copyKey,needsProductCheck,manualProductKey} from './product-check.mjs'
 import {approvedCopy,alignPictures} from './copy-review.mjs'
 import {protectDraft,portraitChoices} from './transfer-guide.mjs'
 import {projectMeter,billFor} from './billing.mjs'
@@ -1376,15 +1376,17 @@ export function createDrama(c){
       p.auto=false
       queue(p,async()=>{
         try{await repairProduct(p)}
-        catch(e){p.productCheck={failed:true};throw e}
+        catch(e){p.productCheck={failed:true,reason:e.message?.includes('商品文案未通过核对')?msg(e):''};throw e}
       })
     }else if(op==='quoteCopy'){
       check(p.phase==='待审稿'&&p.clips?.every(x=>x.status==='待生成'&&!x.versions.length),'项目状态已改变，请刷新')
       const plan=approvedCopy(p,b.lines,360)
-      return json({seconds:plan.billable??plan.duration,duration:plan.duration})
+      return json({seconds:plan.billable??plan.duration,duration:plan.duration,manualKey:manualProductKey(p,plan)})
     }else if(op==='approveCopy'){
       check(b.confirmed===true&&p.quality&&p.phase==='待审稿'&&p.clips?.length&&p.clips.every(x=>x.status==='待生成'&&!x.versions.length),'请在首次生成前确认文案')
       const draft=approvedCopy(p,b.lines,b.cap)
+      const manual=b.manualProduct===true
+      if(manual)check(b.manualKey&&b.manualKey===manualProductKey(p,draft),'文案或项目状态已变化，请重新确认当前文案')
       enforceSolo(p,draft)
       const priorLines=p.plan.groups.flatMap(g=>g.shots.filter(s=>s.text).map(s=>s.text))
       p.confirmedEdits=b.lines.map(s=>s.trim()).filter((s,i)=>s!==priorLines[i]||p.confirmedEdits?.includes(s))
@@ -1392,9 +1394,12 @@ export function createDrama(c){
       p.plan=draft;p.auto=false
       if(p.kind==='video')p.autoTransfer=true
       queue(p,async()=>{
-        if(needsProductCheck(p)){
+        if(manual){
+          p.productCheck={key:copyKey(p,draft),manual:true,confirmedAt:Date.now()}
+          p.plan.warnings=p.plan.warnings.filter(x=>!/^商品转移未完成|^请核对标记的衔接句|^未可靠定位商品/.test(x))
+        }else if(needsProductCheck(p)){
           stage(p,'核对已确认文案中的商品')
-          try{await verifyTransfer(p,draft,ops)}catch(e){p.productCheck={failed:true};throw e}
+          try{await verifyTransfer(p,draft,ops)}catch(e){p.productCheck={failed:true,reason:e.message?.includes('商品文案未通过核对')?msg(e):''};throw e}
         }
         if(p.sourceCast){
           await fillPortraits(p,true)

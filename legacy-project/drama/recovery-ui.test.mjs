@@ -226,11 +226,28 @@ test('局部返工必须主动勾选，勾选不触发高级编辑，也不改�
    cost:()=>'',materialSummary:()=>'',confirm:text=>text.includes('额外生成一段')}
  ctx.api=async(op,b)=>{if(op==='approveCopy')ctx.body=b;return {duration:10,seconds:10}}
  ctx.run=fn=>ctx.pending=fn()
- vm.runInNewContext(section("$('detail').oninput=",'let token=')+section('function approveCopy()', 'function draw(poll'),ctx)
+ vm.runInNewContext(section("$('detail').oninput=",'let token=')+section('function approveCopy(', 'function draw(poll'),ctx)
  nodes.detail.oninput({target:{id:'allowOneRedo'}})
  assert.equal(nodes.advancedReview.dataset.modified,undefined)
  ctx.approveCopy();await ctx.pending
  assert.equal(ctx.body.allowOneRedo,true)
  assert.doesNotMatch(html.match(/<input [^>]*id=allowOneRedo[^>]*>/)[0],/checked/)
  assert.match(html,/value=clean>干净画面.*value=keep>保留氛围/)
+})
+
+test('商品误报可人工放行，取消费用确认时不生成',async()=>{
+ const nodes={advancedReview:{dataset:{}},copyDesk:{querySelectorAll:()=>[{dataset:{copy:'line'}}]}}
+ let accepted=false,submitted
+ const ctx={$:id=>nodes[id],value:()=> '我确认的台词',p:{id:'p',rev:3,product:'摆台',provider:'h3',plan:{groups:[]}},sending:false,
+   cost:()=>'',materialSummary:()=>'',confirm:text=>accepted&&text.includes('跳过商品复核')}
+ ctx.api=async(op,b)=>{if(op==='approveCopy')submitted=b;return {duration:10,seconds:10,manualKey:'quote'}}
+ ctx.run=fn=>ctx.pending=fn()
+ vm.runInNewContext(section('function approveCopy(', 'function draw(poll'),ctx)
+ ctx.approveCopy(true);await assert.rejects(ctx.pending,/已取消/)
+ assert.equal(submitted,undefined)
+ accepted=true
+ ctx.approveCopy(true);await ctx.pending
+ assert.equal(submitted.manualKey,'quote')
+ assert.equal(submitted.manualProduct,true)
+ assert.equal(submitted.lines[0],'我确认的台词')
 })

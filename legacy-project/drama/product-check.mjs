@@ -6,7 +6,7 @@ const spoken=plan=>plan.groups.flatMap(g=>g.shots.filter(s=>s.text))
 export const copyKey=(p,plan)=>signature([2,p.product,p.facts,spoken(plan).map(s=>s.text)])
 export const needsProductCheck=p=>p.kind==='video'&&p.quality&&(p.smartTransfer||p.productCheck||p.autoTransfer)
 const norm=s=>String(s||'').replace(/[\s\p{P}]/gu,'')
-const problem='商品文案未通过核对，请点「重新转移商品文案」。未提交视频。'
+const problem='商品文案未通过核对。可人工确认当前文案，或重新转移。未提交视频。'
 
 const canonical=s=>norm(s).toLowerCase().replaceAll('三阳开泰','三羊开泰').replace(/桌面摆件|台摆|摆件/g,'摆台')
 const decor=/摆台|摆件|挂画|贴画|墙贴|装饰画/
@@ -27,15 +27,16 @@ export function evidenceIssue(p,input,quote){
    const facts=canonical([p.product,p.facts].join(''))
    const checks=[]
    if(source.includes('袜')){
-     checks.push(/袜子|红袜|鸿运袜|穿一双|要穿红|穿上红/)
+     checks.push(/袜子|红袜|鸿运袜|穿(?:上)?(?:一双)?.{0,5}袜/)
      for(const motif of ['脚踏七星','七星连珠'])if(source.includes(motif)&&!facts.includes(motif))checks.push(new RegExp(motif))
    }
    if(kind==='摆台'&&/红布|红绸/.test(source))checks.push(/红布|红绸|[叠折]好.{0,5}枕头下|塞在枕头下/)
    if(kind==='摆台'&&/墙贴|贴画|挂画/.test(source))checks.push(/撕开背胶|撕掉底纸|贴在墙上|挂在墙上/)
    for(const x of input){
      for(const part of x.current.split(/[，。！？；,;!?]/)){
-       if(checks.some(re=>re.test(norm(part)))&&!/不用|不必|不再|不穿|不是|除了|过去|以前/.test(part))
-         return '第'+x.id+'句仍有原商品、用法或图案，请连同前后过渡一起改。'
+       const match=checks.map(re=>norm(part).match(re)?.[0]).find(Boolean)
+       if(match&&!/不用|不必|不再|不穿|不是|除了|过去|以前/.test(part))
+         return '第'+x.id+'句含「'+match+'」，请核对是否仍在介绍原商品。'
      }
    }
  }
@@ -92,7 +93,12 @@ export async function checkTransfer(p,plan,ops,repair=false){
  }
 }
 export async function verifyTransfer(p,plan,ops){
- if(!needsProductCheck(p))return
+ if(!needsProductCheck(p)||p.productCheck?.key===copyKey(p,plan))return
  await checkTransfer(p,plan,ops)
  p.productCheck={key:copyKey(p,plan)}
+}
+
+export function manualProductKey(p,plan){
+ if(!p.quality||p.kind!=='video'||!p.productCheck?.failed||p.phase!=='待审稿')return
+ return signature(['manual-product',p.id,p.rev,copyKey(p,plan)])
 }

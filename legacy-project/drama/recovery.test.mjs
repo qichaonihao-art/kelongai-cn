@@ -798,3 +798,33 @@ test('原片人物图首次失败，旧待审任务自动补选，保留文案�
  assert.ok(p.clips.every(c=>c.ref.images.includes(face)))
  assert.equal(plans,1)
 })
+
+test('旧任务商品核对误报，人工放行绑定本稿，保留分镜审核且不重复提交',async t=>{
+ const lines=['过年啦','有人说要穿红','三羊开泰摆台','新年快乐']
+ let audits=0
+ const a=setup(t,{
+   analyze:async()=>({duration:16,rows:lines.map((text,i)=>({text,start:i*4,end:i*4+3,speakerId:0}))}),
+   review:async prompt=>{
+     if(prompt.startsWith('商品转移独立复核'))return {ok:false,edits:[]}
+     audits++
+     return {results:[1,2,3,4].map(segment=>({segment,ok:true}))}
+   }
+ })
+ const src=await a.call('upload?ext=mp4',Buffer.from('1234ftyp0000'))
+ await a.create('a','wan',{kind:'video',source:src.id,quality:true,product:'三羊开泰摆台',auto:false,smartTransfer:false})
+ a.restart(p=>{p.productCheck={failed:true};p.error='第4句仍有原商品、用法或图案。商品文案未通过核对'})
+ const p=await a.state()
+ const body={id:p.id,rev:p.rev,lines,confirmed:true,cap:16,manualProduct:true}
+ assert.ok((await a.call('approveCopy',body)).error)
+ body.manualKey=(await a.call('quoteCopy',body)).manualKey
+ assert.ok(body.manualKey)
+ assert.ok((await a.call('approveCopy',{...body,lines:[...lines.slice(0,3),'改过了']})).error)
+ assert.ok((await a.call('approveCopy',{...body,cap:8})).error)
+ assert.ok((await a.call('approveCopy',body)).ok)
+ const done=await a.state()
+ assert.equal(done.phase,'分段生成',done.error)
+ assert.equal(done.productCheck.manual,true)
+ assert.deepEqual(done.plan.groups.map(g=>g.shots[0].text),lines)
+ assert.equal(audits,1)
+ assert.ok((await a.call('approveCopy',body)).error)
+})

@@ -1777,7 +1777,7 @@ function copyDesk(){
  return '<div id=copyDesk><h3>确认全片文案</h3><p>'+esc(p.provider.toUpperCase())+' · '+esc(p.res)+' · '+p.plan.duration+' 秒　改完台词直接确认。画面、口型和时长会随文案核对，检查通过后自动交付轻剪。</p>'+
  (p.kind==='video'?'<p>目标商品　<strong>'+esc(p.product)+'</strong>　<button onclick="repairProduct()">重新转移商品文案</button></p>':'')+
  (p.sourceCast&&p.plan.groups.some(g=>g.shots.some(s=>s.text&&s.speaker!=='旁白'&&!p.actors.some(a=>a.name===s.speaker&&a.image)))?'<p class=warn>'+esc(p.portraitIssue||'原片人物照待补选')+'。确认文案时自动补选，也可先 <button onclick="retryPortrait()">从原片补选人物</button></p>':'')+
- (p.productCheck?.failed||p.smartTransfer&&!p.productCheck&&!p.plan.patches?.length?'<p class=warn>'+esc(p.productCheck?.reason||'商品转移尚未核实，可能仍是原片台词。请先重新转移商品文案。')+'</p>':'')+
+ (p.productCheck?.failed?'<div class=warn>'+esc((p.productCheck.reason||(p.error?.includes('商品文案未通过核对')?p.error:'商品文案尚未通过核对。')).replace('请点「重新转移商品文案」。',''))+'<p>如果下方文案已正确，可保留当前文字，仅跳过商品复核。提交前仍会显示费用。</p><button class=blue onclick="approveCopy(true)">我已核对，按当前文案生成</button></div>':p.smartTransfer&&!p.productCheck&&!p.plan.patches?.length?'<p class=warn>商品转移尚未核实，请确认商品名称与用法。</p>':'')+
  (p.productChanges?.length?'<details><summary>已修正 '+p.productChanges.length+' 处商品文案，查看对照</summary>'+p.productChanges.map(x=>'<p>'+esc(x.before)+' → '+esc(x.after)+'</p>').join('')+'</details>':'')+
  (notes.length?'<p class=warn>'+esc(notes.join(' / '))+'</p>':'')+rows.join('')+
  (p.director&&['la','h3'].includes(p.provider)&&!p.redoUsed?'<label><input type=checkbox id=allowOneRedo>两次画面检查确认同类问题时，允许自动重做一段（最多 15 秒，另计费，保留原版）</label>':'')+
@@ -1797,7 +1797,7 @@ function switchReview(){
  }
  fitAllShots()
 }
-function approveCopy(){
+function approveCopy(manual=false){
  if(sending||p.working)return
  if($('advancedReview').dataset.modified){
    $('advancedReview').open=true
@@ -1806,13 +1806,18 @@ function approveCopy(){
  const body={id:p.id,rev:p.rev,lines:Array.from($('copyDesk').querySelectorAll('[data-copy]'),slot=>value(slot.dataset.copy))}
  run(async()=>{
    const quote=await api('quoteCopy',body)
+   if(manual){
+     if(!quote.manualKey)throw Error('当前任务状态已变化，请重新确认文案')
+     body.manualProduct=true
+     body.manualKey=quote.manualKey
+   }
    const repairScenes=!!p.cleanFrames&&p.rooms?.some(r=>!r.skip&&!r.cleanup&&(!r.image||r.image!==r.audited))
    const repairs=repairScenes?'必要时修复未通过检查的场景，约 ¥0.18/张，全项目最多自动处理 5 张。':''
    const price=['la','h3'].includes(p.provider)?cost(quote.seconds,p.provider,p.res):'按所选模型计费。'
    const allowOneRedo=!!(p.director&&$('allowOneRedo')?.checked)
    const portrait=p.sourceCast?'缺少人物图时从原片补选，可能产生视觉分析费。':''
    const extra=allowOneRedo?'允许额外生成一段，最多 15 秒。'+cost(15,p.provider,p.res)+'可能另计增强、复查费用。':''
-   if(!confirm(portrait+extra+materialSummary(p.plan.groups)+'成片预计 '+quote.duration+' 秒，计费生成 '+quote.seconds+' 秒。'+price+repairs+'\n将发送所需素材给所选服务商。自动修正画面并复核，检查通过后生成并交付轻剪。文字与语音核对另计，语音识别暂时异常最多补查一次。'+(p.visualCheck?'已开启付费画面抽检，失败最多补查一次。':'')+'确认提交？'))throw Error('已取消，文案修改已保留')
+   if(!confirm((manual?'你已核对「'+p.product+'」的名称和用法。仅本次按当前文字跳过商品复核，不重新改写文案。\n':'')+portrait+extra+materialSummary(p.plan.groups)+'成片预计 '+quote.duration+' 秒，计费生成 '+quote.seconds+' 秒。'+price+repairs+'\n将发送所需素材给所选服务商。自动修正画面并复核，检查通过后生成并交付轻剪。文字与语音核对另计，语音识别暂时异常最多补查一次。'+(p.visualCheck?'已开启付费画面抽检，失败最多补查一次。':'')+'确认提交？'))throw Error('已取消，文案修改已保留')
    return api('approveCopy',{...body,confirmed:true,repairScenes,allowOneRedo,cap:quote.seconds})
  })
 }
@@ -1827,7 +1832,7 @@ function draw(poll=false){
  gallery(p);statusFor(p);if(!p){release($('detail'));return}
  $('linkPreview').querySelector('video')?.pause()
  const clean=p.clips?.every(x=>x.status==='待生成')
- let html='<section><h3>'+esc(p.product)+'<time>'+new Date(p.created).toLocaleString()+'</time></h3><p>'+esc(p.tip)+'</p><div class=warn>'+esc(p.error)+'</div>'
+ let html='<section><h3>'+esc(p.product)+'<time>'+new Date(p.created).toLocaleString()+'</time></h3><p>'+esc(p.tip)+'</p><div class=warn>'+esc(p.phase==='待审稿'&&p.productCheck?.failed&&p.error?.includes('商品文案未通过核对')?'':p.error)+'</div>'
  if(p.kind==='video'&&p.plan){
    const styles=[...new Set((p.effects||[]).map(e=>e.style))]
    html+='<p>原片装饰 · '+esc(p.keepEffects?(p.effectError||styles.join('、')||'未发现可保留的无字装饰'):'干净画面')+'　原片字幕不沿用</p>'
@@ -1840,7 +1845,7 @@ function draw(poll=false){
  if(p.working&&p.phase==='待审稿')html+='<p>正在处理，请稍候。完成后会自动更新。</p>'
  if(p.plan&&p.clips&&!(p.working&&p.phase==='待审稿')){
  const compact=clean&&p.quality&&p.phase==='待审稿'&&!p.working&&p.plan.groups.some(g=>g.shots.some(s=>s.text))
- if(compact)html+=copyDesk()+'<details id=advancedReview ontoggle="switchReview()" '+(p.error&&!p.portraitIssue&&!/未找到可用的「.*」人物图/.test(p.error)?'open':'')+'><summary>高级设置 · 场景、人物、音色与分镜 / 分段试做</summary>'
+ if(compact)html+=copyDesk()+'<details id=advancedReview ontoggle="switchReview()" '+(p.error&&!p.productCheck?.failed&&!p.portraitIssue&&!/未找到可用的「.*」人物图/.test(p.error)?'open':'')+'><summary>高级设置 · 场景、人物、音色与分镜 / 分段试做</summary>'
  if(p.phase==='已暂停')html+='<p class=warn>后续提交已暂停。已受理的任务继续查询，请核对异常分段后手动继续。</p>'
  if(!p.working&&p.phase==='分段生成'&&p.clips.length&&p.clips.every(x=>x.status==='已完成'&&!needsReview(x)))html+='<div class=actions>'+btn('交付轻剪',"send('deliver')")+'<small>使用现有分段，无需重新生成。</small></div>'
  if(p.phase==='等待轻剪')html+='<p>请在已绑定的电脑打开轻剪的「剧情剪辑」，等待接单。</p>'
