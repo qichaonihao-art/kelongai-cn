@@ -606,7 +606,7 @@ export function createDrama(c){
      if(p.speechFlow&&speaking(p.plan).includes('旁白')&&speaking(p.plan).length>1){
        stage(p,'复核主讲人与旁白')
        p.speakerReview=await secondLook(p,ops)
-       p.plan.warnings.push('检测到主讲和旁白，请试听并确认是否同一人')
+       p.plan.warnings.push(narratorWarning)
      }
      p.clips=p.plan.groups.map(()=>({versions:[],selected:-1,status:'待生成'}))
      p.phase='待审稿'
@@ -642,7 +642,17 @@ export function createDrama(c){
      }
    }
  }
- function enqueue(p,indices,correction){
+ const narratorWarning='检测到主讲和旁白，请试听并确认是否同一人'
+ // Older projects can retain the previous review error after successful queueing.
+ function projectView(p){
+   if(!p.clips?.some(x=>x.status!=='待生成')||p.phase==='待审稿')return p
+   const stale=/^(旁白身份存疑|请在确认全片文案处选择由谁继续讲)/.test(p.error)
+   const warnings=p.plan?.warnings
+   const changed=warnings?.includes(narratorWarning)
+   if(!stale&&!changed)return p
+   return {...p,error:stale?'':p.error,plan:changed?{...p.plan,warnings:warnings.filter(w=>w!==narratorWarning)}:p.plan}
+ }
+ function enqueue(p,indices,correction,confirmNarrator=false){
    check(!uncertain(p)&&!p.clips.some(stoppedHD),'请先处理本项目中未确认的分段或增强任务')
    check(p.res!=='480p'||c.mock||c.keys?.mediakitApiKey,'缺少 MediaKit 增强配置，尚未生成')
    if(p.roomMode)for(const i of indices){
@@ -659,6 +669,13 @@ export function createDrama(c){
    const refs=indices.map(i=>prepare(p,p.plan.groups[i]))
    if(correction)refs[0].prompt+='\n本次修正：'+correction
    indices.forEach((i,j)=>Object.assign(p.clips[i],{status:'排队',retries:0,retryAt:0,lookupAt:0,attempt:uid(),ref:refs[j],task:'',issue:''}))
+   if(p.phase==='待审稿'){
+     p.error=''
+     if(confirmNarrator){
+       p.speakerReview={kind:'separate'}
+       p.plan.warnings=p.plan.warnings.filter(w=>w!==narratorWarning)
+     }
+   }
    flow.record(p,'分段排队','开始',{segments:indices.length,seconds:indices.reduce((n,i)=>n+p.plan.groups[i].seconds,0)})
    rememberOutput(p);p.phase='分段生成';p.delivery=null;p.autoCompose=true;save()
  }
@@ -1164,7 +1181,7 @@ export function createDrama(c){
       return json(eligible?await transfer.link(id):{})
     }
     if(op==='file'){const id=url.searchParams.get('id');check(owns(owner,id),'文件不可用');return preview(res,id)}
-    if(op==='list')return json(list.map(p=>({...p,clips:p.clips?.map(x=>deliveryPreview(p,x)),book:undefined,bill:billFor(p),lipFixes:p.quality&&p.phase==='待审稿'&&p.plan?lipFixes(p.plan):undefined,angleIssues:p.phase==='待审稿'?p.plan?.groups.map(g=>conflict(p,g)):undefined,dramaVoices:undefined,enrolling:undefined,serverNow:Date.now(),currentStep:stepFor(p,stages.get(p.id)),stage:stages.get(p.id),working:pending.has(p.id),delivery:p.delivery?{state:p.delivery.state,result:p.delivery.result}:null})))
+    if(op==='list')return json(list.map(p=>({...projectView(p),clips:p.clips?.map(x=>deliveryPreview(p,x)),book:undefined,bill:billFor(p),lipFixes:p.quality&&p.phase==='待审稿'&&p.plan?lipFixes(p.plan):undefined,angleIssues:p.phase==='待审稿'?p.plan?.groups.map(g=>conflict(p,g)):undefined,dramaVoices:undefined,enrolling:undefined,serverNow:Date.now(),currentStep:stepFor(p,stages.get(p.id)),stage:stages.get(p.id),working:pending.has(p.id),delivery:p.delivery?{state:p.delivery.state,result:p.delivery.result}:null})))
     check(req.method==='POST','不支持的请求')
     if(op==='upload'){
       reserve()
@@ -1579,7 +1596,7 @@ export function createDrama(c){
             p.bindings=p.bindings?.filter(v=>v.name!=='旁白')
             delete p.speakerReview
           }
-          draft.warnings=draft.warnings.filter(w=>w!=='检测到主讲和旁白，请试听并确认是否同一人')
+          draft.warnings=draft.warnings.filter(w=>w!==narratorWarning)
           delete p.reviewHash
         }
         const pendingVoice=p.bindings?.find(v=>v.mode==='pending')
@@ -1598,7 +1615,7 @@ export function createDrama(c){
       check(indices.length,'无待生成分段')
       const hash=await audit(p,p.plan,{...p,checkProductBeforeSubmit:true},requestHash,b.approval)
       check(!blocked(p)&&indices.every(j=>p.clips[j].status==='待生成'),'分段状态已变化，请刷新')
-      p.reviewHash=hash;enqueue(p,indices)
+      p.reviewHash=hash;enqueue(p,indices,undefined,b.confirmNarrator===true&&speaking(p.plan).includes('旁白'))
     }else if(op==='redo'&&x&&['已完成','失败','待核对'].includes(x.status)){
       check(!p.cleaned,'原分段已清理，无法单独重做，本机成片仍可使用')
       check(!uncertain(p)&&!p.clips.some(stoppedHD),'请先核对原任务')

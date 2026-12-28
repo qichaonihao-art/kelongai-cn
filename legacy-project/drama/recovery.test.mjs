@@ -964,7 +964,7 @@ test('第2段超过15秒，报价不改原稿，确认后自动扩容排队且�
  assert.equal(ready.plan.groups.flatMap(g=>g.shots).map(s=>s.text).join(''),lines.join(''))
 })
 
-for(const choice of ['奶奶','旁白',undefined])test('简洁审稿直接处理不确定的旁白，使用已确认音色：'+choice,async t=>{
+for(const choice of ['奶奶','旁白',undefined,'高级设置'])test('审稿处理不确定的旁白，使用已确认音色：'+(choice??'旧页面'),async t=>{
  const samples=['a','b'].map(speakerId=>({speakerId,voice:speakerId.repeat(32)+'.wav',length:4.8}))
  const lines=['第一句','第二句','第三句','这个摆件']
  const a=setup(t,{
@@ -978,6 +978,26 @@ for(const choice of ['奶奶','旁白',undefined])test('简洁审稿直接处理
  let p=await a.state()
  assert.equal(p.speakerReview?.kind,'uncertain')
  const body={id:p.id,rev:p.rev,confirmed:true,cap:16,narratorChoice:choice,lines}
+ if(choice==='高级设置'){
+   const old='旁白身份存疑，请在高级设置核对说话人'
+   a.restart(x=>{x.error=old})
+   assert.equal((await a.state()).error,old)
+   assert.ok((await a.call('generate',body)).error)
+   assert.equal((await a.state()).error,old)
+   const result=await a.call('generate',{...body,confirmNarrator:true})
+   assert.ok(result.ok,result.error)
+   p=await a.state()
+   assert.equal(p.phase,'分段生成')
+   assert.equal(p.speakerReview.kind,'separate')
+   assert.equal(p.error,'')
+   assert.ok(!p.plan.warnings.some(w=>w.includes('检测到主讲和旁白')))
+   assert.equal(p.clips[2].ref.audio[0],samples[1].voice)
+   a.restart(x=>{x.error=old})
+   assert.equal((await a.state()).error,'')
+   a.restart(x=>{x.error='交付异常'})
+   assert.equal((await a.state()).error,'交付异常')
+   return
+ }
  assert.ok((await a.call('approveCopy',body)).ok)
  p=await a.state()
  assert.equal(p.phase,'分段生成',p.error)
