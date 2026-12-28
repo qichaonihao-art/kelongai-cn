@@ -7,7 +7,7 @@ export function stepFor(p,stage){
  if(phase==='合成中'||phase==='合成失败')return '轻剪合成'
  if(phase!=='分段生成')return phase
  const clips=p.clips||[]
- if(clips.length&&clips.every(x=>x.status==='已完成'))return '等待确认交付'
+ if(clips.length&&clips.every(x=>x.status==='已完成'))return '分段已齐'
  if(clips.some(x=>/^(排队|提交中|生成中|待增强|提交增强中|增强中|核对中)$/.test(x.status)||x.retryAt&&x.status==='查询暂停'))
    return p.res==='480p'?'生成、增强与核对':'生成与核对'
  return clips.some(x=>x.status!=='已完成'&&x.status!=='待生成')?'等待处理异常':'等待继续生成'

@@ -207,7 +207,8 @@ test('默认480P，增强异常不重复生成，重启可续查，只有带原�
  assert.equal(posts,1);assert.equal(uploads,2);assert.equal(captions,1)
  const v=p.clips[0].versions[0]
  assert.equal(v.enhanced,true)
- assert.ok((await a.call('deliver',p)).ok)
+ assert.equal(p.phase,'等待轻剪')
+ assert.ok((await a.call('deliver',p)).error)
  assert.equal((await a.call('claim',{})).parts[0].id,v.id)
 })
 test('拒绝低清增强结果，横版编码偏差标准化并保留生成原声',async t=>{
@@ -608,6 +609,10 @@ for(const [provider,noFrame] of [['la',false],['h3',false],['h3',true]])test(noF
    download:async(url,path)=>writeFileSync(path,url==='hd'?hd:media),
    checkFrames:async()=>{if(!checks++)throw Error('offline');return '商品边缘可能模糊'},
    captions:async id=>{
+     if(posts>2){
+       if(noFrame)throw Error('HTTP 503')
+       return [{text:'声音有差异',start:.1,end:3.8}]
+     }
      if(!recognitions++){
        if(provider==='la')throw Error('HTTP 503')
        return []
@@ -657,6 +662,44 @@ for(const [provider,noFrame] of [['la',false],['h3',false],['h3',true]])test(noF
  }
  assert.ok((await a.call('finish',{id:p.id,job:job.job,lease:job.lease,name:'test.mp4'})).ok)
  assert.equal((await a.state()).phase,'已交付')
+ if(provider!=='h3')return
+ a.restart(x=>{if(noFrame)delete x.outputs})
+ const first=await a.state()
+ assert.deepEqual(first.outputs.map(o=>o.versions),[[1,1]])
+ const redo=await a.call('redo',{id:p.id,rev:first.rev,index:1,group:first.plan.groups[1]})
+ assert.ok(redo.ok,JSON.stringify(redo))
+ const next=await wait('等待轻剪')
+ assert.equal(posts,3)
+ assert.equal(next.outputs.length,1)
+ assert.ok(next.clips[1].reviewNote)
+ assert.equal(next.clips[1].reviewReason,'')
+ assert.ok((await a.call('select',{id:p.id,rev:next.rev,index:1,version:0})).error)
+ a.restart()
+ const second=await a.call('claim',{})
+ assert.notEqual(second.job,job.job)
+ assert.equal(second.parts[0].id,job.parts[0].id)
+ assert.notEqual(second.parts[1].id,job.parts[1].id)
+ assert.equal(second.parts[1].rows[0].text,noFrame?lines[1]:'声音有差异')
+ if(process.env.DRAMA_COMPOSE_TEST){
+   const {compose}=await import(process.env.DRAMA_COMPOSE_TEST)
+   for(const [i,part] of second.parts.entries())writeFileSync(join(a.root,i+'.mp4'),readFileSync(join(a.root,'drama-v1',part.id)))
+   assert.ok(readFileSync(await compose(second,{dir:a.root})).length>1000)
+ }
+ const receipt={id:p.id,job:second.job,lease:second.lease,name:'test2.mp4'}
+ assert.ok((await a.call('finish',receipt)).ok)
+ assert.ok((await a.call('finish',receipt)).error)
+ a.restart()
+ assert.deepEqual((await a.state()).outputs.map(o=>[o.name,o.versions]),[['test.mp4',[1,1]],['test2.mp4',[1,2]]])
+ assert.deepEqual(await a.call('claim',{}),{})
+ if(noFrame){
+   a.restart(x=>{
+     x.delivery=null;x.phase='分段生成';x.autoCompose=true
+     x.clips[1].status='核对中';delete x.clips[1].versions[1].rows
+   })
+   await wait('等待轻剪')
+   assert.equal(posts,3)
+   assert.equal((await a.call('claim',{})).parts[1].rows[0].text,lines[1])
+ }
 })
 
 test('鸿运袜转三羊开泰：分镜已换、台词零替换时自动补改，仅重试文字，双重复核阻止旧品提交',async t=>{

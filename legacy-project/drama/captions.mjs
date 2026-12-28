@@ -136,6 +136,16 @@ export async function inspectSpeech(p,g,v,ops){
 export function finalRows(v,correct=v.applyEdits,manual=v.customRows){
  if(manual)return manual.map((r,i)=>v.rows?.[i]?withSubtitleText(v.rows[i],r.text):r)
  const rows=v.rows||[]
+ // Keep empty recognition results distinct from approximate subtitle timings.
+ if(!rows.length&&v.seconds>0&&v.group?.shots?.length){
+   const shots=v.group.shots,total=shots.reduce((n,s)=>n+(Number(s.seconds)||1),0)
+   let elapsed=0
+   return shots.map(s=>{
+     const start=elapsed/total*v.seconds
+     elapsed+=Number(s.seconds)||1
+     return {start,end:elapsed/total*v.seconds,text:s.text}
+   }).filter(r=>r.text)
+ }
  if(!correct)return rows
  if(v.approvedRows)return v.approvedRows
  if(!v.edits?.length)return rows
@@ -151,7 +161,7 @@ export function finalRows(v,correct=v.applyEdits,manual=v.customRows){
 }
 export function subtitlePreview(clip){
  const v=clip.versions?.[clip.selected]
- if(!v?.rows?.length)return clip
+ if(!Array.isArray(v?.rows))return clip
  return {...clip,finalTexts:finalRows(v).map(r=>r.text)}
 }
 export function chooseSubtitle(v,b,custom){
@@ -199,5 +209,5 @@ export function deliveryPreview(p,clip){
  if(!v||clip.status!=='已完成')return p.sub?subtitlePreview(clip):clip
  const {block,silent,corrected}=deliveryReview(p,v)
  const shown=p.sub?subtitlePreview(clip):clip
- return {...shown,reviewReason:block,missingVoice:!!silent,...(corrected?{finalTexts:corrected.map(r=>r.text),matchedSpelling:true}:{})}
+ return {...shown,reviewReason:Array.isArray(v.rows)?'':block,reviewNote:silent?'未识别到人声，请试听成片':block,missingVoice:!!silent,...(corrected?{finalTexts:corrected.map(r=>r.text),matchedSpelling:true}:{})}
 }

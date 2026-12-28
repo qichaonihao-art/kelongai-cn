@@ -646,7 +646,7 @@ export function createDrama(c){
    const refs=indices.map(i=>prepare(p,p.plan.groups[i]))
    if(correction)refs[0].prompt+='\n本次修正：'+correction
    indices.forEach((i,j)=>Object.assign(p.clips[i],{status:'排队',retries:0,retryAt:0,lookupAt:0,attempt:uid(),ref:refs[j],task:'',issue:''}))
-   p.phase='分段生成';p.delivery=null;save()
+   rememberOutput(p);p.phase='分段生成';p.delivery=null;p.autoCompose=true;save()
  }
  async function checkPicture(p,g,v){
    try{v.visualIssue=await ops.checkFrames(p,g,v);v.visualDone=true}
@@ -669,13 +669,21 @@ export function createDrama(c){
    // Retry recognition on the downloaded clip, never resubmit the video.
    const recognize=async()=>await ops.captions(v.id)
    let rows
-   try{rows=await recognize()}
-   catch(e){
-     if(!(p.copyRun||p.auto)||!/(?:429|50[0234]|408|timeout|timed out|超时|限流|ECONNRESET|fetch failed|暂时不可用)/i.test([e.name,e.code,e.message,e.cause?.code].join(' ')))throw e
+   for(let attempt=0;attempt<2;attempt++){
+     if(attempt&&!c.mock)await new Promise(resolve=>setTimeout(resolve,1800))
+     try{
+       rows=await recognize()
+       if(Array.isArray(rows)&&rows.some(r=>r?.text?.trim()))break
+       rows=null
+     }catch(e){
+       rows=null
+       if(!/(?:429|50[0234]|408|timeout|timed out|超时|限流|ECONNRESET|fetch failed|暂时不可用)/i.test([e.name,e.code,e.message,e.cause?.code].join(' ')))break
+     }
    }
-   if((p.copyRun||p.auto)&&!rows?.length){
-     if(!c.mock)await new Promise(resolve=>setTimeout(resolve,1800))
-     rows=await recognize()
+   if(!rows){
+     v.rows=[]
+     v.warning=[picture,'语音识别未完成，请试听成片'+(p.sub?'，字幕按确认稿估算时间':'')].filter(Boolean).join(' · ')
+     return
    }
    v.rows=rows
    await inspectSpeech(p,g,v,ops)
@@ -754,16 +762,25 @@ export function createDrama(c){
    }finally{pending.delete(p.id);stages.delete(p.id);save()}
  }
  function autoDeliver(p){
-   if(p.clips.some(x=>deliveryReview(p,x.versions[x.selected]).block))return
+   if(p.delivery||p.phase!=='分段生成'||!p.clips?.length||!p.clips.every(x=>x.status==='已完成'))return
    try{deliver(p)}catch(e){p.auto=false;p.error=msg(e)}
  }
+ function rememberOutput(p){
+   const d=p.delivery
+   if(d?.state!=='已交付'||!d.job||!d.result)return
+   p.outputs??=[]
+   if(!p.outputs.some(o=>o.job===d.job))p.outputs.push({
+     job:d.job,name:d.result,finishedAt:d.finishedAt,versions:p.clips.map(c=>c.selected+1)
+   })
+ }
  function deliver(p){
+   check(p.clips.length&&p.clips.length===p.plan.groups.length,'分段尚未齐全')
    compareCast(p)
    const parts=p.clips.map(clip=>{
      const v=clip.versions[clip.selected]
      check(p.res!=='480p'||v?.enhanced===true,'必须先完成 1080P 增强')
      const review=deliveryReview(p,v)
-     check(!review.block,review.block)
+     check(Array.isArray(v?.rows)&&v.group?.shots,'缺少分段或字幕信息')
      check(existsSync(path(v.id))&&statSync(path(v.id)).size>0,'分段文件不存在或为空，请重做缺失段落')
      if(canTransfer(p,v))transfer.warm(v.id)
      const rows=review.corrected||finalRows(v)
@@ -772,7 +789,7 @@ export function createDrama(c){
    const count=p.plan.layout?.mainCount??parts.length
    const inserts=parts.splice(count).map((part,i)=>({id:part.id,at:p.plan.groups[count+i].at,seconds:p.plan.groups[count+i].seconds}))
    p.delivery={job:uid(),parts,...(inserts.length?{inserts}:{}),bgm:p.bgm==='source'?p.music:p.track,musicMix:mixFor(p),sub:p.sub,state:'等待轻剪'}
-   p.phase='等待轻剪'
+   delete p.autoCompose;p.phase='等待轻剪'
  }
  async function downloadVideo(url,file,laId,provider){
    if(c.mock)return ops.download(url,file)
@@ -876,8 +893,8 @@ export function createDrama(c){
      await inspect(p,g,clip,v)
      clip.status='已完成'
      compareCast(p)
-     if(p.auto&&p.clips.every(x=>x.status==='已完成')){
-       if(p.director)await finishReview(p)
+     if(p.phase==='分段生成'&&p.clips.every(x=>x.status==='已完成')){
+       if(p.auto&&p.director)await finishReview(p)
        else autoDeliver(p)
      }
    }catch(e){
@@ -910,6 +927,7 @@ export function createDrama(c){
    }
  }
  for(const p of db.projects){
+   rememberOutput(p)
    if(p.phase==='分析中'){p.phase='分析中断';track(p)}
    for(const x of p.clips||[]){
      if(x.status==='提交增强中')x.status='增强结果未知'
@@ -917,7 +935,22 @@ export function createDrama(c){
      if(x.status==='核对中')x.status='待核对'
      if(x.status==='查询暂停'&&x.task&&x.retryAt==null)x.retryAt=Date.now()+15000
    }
-   if(uncertain(p)||p.clips?.some(stoppedHD)||(p.clips?.some(x=>x.status==='排队')&&p.clips.some(x=>['待核对','失败'].includes(x.status))))hold(p)
+   // Recover only an interrupted automatic handoff. Do not replay archived projects
+   // or resubmit provider jobs, visual audits or paid voice repairs on startup.
+   if(p.autoCompose&&p.phase==='分段生成'&&!p.delivery){
+     const interrupted=p.clips.filter(x=>x.status==='待核对'&&!x.issue)
+     if(interrupted.length)queue(p,async()=>{
+       for(const x of interrupted){
+         const v=x.versions[x.selected]
+         if(!v?.group||!existsSync(path(v.id))){x.issue='素材缺失，请重做本段';hold(p);return}
+         await inspect({...p,visualCheck:false,quality:false},v.group,x,v)
+         x.status='已完成'
+       }
+       compareCast(p);autoDeliver(p)
+     })
+     else if(p.clips.every(x=>x.status==='已完成')){autoDeliver(p);save()}
+   }
+   if(uncertain(p)||p.clips?.some(stoppedHD)||(p.clips?.some(x=>x.status==='排队')&&p.clips.some(x=>x.status==='失败'||x.status==='待核对'&&!pending.has(p.id))))hold(p)
  }
  // Recover only a recorded task belonging to this exact attempt, never a new POST.
  function recover(p,x){
@@ -925,7 +958,8 @@ export function createDrama(c){
    let id
    try{id=c.lookupDramaTask(x.attempt)}catch{return false}
    if(typeof id!=='string'||!/^[-a-zA-Z0-9_]+$/.test(id))return false
-   x.task=id;x.status='生成中';x.issue='已找回原任务，正在核对';x.retries=0
+   x.task=id;x.status='生成中';x.issue='已找回原任务，正在核对'
+   if(!uncertain(p)&&!p.clips.some(stoppedHD))p.phase='分段生成';x.retries=0
    return true
  }
  const polled=new WeakMap()
@@ -1271,12 +1305,14 @@ export function createDrama(c){
         p.timing??={steps:[],partial:true}
         d.state=p.phase=b.error?'合成失败':'已交付'
         if(!b.error)d.finishedAt=Date.now()
-        d.result=String(b.error||b.name).slice(0,180)
+        d.result=String(b.error||b.name||('剧情-'+d.job+'.mp4')).slice(0,180)
+        rememberOutput(p)
         save()
       }
       return json({ok:true})
     }
     check(!reviewing.has(p.id)&&!pending.has(p.id)&&d?.state!=='合成中'&&b.rev===p.rev,'任务处理中或版本已更新，请刷新')
+    check(d?.state!=='等待轻剪','已自动排队，请等轻剪完成后再修改')
     const i=b.index,x=p.clips?.[i]
     const requestHash=['save','redo','generate'].includes(op)?signature([op,{...b,approval:undefined}]):null
     if(op==='suggestEdits'){
@@ -1496,6 +1532,7 @@ export function createDrama(c){
       check(!blocked(p)&&indices.every(j=>p.clips[j].status==='待生成'),'分段状态已变化，请刷新')
       p.reviewHash=hash;enqueue(p,indices)
     }else if(op==='redo'&&x&&['已完成','失败','待核对'].includes(x.status)){
+      check(!p.cleaned,'原分段已清理，无法单独重做，本机成片仍可使用')
       check(!uncertain(p)&&!p.clips.some(stoppedHD),'请先核对原任务')
       const draft=structuredClone(p.plan)
       draft.groups[i]=b.group
@@ -1517,10 +1554,8 @@ export function createDrama(c){
       if(!p.clips.some(stoppedHD)&&!uncertain(p))p.phase='分段生成'
     }else if(op==='resume'&&x?.status==='查询暂停'){
       x.status='生成中'
-      if(isYoukou(p)){
-        x.retryAt=0;x.retries=0
-        if(!uncertain(p)&&!p.clips.some(stoppedHD))p.phase='分段生成'
-      }
+      x.retryAt=0;x.retries=0
+      if(!uncertain(p)&&!p.clips.some(stoppedHD))p.phase='分段生成'
     }
     else if(op==='confirmFailed'&&x?.status==='结果未知'&&b.confirmed===true){
       if(p.provider==='relay')ops.channel.release(x.attempt)
@@ -1528,6 +1563,7 @@ export function createDrama(c){
     }else if(op==='bind'&&x?.status==='结果未知'&&typeof b.task==='string'&&(isYoukou(p)||/^[\w-]{4,150}$/.test(b.task||''))){
       if(p.provider==='relay')ops.channel.bind(x.attempt,b.task)
       x.task=isYoukou(p)?laTask(b.task):b.task;x.status='生成中'
+      if(!uncertain(p)&&!p.clips.some(stoppedHD))p.phase='分段生成'
     }
     else if(op==='recheckPicture'&&x?.status==='已完成'&&p.visualCheck&&p.phase!=='等待轻剪'){
       const v=x.versions[x.selected]
@@ -1541,13 +1577,15 @@ export function createDrama(c){
       })
     }
     else if(op==='inspect'&&x&&(x.status==='待核对'||p.phase==='分段生成'&&x.status==='已完成'&&deliveryReview(p,x.versions[x.selected]).silent)){
-      queue(p,async()=>{await inspect(p,p.plan.groups[i],x,x.versions[x.selected]);x.status='已完成';x.issue='';compareCast(p)})
+      queue(p,async()=>{await inspect(p,p.plan.groups[i],x,x.versions[x.selected]);x.status='已完成';x.issue='';compareCast(p)
+        if(p.clips.every(c=>c.status==='已完成')){p.phase='分段生成';autoDeliver(p)}
+      })
     }else if(op==='select'&&Number.isInteger(b.version)&&x?.versions[b.version]&&['已完成','待核对','失败'].includes(x.status)){
       if(b.accept)check(!deliveryReview(p,x.versions[b.version]).silent,'没有识别到人声，不能直接确认')
       const custom=(b.accept||b.subtitleOnly)&&b.texts!=null?subtitleRows(x.versions[b.version].rows,b.texts):null
       if(!b.subtitleOnly&&!b.accept&&x.selected!==b.version)x.userChoice=x.versions[b.version].id
       if(x.selected!==b.version)delete p.directorResult
-      x.selected=b.version;p.delivery=null;p.auto=false
+      rememberOutput(p);x.selected=b.version;p.delivery=null;p.auto=false;delete p.autoCompose
       const v=x.versions[x.selected]
       if(b.accept||b.subtitleOnly)chooseSubtitle(v,b,custom)
       p.plan.groups[i]=structuredClone(v.group);x.ref=v.ref;x.task=v.task;x.issue=''

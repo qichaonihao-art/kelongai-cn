@@ -308,7 +308,7 @@ dialog.ledger{width:min(96vw,1040px);max-height:88dvh;padding:clamp(14px,3vw,28p
 <details><summary>高级检查 · 可选，另计费</summary><label><input type=checkbox id=visualCheck onchange="updateMode()">生成后抽检画面 <small>H3 加查首帧闪图和顶部字幕。每段抽取 6 帧检查商品遮挡、涂抹和字幕残留，另计视觉模型费用</small></label>
 <small id=visualNote>抽查首、中、尾画面和商品图，提示界面残留、商品或场景异常。不会自动重做。</small>
 <label id=directorOption><input type=checkbox id=director>交付前对照原片检查全片 <small>按段对比人物、商品、字幕残留及镜头衔接，另计视觉核对费。需开启画面抽检。</small></label>
-<small>画面和音色提醒不影响交付，可看完成片再决定是否重做。</small></details>
+<small>素材齐全后自动交给轻剪。画面、音色和台词差异只作提醒，可看完成片再单独重做。</small></details>
 <h3>自动制作</h3>
 <label><input type=checkbox id=auto onchange="toggle()">跳过文案确认，检查通过后直接生成（会产生视频费用）</label>
 <div id=budget hidden><small id=estimate></small><label for=limit>全自动上限（含辅助画面，额外最多30%）</label><input type=number id=limit min=4 max=360 value=120></div>
@@ -1581,7 +1581,7 @@ $('limit').addEventListener('input',estimate)
 $('provider').addEventListener('change',estimate)
 $('auto').addEventListener('change',estimate)
 estimate()
-const btn=(label,act)=>'<button class="'+(['交付轻剪','试前两段','确认本段，保持当前字幕','采用字幕建议'].includes(label)?'blue':'')+'" onclick="'+act+'">'+label+'</button>'
+const btn=(label,act)=>'<button class="'+(['交付轻剪','另存合成新版','试前两段','确认本段，保持当前字幕','采用字幕建议'].includes(label)?'blue':'')+'" onclick="'+act+'">'+label+'</button>'
 function bindTask(index){
  const task=prompt('原任务ID')
  if(task?.trim())send('bind',{index,task:task.trim()})
@@ -1605,6 +1605,7 @@ function captionCard(x,i){
  let html='<section class="finalCaption"><strong>最终字幕</strong><small>'+mode+' · 不改变人声</small><p>'+esc(final)+'</p>'
  if(changes&&!v.customRows&&!x.matchedSpelling)html+='<p>'+(v.applyEdits?'已应用　':'建议修改（未应用）　')+changes+'</p>'
  html+='<details><summary>对照原定台词和语音识别</summary><dl class="transcript"><dt>原定台词</dt><dd>'+esc(script)+'</dd><dt>语音识别</dt><dd>'+esc(raw)+'</dd></dl></details></section>'
+ if(p.cleaned||['等待轻剪','合成中'].includes(p.phase))return html
  if(!x.matchedSpelling&&!v.applyEdits&&!v.customRows&&changes)html+=btn('采用字幕建议',change(true))
  html+=btn('编辑最终字幕','proofread('+i+')')
  if(x.matchedSpelling||v.applyEdits||v.customRows)html+=btn('恢复语音识别文字',change(false))
@@ -1901,6 +1902,11 @@ function draw(poll=false){
  $('linkPreview').querySelector('video')?.pause()
  const clean=p.clips?.every(x=>x.status==='待生成')
  let html='<section><h3>'+esc(p.product)+'<time>'+new Date(p.created).toLocaleString()+'</time></h3><p>'+esc(p.tip)+'</p><div class=warn>'+esc(p.phase==='待审稿'&&(p.productCheck?.failed&&p.error?.includes('商品文案未通过核对')||p.portraitIssue&&p.error?.includes(p.portraitIssue))?'':p.error)+'</div>'
+ if(p.outputs?.length){
+   html+='<div class="strategy"><b>成片记录 · '+p.outputs.length+' 版</b><p>在轻剪「打开成片目录」按文件名查找。单段重做完成后自动另存新版，旧版保留。</p>'+
+     p.outputs.map((o,i)=>'<p style="overflow-wrap:anywhere"><strong>第 '+(i+1)+' 版</strong>　'+esc(cnDate(o.finishedAt))+'　'+esc(o.name)+'<br><small>'+esc(o.versions.map((v,j)=>'第 '+(j+1)+' 段 V'+v).join('　'))+'</small></p>').reverse().join('')+
+     '<small>'+(p.cleaned?'服务器分段已清理，本机成片不受影响。':'最后一次交付 7 天后，服务器可能清理分段。请在清理前重做。')+'</small></div>'
+ }
  if(p.kind==='video'&&p.plan){
    const styles=[...new Set((p.effects||[]).map(e=>e.style))]
    html+='<p>原片装饰 · '+esc(p.keepEffects?(p.effectError||styles.join('、')||'未发现可保留的无字装饰'):'干净画面')+'　原片字幕不沿用</p>'
@@ -1915,8 +1921,9 @@ function draw(poll=false){
  const compact=clean&&p.quality&&p.phase==='待审稿'&&!p.working&&p.plan.groups.some(g=>g.shots.some(s=>s.text))
  if(compact)html+=copyDesk()+'<details id=advancedReview ontoggle="switchReview()" '+(p.error&&!p.productCheck?.failed&&!p.portraitIssue&&!/未找到可用的「.*」人物图/.test(p.error)?'open':'')+'><summary>高级设置 · 场景、人物、音色与分镜 / 分段试做</summary>'
  if(p.phase==='已暂停')html+='<p class=warn>后续提交已暂停。已受理的任务继续查询，请核对异常分段后手动继续。</p>'
- if(!p.working&&p.phase==='分段生成'&&p.clips.length&&p.clips.every(x=>x.status==='已完成'&&!needsReview(x)))html+='<div class=actions>'+btn('交付轻剪',"send('deliver')")+'<small>使用现有分段，无需重新生成。</small></div>'
- if(p.phase==='等待轻剪')html+='<p>请在已绑定的电脑打开轻剪的「剧情剪辑」，等待接单。</p>'
+ if(!p.working&&p.phase==='分段生成'&&p.clips.some(x=>x.status!=='已完成'))html+='<p>全部素材就绪后自动交给轻剪合成，无需再次确认。</p>'
+ if(!p.working&&p.phase==='分段生成'&&p.clips.length&&p.clips.every(x=>x.status==='已完成'&&!needsReview(x)))html+='<div class=actions>'+btn(p.outputs?.length?'另存合成新版':'交付轻剪',"send('deliver')")+'<small>使用现有分段，无需重新生成。</small></div>'
+ if(p.phase==='等待轻剪')html+='<p>素材已齐，已自动排队。保持已绑定电脑的轻剪在线即可自动合成。</p>'
  if(p.descriptionRoles?.length&&p.phase!=='待审稿')html+='<p>按人物描述生成 · '+esc(p.descriptionRoles.join('、'))+'，保留角色音色设置。</p>'
  if(p.phase==='合成中')html+='<p>轻剪正在本机下载并合成视频。</p>'
  if(p.phase==='已交付')html+='<p>已保存至本机。在轻剪的「剧情剪辑」中点击「打开成片目录」。</p>'
@@ -1954,9 +1961,9 @@ function draw(poll=false){
  if(x.status==='增强结果未知')s+=btn('绑定已受理的增强任务',"resumeHD("+i+",true)")
  if(['增强失败','增强结果未知'].includes(x.status)||(x.status==='增强暂停'&&x.enhance?.task))s+=btn('仅重试增强',"resumeHD("+i+",false)")
  if(['待增强','增强中','提交增强中'].includes(x.status))s+='<small>保留生成时的人声，增强完成后自动核对音画。'+(x.retryAt?'正在等待重试。':'')+'</small>'
- if(v){s+=btn((v.enhanced?'预览增强版 V':'预览 V')+(x.selected+1),"play('"+v.id+"',this)")+' '+x.versions.map((_,j)=>j===x.selected?'':btn('选 V'+(j+1),"send('select',{index:"+i+",version:"+j+"})")).join('')
+ if(v){s+=btn((v.enhanced?'预览增强版 V':'预览 V')+(x.selected+1),"play('"+v.id+"',this)")+' '+x.versions.map((_,j)=>p.cleaned||['等待轻剪','合成中'].includes(p.phase)||j===x.selected?'':btn('选 V'+(j+1),"send('select',{index:"+i+",version:"+j+"})")).join('')
  if(v.repaired)s+='<p>统一音色候选 · 可切换上一版对比原声</p>'
- if(p.visualCheck&&!v.visualDone&&x.status==='已完成'&&p.phase!=='等待轻剪')s+=btn('只重查画面，不重做视频',"send('recheckPicture',{index:"+i+"},true)")
+ if(!p.cleaned&&p.visualCheck&&!v.visualDone&&x.status==='已完成'&&!['等待轻剪','合成中'].includes(p.phase))s+=btn('只重查画面，不重做视频',"send('recheckPicture',{index:"+i+"},true)")
  if(v.visualDone&&v.visualIssue)s+='<p class=warn>请预览本段。若商品被遮挡，可先修复项目场景图，再单独重做本段。</p>'
  if(v.visualDone&&!v.visualIssue)s+='<small>画面抽检未发现明显问题</small>'
  if(v.compareIndex!=null){
@@ -1964,21 +1971,22 @@ function draw(poll=false){
    if(ref?.versions[ref.selected])s+=btn('对比第 '+(v.compareIndex+1)+' 段',"play('"+ref.versions[ref.selected].id+"',this)")
  }
  if(p.sub&&v.rows?.length&&x.status==='已完成')s+=captionCard(x,i)
- if(v.warning||pendingReview){
-   const note=(v.warning||'').split(' · ').filter(t=>pendingReview||v.accepted||!t.startsWith('实说与审定稿')).join(' · ')
+ if(p.sub&&!v.rows?.length&&x.finalTexts?.length)s+='<p>预计字幕（按确认稿估时） · '+esc(x.finalTexts.join(''))+'</p>'
+ if(v.warning||pendingReview||x.reviewNote){
+   const note=(v.warning||x.reviewNote||'').split(' · ').filter(t=>pendingReview||x.reviewNote||v.accepted||!t.startsWith('实说与审定稿')).join(' · ')
    if(pendingReview)s+='<p class=warn>'+esc(x.reviewReason||note)+'</p>'
    else if(note)s+='<p class=resolved>'+(v.accepted?'已确认 · ':'提示（不影响交付） · ')+esc(note)+'</p>'
    if(!p.sub&&v.rows?.length)s+='<dl class="transcript"><dt>原定台词</dt><dd>'+esc(v.group.shots.map(r=>r.text).join(''))+'</dd><dt>语音识别</dt><dd>'+esc(v.rows.map(r=>r.text).join(''))+'</dd></dl>'
-   if(x.missingVoice)s+=btn('重试语音核对',"send('inspect',"+k+",true)")
+   if(x.missingVoice&&p.phase==='分段生成')s+=btn('重试语音核对',"send('inspect',"+k+",true)")
    else if(pendingReview)s+=btn(p.sub&&v.rows?.length?'确认本段，保持当前字幕':'已核对，确认本段',"send('select',{index:"+i+",version:"+x.selected+",accept:true})")
  }}
- if(['已完成','失败','待核对'].includes(x.status))s+=btn('按当前编辑重做本段',"send('redo',{index:"+i+",group:edit("+i+")},true)")
+ if(!p.cleaned&&!['等待轻剪','合成中'].includes(p.phase)&&['已完成','失败','待核对'].includes(x.status))s+=btn('按当前编辑重做本段',"send('redo',{index:"+i+",group:edit("+i+")},true)")
  if(x.status==='查询暂停')s+=(x.retryAt?'<p>稍后自动核对原任务，不会重新提交。</p>':'')+btn('仅恢复查询',"send('resume',"+k+")")
  if(x.status==='待核对')s+=btn('重试语音核对',"send('inspect',"+k+",true)")
  if(x.status==='结果未知')s+=btn('已核实未受理',"if(confirm('仅在供应商后台确认没有受理、没有扣费时继续。不会自动重发。'))send('confirmFailed',{index:"+i+",confirmed:true})")+
  btn('绑定已确认的供应商任务',"bindTask("+i+")")
  return s+'</article>'}).join('')
- html+='<div class=actions>'+(p.clips.some(x=>x.status==='排队')?btn('停止后续排队',"send('halt')"):'')+(p.clips.some(x=>x.status==='待生成')?btn(p.bindings?.length?'核对并保存音色与分镜':'核对并保存修改','save()'):'')+(clean?btn('试前两段',"send('generate',{trial:true},true)"):'')+(p.clips.some(x=>x.status==='待生成')?btn('生成全部待处理段',"send('generate',{},true)"):'')+(p.clips.every(x=>x.status==='已完成')&&!['合成中','等待轻剪','已交付'].includes(p.phase)?btn('交付轻剪',"send('deliver')"):'')+'</div><p>生成使用已保存稿。生成后修改请选单段重做。'+esc(p.delivery?.result)+'</p>'
+ html+='<div class=actions>'+(p.clips.some(x=>x.status==='排队')?btn('停止后续排队',"send('halt')"):'')+(p.clips.some(x=>x.status==='待生成')?btn(p.bindings?.length?'核对并保存音色与分镜':'核对并保存修改','save()'):'')+(clean?btn('试前两段',"send('generate',{trial:true},true)"):'')+(p.clips.some(x=>x.status==='待生成')?btn('生成全部待处理段',"send('generate',{},true)"):'')+(p.clips.every(x=>x.status==='已完成')&&!['合成中','等待轻剪','已交付','分段生成'].includes(p.phase)?btn(p.outputs?.length?'另存合成新版':'交付轻剪',"send('deliver')"):'')+'</div><p>生成使用已保存稿。生成后修改请选单段重做。'+esc(p.delivery?.result)+'</p>'
  if(compact)html+='</details>'
  }
  release($('detail'));$('detail').innerHTML=html+'</section>';switchReview();fitAllShots();$('detail').querySelectorAll('input[type=file]').forEach(makeSlot);p.rooms?.forEach((r,i)=>{if((r.image||r.pendingImage)&&$('roomPic'+i))display($('roomPic'+i),remote(r.image||r.pendingImage),'image',r.name)});if(open&&$('originalScript'))$('originalScript').open=true
