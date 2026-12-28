@@ -754,3 +754,35 @@ test('只审文案授权一次局部返工，保留原版并复核新版本，�
  assert.equal(done.clips[1].selected,1)
  assert.equal(directs,2)
 })
+
+test('原片人物图首次失败，旧待审任务自动补选，保留文案且未绑定前不下单',async t=>{
+ const face='d'.repeat(32)+'.jpg'
+ let ok=false,posts=0,plans=0
+ const a=setup(t,{
+   analyze:async()=>({duration:16,rows:['三羊开泰摆台','摆在桌上','新年快乐','阖家幸福'].map((text,i)=>({text,start:i*4,end:i*4+3,speakerId:0}))}),
+   guide:async()=>({people:[{name:'奶奶',times:[2]}],zones:[],uncertain:[]}),
+   plan:()=>{plans++;return draft()},
+   portrait:async()=>ok?face:null,
+   review:async prompt=>prompt.startsWith('商品转移独立复核')?{ok:true,targetQuote:'三羊开泰摆台',edits:[]}:({results:[1,2,3,4].map(segment=>({segment,ok:true}))}),
+   submit:async()=>String(++posts)
+ })
+ const source=(await a.call('upload?ext=mp4',Buffer.from('1234ftyp0000'))).id
+ await a.create('a','wan',{source,kind:'video',actors:[],product:'三羊开泰摆台',quality:true,soloTalk:true,portraitConsent:true,sourceCast:true,auto:false})
+ let p=await a.state()
+ assert.equal(p.actors.length,0)
+ const lines=['三羊开泰摆台','摆在桌上','新春快乐','阖家幸福']
+ const approve=()=>a.call('approveCopy',{id:p.id,rev:p.rev,confirmed:true,cap:16,lines})
+ assert.ok((await approve()).ok)
+ p=await a.state()
+ assert.match(p.error,/未选到清晰/)
+ assert.equal(p.plan.groups[2].shots[0].text,lines[2])
+ assert.equal(posts,0)
+ a.restart(x=>{delete x.portraitIssue})
+ ok=true
+ assert.ok((await approve()).ok)
+ p=await a.state()
+ assert.equal(p.phase,'分段生成',p.error)
+ assert.equal(p.actors[0].name,'主讲人')
+ assert.ok(p.clips.every(c=>c.ref.images.includes(face)))
+ assert.equal(plans,1)
+})

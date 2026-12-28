@@ -40,3 +40,15 @@ test('一句话有铺垫和商品时，接受完整引用但拒绝偷改铺垫',
  assert.deepEqual(convert('过年了，摆好摆台。'),[{line:0,from:'穿红袜',to:'摆好摆台'}])
  assert.deepEqual(convert('发财了，摆好摆台。'),[])
 })
+
+test('补选只用主讲人出镜时段并避开切镜，不将多人姓名硬配给主讲人',async()=>{
+ const {portraitChoices}=await import('./transfer-guide.mjs')
+ const p={duration:20,rows:[{start:0,end:8},{start:8,end:20}],cuts:[2.16],
+  plan:{groups:[{shots:[{text:'你好',speaker:'主讲人',lines:[0]},{text:'介绍商品',speaker:'主讲人',offscreen:true,lines:[1]}]}]},
+  guide:{people:[{name:'奶奶',times:[4],look:'红衣'}]}}
+ const choices=portraitChoices(p,'主讲人',true)
+ assert.ok(choices.length&&choices.length<=2)
+ assert.ok(choices.every(x=>x.name==='主讲人'&&x.look==='红衣'&&x.times.every(t=>t<8&&Math.abs(t-2.16)>.18&&t!==4)))
+ p.guide.people.push({name:'孙女',times:[10]})
+ assert.deepEqual(portraitChoices(p,'主讲人',true),[])
+})
