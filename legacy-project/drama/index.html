@@ -247,9 +247,26 @@ dialog.ledger{width:min(96vw,1040px);max-height:88dvh;padding:clamp(14px,3vw,28p
 #copyDesk button{padding:13px 24px}
 #advancedReview>summary{cursor:pointer;color:#225889;padding:15px 0;font-weight:650}
 @media(max-width:600px){#copyDesk .copyLine{grid-template-columns:1fr;gap:5px}}
+#flowDialog .row{flex-wrap:wrap;gap:8px}
+#flowScope{width:auto;min-width:118px}
+#flowDialog small{display:block;line-height:1.65;color:#456584}
+#flowBody{overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.flowCards,.flowColumns{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:16px 0}
+.flowCards div,.flowColumns section,#flowBody details{border:1px solid #cde5fa;background:#ffffffce;border-radius:16px;padding:14px}
+.flowCards div{background:linear-gradient(125deg,#e1f3ff,#f7fcff);color:#375e82;font-size:14px}
+.flowCards b{display:block;color:#134d8b;font-size:25px;margin-top:4px}
+.flowColumns{grid-template-columns:1fr 1fr}
+#flowBody h4{margin:0 0 10px;color:#183c63}
+#flowBody details{margin:8px 0}
+#flowBody summary{cursor:pointer;color:#194f89;font-weight:650}
+.flowEntry{display:flex;gap:8px;justify-content:space-between;padding:9px 0;border-top:1px solid #e6f0f9;font-size:15px}
+.flowEntry span:last-child{flex-shrink:0;color:#31577c}
+#flowBody .attention{color:#a54511}
+#flowStatus{min-height:24px;margin-top:8px}
+@media(max-width:680px){.flowCards{grid-template-columns:1fr 1fr}.flowColumns{grid-template-columns:1fr}.flowEntry{flex-wrap:wrap}}
 </style>
 <header><nav><button onclick="location.href='/'">‹　返回平台</button><div class=row><small id=device></small><button onclick="bind()">绑定轻剪</button></div></nav></header>
-<main><div class=headline><h1>剧情剪辑 <small>（视频转移）</small></h1><div class=row><button onclick="openJobs()">历史任务</button><select id=projects aria-label="切换项目" onchange="switchProject()"><option value="">＋ 新建项目</option></select><button onclick="manualRefresh()">刷新进度</button></div></div>
+<main><div class=headline><h1>剧情剪辑 <small>（视频转移）</small></h1><div class=row><button onclick="openFlow()">流程监控</button><button onclick="openJobs()">历史任务</button><select id=projects aria-label="切换项目" onchange="switchProject()"><option value="">＋ 新建项目</option></select><button onclick="manualRefresh()">刷新进度</button></div></div>
 <div id=notice><div id=activity role=status hidden><i></i><div class=taskLabel><strong id=activityTitle></strong><span id=activityText></span></div><div id=elapsedBox hidden aria-live=off><span id=timeLabel></span><time id=totalTime></time></div><button id=costButton hidden onclick="showBill(costProject)"><span id=costLabel></span><strong id=costValue></strong></button><div class=taskCount><b id=meterCount></b><progress hidden id=meter></progress></div></div><div id=msg role=alert></div><div id=reviewPanel hidden aria-live=polite></div></div>
 <div id=connection class=warn role=status hidden><span id=connectionText></span> <a id=loginLink href="/" target="_blank" rel="noopener" hidden>打开平台登录</a></div>
 <div id=journey hidden></div>
@@ -328,6 +345,14 @@ dialog.ledger{width:min(96vw,1040px);max-height:88dvh;padding:clamp(14px,3vw,28p
 <p>只填入文字，保留当前图片和商品名称。已提交的项目可复用，未提交的内容在本浏览器按绑定设备保留最近 50 条。</p><div id=factsList></div></dialog>
 <dialog class=ledger id=fixDialog aria-labelledby=fixTitle><div class=dialogTop><h3 id=fixTitle>AI 分镜修正预览</h3><button onclick="$('fixDialog').close()">关闭</button></div>
 <div id=fixBody></div><button class=blue id=fixApply onclick="applyRevision()">应用到审稿区</button> <button onclick="$('fixDialog').close()">保留原稿</button></dialog>
+<dialog id=flowDialog class=ledger aria-labelledby=flowTitle>
+<div class=dialogTop><h3 id=flowTitle>流程监控</h3><button onclick="$('flowDialog').close()">关闭</button></div>
+<div class=row>
+<select id=flowScope aria-label="诊断范围" onchange="readFlow()"><option value=current>当前任务</option><option value=7>近 7 天</option><option value=30>近 30 天</option></select>
+<button onclick="readFlow()">刷新监控</button><button id=flowCopy onclick="exportFlow(true)">复制诊断</button><button class=blue id=flowFile onclick="exportFlow(false)">下载诊断包</button></div>
+<small id=flowStatus role=status aria-live=polite></small>
+<small>仅限当前绑定设备。诊断包不含文案原文、商品名称、图片、音视频、链接、密钥或绑定码。需要排查时，把下载的 JSON 文件发给我。</small>
+<div id=flowBody></div></dialog>
 <dialog id=jobsDialog class=ledger aria-labelledby=jobsTitle><div class=dialogTop><h3 id=jobsTitle>历史任务</h3><button onclick="$('jobsDialog').close()">关闭</button></div>
 <div class=row><input type=search id=jobSearch placeholder="搜索商品名称" aria-label="搜索商品名称" oninput="drawJobs()"><select id=jobDays aria-label="按创建日期筛选" onchange="drawJobs()"><option value=0>全部时间</option><option value=1>今天</option><option value=7>近 7 天</option><option value=30>近 30 天</option></select></div>
 <div id=jobStats></div><small id=jobScope></small><div id=jobRows onclick="jobAction(event)"></div></dialog>
@@ -772,6 +797,88 @@ function drawJobs(){
    return '<div class=jobRow data-id="'+esc(x.id)+'"><div><strong>'+esc(x.product)+'</strong><small>'+cnDate(x.created)+'</small></div><div>'+esc(x.phase)+'<small>'+(b?.duration?(done?'成片约 ':'计划 ')+Number(b.duration.toFixed(1))+' 秒':'—')+'</small></div><div>'+(done&&!end?'—':elapsed((end||x.serverNow)-x.created))+'<small>'+(done?'总耗时':'已用时')+'</small></div><button data-act="bill">'+yuan(b?.total)+'<small>'+(costFlag(b)||'费用明细')+'</small></button><div><button data-act="open">'+(done?'查看':'继续')+'</button> <button data-act="reuse">复用资料</button></div></div>'
  }).join('')||'<p>没有符合条件的任务。</p>'
 }
+// Tab-local network failures are not sent back to the server.
+const browserEvents=[]
+function noteBrowser(op,status=0){
+ const labels={upload:'上传素材','import-link':'链接解析',list:'刷新任务',new:'新建任务',save:'保存草稿',quoteCopy:'文案报价',approveCopy:'确认文案',generate:'生成分段',redo:'单段重做',file:'素材预览',poster:'缩略图','stream-link':'视频预览'}
+ const key=op.split('?')[0]
+ const step=Object.hasOwn(labels,key)?labels[key]:'页面请求'
+ const at=Date.now(),last=browserEvents.at(-1)
+ const project=['upload','import-link','new'].includes(key)?'':current
+ if(last&&last.project===project&&last.step===step&&last.http===status&&at-last.lastAt<60000){
+   last.count++;last.lastAt=at;return
+ }
+ browserEvents.push({project,at,lastAt:at,step,http:status,count:1})
+ if(browserEvents.length>50)browserEvents.shift()
+}
+function browserSnapshot(id,days){
+ return browserEvents.filter(e=>id?e.project===id:e.at>=Date.now()-days*86400000)
+   .map(({at,lastAt,step,http,count})=>({at,lastAt,step,http,count}))
+}
+let flowData,flowRequest=0
+function openFlow(){
+ if(!token)return bind()
+ $('flowScope').options[0].disabled=!current
+ $('flowScope').value=current?'current':'7'
+ $('flowDialog').showModal()
+ readFlow()
+}
+async function readFlow(){
+ const seq=++flowRequest,scope=value('flowScope')
+ flowData=null
+ $('flowCopy').disabled=$('flowFile').disabled=true
+ $('flowBody').textContent=''
+ $('flowStatus').textContent='正在汇总任务记录…'
+ try{
+   const data=await api('monitor?'+(scope==='current'?'id='+encodeURIComponent(current):'days='+scope))
+   if(seq!==flowRequest)return
+   data.browser=browserSnapshot(scope==='current'?current:'',data.days)
+   $('flowBody').innerHTML=flowView(data)
+   flowData=data
+   $('flowCopy').disabled=$('flowFile').disabled=false
+   $('flowStatus').textContent=(data.partial?'部分诊断记录不可用 · ':'')+'截至 '+cnDate(data.generatedAt)+(data.days?' · 按任务创建时间统计':'')
+ }catch{
+   if(seq===flowRequest)$('flowStatus').textContent='监控暂不可用。请检查登录和服务端版本，原任务不受影响。'
+ }
+}
+function flowView(data){
+ const {summary:s,tasks,intake}=data
+ const entry=(a,b,alert=false)=>'<div class="flowEntry'+(alert?' attention':'')+'"><span>'+esc(a)+'</span><span>'+esc(b)+'</span></div>'
+ const event=e=>entry([e.segment?'第 '+e.segment+' 段':'',e.shot?'镜头 '+e.shot:'',e.step,e.result,e.reason,e.http?'HTTP '+e.http:'',
+   e.characters!=null?e.characters+' 字 · 分配 '+e.seconds+' 秒 · 预计需 '+e.requiredSeconds+' 秒':'',e.ms!=null?e.ms+' ms':''].filter(Boolean).join(' · '),cnDate(e.at),!!e.reason)
+ let html='<div class=flowCards>'+[['任务',s.tasks],['已交付',s.delivered],['当前中断或暂停',s.blocked],['有多版素材',s.redo]].map(([label,n])=>'<div>'+label+'<b>'+n+'</b></div>').join('')+'</div>'
+ html+='<div class=flowColumns><section><h4>常见问题</h4><small>按涉及任务数排序，含已恢复的提醒</small>'+
+ (s.problems.slice(0,6).map(x=>entry(x.name+' · '+x.reason,x.tasks+' 条 / '+x.count+' 次',true)).join('')||'<p>暂无已记录的问题</p>')+
+ '</section><section><h4>最耗时的环节</h4><small>已结束环节的平均用时，不含等你审稿</small>'+
+ (s.slow.slice(0,6).map(x=>entry(x.name+' · '+x.samples+' 次',elapsed(x.averageMs))).join('')||'<p>暂无已结束环节</p>')+'</section></div>'
+ if(s.models.length)html+='<details><summary>各模型的交付与人工干预</summary><small>按任务计数。出现过异常的任务可能已恢复并交付。</small>'+s.models.map(m=>entry(m.model.toUpperCase()+' · '+m.tasks+' 条','交付 '+m.delivered+' · 曾异常 '+m.interrupted+' · 人工放行 '+m.manualOverride+' · 手动重做 '+m.segmentRedo+' · 自动拆段 '+m.automaticSplit)).join('')+'</details>'
+ if(data.browser?.length)html+='<details><summary>本页连接或请求异常 · '+data.browser.reduce((n,e)=>n+e.count,0)+' 次</summary>'+data.browser.slice().reverse().map(e=>entry(e.step+' · '+(e.http?'HTTP '+e.http:'请求中断')+' × '+e.count,cnDate(e.lastAt),true)).join('')+'</details>'
+ if(intake.length)html+='<details><summary>建任务前的异常 · '+intake.length+' 次</summary>'+intake.slice(-15).reverse().map(event).join('')+'</details>'
+ html+='<small>旧任务仅展示已有进度和检查结果。诊断明细从更新后开始记录，较早的事件会滚动清理。</small>'
+ return html+tasks.map(t=>{
+   const warnings=t.events.filter(e=>e.reason)
+   return '<details'+(tasks.length===1?' open':'')+'><summary>'+esc(cnDate(t.created))+'　'+esc(t.model.toUpperCase())+' · '+esc(t.resolution)+'　'+esc(t.current)+'</summary>'+
+    entry('总耗时 '+elapsed(t.elapsedMs)+' · 其中审稿 '+elapsed(t.reviewMs),t.cost.yuan==null?'费用未知':'已记 ¥'+t.cost.yuan)+
+    (t.issue?entry('当前问题',t.issue.reason,true):'')+
+    (warnings.length?'<h4>最近的异常与提醒</h4>'+warnings.slice(-5).reverse().map(event).join(''):'')+
+    t.clips.map(c=>entry('第 '+c.segment+' 段 · '+c.seconds+' 秒 · '+c.status+(c.stageMs!=null?' '+elapsed(c.stageMs):'')+'　'+[c.issue?.reason,...c.warnings].filter(Boolean).join('、'),c.versions+' 版',!!c.issue)).join('')+
+    '<details><summary>阶段用时和操作记录</summary>'+t.timeline.map(x=>entry(x.step+' · '+x.status,elapsed(x.ms),x.status==='中断')).join('')+t.events.slice().reverse().map(event).join('')+'</details></details>'
+ }).join('')
+}
+async function exportFlow(copy){
+ if(!flowData)return
+ const text=JSON.stringify(flowData,null,2)
+ try{
+   if(copy)await navigator.clipboard.writeText(text)
+   else{
+     const a=document.createElement('a')
+     const url=URL.createObjectURL(new Blob([text],{type:'application/json'}))
+     a.href=url;a.download='剧情剪辑诊断-'+flowData.generatedAt+'.json';a.click()
+     setTimeout(()=>URL.revokeObjectURL(url),30000)
+   }
+   $('flowStatus').textContent=copy?'已复制脱敏诊断，可直接粘贴到对话中。':'已请求下载，请把 JSON 文件发到对话中。'
+ }catch{$('flowStatus').textContent='导出失败，请改用另一种导出方式。'}
+}
 function openJobs(){
  if(!token)return bind()
  if(sending||loadingLink)return
@@ -1169,7 +1276,10 @@ $('newForm').addEventListener('change',e=>{
  if(!Object.hasOwn(angles,e.target.id))$('msg').textContent=''
 })
 async function api(op,data){
- const r=await fetch('/api/drama/'+op,{...(op==='list'?{signal:AbortSignal.timeout(12000)}:op.startsWith('stream-link?')?{signal:AbortSignal.timeout(5000)}:{}),headers:{'X-Drama-Device':token},method:data?'POST':'GET',body:data instanceof File?data:data?JSON.stringify(data):undefined})
+ let r
+ try{r=await fetch('/api/drama/'+op,{...(op==='list'?{signal:AbortSignal.timeout(12000)}:op.startsWith('stream-link?')?{signal:AbortSignal.timeout(5000)}:{}),headers:{'X-Drama-Device':token},method:data?'POST':'GET',body:data instanceof File?data:data?JSON.stringify(data):undefined})}
+ catch(e){noteBrowser(op);throw e}
+ if(!r.ok&&(r.status>=500||[401,403,413,429].includes(r.status)))noteBrowser(op,r.status)
  if((op==='still'||op.startsWith('file?')||op.startsWith('poster?'))&&r.ok)return r.blob()
  if(r.status===401)throw Object.assign(Error('登录已过期，请登录后返回本页。'),{login:true})
  if(r.status>=500)throw Error('平台暂时不可用，请稍后重试')
@@ -1193,9 +1303,10 @@ async function upload(el){
    banner(percent===100?'正在确认上传':'正在上传素材',f.name,'running',percent,100)
    $('meterCount').textContent=percent+'%'
   }
-  request.onerror=request.onabort=()=>reject(Error('上传中断，请检查网络后重试'))
+  request.onerror=request.onabort=()=>{noteBrowser('upload');reject(Error('上传中断，请检查网络后重试'))}
   request.onload=()=>{
    if(request.status===200&&request.response?.id)return resolve(request.response.id)
+   noteBrowser('upload',request.status)
    reject(Error(request.response?.error||(request.status===413?'文件超出服务器上传限制':'上传失败，请检查登录和网络')+'（'+request.status+'）'))
   }
   request.send(f)
@@ -1517,7 +1628,7 @@ async function loadShare(){
    state.className='ready'
    state.textContent='已选用 · '+info.title+' · '+info.duration.toFixed(1)+' 秒 · '+(info.size/1e6).toFixed(1)+' MB · 未建项目保留 24 小时'
    display($('linkPreview'),info,'video',info.title||'链接原片')
- }catch(e){state.className='warn';state.textContent=e instanceof SyntaxError?'解析响应异常，请刷新后重试':e.message}
+ }catch(e){if(e instanceof TypeError||e.name==='AbortError'||e.message==='载入中断，请重试')noteBrowser('import-link');state.className='warn';state.textContent=e instanceof SyntaxError?'解析响应异常，请刷新后重试':e.message}
  finally{loadingLink=false;banner('');for(const id of controls)$(id).disabled=false;$('resolveVideo').disabled=!!linked}
 }
 function removeActor(el){release(el);el.remove();$('actors').value='';voiceFields()}
