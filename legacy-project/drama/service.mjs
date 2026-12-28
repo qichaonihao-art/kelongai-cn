@@ -21,11 +21,11 @@ import {promisify} from 'node:util'
 const runPoster=promisify(execFile)
 const cleanName=v=>String(v||'').replace(/[\/\\\x00-\x1f]/g,' ').trim().slice(0,160)
 import {laTask,isYoukou} from './youkou.mjs'
-import {enhancer,finishEnhance,checkSource} from './enhance.mjs'
+import {enhancer,finishEnhance,checkSource,tracks} from './enhance.mjs'
 import {importShare} from './link.mjs'
 import {matchVoices,revisedVoices} from './voices.mjs'
 import {compareCast,subtitleRows} from './finish.mjs'
-import {inspectSpeech,finalRows,subtitlePreview,chooseSubtitle} from './captions.mjs'
+import {inspectSpeech,finalRows,deliveryPreview,deliveryReview,chooseSubtitle} from './captions.mjs'
 import {statfsSync,readFileSync,writeFileSync,mkdirSync,renameSync,existsSync,createReadStream,statSync,rmSync} from 'node:fs'
 import {randomBytes,createHash} from 'node:crypto'
 import {join} from 'node:path'
@@ -164,7 +164,7 @@ export function createDrama(c){
        r.times=sceneCandidates(p,r)
        if(!r.times.length)throw Error('缺少该场景的原片时间，请点「从原片取图」指定秒数')
        r.estimatedTimes=true
-       if(p.phase==='分析中'){p.auto=false;p.roomReview=true}
+       if(p.phase==='分析中'&&!p.autoTransfer){p.auto=false;p.roomReview=true}
      }
      let fallback,failed=false
      // Search only the same single location. Never use a different room as a fallback.
@@ -216,6 +216,11 @@ export function createDrama(c){
    await verifyRoom(p,r)
    save()
  }
+ function useDescription(r){
+   if(r.image)r.pendingImage??=r.image
+   delete r.image;delete r.audited;delete r.frameAt
+   r.skip=true;r.message='未获得合格场景图，已自动使用分镜场景描述'
+ }
  async function buildRooms(p){
    const used=p.rooms.filter(r=>p.plan.groups.some(g=>g.room===r.id))
    let done=0
@@ -253,6 +258,12 @@ export function createDrama(c){
      }
    }
    await Promise.all([worker(),worker()])
+   if(p.autoTransfer&&p.roomMode==='frame'){
+     for(const r of used)if(!r.manual&&!r.skip&&(!r.image||r.audited!==r.image||r.warning))useDescription(r)
+     if(used.every(r=>r.skip||r.audited&&r.image===r.audited)){
+       delete p.roomReview
+     }
+   }
    if(used.some(r=>!r.image&&!r.skip)||p.roomReview){
      p.auto=false
      p.plan.warnings.push('请核对场景库和各段对应地点，缺图可上传或选择仅按描述')
@@ -669,20 +680,26 @@ export function createDrama(c){
        }else p.directorResult+='，已选用第 '+(i+1)+' 段重做版'
        p.redoUsed.decided=true
      }
-     if(p.auto&&p.clips.every((_,i)=>!selected(i).warning))deliver(p)
+     if(p.auto)autoDeliver(p)
    }catch{
-     p.auto=false
-     p.directorResult='全片对照未完成，已保留素材，可重新检查或手动预览后交付'
+     p.directorResult='全片对照未完成，已保留素材，可手动预览'
+     if(p.auto&&p.clips.every(x=>x.status==='已完成'))autoDeliver(p)
    }finally{pending.delete(p.id);stages.delete(p.id);save()}
+ }
+ function autoDeliver(p){
+   if(p.clips.some(x=>deliveryReview(p,x.versions[x.selected]).block))return
+   try{deliver(p)}catch(e){p.auto=false;p.error=msg(e)}
  }
  function deliver(p){
    compareCast(p)
    const parts=p.clips.map(clip=>{
      const v=clip.versions[clip.selected]
      check(p.res!=='480p'||v?.enhanced===true,'必须先完成 1080P 增强')
-     check(v&&Array.isArray(v.rows)&&(!v.warning||v.accepted),'请检查各段台词与版本')
+     const review=deliveryReview(p,v)
+     check(!review.block,review.block)
+     check(existsSync(path(v.id))&&statSync(path(v.id)).size>0,'分段文件不存在或为空，请重做缺失段落')
      if(canTransfer(p,v))transfer.warm(v.id)
-     const rows=finalRows(v)
+     const rows=review.corrected||finalRows(v)
      return {id:v.id,rows,edits:[],seconds:v.seconds}
    })
    const count=p.plan.layout?.mainCount??parts.length
@@ -766,7 +783,13 @@ export function createDrama(c){
        meter.usage({eventKey:'drama:video:'+p.provider+':'+clip.task,category:'video',subType:'drama',provider:p.provider,model:vModel,status:'succeeded',durationSeconds:g.seconds,resolution:p.res,unit:'second'})
        reserve();id=uid()+'.mp4';partial=path(id)
        await downloadVideo(result.url,partial,isYoukou(p)?clip.task:null,p.provider)
-       seconds=await probe(partial)
+       if(p.quality&&p.kind==='video'&&p.res!=='480p'){
+         const media=await tracks(partial)
+         seconds=media.duration
+         if(g.shots.some(s=>s.text)&&!media.audio){
+           clip.status='失败';clip.issue='本段有台词但视频没有音轨，请重做本段';rmSync(partial,{force:true});return
+         }
+       }else seconds=await probe(partial)
        check(seconds>0,'成片不可读取')
        if(p.res==='480p'){
          try{await checkSource(partial,p.ratio,g.at!=null)}catch(e){
@@ -788,7 +811,7 @@ export function createDrama(c){
      compareCast(p)
      if(p.auto&&p.clips.every(x=>x.status==='已完成')){
        if(p.director)await finishReview(p)
-       else if(p.clips.every(x=>!x.versions[x.selected].warning))deliver(p)
+       else autoDeliver(p)
      }
    }catch(e){
      if(partial){try{rmSync(partial,{force:true})}catch{}}
@@ -994,7 +1017,7 @@ export function createDrama(c){
       return json(eligible?await transfer.link(id):{})
     }
     if(op==='file'){const id=url.searchParams.get('id');check(owns(owner,id),'文件不可用');return preview(res,id)}
-    if(op==='list')return json(list.map(p=>({...p,clips:p.sub?p.clips?.map(subtitlePreview):p.clips,book:undefined,bill:billFor(p),lipFixes:p.quality&&p.phase==='待审稿'&&p.plan?lipFixes(p.plan):undefined,angleIssues:p.phase==='待审稿'?p.plan?.groups.map(g=>conflict(p,g)):undefined,dramaVoices:undefined,enrolling:undefined,serverNow:Date.now(),currentStep:stepFor(p,stages.get(p.id)),stage:stages.get(p.id),working:pending.has(p.id),delivery:p.delivery?{state:p.delivery.state,result:p.delivery.result}:null})))
+    if(op==='list')return json(list.map(p=>({...p,clips:p.clips?.map(x=>deliveryPreview(p,x)),book:undefined,bill:billFor(p),lipFixes:p.quality&&p.phase==='待审稿'&&p.plan?lipFixes(p.plan):undefined,angleIssues:p.phase==='待审稿'?p.plan?.groups.map(g=>conflict(p,g)):undefined,dramaVoices:undefined,enrolling:undefined,serverNow:Date.now(),currentStep:stepFor(p,stages.get(p.id)),stage:stages.get(p.id),working:pending.has(p.id),delivery:p.delivery?{state:p.delivery.state,result:p.delivery.result}:null})))
     check(req.method==='POST','不支持的请求')
     if(op==='upload'){
       reserve()
@@ -1222,7 +1245,7 @@ export function createDrama(c){
       const r=Number.isInteger(b.roomIndex)&&p.rooms?.[b.roomIndex]
       check(r&&(['待审稿','已交付'].includes(p.phase)||p.clips?.every(c=>['已完成','待核对','失败','待生成'].includes(c.status)))&&p.phase!=='等待轻剪','请在任务空闲时处理场景')
       if(b.clean||b.recheck){
-        check(!r.skip&&(!r.image||r.audited!==r.image),'场景无需再次处理')
+        check((!r.skip||r.pendingImage||r.cleanup)&&(!r.image||r.audited!==r.image),'场景无需再次处理')
         check(r.image||r.pendingImage||r.cleanup||p.roomMode==='frame','没有待检查的场景')
         if(b.clean)check(b.confirmed===true,'请确认修复费用')
         queue(p,async()=>{
@@ -1348,7 +1371,11 @@ export function createDrama(c){
             if(!r.cleanup&&r.pendingImage&&r.warning&&p.cleanFrames&&b.repairScenes===true&&p.rooms.filter(x=>x.cleanup).length<5){
               stage(p,'局部修复场景 · '+r.name)
               r.cleanup={state:'new',refs:[r.pendingImage]}
-              await cleanRoom(p,r)
+              try{await cleanRoom(p,r)}catch(e){r.error=msg(e)}
+            }
+            if(p.roomMode==='frame'&&!r.manual&&(!r.image||r.audited!==r.image||r.warning)){
+              useDescription(r)
+              continue
             }
             check(r.image&&r.audited===r.image,'场景「'+r.name+'」'+(r.error||'需要补图')+'。请展开高级设置处理，已保存文案。')
           }
@@ -1423,9 +1450,10 @@ export function createDrama(c){
         if(v.visualIssue)v.accepted=false
       })
     }
-    else if(op==='inspect'&&x?.status==='待核对'){
+    else if(op==='inspect'&&x&&(x.status==='待核对'||p.phase==='分段生成'&&x.status==='已完成'&&deliveryReview(p,x.versions[x.selected]).silent)){
       queue(p,async()=>{await inspect(p,p.plan.groups[i],x,x.versions[x.selected]);x.status='已完成';x.issue='';compareCast(p)})
     }else if(op==='select'&&Number.isInteger(b.version)&&x?.versions[b.version]&&['已完成','待核对','失败'].includes(x.status)){
+      if(b.accept)check(!deliveryReview(p,x.versions[b.version]).silent,'没有识别到人声，不能直接确认')
       const custom=(b.accept||b.subtitleOnly)&&b.texts!=null?subtitleRows(x.versions[b.version].rows,b.texts):null
       if(!b.subtitleOnly&&!b.accept&&x.selected!==b.version)x.userChoice=x.versions[b.version].id
       if(x.selected!==b.version)delete p.directorResult

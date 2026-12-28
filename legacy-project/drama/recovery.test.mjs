@@ -588,7 +588,7 @@ test('原片选帧的同一参考和声音覆盖口播、特写与回镜，自�
  assert.ok(p.clips.every(x=>x.ref.images.includes(face)&&x.ref.audio[0]===voice))
 })
 
-for(const provider of ['la','h3'])test(provider+' 只审文案：原片取图、纠正分镜、重查画面、保留确认稿并自动交付，不重复提交',async t=>{
+for(const [provider,noFrame] of [['la',false],['h3',false],['h3',true]])test(noFrame?'自动场景截图不可用时不使用带遮挡的截图，按描述完成交付':provider+' 只审文案：原片取图、纠正分镜、重查画面、保留确认稿并自动交付，不重复提交',async t=>{
  const {execFileSync}=await import('node:child_process')
  const media=execFileSync('ffmpeg',['-v','error','-f','lavfi','-i','color=blue:s=480x854:d=4:r=24','-f','lavfi','-i','sine=f=360:d=4','-c:a','aac','-c:v','libx264','-threads','1','-f','mp4','-movflags','frag_keyframe+empty_moov','pipe:1'])
  const hd=execFileSync('ffmpeg',['-v','error','-f','lavfi','-i','color=blue:s=1080x1920:d=4:r=24','-c:v','libx264','-threads','1','-f','mp4','-movflags','frag_keyframe+empty_moov','pipe:1'])
@@ -596,7 +596,7 @@ for(const provider of ['la','h3'])test(provider+' 只审文案：原片取图、
  let checks=0,posts=0,judged=0,recognitions=0,framesChecked=0
  const a=setup(t,{
    analyze:async()=>({duration:4,rows:['三羊开泰摆台','放在床头柜上'].map((text,i)=>({text,start:i*2,end:i*2+1.9,speakerId:1}))}),
-   checkRoomFrame:async()=>({clean:++framesChecked>1,reason:'花字遮挡'}),
+   checkRoomFrame:async()=>({clean:++framesChecked>1&&!noFrame,reason:'花字遮挡'}),
    plan:()=>({rooms:[{id:'A',name:'卧室',times:[1]}],groups:draft().groups.slice(0,2).map((g,i)=>({...g,room:'A',shots:[{...g.shots[0],action:i?'放在床头柜上':'正面展示'}]}))}),
    review:async prompt=>{
      if(prompt.startsWith('商品转移独立复核'))return {ok:true,targetQuote:'三羊开泰摆台',edits:[]}
@@ -606,7 +606,7 @@ for(const provider of ['la','h3'])test(provider+' 只审文案：原片取图、
    submit:async(p,g)=>String(++posts),poll:async()=>({url:'test'}),
    uploadSource:async path=>path,submitEnhance:async path=>path,pollEnhance:async()=>({url:'hd'}),
    download:async(url,path)=>writeFileSync(path,url==='hd'?hd:media),
-   checkFrames:async()=>{if(!checks++)throw Error('offline');return ''},
+   checkFrames:async()=>{if(!checks++)throw Error('offline');return '商品边缘可能模糊'},
    captions:async id=>{
      if(!recognitions++){
        if(provider==='la')throw Error('HTTP 503')
@@ -639,8 +639,14 @@ for(const provider of ['la','h3'])test(provider+' 只审文案：原片取图、
  const done=await wait('等待轻剪')
  assert.equal(done.plan.groups[1].shots[0].action,'放在书桌上')
  assert.ok(done.clips.every(c=>!!c.versions[0].enhanced===(provider==='la')))
- assert.equal(posts,2);assert.equal(checks,3);assert.equal(recognitions,3);assert.equal(framesChecked,2)
- assert.notEqual(done.rooms[0].frameAt,1)
+ assert.ok(done.clips.every(c=>!c.reviewReason&&c.versions[0].warning));assert.equal(posts,2);assert.equal(checks,3);assert.equal(recognitions,3);if(noFrame){
+   assert.ok(framesChecked>0)
+   assert.equal(done.rooms[0].skip,true)
+   assert.ok(!done.rooms[0].image)
+ }else{
+   assert.equal(framesChecked,2)
+   assert.notEqual(done.rooms[0].frameAt,1)
+ }
  const job=await a.call('claim',{})
  assert.deepEqual(job.parts.map(x=>x.rows[0].text),lines)
  if(process.env.DRAMA_COMPOSE_TEST){
@@ -722,9 +728,9 @@ test('非精简模式也检查商品，误放行后自动重转，保留开场�
  assert.equal(posts,0)
 })
 
-test('只审文案授权一次局部返工，保留原版并复核新版本，干净段不重生成',async t=>{
+for(const silent of [true,false])test(silent?'有台词的 H3 视频无音轨时不能交付': '只审文案授权一次局部返工，保留原版并复核新版本，干净段不重生成',async t=>{
  const {execFileSync}=await import('node:child_process')
- const media=execFileSync('ffmpeg',['-loglevel','error','-f','lavfi','-i','color=blue:s=180x320:d=4','-c:v','libx264','-f','mp4','-movflags','frag_keyframe+empty_moov','pipe:1'])
+ const media=execFileSync('ffmpeg',['-loglevel','error','-f','lavfi','-i','color=blue:s=180x320:d=4',...(silent?[]:['-f','lavfi','-i','sine=f=360:d=4','-c:a','aac']),'-c:v','libx264','-f','mp4','-movflags','frag_keyframe+empty_moov','pipe:1'])
  let directs=0
  const posts=[]
  const a=setup(t,{
@@ -744,8 +750,14 @@ test('只审文案授权一次局部返工，保留原版并复核新版本，�
  await a.create('a','h3',{source,product:'三羊开泰摆台',kind:'video',quality:true,visualCheck:true,director:true,keepEffects:true,res:'1080p',auto:false})
  const p=await a.state()
  assert.ok((await a.call('approveCopy',{id:p.id,rev:p.rev,lines:p.rows.map(r=>r.text),confirmed:true,cap:16,allowOneRedo:true})).ok)
- for(let n=0;n<200;n++){await a.tick();await new Promise(r=>setTimeout(r,15));if((await a.state()).phase==='等待轻剪')break}
+ for(let n=0;n<200;n++){await a.tick();await new Promise(r=>setTimeout(r,15));if((await a.state()).phase===(silent?'已暂停':'等待轻剪'))break}
  const done=await a.state()
+ if(silent){
+   assert.equal(done.phase,'已暂停')
+   assert.ok(done.clips.some(c=>c.issue?.includes('没有音轨')))
+   assert.equal(directs,0)
+   return
+ }
  assert.equal(done.phase,'等待轻剪',JSON.stringify([done.error,done.directorResult,done.clips.map(c=>[c.status,c.issue])]))
  assert.equal(posts.length,5)
  assert.match(posts[0],/无字烟花/)

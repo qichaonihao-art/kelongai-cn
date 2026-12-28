@@ -84,16 +84,23 @@ export async function alignPictures(p,ops){
    try{return {plan,hash:await audit(plan)}}
    catch(e){if(!e.issues)throw e;issues.push(...e.issues)}
  }
- const edits=await suggestEdits(p,plan,ops,issues)
- for(const {id,after} of edits){
-   const [i,j]=id.slice(1).split('-'),g=plan.groups[i]
-   if(id[0]==='a')g.shots[j].action=after
-   if(id[0]==='f')g.shots[j].offscreen=after
-   if(id[0]==='o')g.start=after
-   if(id[0]==='e')g.end=after
+ const optional=list=>list?.length&&list.every(x=>x.label==='分镜衔接'&&x.level==='建议')
+ const fallback=optional(issues)?structuredClone(plan):null
+ try{
+   const edits=await suggestEdits(p,plan,ops,issues)
+   for(const {id,after} of edits){
+     const [i,j]=id.slice(1).split('-'),g=plan.groups[i]
+     if(id[0]==='a')g.shots[j].action=after
+     if(id[0]==='f')g.shots[j].offscreen=after
+     if(id[0]==='o')g.start=after
+     if(id[0]==='e')g.end=after
+   }
+   const fixed=validate(p,plan,true)
+   for(const g of fixed.groups)check(!conflict(p,g),conflict(p,g))
+   check(edits.length,'画面未能自动匹配文案。'+issues[0].message)
+   return {plan:fixed,hash:await audit(fixed)}
+ }catch(e){
+   if(!fallback||e.issues&&!optional(e.issues))throw e
+   return {plan:fallback}
  }
- const fixed=validate(p,plan,true)
- for(const g of fixed.groups)check(!conflict(p,g),conflict(p,g))
- check(edits.length,'画面未能自动匹配文案。'+issues[0].message)
- return {plan:fixed,hash:await audit(fixed)}
 }

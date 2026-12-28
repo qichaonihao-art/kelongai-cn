@@ -52,3 +52,12 @@ test('模型漏审镜头只补查一次，仍然漏审就停，不能默认通�
    assert.equal(calls,2)
  }
 })
+
+test('重复摆放建议修复失败可继续，闭唇口型问题仍拦截',async()=>{
+ for(const reason of ['重复摆放','口型矛盾']){
+   const p=project()
+   const result=alignPictures(p,{review:async q=>q.includes('分镜修订员')?{edits:[]}:{results:[{segment:1,shot:1,ok:false,reason,kind:'continuity'}]}})
+   if(reason==='重复摆放')assert.deepEqual((await result).plan,p.plan)
+   else await assert.rejects(result)
+ }
+})

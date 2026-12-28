@@ -291,7 +291,7 @@ dialog.ledger{width:min(96vw,1040px);max-height:88dvh;padding:clamp(14px,3vw,28p
 <div id=defaultBox><label for=defaultVoice>默认音色来源</label><select id=defaultVoice onchange="voiceFields()"><option value=source>自动提取原视频角色音色</option><option value=free>模型自由生成</option></select></div>
 <label id=consentBox><input type=checkbox id=voiceConsent><span id=consentText>我有权在本次视频使用原片人物的形象和声音</span></label>
 <p>审稿时可试听和调整音色。每段最多参考 15 秒音频，成片使用新生成人声。音色匹配不确定时会暂停。</p>
-<label id=repairBox><input type=checkbox id=repair checked>自动修复明显偏离的单人画外音</label>
+<label id=repairBox><input type=checkbox id=repair>自动修复明显偏离的单人画外音</label>
 <small id=repairNote>仅用已授权的原片音色。阿里云克隆和重配另计费，保留原版供试听。露脸对白只提醒。</small>
 <div id=roomControls><label for=roomMode>场景来源</label><select id=roomMode onchange="sceneOptions()"><option value=frame>原片直接截图（默认）</option><option value=auto>参考原片重绘空景 · Nano 3</option><option value=manual>手动指定场景</option><option value=free>自由生成场景</option></select><label id=cleanOption><input type=checkbox id=cleanFrames checked> 无干净截图时自动局部修复（Nano 3 约 ¥0.18/张，每个地点一次，最多 5 张）</label><p id=roomNote></p></div>
 <div id=sceneField><label for=scene>主场景 <small>选填</small></label><input id=scene type=file accept=".jpg,.jpeg,.png,.webp"></div>
@@ -305,9 +305,10 @@ dialog.ledger{width:min(96vw,1040px);max-height:88dvh;padding:clamp(14px,3vw,28p
 </div>
 <label for=bgm>背景音乐</label><select id=bgm onchange="toggle()"><option value=source>沿用原片配乐</option><option value=none>无配乐</option><option value=custom>自选音乐</option></select><div id=musicSettings><label for=musicLevel>配乐强度</label><select id=musicLevel><option value=match>跟随原片</option><option value=strong>稍强（+3 dB）</option><option value=soft>稍弱（−3 dB）</option></select><small>新版轻剪会平滑调整持续偏轻的配乐，保留自然起伏。缺少原片响度时使用均衡音量。</small></div><input id=music type=file aria-label="自选音乐" accept=".wav,.mp3,.m4a" style="display:none">
 <label><input type=checkbox id=sub checked>按实说内容生成字幕，自动校正常见错字，存疑时提醒试听</label>
-<label><input type=checkbox id=visualCheck onchange="updateMode()" checked>生成后抽检画面 <small>H3 加查首帧闪图和顶部字幕。每段抽取 6 帧检查商品遮挡、涂抹和字幕残留，另计视觉模型费用</small></label>
+<details><summary>高级检查 · 可选，另计费</summary><label><input type=checkbox id=visualCheck onchange="updateMode()">生成后抽检画面 <small>H3 加查首帧闪图和顶部字幕。每段抽取 6 帧检查商品遮挡、涂抹和字幕残留，另计视觉模型费用</small></label>
 <small id=visualNote>抽查首、中、尾画面和商品图，提示界面残留、商品或场景异常。不会自动重做。</small>
-<label id=directorOption><input type=checkbox id=director checked>交付前对照原片检查全片 <small>按段对比人物、商品、字幕残留及镜头衔接，另计视觉核对费。需开启画面抽检。</small></label>
+<label id=directorOption><input type=checkbox id=director>交付前对照原片检查全片 <small>按段对比人物、商品、字幕残留及镜头衔接，另计视觉核对费。需开启画面抽检。</small></label>
+<small>画面和音色提醒不影响交付，可看完成片再决定是否重做。</small></details>
 <h3>自动制作</h3>
 <label><input type=checkbox id=auto onchange="toggle()">跳过文案确认，检查通过后直接生成（会产生视频费用）</label>
 <div id=budget hidden><small id=estimate></small><label for=limit>全自动上限（含辅助画面，额外最多30%）</label><input type=number id=limit min=4 max=360 value=120></div>
@@ -671,7 +672,7 @@ function tickClock(){
 setInterval(tickClock,1000)
 function needsReview(x){
  const selected=x.versions?.[x.selected]
- return x.status==='已完成'&&!!selected?.warning&&!selected.accepted
+ return x.status==='已完成'&&(x.reviewReason!=null?!!x.reviewReason:!!selected?.warning&&!selected.accepted)
 }
 function journey(item){
  const box=$('journey')
@@ -793,9 +794,9 @@ function jobAction(event){
  for(const k of ['kind','provider','ratio','res','bgm','musicLevel','roomMode','defaultVoice'])if(x[k])$(k).value=x[k]
  $('text').value=x.kind==='text'?x.rows.map(r=>r.text).join('\n'):x.idea||''
  $('effectMode').value=x.keepEffects?'keep':'clean'
- $('director').checked=x.director!==false
+ $('director').checked=$('visualCheck').checked=$('repair').checked=false
  $('auto').checked=false;$('soloTalk').checked=!!x.solo
- for(const k of ['sub','visualCheck','repair','art'])$(k).checked=!!x[k]
+ for(const k of ['sub','art'])$(k).checked=!!x[k]
  if(x.source){
    linked=x.source;$('clearVideo').hidden=false;$('resolveVideo').disabled=true
    $('linkState').textContent='复用原片 · '+x.product
@@ -836,9 +837,9 @@ function statusFor(item){
  else if(clips.some(needsReview)){
    const pending=clips.map((x,i)=>needsReview(x)?i+1:null).filter(Boolean)
    tone='attention';text=pending.length+' 段待确认'
-   info='请核对第 '+pending.slice(0,4).join('、')+(pending.length>4?' 等':'')+' 段的画面、声音或字幕'
+   info='请核对第 '+pending.slice(0,4).join('、')+(pending.length>4?' 等':'')+' 段的实说台词'
  }
- else if(clips.length&&done===clips.length){tone='complete';text='分段已完成';info='请核对素材和字幕，再交付轻剪'}
+ else if(clips.length&&done===clips.length){tone='complete';text='分段已完成';info='可直接交付轻剪'}
  else{tone='review';text=item.phase==='分段生成'?'等待继续生成':item.phase;info=item.quality&&item.phase==='待审稿'?'请确认全片文案':'请核对下方分镜和音色'}
  banner(text,item.product+(info?' · '+info:''),tone,done,clips.length)
 }
@@ -1064,8 +1065,8 @@ function roomLibrary(clean){
    html+='<div class=roomCard><b>'+esc(r.name)+'</b><small id=roomParts'+i+'>'+(parts.length?'第 '+parts.join('、')+' 段':'未使用')+'</small><div id=roomPic'+i+'></div><small>'+esc(r.message||(r.image?'已就绪':'未生成'))+'</small><p>'+esc(r.description)+'</p>'
    if(r.times.length&&['auto','frame'].includes(p.roomMode))html+='<small>原片参考 · '+r.times.map(t=>Number(t.toFixed(2))+' 秒').join(' / ')+'</small>'
    if(r.estimatedTimes&&!r.manual&&!r.skip)html+='<small>已根据原片时间补选，请确认地点与分镜一致。</small>'
-   if(r.warning)html+='<div class=warn>'+esc(r.warning.replace(/，请局部打码.*|，如需去除可点.*/, '，请修复或换图'))+'</div>'
-  if(r.error)html+='<div class=warn>'+esc(!r.times.length&&!r.image&&!r.pendingImage&&p.roomMode==='frame'?'缺少场景时间，请点「自动选帧」或手动从原片取图。':r.error)+'</div>'
+   if(!r.skip&&r.warning)html+='<div class=warn>'+esc(r.warning.replace(/，请局部打码.*|，如需去除可点.*/, '，请修复或换图'))+'</div>'
+  if(!r.skip&&r.error)html+='<div class=warn>'+esc(!r.times.length&&!r.image&&!r.pendingImage&&p.roomMode==='frame'?'缺少场景时间，请点「自动选帧」或手动从原片取图。':r.error)+'</div>'
    if(!locked){
      if(r.image&&r.audited!==r.image)html+='<small>旧场景图需检查通过后才能用于重做。</small>'
      if(r.pendingImage||r.image&&r.audited!==r.image||!r.skip&&!r.image&&p.roomMode==='frame'){
@@ -1258,7 +1259,12 @@ function showConflict(issue){
  shot.classList.add('mismatch')
  shot.scrollIntoView({block:'center'})
 }
-async function run(fn){if(sending)return;$('detail').querySelectorAll('.mismatch').forEach(el=>el.classList.remove('mismatch'));epoch++;sending=true;document.body.classList.add('busy');$('newForm').inert=true;$('detail').inert=true;$('msg').textContent='';banner('正在提交','正在核对本次操作','running');try{await fn();storeTab(draftKey(current),null);dirty=false;$('msg').textContent='';await refresh()}catch(e){if(e.login)reconnect(e.message,true);statusFor(p);$('msg').textContent=e.message;if(e.review)displayIssues(e);else if(e.conflict)showConflict(e.conflict);if(p&&!e.login)void refreshBill(p)}finally{sending=false;document.body.classList.remove('busy');$('newForm').inert=false;$('detail').inert=false}}
+async function run(fn,keepDraft=false){if(sending)return;$('detail').querySelectorAll('.mismatch').forEach(el=>el.classList.remove('mismatch'));epoch++;sending=true;document.body.classList.add('busy');$('newForm').inert=true;$('detail').inert=true;$('msg').textContent='';banner('正在提交','正在核对本次操作','running');try{await fn()
+ if(keepDraft){
+   const key=draftKey(current),d=readTab(key)
+   if(d&&d.rev===p.rev)storeTab(key,{...d,rev:p.rev+1})
+ }else storeTab(draftKey(current),null)
+ dirty=false;$('msg').textContent='';await refresh()}catch(e){if(e.login)reconnect(e.message,true);statusFor(p);$('msg').textContent=e.message;if(e.review)displayIssues(e);else if(e.conflict)showConflict(e.conflict);if(p&&!e.login)void refreshBill(p)}finally{sending=false;document.body.classList.remove('busy');$('newForm').inert=false;$('detail').inert=false}}
 let epoch=0
 async function refresh(poll=false){
  const seq=++epoch
@@ -1534,15 +1540,15 @@ function captionCard(x,i){
  const raw=v.rows.map(r=>r.text).join('')
  const final=(x.finalTexts||v.rows.map(r=>r.text)).join('')
  const script=v.group.shots.map(r=>r.text).join('')
- const mode=v.customRows?'手动校对':v.applyEdits?'已纠错':'使用语音识别'
+ const mode=x.matchedSpelling?'已按确认稿校正同音字':v.customRows?'手动校对':v.applyEdits?'已纠错':'使用语音识别'
  const changes=(v.edits||[]).map(e=>'<mark>'+esc(e.from)+' → '+esc(e.to)+'</mark>').join('　')
  const change=flag=>"send('select',{index:"+i+",version:"+x.selected+",subtitleOnly:true,applyEdits:"+flag+"})"
  let html='<section class="finalCaption"><strong>最终字幕</strong><small>'+mode+' · 不改变人声</small><p>'+esc(final)+'</p>'
- if(changes&&!v.customRows)html+='<p>'+(v.applyEdits?'已应用　':'建议修改（未应用）　')+changes+'</p>'
+ if(changes&&!v.customRows&&!x.matchedSpelling)html+='<p>'+(v.applyEdits?'已应用　':'建议修改（未应用）　')+changes+'</p>'
  html+='<details><summary>对照原定台词和语音识别</summary><dl class="transcript"><dt>原定台词</dt><dd>'+esc(script)+'</dd><dt>语音识别</dt><dd>'+esc(raw)+'</dd></dl></details></section>'
- if(!v.applyEdits&&!v.customRows&&changes)html+=btn('采用字幕建议',change(true))
+ if(!x.matchedSpelling&&!v.applyEdits&&!v.customRows&&changes)html+=btn('采用字幕建议',change(true))
  html+=btn('编辑最终字幕','proofread('+i+')')
- if(v.applyEdits||v.customRows)html+=btn('恢复语音识别文字',change(false))
+ if(x.matchedSpelling||v.applyEdits||v.customRows)html+=btn('恢复语音识别文字',change(false))
  return html
 }
 function proofread(index){
@@ -1566,10 +1572,12 @@ function send(op,b={},paid=false){
  if(['generate','redo'].includes(op)&&p.clips.some(x=>['结果未知','查询暂停'].includes(x.status)))return alert('请先核对本项目的原任务，不会自动重发。')
  if(op==='generate'&&p.clips.some(x=>x.status==='待核对'))return alert('请先处理待核对的语音。')
  if(op==='deliver'){
- const n=p.clips.findIndex(x=>x.versions[x.selected]?.warning&&!x.versions[x.selected].accepted)
+ const n=p.clips.findIndex(needsReview)
  if(n>=0){$('detail').querySelectorAll('article')[n]?.scrollIntoView({block:'center'});$('msg').textContent='请先核对第 '+(n+1)+' 段的提示并确认';return}
  }
- if(dirty&&!['save','redo'].includes(op))return alert('请先保存修改或刷新放弃编辑');if(paid){
+ const keepDraft=dirty&&['deliver','inspect','recheckPicture'].includes(op)
+ if(keepDraft&&op==='deliver'&&!confirm('仍有未重做的分镜修改。交付只使用现有视频和已保存字幕，不包含这些修改。继续交付？'))return
+ if(dirty&&!keepDraft&&!['save','redo'].includes(op))return alert('请先保存修改或刷新放弃编辑');if(paid){
  if(op==='generate'&&p.kind==='video'&&p.clips.every(c=>c.status==='待生成')&&roleNames().includes('旁白')&&roleNames().length>1){
    if(!confirm('当前仍有独立旁白。确定是另外一位解说者吗？如果是同一人，请取消并在说话人核对处合并。'))return
    b.confirmNarrator=true
@@ -1580,7 +1588,7 @@ function send(op,b={},paid=false){
 }run(()=>{
  if(op==='redo'||op==='generate')banner('正在核对分镜','修改过的画面和台词需先通过审核，通过后才会提交视频','running')
  return api(op,{...b,id:p.id,rev:p.rev})
-})}
+},keepDraft)}
 function reviewField(id,label,text,kind=''){
  return '<textarea rows="1" wrap="soft" class="'+kind+'" id="'+id+'" aria-label="'+esc(label)+'">'+esc(text)+'</textarea>'
 }
@@ -1804,7 +1812,7 @@ function approveCopy(){
    const allowOneRedo=!!(p.director&&$('allowOneRedo')?.checked)
    const portrait=p.sourceCast?'缺少人物图时从原片补选，可能产生视觉分析费。':''
    const extra=allowOneRedo?'允许额外生成一段，最多 15 秒。'+cost(15,p.provider,p.res)+'可能另计增强、复查费用。':''
-   if(!confirm(portrait+extra+materialSummary(p.plan.groups)+'成片预计 '+quote.duration+' 秒，计费生成 '+quote.seconds+' 秒。'+price+repairs+'\n将发送所需素材给所选服务商。自动修正画面并复核，检查通过后生成并交付轻剪。文字与视觉核对另计，画面抽检失败、语音识别暂时异常各最多补查一次，可能产生识别费用。确认提交？'))throw Error('已取消，文案修改已保留')
+   if(!confirm(portrait+extra+materialSummary(p.plan.groups)+'成片预计 '+quote.duration+' 秒，计费生成 '+quote.seconds+' 秒。'+price+repairs+'\n将发送所需素材给所选服务商。自动修正画面并复核，检查通过后生成并交付轻剪。文字与语音核对另计，语音识别暂时异常最多补查一次。'+(p.visualCheck?'已开启付费画面抽检，失败最多补查一次。':'')+'确认提交？'))throw Error('已取消，文案修改已保留')
    return api('approveCopy',{...body,confirmed:true,repairScenes,allowOneRedo,cap:quote.seconds})
  })
 }
@@ -1834,6 +1842,7 @@ function draw(poll=false){
  const compact=clean&&p.quality&&p.phase==='待审稿'&&!p.working&&p.plan.groups.some(g=>g.shots.some(s=>s.text))
  if(compact)html+=copyDesk()+'<details id=advancedReview ontoggle="switchReview()" '+(p.error&&!p.portraitIssue&&!/未找到可用的「.*」人物图/.test(p.error)?'open':'')+'><summary>高级设置 · 场景、人物、音色与分镜 / 分段试做</summary>'
  if(p.phase==='已暂停')html+='<p class=warn>后续提交已暂停。已受理的任务继续查询，请核对异常分段后手动继续。</p>'
+ if(!p.working&&p.phase==='分段生成'&&p.clips.length&&p.clips.every(x=>x.status==='已完成'&&!needsReview(x)))html+='<div class=actions>'+btn('交付轻剪',"send('deliver')")+'<small>使用现有分段，无需重新生成。</small></div>'
  if(p.phase==='等待轻剪')html+='<p>请在已绑定的电脑打开轻剪的「剧情剪辑」，等待接单。</p>'
  if(p.phase==='合成中')html+='<p>轻剪正在本机下载并合成视频。</p>'
  if(p.phase==='已交付')html+='<p>已保存至本机。在轻剪的「剧情剪辑」中点击「打开成片目录」。</p>'
@@ -1881,10 +1890,13 @@ function draw(poll=false){
    if(ref?.versions[ref.selected])s+=btn('对比第 '+(v.compareIndex+1)+' 段',"play('"+ref.versions[ref.selected].id+"',this)")
  }
  if(p.sub&&v.rows?.length&&x.status==='已完成')s+=captionCard(x,i)
- if(v.warning){
-   s+='<p class="'+(v.accepted?'resolved':'warn')+'">'+(v.accepted?'已确认 · ':'')+esc(v.warning)+'</p>'
+ if(v.warning||pendingReview){
+   const note=(v.warning||'').split(' · ').filter(t=>pendingReview||v.accepted||!t.startsWith('实说与审定稿')).join(' · ')
+   if(pendingReview)s+='<p class=warn>'+esc(x.reviewReason||note)+'</p>'
+   else if(note)s+='<p class=resolved>'+(v.accepted?'已确认 · ':'提示（不影响交付） · ')+esc(note)+'</p>'
    if(!p.sub&&v.rows?.length)s+='<dl class="transcript"><dt>原定台词</dt><dd>'+esc(v.group.shots.map(r=>r.text).join(''))+'</dd><dt>语音识别</dt><dd>'+esc(v.rows.map(r=>r.text).join(''))+'</dd></dl>'
-   if(!v.accepted)s+=btn(p.sub&&v.rows?.length?'确认本段，保持当前字幕':'已核对，确认本段',"send('select',{index:"+i+",version:"+x.selected+",accept:true})")
+   if(x.missingVoice)s+=btn('重试语音核对',"send('inspect',"+k+",true)")
+   else if(pendingReview)s+=btn(p.sub&&v.rows?.length?'确认本段，保持当前字幕':'已核对，确认本段',"send('select',{index:"+i+",version:"+x.selected+",accept:true})")
  }}
  if(['已完成','失败','待核对'].includes(x.status))s+=btn('按当前编辑重做本段',"send('redo',{index:"+i+",group:edit("+i+")},true)")
  if(x.status==='查询暂停')s+=(x.retryAt?'<p>稍后自动核对原任务，不会重新提交。</p>':'')+btn('仅恢复查询',"send('resume',"+k+")")

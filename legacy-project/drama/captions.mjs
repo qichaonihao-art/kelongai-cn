@@ -94,6 +94,7 @@ export async function inspectSpeech(p,g,v,ops){
  const clockRisk=time.test(expected)&&norm(spoken(expected))!==norm(expected)&&
    !/[点时:：]/.test(text)&&/\d{3,4}|[零一二三四五六七八九]{3,4}/.test(text)
  v.warning=trap||(norm(text)===norm(expected)?'':'实说与审定稿有差异，请试听')
+ delete v.autoSpelling
  v.edits=[]
  delete v.approvedRows
  v.applyEdits=false
@@ -103,11 +104,7 @@ export async function inspectSpeech(p,g,v,ops){
  if(p.speechFlow||p.quality){
    const aligned=alignApproved(v.rows,expected,norm)
    // Text similarity alone cannot distinguish a typo from a changed instruction.
-   const familiar=s=>norm(s).replaceAll('三阳开泰','三羊开泰')
-     .replaceAll('定位羊年','丁未羊年').replaceAll('百田面','摆台面')
-     .replaceAll('减下的底气','攒下的底气').replaceAll('锦里聚财','锦鲤聚财')
-     .replace(/(属[鼠牛虎兔龙蛇马羊猴鸡狗猪])扭牛(?=的朋友|属)/g,'$1属牛')
-   if(aligned&&familiar(text)===familiar(expected)){
+   if(aligned&&speechKey(text)===speechKey(expected)){
      if(!aligned.droppedCount&&aligned.edits.length){
        v.edits=aligned.edits;v.applyEdits=true;v.warning='';return
      }
@@ -124,9 +121,10 @@ export async function inspectSpeech(p,g,v,ops){
  try{
    const edits=await ops.suggest(v.rows,p.product,expected)
    v.edits=[...edits]
-   const sensitive=s=>Array.from(s).filter(c=>/[不没无别勿禁止只要能左右上下前后东西南北增减]/u.test(c)).join('')
+   const sensitive=s=>Array.from(s).filter(c=>/[不没无别勿禁止只要能左右上下前后东西南北增减零一二三四五六七八九十百千万两摆台袜贴画挂桌床柜穿放]/u.test(c)).join('')
    if(!trap&&p.quality&&v.edits.length&&!edits.droppedCount&&sensitive(text)===sensitive(expected)&&
       norm(finalRows(v,true,null).map(r=>r.text).join(''))===norm(expected)){
+     v.autoSpelling=true
      v.applyEdits=true
      v.warning=''
    }
@@ -159,8 +157,47 @@ export function subtitlePreview(clip){
 export function chooseSubtitle(v,b,custom){
  if(custom){v.customRows=custom;v.applyEdits=false}
  else if(typeof b.applyEdits==='boolean'){
+   v.subtitleChoice=true
    delete v.customRows
    v.applyEdits=!!(b.applyEdits&&v.edits?.length)
  }
  if(b.accept===true)v.accepted=true
+}
+
+// Compare the audio transcript, never a manually typed subtitle, to the approved line.
+const speechKey=text=>spoken(text).toLowerCase().replace(/[\s\p{P}]/gu,'')
+ .replaceAll('合家幸福','阖家幸福').replaceAll('三阳开泰','三羊开泰')
+ .replaceAll('定位羊年','丁未羊年').replaceAll('百田面','摆台面')
+ .replaceAll('减下的底气','攒下的底气').replaceAll('锦里聚财','锦鲤聚财')
+ .replace(/(属[鼠牛虎兔龙蛇马羊猴鸡狗猪])扭牛(?=的朋友|属)/g,'$1属牛')
+const relaxed=text=>speechKey(text.replace(/[呀啊呢啦哇哦嘛哈]+(?=[，。！？、,.!?\s]|$)/gu,''))
+const content=rows=>rows.map(r=>r.text||'').join('')
+export function deliveryReview(p,v){
+ if(!v||!Array.isArray(v.rows))return {block:'语音核对尚未完成'}
+ if(!p.quality||p.kind!=='video')return {block:v.warning&&!v.accepted?v.warning:''}
+ if(!Array.isArray(v.group?.shots))return {block:'缺少原定台词，请核对分段'}
+ const expected=content(v.group.shots),raw=content(v.rows)
+ if(expected&&!speechKey(raw))return {block:'未识别到人声，请重试语音核对或重做本段',silent:true}
+ if(!v.accepted&&/时间可能被逐位念出/.test(v.warning||''))return {block:'请试听时间是否读对'}
+ if(!expected||raw===expected)return {block:''}
+ if(speechKey(raw)===speechKey(expected)){
+   if(p.sub&&!v.customRows&&!v.subtitleChoice&&!v.applyEdits){
+     const aligned=alignApproved(v.rows,expected,s=>s.toLowerCase().replace(/[\s\p{P}]/gu,''))
+     if(aligned)return {block:'',corrected:aligned.approvedRows}
+   }
+   return {block:''}
+ }
+ if(v.accepted)return {block:''}
+ if(relaxed(raw)===relaxed(expected)&&relaxed(expected))return {block:''}
+ // Only automatically verified corrections count. A change made in the subtitle
+ // editor cannot hide an incorrect recording.
+ if(v.autoSpelling&&v.applyEdits&&speechKey(content(finalRows(v,true,null)))===speechKey(expected))return {block:''}
+ return {block:'实说与确认文案有差异，请试听'}
+}
+export function deliveryPreview(p,clip){
+ const v=clip.versions?.[clip.selected]
+ if(!v||clip.status!=='已完成')return p.sub?subtitlePreview(clip):clip
+ const {block,silent,corrected}=deliveryReview(p,v)
+ const shown=p.sub?subtitlePreview(clip):clip
+ return {...shown,reviewReason:block,missingVoice:!!silent,...(corrected?{finalTexts:corrected.map(r=>r.text),matchedSpelling:true}:{})}
 }

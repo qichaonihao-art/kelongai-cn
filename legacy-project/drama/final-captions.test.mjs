@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import vm from 'node:vm'
 import {readFileSync} from 'node:fs'
-import {inspectSpeech,finalRows,chooseSubtitle,subtitlePreview} from './captions.mjs'
+import {inspectSpeech,finalRows,chooseSubtitle,subtitlePreview,deliveryReview,deliveryPreview} from './captions.mjs'
 import {subtitleRows} from './finish.mjs'
 const html=readFileSync(new URL('index.html',import.meta.url),'utf8')
 const script=html.split('<script>').at(-1).split('</script>')[0]
@@ -81,4 +81,32 @@ test('等长纠错和手改同步逐字时间，保留成语，原始识别记�
  assert.equal(subtitleRows([row],[raw.replace('阳','羊')])[0].words[0].text,'三羊开泰')
  assert.equal(subtitleRows([{...row,words:[{text:'不对应'}]}],[raw.replace('阳','羊')])[0].words,undefined)
  assert.equal(row.words[1].text,'2027定位羊年')
+})
+
+const video={quality:true,kind:'video',sub:true}
+test('已完成的旧任务允许直接交付，保留时间和用户主动选择的字幕',()=>{
+ const v={rows:[{start:0,end:3,text:'合家幸福'}],group:{shots:[{text:'阖家幸福'}]},warning:'画面抽检未完成 · 声线差异'}
+ const clip={selected:0,versions:[v],status:'已完成'}
+ const preview=deliveryPreview(video,clip)
+ assert.equal(preview.reviewReason,'')
+ assert.deepEqual(preview.finalTexts,['阖家幸福'])
+ assert.deepEqual(deliveryReview(video,v).corrected,[{start:0,end:3,text:'阖家幸福'}])
+ assert.equal(v.rows[0].text,'合家幸福')
+ chooseSubtitle(v,{applyEdits:false})
+ assert.deepEqual(deliveryPreview(video,clip).finalTexts,['合家幸福'])
+ assert.equal(deliveryReview(video,v).corrected,undefined)
+ const ctx={}
+ vm.runInNewContext(script.slice(script.indexOf('function needsReview('),script.indexOf('function journey(')),ctx)
+ assert.equal(ctx.needsReview(preview),false)
+ assert.equal(ctx.needsReview({...preview,reviewReason:'实说与确认文案有差异'}),true)
+})
+test('语气词和画面提醒不拦截，改字幕不能掩盖实说错商品、数字、方位、否定或漏句',()=>{
+ const text='三羊开泰摆台放左边，不要放两件。'
+ const v={group:{shots:[{text}]},warning:'声线差异',customRows:[{text}]}
+ for(const raw of ['鸿运袜放左边，不要放两件。',text.replace('两','三'),text.replace('左','右'),text.replace('不',''),text.split('，')[0]]){
+   assert.ok(deliveryReview(video,{...v,rows:[{text:raw}]}).block)
+ }
+ assert.equal(deliveryReview(video,{...v,rows:[{text:text+'呀'}]}).block,'')
+ assert.ok(deliveryReview(video,{...v,rows:[],accepted:true}).silent)
+ assert.equal(deliveryReview(video,{group:{shots:[{text:''}]},rows:[],warning:'抽检超时'}).block,'')
 })

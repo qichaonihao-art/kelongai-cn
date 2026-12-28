@@ -137,7 +137,8 @@ export function prepare(p,g,{draftOnly=false}={}){
   }
   for(const [label,id] of refs)addImage(id,'同一商品「'+p.product+'」'+label)
   if(p.quality)map.push('同一角色跨镜沿用人物参考的发型、上衣主色、衣领和配饰，换场或群像不换装，除非明确要求换装。用柔光，避免高光盖住商品印字和主体图案。承接起始动作与手持状态，已放稳的商品不重复落桌，换地点可直接切到新环境。','忽略所有参考图的界面、关闭叉、播放键、进度条、字幕、花字、贴纸、红印章与马赛克。商品正面全程清晰，保持图案和边缘纹理完整，禁止出现局部模糊、遮挡条、涂抹或擦字痕迹。商品相对手掌及家具的比例全片稳定，按实情尺寸，底座与支架结构全片保持唯一且与实拍图一致，严禁在不同镜头间变换木质底座、铁丝支架、单钩或无支架悬空。')
-  const room=p.rooms?.find(r=>r.id===g.room)
+  const sourceRoom=p.rooms?.find(r=>r.id===g.room)
+  const room=sourceRoom?.skip?{name:sourceRoom.name,description:sourceRoom.description}:sourceRoom
   if(room){
     if(!draftOnly)check(!room.pendingImage&&!room.warning&&(!room.image||room.audited===room.image||(!room.masked&&!/已打码/.test(room.message||'')&&room.frameAt==null&&!room.manual&&!p.roomMode)),'场景「'+room.name+'」需先检查或修复，也可选择仅用描述')
     if(room.image){
