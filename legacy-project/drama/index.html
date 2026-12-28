@@ -1949,11 +1949,11 @@ function copyNarrator(){
  if(!names.includes('旁白')||names.length<2)return ''
  const targets=names.filter(n=>n!=='旁白')
  const narrator=p.bindings?.find(v=>v.name==='旁白')
- const suggested=review.kind==='same'?review.name:targets.length===1&&!review.strong?targets[0]:null
+ const suggested=review.kind==='same'&&targets.includes(review.name)?review.name:'旁白'
  const selected=narrator&&['upload','free'].includes(narrator.mode)?'旁白':suggested
- return '<div class=strategy><label for=copyNarrator>标为「旁白」的台词由谁讲？</label><select id=copyNarrator>'+
+ return '<div class=strategy><label for=copyNarrator>旁白安排</label><select id=copyNarrator>'+
    '<option value="">请选择说话人</option>'+[...targets,'旁白'].map(n=>'<option value="'+esc(n)+'" '+(n===selected?'selected':'')+'>'+esc(n==='旁白'?'保留独立旁白':n+'本人离镜继续讲')+'</option>').join('')+
-   '</select><small>商品特写仍由本人讲时，沿用该角色的音色。若是不同的人，请保留独立旁白。不会改动台词。</small></div>'
+   '</select><small>两个人说话时保留独立旁白，直接确认文案即可。只有同一个人继续讲时才选本人续讲。</small></div>'
 }
 function copyDesk(){
  const rows=p.plan.groups.flatMap((g,i)=>g.shots.flatMap((s,j)=>s.text?['<div class="copyLine shot"><b>'+esc(s.speaker)+'<small>第 '+(i+1)+' 段</small></b><div data-copy="t'+i+'-'+j+'"></div></div>']:[]))
@@ -2033,7 +2033,7 @@ function draw(poll=false){
  gallery(p);statusFor(p);if(!p){release($('detail'));return}
  $('linkPreview').querySelector('video')?.pause()
  const clean=p.clips?.every(x=>x.status==='待生成')
- let html='<section><h3>'+esc(p.product)+'<time>'+new Date(p.created).toLocaleString()+'</time></h3><p>'+esc(p.tip)+'</p><div class=warn>'+esc(p.phase==='待审稿'&&(p.productCheck?.failed&&p.error?.includes('商品文案未通过核对')||p.portraitIssue&&p.error?.includes(p.portraitIssue))?'':p.error?.includes('旁白身份存疑')?'请在下方确认全片文案时选择说话人。':p.error)+'</div>'
+ let html='<section><h3>'+esc(p.product)+'<time>'+new Date(p.created).toLocaleString()+'</time></h3><p>'+esc(p.tip)+'</p><div class=warn>'+esc(p.phase==='待审稿'&&(p.productCheck?.failed&&p.error?.includes('商品文案未通过核对')||p.portraitIssue&&p.error?.includes(p.portraitIssue))?'':p.error?.includes('旁白身份存疑')?'若是两个人说话，保留独立旁白并确认文案即可。':p.error)+'</div>'
  if(p.outputs?.length){
    html+='<div class="strategy"><b>成片记录 · '+p.outputs.length+' 版</b><p>在轻剪「打开成片目录」按文件名查找。单段重做完成后自动另存新版，旧版保留。</p>'+
      p.outputs.map((o,i)=>'<p style="overflow-wrap:anywhere"><strong>第 '+(i+1)+' 版</strong>　'+esc(cnDate(o.finishedAt))+'　'+esc(o.name)+'<br><small>'+esc(o.versions.map((v,j)=>'第 '+(j+1)+' 段 V'+v).join('　'))+'</small></p>').reverse().join('')+

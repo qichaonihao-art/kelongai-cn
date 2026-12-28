@@ -964,7 +964,7 @@ test('第2段超过15秒，报价不改原稿，确认后自动扩容排队且�
  assert.equal(ready.plan.groups.flatMap(g=>g.shots).map(s=>s.text).join(''),lines.join(''))
 })
 
-for(const choice of ['奶奶','旁白'])test('简洁审稿直接处理不确定的旁白，使用已确认音色：'+choice,async t=>{
+for(const choice of ['奶奶','旁白',undefined])test('简洁审稿直接处理不确定的旁白，使用已确认音色：'+choice,async t=>{
  const samples=['a','b'].map(speakerId=>({speakerId,voice:speakerId.repeat(32)+'.wav',length:4.8}))
  const lines=['第一句','第二句','第三句','这个摆件']
  const a=setup(t,{
@@ -982,7 +982,9 @@ for(const choice of ['奶奶','旁白'])test('简洁审稿直接处理不确定�
  p=await a.state()
  assert.equal(p.phase,'分段生成',p.error)
  assert.deepEqual(p.plan.groups.map(g=>g.shots[0].text),lines)
- assert.equal(p.plan.groups[2].shots[0].speaker,choice)
+ assert.equal(p.plan.groups[2].shots[0].speaker,choice??'旁白')
+ assert.equal(p.clips[0].ref.audio[0],samples[0].voice)
+ if(!choice)assert.equal(p.bindings.length,2)
  assert.equal(p.clips[2].ref.audio[0],samples[choice==='奶奶'?0:1].voice)
  if(choice==='奶奶')assert.ok(p.plan.groups[2].shots[0].offscreen)
 })

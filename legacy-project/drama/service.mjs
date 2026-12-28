@@ -1566,10 +1566,11 @@ export function createDrama(c){
           const target=choice??review.name
           const binding=p.bindings?.find(v=>v.name===target)
           const auto=review.kind==='same'&&binding?.mode==='source'&&binding.voice&&p.bindings.every(v=>v.name!=='旁白'||v.mode==='source')
-          if(choice==='旁白'){
+          // Old clients omit the choice. Uncertainty alone must not merge or block existing roles.
+          if(choice==='旁白'||(choice===undefined&&!auto)){
             p.speakerReview={kind:'separate'}
           }else{
-            check((choice!==undefined||auto)&&typeof target==='string'&&names.includes(target)&&target!=='旁白','请在确认全片文案处选择由谁继续讲，或保留独立旁白')
+            check(typeof target==='string'&&names.includes(target)&&target!=='旁白','请在确认全片文案处选择由谁继续讲，或保留独立旁白')
             check(binding?.mode!=='pending','请在高级设置确认「'+target+'」的音色')
             const speakers=draft.groups.map(g=>g.shots.map(({speaker,offscreen})=>({speaker,offscreen})))
             const merged=mergeRoles(p,draft,{from:'旁白',target})

@@ -294,16 +294,18 @@ test('审稿缺图时随费用确认提交描述模式，已选图片优先',asy
  assert.equal(ctx.body.portraits[0].image,'actor.jpg')
 })
 
-test('单主讲默认延续，明确声线差异或多人时不代选，修改旁白不触发高级设置未保存',()=>{
+test('旁白存疑默认保留原分工，确认同人时建议本人续讲，修改旁白不触发高级设置未保存',()=>{
  const nodes={detail:{},advancedReview:{dataset:{}}}
  const ctx={rememberReview(){},p:{speakerReview:{kind:'uncertain'}},roleNames:()=>['奶奶','旁白'],esc:x=>x,$:id=>nodes[id],dirty:false}
  vm.runInNewContext(section("$('detail').oninput=",'let token=')+section('function copyNarrator()', 'function copyDesk()'),ctx)
- assert.match(ctx.copyNarrator(),/value="奶奶" selected/)
+ assert.match(ctx.copyNarrator(),/value="旁白" selected/)
  ctx.p.speakerReview.strong=true
- assert.doesNotMatch(ctx.copyNarrator(),/selected/)
+ assert.match(ctx.copyNarrator(),/value="旁白" selected/)
  ctx.p.speakerReview.strong=false
  ctx.roleNames=()=>['奶奶','孙女','旁白']
- assert.doesNotMatch(ctx.copyNarrator(),/selected/)
+ assert.match(ctx.copyNarrator(),/value="旁白" selected/)
+ ctx.p.speakerReview={kind:'same',name:'奶奶'}
+ assert.match(ctx.copyNarrator(),/value="奶奶" selected/)
  nodes.detail.oninput({target:{id:'copyNarrator'}})
  assert.equal(nodes.advancedReview.dataset.modified,undefined)
 })
