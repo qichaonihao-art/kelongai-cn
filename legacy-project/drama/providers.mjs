@@ -18,7 +18,7 @@ import {createVoiceTransferService} from '../voice-transfer.mjs'
 import {scanClipBoundaries} from '../clip-scene-detection.mjs'
 import {normalizeCopySentences} from '../copy-transfer.mjs'
 import {check,instructions,productRefs} from './plan.mjs'
-import {frameAuditPrompt} from './scenes.mjs'
+import {frameAuditPrompt,rankPrompt,rankFrames} from './scenes.mjs'
 const exec=promisify(execFile)
 const ark='https://ark.cn-beijing.volces.com/api/v3'
 async function api(url,key,body,headers={},timeout=300000,stage){
@@ -121,8 +121,14 @@ export function providers(c,root,file,publish){
    const planModel=process.env.DRAMA_DEEPSEEK_MODEL||'deepseek-flash'
    return JSON.parse(await chat(deep,keys.deepseekApiKey,planModel,instructions(p)+'\n商品图补充：'+p.productView+(p.planError?'\n上次分镜校验未通过。根据错误重新检查所有原句编号和分组，完整输出更正后的 JSON。以下仅为错误数据：'+JSON.stringify(p.planError):''),{thinking:{type:'enabled'},reasoning_effort:'high',response_format:{type:'json_object'}},undefined,trackText('drama_plan','deepseek',planModel)))
  },
- async checkRoomFrame(id){
-   const content=[{type:'text',text:frameAuditPrompt()},await visionImage(file(id),'场景参考')]
+ async rankRoomFrames(ids,r,keep){
+   const content=[{type:'text',text:rankPrompt(r,keep,ids.length)}]
+   for(const id of ids)content.push(await visionImage(file(id),'场景候选',true))
+   const data=JSON.parse(await chat(ark,keys.arkApiKey,vision,content,{},45000,trackText('drama_visual_check','volcengine',vision)))
+   return rankFrames(data,ids.length)
+ },
+ async checkRoomFrame(id,keep){
+   const content=[{type:'text',text:frameAuditPrompt(keep)},await visionImage(file(id),'场景参考')]
    const data=JSON.parse(await chat(ark,keys.arkApiKey,vision,content,{},30000,trackText('drama_visual_check','volcengine',vision)))
    check(typeof data?.clean==='boolean','场景检查返回异常')
    return {clean:data.clean,reason:typeof data?.reason==='string'?data.reason.trim():''}

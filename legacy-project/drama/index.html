@@ -293,7 +293,7 @@ dialog.ledger{width:min(96vw,1040px);max-height:88dvh;padding:clamp(14px,3vw,28p
 <p>审稿时可试听和调整音色。每段最多参考 15 秒音频，成片使用新生成人声。音色匹配不确定时会暂停。</p>
 <label id=repairBox><input type=checkbox id=repair>自动修复明显偏离的单人画外音</label>
 <small id=repairNote>仅用已授权的原片音色。阿里云克隆和重配另计费，保留原版供试听。露脸对白只提醒。</small>
-<div id=roomControls><label for=roomMode>场景来源</label><select id=roomMode onchange="sceneOptions()"><option value=frame>原片直接截图（默认）</option><option value=auto>参考原片重绘空景 · Nano 3</option><option value=manual>手动指定场景</option><option value=free>自由生成场景</option></select><label id=cleanOption><input type=checkbox id=cleanFrames checked> 无干净截图时自动局部修复（Nano 3 约 ¥0.18/张，每个地点一次，最多 5 张）</label><p id=roomNote></p></div>
+<div id=roomControls><label for=roomMode>场景来源</label><select id=roomMode onchange="sceneOptions()"><option value=frame>原片直接截图（默认）</option><option value=auto>参考原片重绘空景 · Nano 3</option><option value=manual>手动指定场景</option><option value=free>自由生成场景</option></select><label id=cleanOption><input type=checkbox id=cleanFrames checked> 无干净截图时自动局部修复（Nano 3 约 ¥0.18/张，每处最多 2 张，全项目最多 5 张）</label><p id=roomNote></p></div>
 <div id=sceneField><label for=scene>主场景 <small>选填</small></label><input id=scene type=file accept=".jpg,.jpeg,.png,.webp"></div>
 <label id=artBox><input type=checkbox id=art><span id=artText></span></label>
 <label for=provider>视频模型与规格</label><div class=specs><select id=provider onchange="resolutionHint(true)"><option value=la selected>万相 3.0 · LA（480P 增强）</option><option value=h3>MiniMax H3 · 普通版</option><option value=relay>第三方万相 3.0</option><option value=wan>官方万相 3.0</option><option value=seed>Seedance 2.5</option></select><select id=ratio aria-label="画面比例"><option>9:16</option><option>16:9</option></select><select id=res aria-label="生成分辨率" onchange="resolutionHint()"><option value=480p selected>480P → 增强至 1080P</option><option value=720p>720P 直出</option><option value=1080p>1080P 直出</option><option value=768p disabled hidden>768P 直出</option></select></div>
@@ -950,7 +950,7 @@ function sceneOptions(){
  $('roomControls').hidden=!video
  $('sceneField').hidden=video&&mode==='free'
  $('cleanOption').hidden=mode!=='frame'
- $('roomNote').textContent=mode==='frame'?'优先用干净原帧。含字幕、贴纸、打码的图需修复并通过复检才能使用。单一场景首选帧不合格时最多补查两帧。场景图检查按视觉模型计费，请确认有权使用原片。':mode==='auto'?'每处提取 1–3 帧，Nano 3 最多生成 5 张无人场景图。\n1K 约 0.18 元/张，以实际扣费为准。可上传主场景替换第一处。请确保有权使用原片。':mode==='manual'?'请指定主场景，其余地点可在审稿时上传，不自动生成场景图。':'Nano 3 按分镜设计环境，最多自动生成 5 张，另计费。'
+ $('roomNote').textContent=mode==='frame'?'每处尽量比较 8–12 帧，优先选环境完整的干净原帧。字幕必须去除，无字装饰按你的选择处理。修复后仍有遮挡时可换帧再试一次。场景图检查按视觉模型计费，请确认有权使用原片。':mode==='auto'?'每处提取 1–3 帧，Nano 3 最多生成 5 张无人场景图。\n1K 约 0.18 元/张，以实际扣费为准。可上传主场景替换第一处。请确保有权使用原片。':mode==='manual'?'请指定主场景，其余地点可在审稿时上传，不自动生成场景图。':'Nano 3 按分镜设计环境，最多自动生成 5 张，另计费。'
  $('artText').textContent=video?'补齐空人物库（Nano 3 最多 3 张，另计费）':'补齐空人物库和场景图（Nano 3 最多 4 张，另计费）'
 }
 let replaceIndex
@@ -1062,7 +1062,7 @@ function roomLibrary(clean){
  let html='<h3>项目场景库 · '+p.rooms.length+' 处</h3><p>'+(p.working?'正在准备场景，请稍候…':locked?'已开始生成。可在重做分段时改选场景。':clean?'更换场景会应用到使用它的全部分段。':'更换场景只影响后续重做。已有视频不会自动改变，请只重做有问题的段落。')+'</p><div class=roomGrid>'
  p.rooms.forEach((r,i)=>{
    const parts=p.plan.groups.flatMap((g,j)=>g.room===r.id?[j+1]:[])
-   html+='<div class=roomCard><b>'+esc(r.name)+'</b><small id=roomParts'+i+'>'+(parts.length?'第 '+parts.join('、')+' 段':'未使用')+'</small><div id=roomPic'+i+'></div><small>'+esc(r.message||(r.image?'已就绪':'未生成'))+'</small><p>'+esc(r.description)+'</p>'
+   html+='<div class=roomCard><b>'+esc(r.name)+'</b><small id=roomParts'+i+'>'+(parts.length?'第 '+parts.join('、')+' 段':'未使用')+'</small><div id=roomPic'+i+'></div><small>'+esc((r.sampleCount?'已抽 '+r.sampleCount+' 帧 · ':'')+(r.repairCount?'修复 '+r.repairCount+' 次 · ':'')+(r.message||(r.image?'已就绪':'未生成')))+'</small><p>'+esc(r.description)+'</p>'
    if(r.times.length&&['auto','frame'].includes(p.roomMode))html+='<small>原片参考 · '+r.times.map(t=>Number(t.toFixed(2))+' 秒').join(' / ')+'</small>'
    if(r.estimatedTimes&&!r.manual&&!r.skip)html+='<small>已根据原片时间补选，请确认地点与分镜一致。</small>'
    if(!r.skip&&r.warning)html+='<div class=warn>'+esc(r.warning.replace(/，请局部打码.*|，如需去除可点.*/, '，请修复或换图'))+'</div>'
@@ -1479,7 +1479,7 @@ function addActor(saved){
 $('newForm').onsubmit=e=>{e.preventDefault();if(!token)return bind()
  const picked=value('actors')
  if(picked!==''&&!Array.from($('cast').children).some(card=>card.actor?.image===actors[picked]?.image))return alert('人物库选中了演员，但尚未加入项目。请点「＋ 添加演员」，或改回「上传新演员」取消选择。')
- if(!value('facts')||!value('product'))return alert('请填写商品名称与实情');if(value('kind')!=='video'&&!value('text'))return alert('请填写参考内容');if(loadingLink)return;if(value('kind')==='video'&&!linked&&!$('src').files.length)return alert(value('shareText')?'请先点击「解析视频」':'请粘贴分享链接或上传参考视频');if(!hasView('photo'))return alert('请提供商品正面图');if(!confirm((value('kind')==='video'&&value('roomMode')==='frame'&&$('cleanFrames').checked?'无干净截图时将发送原帧给 Nano 3 修复，最多 5 张，约 0.18 元/张。请确认有权使用截图中的人物及商品。':'')+(['la','h3'].includes(value('provider'))?'选择 '+value('provider').toUpperCase()+' 渠道，生成时会上传所需参考图和参考声音。':'')+($('auto').checked&&value('res')==='480p'?'每段 480P 生成后自动增强至 1080P，增强另计费。':'')+($('art').checked?'启用付费参考图，最多4张。':'')+($('auto').checked?'将调用付费分析及整片视频生成，上限 '+value('limit')+' 秒（含辅助画面）。确认按供应商计费？':'将调用付费分析模型，含商品文案核对与必要的补改。视频生成需另行确认。')))return
+ if(!value('facts')||!value('product'))return alert('请填写商品名称与实情');if(value('kind')!=='video'&&!value('text'))return alert('请填写参考内容');if(loadingLink)return;if(value('kind')==='video'&&!linked&&!$('src').files.length)return alert(value('shareText')?'请先点击「解析视频」':'请粘贴分享链接或上传参考视频');if(!hasView('photo'))return alert('请提供商品正面图');if(!confirm((value('kind')==='video'&&value('roomMode')==='frame'&&$('cleanFrames').checked?'无干净截图时将发送原帧给 Nano 3 修复，每处最多 2 张，全项目最多 5 张，约 0.18 元/张。请确认有权使用截图中的人物及商品。':'')+(['la','h3'].includes(value('provider'))?'选择 '+value('provider').toUpperCase()+' 渠道，生成时会上传所需参考图和参考声音。':'')+($('auto').checked&&value('res')==='480p'?'每段 480P 生成后自动增强至 1080P，增强另计费。':'')+($('art').checked?'启用付费参考图，最多4张。':'')+($('auto').checked?'将调用付费分析及整片视频生成，上限 '+value('limit')+' 秒（含辅助画面）。确认按供应商计费？':'将调用付费分析模型，含商品文案核对与必要的补改。视频生成需另行确认。')))return
  run(async()=>{
  if(value('kind')==='video'&&value('roomMode')==='manual'&&!chosen($('scene')))throw Error('请先上传主场景图')
  rememberFacts()
@@ -1489,7 +1489,7 @@ $('newForm').onsubmit=e=>{e.preventDefault();if(!token)return bind()
  b.productImage=await upload($('photo'))||savedViews.photo
  b.views={}
  for(const [k,key] of Object.entries(angles))if(k!=='photo'&&hasView(k))b.views[key]=await upload($(k))||savedViews[k]
- if(b.kind==='video'){b.roomMode=value('roomMode');b.cleanFrames=b.roomMode==='frame'&&$('cleanFrames').checked}
+ if(b.kind==='video'){b.roomMode=value('roomMode');b.cleanFrames=b.roomMode==='frame'&&$('cleanFrames').checked;b.retryFrame=b.cleanFrames}
  b.scene=b.roomMode==='free'?'':await upload($('scene'))
  if(b.bgm==='custom')b.track=await upload($('music'))
  b.defaultVoice=b.kind==='video'?value('defaultVoice'):'free'
