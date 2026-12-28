@@ -1,3 +1,4 @@
+import {splitGroup} from './copy-split.mjs'
 import {validate,check,conflict,viewRule} from './plan.mjs'
 import {lipFixes} from './continuity.mjs'
 import {reviewEdits,suggestEdits} from './consistency.mjs'
@@ -12,7 +13,10 @@ export function approvedCopy(p,lines,cap){
    s.text=lines[i].trim()
  })
  let offset=0
- for(const [i,g] of plan.groups.entries()){
+ const main=[],inserts=plan.groups.filter(x=>x.at!=null)
+ const max=Math.min(p.segmentMax||15,plan.layout?.max||15)
+ const sizes=(p.allowedSeconds||Array.from({length:max},(_,i)=>i+1)).filter(n=>n>=4&&n<=max).sort((a,b)=>a-b)
+ for(const g of plan.groups){
    if(g.at!=null)continue
    const extra=g.shots.map((s,j)=>{
      if(!s.text)return 0
@@ -41,19 +45,28 @@ export function approvedCopy(p,lines,cap){
      }
    }
    const need=g.seconds+Math.ceil(extra.reduce((a,b)=>a+b,0)/10)
-   const max=Math.min(p.segmentMax||15,plan.layout?.max||15)
-   const size=need===g.seconds?need:(p.allowedSeconds||[need]).find(n=>n>=need&&n<=max)
-   check(size,'第 '+(i+1)+' 段台词太长，当前模型单段最多 '+max+' 秒，请精简这段文案')
-   const delta=size-g.seconds
-   offset+=g.seconds
-   if(!delta)continue
-   for(const insert of plan.groups)if(insert.at!=null&&insert.at>=offset)insert.at+=delta
-   offset+=delta
-   extra[extra.length-1]+=delta*10-extra.reduce((a,b)=>a+b,0)
-   g.shots.forEach((s,j)=>{s.seconds+=extra[j]/10})
-   g.seconds=size
+   const size=sizes.find(n=>n>=need)
+   const original=g.seconds
+   if(size){
+     const delta=size-original
+     if(delta){
+       extra[extra.length-1]+=delta*10-extra.reduce((a,b)=>a+b,0)
+       g.shots.forEach((s,j)=>{s.seconds=+(s.seconds+extra[j]/10).toFixed(6)})
+       g.seconds=size
+     }
+     main.push(g)
+   }else{
+     main.push(...splitGroup(p,g,sizes))
+   }
+   const next=main.reduce((sum,x)=>sum+x.seconds,0)
+   for(const insert of inserts)if(insert.at>=offset+original)insert.at+=next-offset-original
+   offset=next
  }
- const result=validate(p,plan,true)
+ check(main.length+inserts.length<=24,'自动拆分后超过 24 段，请分成多个项目')
+ plan.groups=[...main,...inserts]
+ if(plan.layout)plan.layout.mainCount=main.length
+ // Only the server's own reflow may change the validated group count.
+ const result=validate({...p,plan},plan,true)
  check(Number.isInteger(cap)&&cap<=360&&(result.billable??result.duration)<=cap,'超过本次确认的计费秒数，请核对台词长度')
  return result
 }

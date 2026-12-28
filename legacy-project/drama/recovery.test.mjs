@@ -941,3 +941,25 @@ for(const auto of [false,true])test('人物选图失败后'+(auto?'已授权全�
  assert.ok(p.clips.every(x=>x.ref.prompt.includes('酒红色盘扣上衣')&&x.ref.audio[0]===voice))
  assert.deepEqual(p.plan.groups.map(g=>g.shots[0].text),lines)
 })
+
+test('第2段超过15秒，报价不改原稿，确认后自动扩容排队且不漏发续段',async t=>{
+ const lines=['甲','新年好，'.repeat(27),'丙','丁']
+ const a=setup(t,{review:async()=>({results:Array.from({length:5},(_,i)=>({segment:i+1,ok:true}))})})
+ await a.create('a','h3',{auto:false,quality:true,res:'1080p'})
+ a.restart(p=>{
+   p.adaptive=true;p.plan.layout={mainCount:4,max:15,style:'talk'}
+   p.allowedSeconds=Array.from({length:12},(_,i)=>i+4);p.segmentMax=15
+ })
+ const p=await a.state()
+ const body={id:p.id,rev:p.rev,confirmed:true,lines}
+ const quote=await a.call('quoteCopy',body)
+ assert.equal(quote.segments,5,JSON.stringify(quote))
+ assert.equal((await a.state()).clips.length,4)
+ assert.ok((await a.call('approveCopy',{...body,cap:quote.seconds-1})).error)
+ assert.ok((await a.call('approveCopy',{...body,cap:quote.seconds})).ok)
+ const ready=await a.state()
+ assert.equal(ready.phase,'分段生成',ready.error)
+ assert.equal(ready.clips.length,5)
+ assert.ok(ready.clips.every(c=>c.status==='排队'))
+ assert.equal(ready.plan.groups.flatMap(g=>g.shots).map(s=>s.text).join(''),lines.join(''))
+})

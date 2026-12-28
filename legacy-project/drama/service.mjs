@@ -392,6 +392,14 @@ export function createDrama(c){
        p.plan.warnings=p.plan.warnings.filter(s=>!s.startsWith('请核对场景库'))
    }).catch(e=>{p.error=msg(e);if(p.phase==='分析中')p.phase='分析中断'}).finally(()=>{pending.delete(p.id);stages.delete(p.id);save()}).catch(e=>console.warn('剧情计划存储失败',msg(e)))
  }
+ function installDraft(p,plan){
+   if(p.clips&&p.clips.length!==plan.groups.length){
+     check(p.clips.every(c=>c.status==='待生成'&&!c.versions.length),'已有生成素材，不能重新拆段')
+     p.clips=plan.groups.map(()=>({versions:[],selected:-1,status:'待生成'}))
+     delete p.reviewHash
+   }
+   p.plan=plan
+ }
  async function repairProduct(p){
    stage(p,'核对口播商品和使用方式')
    const {plan,changes}=await checkTransfer(p,p.plan,ops,true)
@@ -399,7 +407,7 @@ export function createDrama(c){
      p.productChanges=changes
      delete p.reviewHash
    }
-   p.plan=plan
+   installDraft(p,plan)
    p.productCheck={key:copyKey(p,plan)}
    p.plan.warnings=p.plan.warnings.filter(x=>!/^商品转移未完成|^请核对标记的衔接句|^未可靠定位商品/.test(x))
  }
@@ -1449,7 +1457,7 @@ export function createDrama(c){
     }else if(op==='quoteCopy'){
       check(p.phase==='待审稿'&&p.clips?.every(x=>x.status==='待生成'&&!x.versions.length),'项目状态已改变，请刷新')
       const plan=approvedCopy(p,b.lines,360)
-      return json({seconds:plan.billable??plan.duration,duration:plan.duration,manualKey:manualProductKey(p,plan)})
+      return json({segments:plan.groups.length,seconds:plan.billable??plan.duration,duration:plan.duration,manualKey:manualProductKey(p,plan)})
     }else if(op==='approveCopy'){
       check(b.confirmed===true&&p.quality&&p.phase==='待审稿'&&p.clips?.length&&p.clips.every(x=>x.status==='待生成'&&!x.versions.length),'请在首次生成前确认文案')
       const draft=approvedCopy(p,b.lines,b.cap)
@@ -1466,7 +1474,7 @@ export function createDrama(c){
       const priorLines=p.plan.groups.flatMap(g=>g.shots.filter(s=>s.text).map(s=>s.text))
       p.confirmedEdits=b.lines.map(s=>s.trim()).filter((s,i)=>s!==priorLines[i]||p.confirmedEdits?.includes(s))
       p.redoSeconds=p.director&&b.allowOneRedo===true&&['la','h3'].includes(p.provider)?Math.min(15,Math.max(...draft.groups.map(g=>g.seconds))):0
-      p.plan=draft;p.auto=false
+      installDraft(p,draft);p.auto=false
       if(p.kind==='video')p.autoTransfer=true
       queue(p,async()=>{
         if(manual){

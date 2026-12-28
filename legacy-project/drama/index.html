@@ -1875,6 +1875,7 @@ function approveCopy(manual=false){
    }
    const repairScenes=!!p.cleanFrames&&p.rooms?.some(r=>!r.skip&&!r.cleanup&&(!r.image||r.image!==r.audited))
    const repairs=repairScenes?'必要时修复未通过检查的场景，约 ¥0.18/张，全项目最多自动处理 5 张。':''
+   const splitNotice=quote.segments>p.plan.groups.length?'为保留全部台词，已从 '+p.plan.groups.length+' 段自动拆为 '+quote.segments+' 段。\n':''
    const price=['la','h3'].includes(p.provider)?cost(quote.seconds,p.provider,p.res):'按所选模型计费。'
    const allowOneRedo=!!(p.director&&$('allowOneRedo')?.checked)
    const missing=p.sourceCast?missingPeople():[]
@@ -1882,7 +1883,7 @@ function approveCopy(manual=false){
    if(missing.length>picks.length)body.useDescription=true
    const portrait=body.useDescription?'未选照片的角色按描述继续，不再自动补图。':''
    const extra=allowOneRedo?'允许额外生成一段，最多 15 秒。'+cost(15,p.provider,p.res)+'可能另计增强、复查费用。':''
-   if(!confirm((manual?'你已核对「'+p.product+'」的名称和用法。仅本次按当前文字跳过商品复核，不重新改写文案。\n':'')+portrait+extra+materialSummary(p.plan.groups,picks.map(x=>x.name),body.useDescription)+'成片预计 '+quote.duration+' 秒，计费生成 '+quote.seconds+' 秒。'+price+repairs+'\n将发送所需素材给所选服务商。自动修正画面并复核，检查通过后生成并交付轻剪。文字与语音核对另计，语音识别暂时异常最多补查一次。'+(p.visualCheck?'已开启付费画面抽检，失败最多补查一次。':'')+'确认提交？'))throw Error('已取消，文案修改已保留')
+   if(!confirm(splitNotice+(manual?'你已核对「'+p.product+'」的名称和用法。仅本次按当前文字跳过商品复核，不重新改写文案。\n':'')+portrait+extra+materialSummary(p.plan.groups,picks.map(x=>x.name),body.useDescription)+'成片预计 '+quote.duration+' 秒，计费生成 '+quote.seconds+' 秒。'+price+repairs+'\n将发送所需素材给所选服务商。自动修正画面并复核，检查通过后生成并交付轻剪。文字与语音核对另计，语音识别暂时异常最多补查一次。'+(p.visualCheck?'已开启付费画面抽检，失败最多补查一次。':'')+'确认提交？'))throw Error('已取消，文案修改已保留')
    if(picks.length){
      body.portraits=[]
      for(const {name,el} of picks)body.portraits.push({name,image:await upload(el)})
