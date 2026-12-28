@@ -251,3 +251,45 @@ test('商品误报可人工放行，取消费用确认时不生成',async()=>{
  assert.equal(submitted.manualProduct,true)
  assert.equal(submitted.lines[0],'我确认的台词')
 })
+
+test('人物框选只输出选区，不打码、不提前上传、不清空文案',async()=>{
+ const events=[],calls=[],draws=[]
+ const pen={drawImage(){},fillRect(){},strokeRect(){}}
+ const canvas={getContext:()=>pen,setPointerCapture(){},getBoundingClientRect:()=>({left:0,top:0,width:200,height:300})}
+ const nodes={frameCanvas:canvas,frameHelp:{textContent:'场景'},quickPortrait0:{isConnected:true,dispatchEvent:e=>events.push(e.type)},
+   frameChoices:{replaceChildren(){},append(){}},grabDialog:{showModal(){},close(){this.onclose()}}}
+ const crop={getContext:()=>({drawImage:(...args)=>draws.push(args.slice(1))}),toBlob:cb=>cb(new Blob(['jpeg']))}
+ const ctx={$:id=>nodes[id]??={},missingPeople:()=>['主讲人'],p:{id:'p',rev:2,duration:6,plan:{groups:[{shots:[{speaker:'主讲人',lines:[0]}]}]},rows:[{start:0,end:2}]},
+   sending:false,dirty:true,File,Event,DataTransfer:class{files=[];items={add:f=>this.files.push(f)}},
+   document:{createElement:tag=>tag==='canvas'?crop:{}},api:async(op,b)=>{calls.push(op);return {}},
+   createImageBitmap:async()=>({width:400,height:600,close(){}})}
+ vm.runInNewContext(section('let grab,serial=','function roomLibrary('),ctx)
+ ctx.openPortrait(0)
+ await new Promise(r=>setImmediate(r))
+ assert.equal(nodes.useFrame.disabled,true)
+ canvas.onpointerdown({isPrimary:true,button:0,clientX:130,clientY:170})
+ canvas.onpointerup({isPrimary:true,clientX:30,clientY:20})
+ assert.equal(nodes.useFrame.disabled,false)
+ nodes.useFrame.onclick()
+ assert.deepEqual(draws,[[60,40,200,300,0,0,200,300]])
+ assert.deepEqual(events,['change','input'])
+ assert.deepEqual(calls,['still'])
+ assert.equal(nodes.quickPortrait0.files[0].type,'image/jpeg')
+ assert.equal(ctx.dirty,true)
+})
+
+test('审稿缺图时随费用确认提交描述模式，已选图片优先',async()=>{
+ const nodes={advancedReview:{dataset:{}},copyDesk:{querySelectorAll:()=>[]},quickPortrait0:{files:[]}}
+ const ctx={$:id=>nodes[id],p:{id:'p',rev:3,sourceCast:true,provider:'h3',plan:{groups:[]}},sending:false,
+   missingPeople:()=>['主讲人'],chosen:el=>el.files[0],upload:async()=> 'actor.jpg',
+   cost:()=>'',materialSummary:()=>'',confirm:()=>true}
+ ctx.api=async(op,b)=>{if(op==='approveCopy')ctx.body=b;return {duration:10,seconds:10}}
+ ctx.run=fn=>ctx.pending=fn()
+ vm.runInNewContext(section('function approveCopy(', 'function draw(poll'),ctx)
+ ctx.approveCopy();await ctx.pending
+ assert.equal(ctx.body.useDescription,true)
+ nodes.quickPortrait0.files.push({})
+ ctx.approveCopy();await ctx.pending
+ assert.ok(!ctx.body.useDescription)
+ assert.equal(ctx.body.portraits[0].image,'actor.jpg')
+})

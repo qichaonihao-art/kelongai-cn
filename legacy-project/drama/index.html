@@ -320,7 +320,7 @@ dialog.ledger{width:min(96vw,1040px);max-height:88dvh;padding:clamp(14px,3vw,28p
 <div class=row id=frameChoices></div>
 <div class=row><label for=frameAt>原片秒数</label><input id=frameAt type=number min=0 step=0.01><button onclick="loadStill($('frameAt').valueAsNumber)">查看此帧</button></div>
 <p id=frameNote role=status></p><canvas hidden id=frameCanvas></canvas>
-<p>请检查人脸、旧商品及字幕。应用后，使用这个场景的所有分段都会引用这张图。</p>
+<p id=frameHelp>请检查人脸、旧商品及字幕。应用后，使用这个场景的所有分段都会引用这张图。</p>
 <div class=row><button id=undoBox>撤销打码</button><button class=blue id=useFrame>使用当前截图</button></div></dialog>
 <dialog id=replaceRoom><div class=dialogTop><h3>替换场景图</h3><button onclick="$('replaceRoom').close()">关闭</button></div><input type=file id=roomFile accept=".jpg,.jpeg,.png,.webp"><button class=blue onclick="applyRoom()">应用到该场景</button></dialog>
 <dialog id=factsDialog aria-labelledby=factsTitle><div class=dialogTop><h3 id=factsTitle>商品实情历史</h3><button type=button onclick="$('factsDialog').close()">关闭</button></div>
@@ -694,9 +694,10 @@ function journey(item){
  for(const step of steps){
    const open=step.end==null
    const waiting=/^等待|暂停/.test(step.label)
-   const state=step.failed?'stop':open?(waiting?'wait':'now'):'ok'
+   const unselected=step.unsuccessful||(!open&&item.portraitIssue&&/^从原片(选取人物造型|补选主讲人出镜画面)/.test(step.label))
+   const state=step.failed||unselected?'stop':open?(waiting?'wait':'now'):'ok'
    const duration=open?'<time data-start-ms="'+Number(step.start)+'"></time>':elapsed(step.end-step.start)
-   html+='<li class="'+state+'"><b>'+({stop:'! 中断',wait:'当前',now:'进行中',ok:'✓ 已完成'})[state]+'</b> '+esc(step.label)+'<small>'+stamp(step.start)+(open?' 起':' – '+stamp(step.end))+' · '+duration+'</small></li>'
+   html+='<li class="'+state+'"><b>'+({stop:unselected?'! 未选到人物照':'! 中断',wait:'当前',now:'进行中',ok:'✓ 已完成'})[state]+'</b> '+esc(step.label)+'<small>'+stamp(step.start)+(open?' 起':' – '+stamp(step.end))+' · '+duration+'</small></li>'
  }
  if(!steps.length&&!final)html+='<li class="now">当前 · '+esc(item.currentStep||item.stage||item.phase)+'</li>'
  if(final)html+='<li class="ok">✓ 已交付'+(end!=null?'<small>'+stamp(end)+'</small>':'')+'</li>'
@@ -825,7 +826,9 @@ function statusFor(item){
  })
  const waiting=clips.filter(x=>x.status==='排队').length
  let text=item.stage||item.phase,info='',tone='running'
- if(item.error||/中断|失败|暂停/.test(item.phase)||issues.length){
+ if(!item.working&&item.phase==='待审稿'&&item.portraitIssue&&!item.productCheck?.failed){
+   text='待确认文案';info='未选到人物照，可手动截图或按描述继续';tone='review'
+ }else if(item.error||/中断|失败|暂停/.test(item.phase)||issues.length){
   text=issues[0]||item.phase;info=issues.slice(1,3).join(' · ')||'请查看下方提示';tone='attention'
  }else if(active.length||waiting){
   text=active.slice(0,2).join(' · ')||'等待生成'
@@ -978,6 +981,13 @@ function paintFrame(){
  if(!grab?.bitmap)return
  pen.drawImage(grab.bitmap,0,0)
  for(const [x,y,w,h] of grab.boxes){
+   if(grab.target){
+     pen.fillStyle='rgba(5,22,47,.55)'
+     pen.fillRect(0,0,screenShot.width,screenShot.height)
+     pen.drawImage(grab.bitmap,x,y,w,h,x,y,w,h)
+     pen.strokeStyle='#00eaff';pen.lineWidth=3;pen.strokeRect(x,y,w,h)
+     continue
+   }
    const tile=document.createElement('canvas')
    tile.width=Math.max(1,Math.floor(w/22));tile.height=Math.max(1,Math.floor(h/22))
    tile.getContext('2d').drawImage(grab.bitmap,x,y,w,h,0,0,tile.width,tile.height)
@@ -985,6 +995,7 @@ function paintFrame(){
    pen.drawImage(tile,x,y,w,h)
  }
  $('undoBox').disabled=!grab.boxes.length
+ if(grab.target)$('useFrame').disabled=!grab.boxes.length
 }
 function point(e){
  const r=screenShot.getBoundingClientRect()
@@ -1006,13 +1017,40 @@ screenShot.onpointermove=e=>{
 screenShot.onpointerup=e=>{
  if(!grab?.origin||!e.isPrimary)return
  const box=region(e);grab.origin=null
- if(box[2]>3&&box[3]>3)grab.boxes.push(box)
+ if(grab.target){
+   if(box[2]>=64&&box[3]>=64)grab.boxes=[box]
+   else $('frameNote').textContent='选区太小，请拖框选中完整头发、脸和双肩。'
+ }else if(box[2]>3&&box[3]>3)grab.boxes.push(box)
  paintFrame()
 }
 screenShot.onpointercancel=()=>{if(grab){grab.origin=null;paintFrame()}}
 $('undoBox').onclick=()=>{grab.boxes.pop();paintFrame()}
 $('grabDialog').onclose=()=>{serial++;grab?.bitmap?.close();grab=null;screenShot.width=1}
+const sceneHelp=$('frameHelp').textContent
+function openPortrait(i){
+ const name=missingPeople()[i],target=$('quickPortrait'+i)
+ if(!name||!target||sending||p.working)return
+ const spans=p.plan.groups.flatMap(g=>g.shots).filter(s=>s.speaker===name&&!s.offscreen)
+   .flatMap(s=>s.lines||[]).map(n=>p.rows[n]).filter(r=>r&&Number.isFinite(r.start)&&Number.isFinite(r.end))
+ const times=[...new Set([...spans.map(r=>(r.start+r.end)/2),...[.08,.25,.5,.75,.9].map(k=>k*p.duration)]
+   .map(t=>Number(t.toFixed(2))).filter(t=>t>=0&&t<p.duration))]
+ grab={id:p.id,rev:p.rev,target,boxes:[]}
+ $('grabTitle').textContent='从原片截取「'+name+'」人物照'
+ $('frameHelp').textContent='拖框保留头发、脸和双肩，避开字幕、商品和其他人。只用框内画面，确认生成时才上传。'
+ $('undoBox').textContent='重选范围'
+ $('useFrame').textContent='使用框内人物照'
+ $('frameChoices').replaceChildren()
+ const choices=times.length>8?Array.from({length:8},(_,j)=>times[Math.round(j*(times.length-1)/7)]):times
+ for(const t of choices.sort((a,b)=>a-b)){
+   const b=document.createElement('button');b.textContent=t+' 秒';b.onclick=()=>loadStill(t);$('frameChoices').append(b)
+ }
+ $('grabDialog').showModal()
+ loadStill(times[0]??0)
+}
 function openGrab(i){
+ $('frameHelp').textContent=sceneHelp
+ $('undoBox').textContent='撤销打码'
+ $('useFrame').textContent='使用当前截图'
  if(dirty)return alert('请先保存分镜修改')
  const room=p.rooms[i]
  grab={id:p.id,rev:p.rev,roomIndex:i,boxes:[]}
@@ -1026,7 +1064,7 @@ function openGrab(i){
 }
 async function loadStill(time){
  if(!Number.isFinite(time)||time<0||time>=p.duration)return $('frameNote').textContent='请输入 0 至 '+p.duration+' 秒以内的时间'
- if(grab.boxes.length&&!confirm('更换时间将清除当前打码，继续吗？'))return
+ if(grab.boxes.length&&!confirm('更换时间将清除当前框选，继续吗？'))return
  const seq=++serial
  $('frameAt').value=time
  $('frameNote').textContent='正在读取原片…'
@@ -1038,12 +1076,32 @@ async function loadStill(time){
    if(seq!==serial){bitmap.close();return}
    Object.assign(grab,{bitmap,blob,time})
    screenShot.width=bitmap.width;screenShot.height=bitmap.height;screenShot.hidden=false
-   paintFrame();$('useFrame').disabled=false
-   $('frameNote').textContent='当前画面 '+time+' 秒。拖框打码，可多次框选。'
+   paintFrame();$('useFrame').disabled=!!grab.target
+   $('frameNote').textContent='当前画面 '+time+' 秒。'+(grab.target?'请拖框选取人物。':'拖框打码，可多次框选。')
  }catch(e){if(seq===serial)$('frameNote').textContent=e.message}
 }
 $('useFrame').onclick=()=>{
  const {id,rev,roomIndex,time,boxes,blob}=grab
+ if(grab.target){
+   if(!boxes.length||!grab.bitmap)return
+   const {target,bitmap}=grab
+   const [x,y,w,h]=boxes[0],crop=document.createElement('canvas')
+   crop.width=w;crop.height=h
+   crop.getContext('2d').drawImage(bitmap,x,y,w,h,0,0,w,h)
+   const seq=++serial
+   $('useFrame').disabled=true
+   crop.toBlob(data=>{
+     if(seq!==serial||!target.isConnected||id!==p.id||rev!==p.rev)return
+     if(!data){$('frameNote').textContent='裁剪失败，请重选';$('useFrame').disabled=false;return}
+     const transfer=new DataTransfer()
+     transfer.items.add(new File([data],'主讲人-'+time+'秒.jpg',{type:'image/jpeg'}))
+     target.files=transfer.files
+     target.dispatchEvent(new Event('change',{bubbles:true}))
+     target.dispatchEvent(new Event('input',{bubbles:true}))
+     $('grabDialog').close()
+   },'image/jpeg',.95)
+   return
+ }
  const masked=boxes.length>0
  paintFrame()
  const encoded=masked?new Promise(resolve=>screenShot.toBlob(resolve,'image/jpeg',.95)):Promise.resolve(blob)
@@ -1389,7 +1447,7 @@ function voiceFields(){
  if(video)$('art').checked=value('lookMode')==='draw'
  else if($('art').dataset?.video==='1')$('art').checked=false
  if($('art').dataset)$('art').dataset.video=video?'1':'0'
- $('lookHint').textContent=source?'从原片自动选取清晰人物照，跨段固定使用。无法确认时再补照片。':value('lookMode')==='draw'?'按分镜重新设计，最多 3 张，另计费。':'手动指定外形，音色可单独设置。'
+ $('lookHint').textContent=source?'从原片自动选取清晰人物照，跨段固定使用。选图失败时可手动截图，或按人物描述继续，跨段长相可能变化。':value('lookMode')==='draw'?'按分镜重新设计，最多 3 张，另计费。':'手动指定外形，音色可单独设置。'
  $('soloBox').hidden=!video||cards.length>1
  if($('soloBox').hidden)$('soloTalk').checked=false
  $('defaultBox').hidden=!video||!!cards.length
@@ -1479,7 +1537,7 @@ function addActor(saved){
 $('newForm').onsubmit=e=>{e.preventDefault();if(!token)return bind()
  const picked=value('actors')
  if(picked!==''&&!Array.from($('cast').children).some(card=>card.actor?.image===actors[picked]?.image))return alert('人物库选中了演员，但尚未加入项目。请点「＋ 添加演员」，或改回「上传新演员」取消选择。')
- if(!value('facts')||!value('product'))return alert('请填写商品名称与实情');if(value('kind')!=='video'&&!value('text'))return alert('请填写参考内容');if(loadingLink)return;if(value('kind')==='video'&&!linked&&!$('src').files.length)return alert(value('shareText')?'请先点击「解析视频」':'请粘贴分享链接或上传参考视频');if(!hasView('photo'))return alert('请提供商品正面图');if(!confirm((value('kind')==='video'&&value('roomMode')==='frame'&&$('cleanFrames').checked?'无干净截图时将发送原帧给 Nano 3 修复，每处最多 2 张，全项目最多 5 张，约 0.18 元/张。请确认有权使用截图中的人物及商品。':'')+(['la','h3'].includes(value('provider'))?'选择 '+value('provider').toUpperCase()+' 渠道，生成时会上传所需参考图和参考声音。':'')+($('auto').checked&&value('res')==='480p'?'每段 480P 生成后自动增强至 1080P，增强另计费。':'')+($('art').checked?'启用付费参考图，最多4张。':'')+($('auto').checked?'将调用付费分析及整片视频生成，上限 '+value('limit')+' 秒（含辅助画面）。确认按供应商计费？':'将调用付费分析模型，含商品文案核对与必要的补改。视频生成需另行确认。')))return
+ if(!value('facts')||!value('product'))return alert('请填写商品名称与实情');if(value('kind')!=='video'&&!value('text'))return alert('请填写参考内容');if(loadingLink)return;if(value('kind')==='video'&&!linked&&!$('src').files.length)return alert(value('shareText')?'请先点击「解析视频」':'请粘贴分享链接或上传参考视频');if(!hasView('photo'))return alert('请提供商品正面图');if(!confirm(($('auto').checked&&value('kind')==='video'&&value('lookMode')==='source'?'未选到人物照时将按描述继续，跨段长相可能变化。':'')+(value('kind')==='video'&&value('roomMode')==='frame'&&$('cleanFrames').checked?'无干净截图时将发送原帧给 Nano 3 修复，每处最多 2 张，全项目最多 5 张，约 0.18 元/张。请确认有权使用截图中的人物及商品。':'')+(['la','h3'].includes(value('provider'))?'选择 '+value('provider').toUpperCase()+' 渠道，生成时会上传所需参考图和参考声音。':'')+($('auto').checked&&value('res')==='480p'?'每段 480P 生成后自动增强至 1080P，增强另计费。':'')+($('art').checked?'启用付费参考图，最多4张。':'')+($('auto').checked?'将调用付费分析及整片视频生成，上限 '+value('limit')+' 秒（含辅助画面）。确认按供应商计费？':'将调用付费分析模型，含商品文案核对与必要的补改。视频生成需另行确认。')))return
  run(async()=>{
  if(value('kind')==='video'&&value('roomMode')==='manual'&&!chosen($('scene')))throw Error('请先上传主场景图')
  rememberFacts()
@@ -1500,6 +1558,7 @@ $('newForm').onsubmit=e=>{e.preventDefault();if(!token)return bind()
  b.smartTransfer=b.kind==='video'&&$('smartCopy').checked
  b.sourceCast=b.kind==='video'&&value('lookMode')==='source'
  b.portraitConsent=b.sourceCast&&b.voiceConsent
+ b.useDescription=b.sourceCast&&b.auto
  for(const el of $('cast').children){
    const mode=el.querySelector('select').value
    b.actors.push({name:el.querySelector('input').value.trim(),image:el.actor?.image||await upload(el.querySelector('.look')),
@@ -1659,7 +1718,7 @@ function guideSummary(){
  '<details id=originalScript><summary>查看原句、替换内容与学习资料</summary>'+rows+samples+'<p>'+esc(learned?.teamWriting?.join(' / '))+'</p></details></section>'
 }
 function reviewPhotos(){
- const missing=missingPeople(),editable=p.phase==='待审稿'&&p.clips.every(x=>x.status==='待生成'&&!x.versions.length)
+ const missing=missingPeople().filter(n=>!p.descriptionRoles?.includes(n)),editable=p.phase==='待审稿'&&p.clips.every(x=>x.status==='待生成'&&!x.versions.length)
  const summary=missing.length?'<p class=warn>未绑定人物照 · '+esc(missing.join('、'))+'。音色不等于人物照片，跨段长相可能变化。</p>':''
  if(!editable)return summary
  const field=(id,name)=>'<div><label for="'+id+'">'+esc(name)+'</label><input type=file id="'+id+'" accept=".jpg,.jpeg,.png,.webp"></div>'
@@ -1680,7 +1739,7 @@ async function selectedPhotos(){
  }
  if(actors.length||Object.keys(views).length)return {actors,views}
 }
-function materialSummary(groups,added=[]){
+function materialSummary(groups,added=[],described=false){
  const names=[...new Set(groups.flatMap(g=>g.shots.filter(s=>s.text).map(s=>s.speaker)))]
  const voices=names.map(name=>{
    const a=p.bindings?.find(b=>b.name===name)||p.actors.find(a=>a.name===name)
@@ -1688,8 +1747,8 @@ function materialSummary(groups,added=[]){
    return name+' · '+(n>=0?'原片声音 '+(n+1):a?.voice?'上传音频':a?.mode==='pending'?'未确认':'自由生成')
  })
  const scenes=[...new Set(groups.map(g=>p.rooms?.find(r=>r.id===g.room)).filter(Boolean).map(r=>r.name+(r.image?'（有图）':'（仅描述）')))]
- const missing=missingPeople().filter(n=>!added.includes(n))
- return [missing.length?'⚠ '+missing.join('、')+'没有固定人物照片，建议取消并补图。':'',
+ const missing=missingPeople().filter(n=>!added.includes(n)&&!(p.phase!=='待审稿'&&p.descriptionRoles?.includes(n)))
+ return [missing.length?'⚠ '+missing.join('、')+(described?'按人物描述生成，跨段长相可能变化。':'没有固定人物照片，建议取消并补图。'):'',
  '商品图　'+['正面',p.views?.side&&'侧面',p.views?.back&&'背面',p.views?.detail&&'细节'].filter(Boolean).join('、'),
  '人物照　'+(p.actors.map(a=>a.name).concat(added).join('、')||'未绑定'),
  '声音　'+(voices.join('，')||'无台词'),'场景　'+(scenes.join('、')||(p.scene?'固定场景图':'按描述拍摄'))].filter(Boolean).join('\n')+'\n\n'
@@ -1764,7 +1823,7 @@ function save(merge=null){
 }
 function play(id,el){inspectMedia({...remote(id),fast:true},/\.(wav|mp3|m4a)$/.test(id)?'audio':'video',el?.textContent?.trim()||'媒体预览')}
 function retryPortrait(){
- if(dirty)return alert('文案有修改，请直接确认文案，系统会自动补选人物图。')
+ if(dirty)return alert('文案有修改，请直接确认文案，或手动截图。重新自动选图前请先保存修改。')
  if(confirm('从原片补选人物图，可能产生视觉分析费。不会生成视频或重新绘制人物。'))send('retryPortrait',{confirmed:true})
 }
 function repairProduct(){
@@ -1776,12 +1835,14 @@ function copyDesk(){
  const notes=currentWarnings().filter(x=>/商品寓意|原话|衔接句|漏词|丁未羊年/.test(x))
  return '<div id=copyDesk><h3>确认全片文案</h3><p>'+esc(p.provider.toUpperCase())+' · '+esc(p.res)+' · '+p.plan.duration+' 秒　改完台词直接确认。画面、口型和时长会随文案核对，检查通过后自动交付轻剪。</p>'+
  (p.kind==='video'?'<p>目标商品　<strong>'+esc(p.product)+'</strong>　<button onclick="repairProduct()">重新转移商品文案</button></p>':'')+
- (p.sourceCast&&missingPeople().length?'<div class=warn>'+esc(p.portraitIssue||'原片人物照待补选')+' <button onclick="retryPortrait()">从原片补选人物</button><p>也可以直接选历史照片或上传人物照，再点下方生成按钮。保留已选音色，不需要另存分镜。</p>'+missingPeople().map((name,i)=>'<label>'+esc(name)+'<input type=file id=quickPortrait'+i+' accept=".jpg,.jpeg,.png,.webp"></label>').join('')+'</div>':'')+
+ (p.sourceCast&&missingPeople().length?'<div class=strategy><strong>主讲人形象 · 可选</strong><p>'+esc(p.portraitIssue||'暂无固定人物图')+'。不选照片也能继续，系统沿用人物描述和已选音色，跨段长相可能变化。</p>'+
+   missingPeople().map((name,i)=>'<div><label for=quickPortrait'+i+'>'+esc(name)+'</label> <button onclick="openPortrait('+i+')">从原片手动截图</button><input type=file id=quickPortrait'+i+' accept=".jpg,.jpeg,.png,.webp"></div>').join('')+
+   '<button onclick="retryPortrait()">重新自动选图（另计费）</button><small>确认生成时使用已选照片，不会再次自动选图。</small></div>':'')+
  (p.productCheck?.failed?'<div class=warn>'+esc((p.productCheck.reason||(p.error?.includes('商品文案未通过核对')?p.error:'商品文案尚未通过核对。')).replace('请点「重新转移商品文案」。',''))+'<p>如果下方文案已正确，可保留当前文字，仅跳过商品复核。提交前仍会显示费用。</p><button class=blue onclick="approveCopy(true)">我已核对，按当前文案生成</button></div>':p.smartTransfer&&!p.productCheck&&!p.plan.patches?.length?'<p class=warn>商品转移尚未核实，请确认商品名称与用法。</p>':'')+
  (p.productChanges?.length?'<details><summary>已修正 '+p.productChanges.length+' 处商品文案，查看对照</summary>'+p.productChanges.map(x=>'<p>'+esc(x.before)+' → '+esc(x.after)+'</p>').join('')+'</details>':'')+
  (notes.length?'<p class=warn>'+esc(notes.join(' / '))+'</p>':'')+rows.join('')+
  (p.director&&['la','h3'].includes(p.provider)&&!p.redoUsed?'<label><input type=checkbox id=allowOneRedo>两次画面检查确认同类问题时，允许自动重做一段（最多 15 秒，另计费，保留原版）</label>':'')+
- '<button class=blue onclick="approveCopy()">确认文案并生成整片</button><p>提交前显示预计费用。未授权不会自动重做收费视频。</p></div>'
+ '<button class=blue onclick="approveCopy()">确认文案并生成整片</button>'+(p.sourceCast&&missingPeople().length?'<small>可不选人物照，直接按描述继续生成。</small>':'')+'<p>提交前显示预计费用。未授权不会自动重做收费视频。</p></div>'
 }
 // Both views share the original input nodes, including draft recovery and undo.
 function switchReview(){
@@ -1817,9 +1878,10 @@ function approveCopy(manual=false){
    const allowOneRedo=!!(p.director&&$('allowOneRedo')?.checked)
    const missing=p.sourceCast?missingPeople():[]
    const picks=missing.map((name,i)=>({name,el:$('quickPortrait'+i)})).filter(x=>x.el&&chosen(x.el))
-   const portrait=missing.length>picks.length?'缺少人物图时从原片补选，可能产生视觉分析费。':''
+   if(missing.length>picks.length)body.useDescription=true
+   const portrait=body.useDescription?'未选照片的角色按描述继续，不再自动补图。':''
    const extra=allowOneRedo?'允许额外生成一段，最多 15 秒。'+cost(15,p.provider,p.res)+'可能另计增强、复查费用。':''
-   if(!confirm((manual?'你已核对「'+p.product+'」的名称和用法。仅本次按当前文字跳过商品复核，不重新改写文案。\n':'')+portrait+extra+materialSummary(p.plan.groups,picks.map(x=>x.name))+'成片预计 '+quote.duration+' 秒，计费生成 '+quote.seconds+' 秒。'+price+repairs+'\n将发送所需素材给所选服务商。自动修正画面并复核，检查通过后生成并交付轻剪。文字与语音核对另计，语音识别暂时异常最多补查一次。'+(p.visualCheck?'已开启付费画面抽检，失败最多补查一次。':'')+'确认提交？'))throw Error('已取消，文案修改已保留')
+   if(!confirm((manual?'你已核对「'+p.product+'」的名称和用法。仅本次按当前文字跳过商品复核，不重新改写文案。\n':'')+portrait+extra+materialSummary(p.plan.groups,picks.map(x=>x.name),body.useDescription)+'成片预计 '+quote.duration+' 秒，计费生成 '+quote.seconds+' 秒。'+price+repairs+'\n将发送所需素材给所选服务商。自动修正画面并复核，检查通过后生成并交付轻剪。文字与语音核对另计，语音识别暂时异常最多补查一次。'+(p.visualCheck?'已开启付费画面抽检，失败最多补查一次。':'')+'确认提交？'))throw Error('已取消，文案修改已保留')
    if(picks.length){
      body.portraits=[]
      for(const {name,el} of picks)body.portraits.push({name,image:await upload(el)})
@@ -1838,7 +1900,7 @@ function draw(poll=false){
  gallery(p);statusFor(p);if(!p){release($('detail'));return}
  $('linkPreview').querySelector('video')?.pause()
  const clean=p.clips?.every(x=>x.status==='待生成')
- let html='<section><h3>'+esc(p.product)+'<time>'+new Date(p.created).toLocaleString()+'</time></h3><p>'+esc(p.tip)+'</p><div class=warn>'+esc(p.phase==='待审稿'&&p.productCheck?.failed&&p.error?.includes('商品文案未通过核对')?'':p.error)+'</div>'
+ let html='<section><h3>'+esc(p.product)+'<time>'+new Date(p.created).toLocaleString()+'</time></h3><p>'+esc(p.tip)+'</p><div class=warn>'+esc(p.phase==='待审稿'&&(p.productCheck?.failed&&p.error?.includes('商品文案未通过核对')||p.portraitIssue&&p.error?.includes(p.portraitIssue))?'':p.error)+'</div>'
  if(p.kind==='video'&&p.plan){
    const styles=[...new Set((p.effects||[]).map(e=>e.style))]
    html+='<p>原片装饰 · '+esc(p.keepEffects?(p.effectError||styles.join('、')||'未发现可保留的无字装饰'):'干净画面')+'　原片字幕不沿用</p>'
@@ -1855,6 +1917,7 @@ function draw(poll=false){
  if(p.phase==='已暂停')html+='<p class=warn>后续提交已暂停。已受理的任务继续查询，请核对异常分段后手动继续。</p>'
  if(!p.working&&p.phase==='分段生成'&&p.clips.length&&p.clips.every(x=>x.status==='已完成'&&!needsReview(x)))html+='<div class=actions>'+btn('交付轻剪',"send('deliver')")+'<small>使用现有分段，无需重新生成。</small></div>'
  if(p.phase==='等待轻剪')html+='<p>请在已绑定的电脑打开轻剪的「剧情剪辑」，等待接单。</p>'
+ if(p.descriptionRoles?.length&&p.phase!=='待审稿')html+='<p>按人物描述生成 · '+esc(p.descriptionRoles.join('、'))+'，保留角色音色设置。</p>'
  if(p.phase==='合成中')html+='<p>轻剪正在本机下载并合成视频。</p>'
  if(p.phase==='已交付')html+='<p>已保存至本机。在轻剪的「剧情剪辑」中点击「打开成片目录」。</p>'
 

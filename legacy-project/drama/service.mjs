@@ -409,6 +409,10 @@ export function createDrama(c){
    if(p.portraitIssue)p.plan.warnings=p.plan.warnings.filter(x=>x!==p.portraitIssue)
    delete p.portraitIssue
    if(!missing.length)return
+   const markFailure=()=>{
+     const step=p.timing?.steps.at(-1)
+     if(step&&!step.end&&step.label===stages.get(p.id))step.unsuccessful=true
+   }
    stage(p,retry?'从原片补选主讲人出镜画面':'从原片选取人物造型')
    const problems=[]
    for(const name of missing){
@@ -428,7 +432,10 @@ export function createDrama(c){
      for(let i=0;!image&&i<choices.length&&i<2;i++){
        const candidate=choices[i]
        const compact=errors.length>0
-       if(compact)stage(p,'缩小候选图重试人物识别 · '+name)
+       if(compact){
+         markFailure()
+         stage(p,'缩小候选图重试人物识别 · '+name)
+       }
        try{
          image=await ops.portrait(p,{...candidate,compact,times:compact?candidate.times.slice(0,2):candidate.times})
        }catch(e){
@@ -446,8 +453,14 @@ export function createDrama(c){
      const why=!choices.length?'没有可靠的出镜时间或角色对应关系':errors.length?[...new Set(errors)].join('、'):'未选到清晰无遮挡的正脸'
      problems.push('「'+name+'」'+why)
    }
-   if(problems.length)p.portraitIssue=problems.join('；')
+   if(problems.length){markFailure();p.portraitIssue=problems.join('；')}
    else p.plan.warnings=p.plan.warnings.filter(x=>!x.startsWith('没有固定演员')&&!x.startsWith('未找到足够清晰的原片人物照')&&!names.some(n=>x===n+'尚未绑定演员照片'||x.startsWith('「'+n+'」')))
+ }
+ function setPortraitFallback(p,names){
+   p.descriptionRoles=names
+   const issue=p.portraitIssue
+   delete p.portraitIssue
+   p.plan.warnings=p.plan.warnings.filter(x=>x!==issue&&!x.startsWith('没有固定演员')&&!x.startsWith('未找到足够清晰的原片人物照')&&!names.some(n=>x===n+'尚未绑定演员照片'))
  }
  function launch(p){
    p.timing??={steps:[],partial:true}
@@ -584,6 +597,9 @@ export function createDrama(c){
      }
      p.clips=p.plan.groups.map(()=>({versions:[],selected:-1,status:'待生成'}))
      p.phase='待审稿'
+     if(p.auto&&p.autoDescription&&p.sourceCast&&p.portraitIssue){
+       setPortraitFallback(p,speaking(p.plan).filter(n=>n!=='旁白'&&!p.actors.some(a=>a.name===n&&a.image)))
+     }
      if(p.auto&&(p.plan.billable??p.plan.duration)>p.limit)p.plan.warnings.push('超过自动生成秒数上限，请审稿')
      if(p.auto&&!p.plan.warnings.length){
        if(p.quality){
@@ -625,7 +641,7 @@ export function createDrama(c){
      const names=new Set(p.plan.groups.flatMap(g=>g.shots.filter(s=>s.text).map(s=>s.speaker)))
      for(const b of p.bindings||[])if(names.has(b.name))check(b.mode!=='pending','请先为'+b.name+'确认音色')
    }
-   if(p.sourceCast)for(const name of speaking(p.plan))check(name==='旁白'||p.actors.some(a=>a.name===name&&a.image),'请先从原片补选「'+name+'」人物照')
+   if(p.sourceCast)for(const name of speaking(p.plan))check(name==='旁白'||p.descriptionRoles?.includes(name)||p.actors.some(a=>a.name===name&&a.image),'请先从原片补选「'+name+'」人物照')
    if(needsProductCheck(p))check(p.productCheck?.key===copyKey(p,p.plan),'商品文案尚未核对，请重新转移商品文案')
    const refs=indices.map(i=>prepare(p,p.plan.groups[i]))
    if(correction)refs[0].prompt+='\n本次修正：'+correction
@@ -1191,6 +1207,7 @@ export function createDrama(c){
       if(p.speechFlow&&(b.smartTransfer===true||b.sourceCast===true)){
         p.smartTransfer=b.smartTransfer===true
         p.sourceCast=b.sourceCast===true&&!actors.length&&!b.art
+        p.autoDescription=p.sourceCast&&b.auto===true&&b.useDescription===true
         if(p.sourceCast)check(b.portraitConsent===true,'请确认原片人物形象可用于本次生成')
       }
       if(p.speechFlow&&b.soloTalk===true){
@@ -1281,7 +1298,7 @@ export function createDrama(c){
       save();throw Error('已找到原任务，正在查询，请刷新')
     }
     if(op==='still'){
-      check(p.kind==='video'&&p.source&&p.rooms&&p.phase==='待审稿'&&p.clips.every(c=>c.status==='待生成'),'请在生成视频前选择原片截图')
+      check(p.kind==='video'&&p.source&&(p.rooms||p.sourceCast)&&p.phase==='待审稿'&&p.clips.every(c=>c.status==='待生成'),'请在生成视频前选择原片截图')
       check(Number.isFinite(b.time)&&b.time>=0&&b.time<p.duration,'截图时间超出原片')
       check(!taking.has(owner)&&taking.size<2,'正在截图，请稍后再试')
       taking.add(owner)
@@ -1373,7 +1390,13 @@ export function createDrama(c){
         p.speakerUndo={speakers:p.plan.groups.map(g=>g.shots.map(({speaker,offscreen})=>({speaker,offscreen}))),bindings:p.bindings,solo:p.solo,review:p.speakerReview}
         p.solo=merge.solo;p.bindings=scope.bindings;delete p.speakerReview;p.auto=false
       }
-      if(b.photos){p.views=staged.views;p.actors=staged.actors;p.auto=false}
+      if(b.photos){
+        p.views=staged.views;p.actors=staged.actors;p.auto=false
+        if(p.sourceCast&&speaking(draft).every(n=>n==='旁白'||p.actors.some(a=>a.name===n&&a.image))){
+          setPortraitFallback(p,[])
+          if(p.error?.includes('人物照')||p.error?.includes('原片取帧'))p.error=''
+        }
+      }
       if(bindings)p.bindings=bindings
       p.plan=draft;p.reviewHash=hash
     }else if(op==='retryPortrait'){
@@ -1401,6 +1424,7 @@ export function createDrama(c){
         check(p.sourceCast&&Array.isArray(photos)&&photos.length>0&&photos.length<=3&&new Set(photos.map(a=>a.name)).size===photos.length&&photos.every(a=>!p.actors.some(old=>old.name===a.name&&old.image)),'只能补选缺失的人物照')
       }
       const staged=photos?withPhotos(p,{actors:photos},owns):p
+      const missing=p.sourceCast?speaking(draft).filter(n=>n!=='旁白'&&!staged.actors.some(a=>a.name===n&&a.image)):[]
       enforceSolo(staged,draft)
       if(photos){p.actors=staged.actors;delete p.reviewHash}
       const priorLines=p.plan.groups.flatMap(g=>g.shots.filter(s=>s.text).map(s=>s.text))
@@ -1413,12 +1437,17 @@ export function createDrama(c){
           p.productCheck={key:copyKey(p,draft),manual:true,confirmedAt:Date.now()}
           p.plan.warnings=p.plan.warnings.filter(x=>!/^商品转移未完成|^请核对标记的衔接句|^未可靠定位商品/.test(x))
         }else if(needsProductCheck(p)){
-          stage(p,'核对已确认文案中的商品')
+          if(p.productCheck?.key!==copyKey(p,draft))stage(p,'核对已确认文案中的商品')
           try{await verifyTransfer(p,draft,ops)}catch(e){p.productCheck={failed:true,reason:e.message?.includes('商品文案未通过核对')?msg(e):''};throw e}
         }
         if(p.sourceCast){
-          await fillPortraits(p,true)
-          check(!p.portraitIssue,p.portraitIssue+'。已保存文案，未提交视频。请在文案上方重新选帧或选择历史人物照。')
+          // Never repeat a failed portrait lookup on every approval. Old clients
+          // must explicitly opt in before a missing photo becomes text-only.
+          if(missing.length&&b.useDescription!==true){
+            if(!p.portraitIssue)await fillPortraits(p,true)
+            check(!p.portraitIssue,p.portraitIssue+'。文案已保存。可使用人物描述继续，或手动选图。')
+          }
+          setPortraitFallback(p,b.useDescription===true?missing:[])
         }
         stage(p,'检查场景与人物')
         if(p.roomMode){

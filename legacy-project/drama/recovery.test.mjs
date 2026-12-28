@@ -859,3 +859,42 @@ test('选帧超时自动缩图重试，历史人物照随确认稿绑定，拒�
  assert.equal(next.portraitIssue,undefined)
  assert.equal(attempts.length,2)
 })
+
+for(const auto of [false,true])test('人物选图失败后'+(auto?'已授权全自动按描述生成':'原任务确认文案后按描述生成')+'，不循环选图，保留声音与文案',async t=>{
+ const lines=['三羊开泰摆台','摆在桌上','新春快乐','阖家幸福']
+ let picks=0,checks=0
+ const voice='b'.repeat(32)+'.wav'
+ const a=setup(t,{
+   analyze:async()=>({duration:16,rows:lines.map((text,i)=>({text,start:i*4,end:i*4+3,speakerId:'0'})),samples:[{voice,length:4,speakerId:'0'}]}),
+   guide:async()=>({people:[{name:'奶奶',look:'酒红色盘扣上衣',times:[2]}],zones:[],uncertain:[]}),
+   portrait:async()=>{picks++;return null},
+   review:async prompt=>{
+     if(prompt.startsWith('商品转移独立复核')){checks++;return {ok:true,targetQuote:lines[0],edits:[]}}
+     return {results:[1,2,3,4].map(segment=>({segment,ok:true}))}
+   }
+ })
+ const source=(await a.call('upload?ext=mp4',Buffer.from('1234ftyp0000'))).id
+ await a.create('a','wan',{source,kind:'video',quality:true,product:lines[0],actors:[],voiceConsent:true,defaultVoice:'source',sourceCast:true,portraitConsent:true,smartTransfer:true,auto,useDescription:auto})
+ let p=await a.state()
+ const initial=picks
+ assert.ok(initial>0)
+ assert.ok(p.timing.steps.some(x=>x.unsuccessful&&x.end))
+ if(!auto){
+   assert.equal(p.phase,'待审稿')
+   const approve=()=>a.call('approveCopy',{id:p.id,rev:p.rev,lines,confirmed:true,cap:16,useDescription:true})
+   const old={id:p.id,rev:p.rev,lines,confirmed:true,cap:16}
+   assert.ok((await a.call('approveCopy',old)).ok)
+   p=await a.state()
+   assert.equal(p.phase,'待审稿')
+   assert.equal(picks,initial)
+   assert.ok((await approve()).ok)
+   assert.ok((await approve()).error)
+   p=await a.state()
+ }
+ assert.equal(p.phase,'分段生成',JSON.stringify([p.error,p.plan?.warnings]))
+ assert.deepEqual(p.descriptionRoles,['奶奶'])
+ assert.equal(picks,initial)
+ assert.equal(checks,1)
+ assert.ok(p.clips.every(x=>x.ref.prompt.includes('酒红色盘扣上衣')&&x.ref.audio[0]===voice))
+ assert.deepEqual(p.plan.groups.map(g=>g.shots[0].text),lines)
+})
