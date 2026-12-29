@@ -1,3 +1,4 @@
+import { createVideoDraftStore } from '../lib/videoTaskDraft';
 import { imageIntentRules, intentGroups, toggleImageChoice, type ImageChoice } from '../lib/imageVideoIntent';
 import { noteUsageAction } from '../lib/usageTelemetry';
 import type { CreativeTaskDestination } from '../lib/taskCapsuleNavigation';
@@ -786,6 +787,26 @@ interface ReverseSeedanceSyncSnapshot {
   clipAudioMode?: ClipAudioMode;
 }
 
+type PaintingTaskSource = {
+  productType?: PaintingProductType;
+  prompt: string;
+  directionNumber: number;
+  variationRound: number;
+  creativeSessionId?: string;
+  imageHash?: string;
+  paintingName?: string;
+  paintingSubject?: string;
+  uploadHistoryId?: number;
+};
+interface VideoTaskDraft extends SeedanceManualPreference {
+  prompt: string;
+  dialogue: string[];
+  audioMode: ClipAudioMode;
+  audioSeconds: number | null;
+  painting: PaintingTaskSource | null;
+}
+
+// Read the previous seven-day ornament record until the first general task is saved.
 interface OrnamentReplacementDraft {
   prompt: string;
   duration: number;
@@ -1776,9 +1797,13 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
   const [seedanceGenerateAudio, setSeedanceGenerateAudio] = useState(() => seedanceManualPreferenceRef.current.generateAudio);
   const [seedanceWatermark, setSeedanceWatermark] = useState(() => seedanceManualPreferenceRef.current.watermark);
   const [seedanceReferences, setSeedanceReferences] = useState<SeedanceReferenceFile[]>([]);
-  const [ornamentReplacementDraft, setOrnamentReplacementDraft] = useState(loadOrnamentReplacementDraft);
-  const [restoringOrnamentDraft, setRestoringOrnamentDraft] = useState(false);
-  const ornamentDraftSaveRevisionRef = useRef(0);
+  const [draftStore] = useState(() => {
+    try { return createVideoDraftStore<VideoTaskDraft>(window.localStorage); }
+    catch { return null; }
+  });
+  const [hasVideoDraft, setHasVideoDraft] = useState(() => Boolean(draftStore?.load() || loadOrnamentReplacementDraft()));
+  const [restoringVideoDraft, setRestoringVideoDraft] = useState(false);
+  const [syncRevision, setSyncRevision] = useState(0);
   const [clipAudioMode, setClipAudioMode] = useState<ClipAudioMode>('none');
   const [clipAudioDurationSeconds, setClipAudioDurationSeconds] = useState<number | null>(null);
   const [playingAudioReferenceId, setPlayingAudioReferenceId] = useState<string | null>(null);
@@ -1880,17 +1905,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
   const paintingFileInputRef = useRef<HTMLInputElement>(null);
   const paintingUpperWoodFileInputRef = useRef<HTMLInputElement>(null);
   const paintingLowerWoodFileInputRef = useRef<HTMLInputElement>(null);
-  const paintingSeedanceSourceRef = useRef<{
-    productType?: PaintingProductType;
-    prompt: string;
-    directionNumber: number;
-    variationRound: number;
-    creativeSessionId?: string;
-    imageHash?: string;
-    paintingName?: string;
-    paintingSubject?: string;
-    uploadHistoryId?: number;
-  } | null>(null);
+  const paintingSeedanceSourceRef = useRef<PaintingTaskSource | null>(null);
 
   // 挂画全自动批量生成状态
   const [paintingBatchConfirmOpen, setPaintingBatchConfirmOpen] = useState(false);
@@ -3209,74 +3224,108 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
     // 反推完成自动带出：时长，以及参考图（元素替换 / 图片生视频）。输出比例遵循业务默认的 9:16。
     syncReverseMediaToSeedance(snapshot);
     lastReplacementSyncedRef.current = activeMode === 'replace';
-    if (activeMode === 'replace' && snapshot?.replacementProductType === 'ornament') {
-      void saveOrnamentReplacementDraft(finalPrompt, snapshot);
-    }
+    if (activeMode !== 'painting') setSyncRevision(value => value + 1);
   }
 
-  async function saveOrnamentReplacementDraft(prompt: string, snapshot: ReverseSeedanceSyncSnapshot) {
-    const front = snapshot.referenceImages.find(image => image.ornamentView === 'front');
-    const back = snapshot.referenceImages.find(image => image.ornamentView === 'back');
-    const side = snapshot.referenceImages.find(image => image.ornamentView === 'side');
-    if (!front || !back || !snapshot.requestedDuration) return;
-    const revision = ++ornamentDraftSaveRevisionRef.current;
-    const draft: OrnamentReplacementDraft = {
-      prompt, duration: snapshot.requestedDuration, savedAt: Date.now(), referenceIds: {},
-    };
+  // Wait for the synchronized duration, audio switch and ordered reference list to commit together.
+  // Merely typing, clearing the editor or browsing history must not replace the last task.
+  useEffect(() => {
+    if (syncRevision && seedancePrompt.trim()) saveVideoDraft(seedancePrompt, seedanceReferences);
+  }, [syncRevision]);
+
+  function saveVideoDraft(prompt: string, references: SeedanceReferenceFile[], overrides: Partial<VideoTaskDraft> = {}) {
+    const hasClip = references.some(item => item.source === 'clip-audio');
+    const source = paintingSeedanceSourceRef.current;
     try {
-      // Store the completed model output first; image history can take a few seconds to finish.
-      window.localStorage.setItem(ORNAMENT_REPLACEMENT_DRAFT_KEY, JSON.stringify(draft));
-      setOrnamentReplacementDraft(draft);
-      const frontId = await saveUploadHistory(front.file, 'image');
-      const backId = await saveUploadHistory(back.file, 'image', 'ornament-back');
-      const sideId = side ? await saveUploadHistory(side.file, 'image', 'ornament-side') : undefined;
-      if (revision !== ornamentDraftSaveRevisionRef.current) return;
-      draft.referenceIds = { front: frontId, back: backId, ...(sideId ? { side: sideId } : {}) };
-      window.localStorage.setItem(ORNAMENT_REPLACEMENT_DRAFT_KEY, JSON.stringify(draft));
-      setOrnamentReplacementDraft(draft);
+      if (!draftStore) throw new Error();
+      const writing = draftStore.save({
+        prompt, duration: seedanceDuration, model: seedanceModel, ratio: seedanceRatio,
+        resolution: seedanceResolution, generateAudio: seedanceGenerateAudio, watermark: seedanceWatermark,
+        dialogue: seedanceDialogueLines, audioMode: hasClip ? clipAudioMode : 'none',
+        audioSeconds: hasClip ? clipAudioDurationSeconds : null,
+        painting: source?.prompt.trim() === prompt.trim() ? source : null,
+        ...overrides,
+      }, references);
+      setHasVideoDraft(true);
+      void writing.catch(() => {
+        if (references.length && draftStore.load()?.prompt === prompt)
+          setSeedanceError('提示词已保存，但本机未能保存参考素材，恢复时请重新添加。');
+      });
     } catch {
-      if (revision === ornamentDraftSaveRevisionRef.current) {
-        setSeedanceError('提示词已同步，但参考图保存到浏览器历史失败；刷新后可恢复提示词并在右侧补图。');
-      }
+      setSeedanceError('浏览器无法保存本次任务，请先复制提示词。');
     }
   }
 
-  async function restoreOrnamentReplacementDraft() {
-    const draft = loadOrnamentReplacementDraft();
-    if (!draft || restoringOrnamentDraft) {
-      setSeedanceError('未找到可恢复的摆件元素替换提示词。');
+  async function restoreVideoDraft() {
+    if (restoringVideoDraft || isSeedanceLoading) return;
+    const draft = draftStore?.load();
+    const legacy = draft ? null : loadOrnamentReplacementDraft();
+    const task = draft || legacy;
+    if (!task) {
+      setHasVideoDraft(false);
+      setSeedanceError('没有可恢复的任务，本机仅保留最近 7 天内的最后一次任务。');
       return;
     }
-    setRestoringOrnamentDraft(true);
+    setRestoringVideoDraft(true);
     try {
-      const views = ['front', 'back', 'side'] as const;
-      const recovered = await Promise.all(views.map(async view => {
-        const id = draft.referenceIds[view];
-        if (!id) return null;
-        const item = await getUploadHistoryItem(id);
-        if (!item || item.kind !== 'image' || (view !== 'front' && item.scope !== `ornament-${view}`)) return null;
-        const file = blobToFile(item);
-        return { id: createMessageId('seedance_ref'), kind: 'image' as const, file,
-          previewUrl: createMediaPreviewUrl(file), fileName: file.name,
-          source: 'reverse-image' as const, ornamentView: view };
-      }));
-      setSeedanceReferences(previous => {
-        previous.forEach(item => URL.revokeObjectURL(item.previewUrl));
-        return recovered.filter((item): item is NonNullable<typeof item> => item !== null);
-      });
-      setSeedancePrompt(draft.prompt);
-      setSeedanceDuration(draft.duration);
+      let assets: SeedanceReferenceFile[] = [];
+      let missing = false;
+      if (draft && draftStore) {
+        assets = await draftStore.read(draft);
+        if (draftStore.load()?.token !== draft.token) {
+          setSeedanceError('最近任务已更新，请重新点击恢复上次任务。');
+          return;
+        }
+        missing = assets.length !== draft.count;
+      } else if (legacy) {
+        for (const view of ['front', 'back', 'side'] as const) {
+          const id = legacy.referenceIds[view];
+          const item = id ? await getUploadHistoryItem(id).catch(() => null) : null;
+          if (!item || item.kind !== 'image' || (view !== 'front' && item.scope !== `ornament-${view}`)) {
+            if (id || view !== 'side') missing = true;
+            continue;
+          }
+          const file = blobToFile(item);
+          assets.push({ id: view, kind: 'image', file, fileName: file.name, source: 'reverse-image', ornamentView: view });
+        }
+      }
+      // Never shift @图片 / @视频 numbering by silently dropping an unreadable file.
+      const recovered: SeedanceReferenceFile[] = [];
+      try {
+        for (const item of assets) {
+          recovered.push({ ...item, id: createMessageId('seedance_ref'), previewUrl: createMediaPreviewUrl(item.file) });
+        }
+      } catch {
+        for (const item of recovered) if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+        recovered.length = 0;
+        missing = true;
+      }
+      clearSeedanceReferences();
+      setSeedanceReferences(recovered);
+      lastReplacementSyncedRef.current = false;
+      paintingSeedanceSourceRef.current = draft?.painting ?? null;
+      setSeedancePrompt(task.prompt);
+      setSeedanceDuration(task.duration);
       setSeedanceTaskMode('generate');
-      setSeedanceError(recovered[0] && recovered[1]
-        ? ''
-        : '已恢复提示词，但部分本款参考图不在浏览器历史中。请在右侧补齐正面和背面，无需重新反推。');
-    } catch {
-      setSeedanceError('恢复参考图失败。提示词仍可复制使用；请在右侧补齐本款正面和背面，无需重新反推。');
-      setSeedancePrompt(draft.prompt);
-      setSeedanceDuration(draft.duration);
-      setSeedanceReferences(previous => { previous.forEach(item => URL.revokeObjectURL(item.previewUrl)); return []; });
+      setSeedanceDialogueLines(draft?.dialogue ?? []);
+      setIsSeedancePromptEditing(false);
+      setSeedanceReplaceHighlight(null);
+      setShowAtMenu(false);
+      if (draft) {
+        setSeedanceModel(draft.model);
+        setSeedanceResolution(draft.resolution);
+        setSeedanceRatio(draft.ratio);
+        setSeedanceGenerateAudio(draft.generateAudio);
+        setSeedanceWatermark(draft.watermark);
+        if (!missing) {
+          setClipAudioMode(draft.audioMode);
+          setClipAudioDurationSeconds(draft.audioSeconds);
+        }
+      }
+      setSeedanceError(missing ? '已恢复提示词和参数，参考素材未完整保存，请按提示词中的编号补齐后再生成。' : '');
+      if (seedancePromptRef.current) seedancePromptRef.current.scrollTop = 0;
     } finally {
-      setRestoringOrnamentDraft(false);
+      setRestoringVideoDraft(false);
     }
   }
 
@@ -3733,16 +3782,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
       return;
     }
 
-    // A manual edit or replacement of the reference images should also survive a failed submission and refresh.
-    if (prompt.includes('【产品元素替换：ornament】')) {
-      void saveOrnamentReplacementDraft(prompt, {
-        mode: 'replace', replacementProductType: 'ornament', requestedDuration: duration,
-        referenceImages: ornamentImages.filter(item => item.kind === 'image').map(item => ({
-          kind: 'image', file: item.file, previewUrl: item.previewUrl,
-          fileName: item.fileName, ornamentView: item.ornamentView,
-        })),
-      });
-    }
+    if (!isVideoEdit) saveVideoDraft(prompt, references, { duration, model: generationModel, resolution: generationResolution });
 
     const pendingTaskId = createMessageId('seedance_creating');
     const pendingCreatedAt = Math.floor(Date.now() / 1000);
@@ -4772,6 +4812,10 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
             uploadHistoryId: paintingUploadHistoryId || undefined,
           }
         : null;
+      saveVideoDraft(prompt.trim(), nextReferences, {
+        duration: durationSeconds, ratio, dialogue: [],
+        generateAudio: isWanVideoModel(seedanceModel) ? paintingWanGenerateAudio : seedanceGenerateAudio,
+      });
       return { prompt: prompt.trim(), duration: durationSeconds, references: nextReferences };
     } catch (error) {
       setPaintingError(error instanceof Error ? error.message : '完整提示词生成失败，请稍后重试。');
@@ -8407,15 +8451,16 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
                   )}
                 </div>
 
-                {seedanceTaskMode === 'generate' && ornamentReplacementDraft && (
-                  <button type="button" onClick={() => void restoreOrnamentReplacementDraft()}
-                    disabled={restoringOrnamentDraft || isSeedanceLoading}
+                {seedanceTaskMode === 'generate' && hasVideoDraft && (
+                  <button type="button" onClick={() => void restoreVideoDraft()}
+                    disabled={restoringVideoDraft || isSeedanceLoading || isLoading || paintingLoading !== 'idle'}
+                    title="恢复本机最近一次同步或提交的提示词、参考素材和生成参数，保留 7 天，不会自动生成"
                     className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-[11px] font-semibold text-emerald-800 disabled:opacity-50">
                     <RotateCcw className="size-3" />
-                    {restoringOrnamentDraft ? '正在恢复…' : '恢复上次摆件替换'}
+                    {restoringVideoDraft ? '正在恢复…' : '恢复上次任务'}
                   </button>
                 )}
-                {seedanceTaskMode === 'generate' && seedancePrompt.includes('【产品元素替换：ornament】') && (
+                {seedanceTaskMode === 'generate' && (seedancePrompt.includes('【产品元素替换：ornament】') || seedancePrompt.includes(ORNAMENT_MARKER)) && (
                     <div className="mt-3 flex items-center gap-2 text-xs text-slate-700">
                       <span>本款参考图：</span>
                       <button type="button" onClick={() => ornamentRecoveryFrontInputRef.current?.click()}
@@ -8650,6 +8695,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
                   disabled={
                     (!VIDEO_DIRECT_PAINTING_ENABLED && seedanceTaskMode === 'video-edit-painting')
                     || !seedancePrompt.trim()
+                    || restoringVideoDraft
                     || isSeedanceLoading
                     || (isMiniMaxModel(seedanceModel) ? !minimaxApiConfigured : isWanVideoModel(seedanceModel) ? !(seedanceModel === 'apimart-wan3.0-video' ? apimartApiConfigured : dashscopeApiConfigured) : !seedanceApiConfigured)
                     || (seedanceTaskMode === 'video-edit-painting' && (

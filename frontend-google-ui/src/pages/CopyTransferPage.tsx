@@ -1,8 +1,10 @@
+import { flushSync } from 'react-dom';
+import { openCopyQueue, QueueConflict } from '../lib/copyQueueStore';
 import { loadSession, saveSession, pollCopyJob as waitForJob, UnconfirmedJob } from '../lib/taskRecovery';
 import { createCopyId, runCopyBatch, serializeRenderAttempt } from '../lib/copyBatch';
 import LearningReferenceReceipt, { type LearningReceipt } from '../components/LearningReferenceReceipt';
 import { usageSession } from '../lib/usageTelemetry';
-import { useEffect, useRef, useState, type DragEvent } from 'react';
+import { useLayoutEffect, useEffect, useRef, useState, type DragEvent } from 'react';
 import {
   AlertCircle,
   ArrowRight,
@@ -570,12 +572,21 @@ async function parseResponse(response: Response) {
 
 const QUEUE_KEY = 'copy-transfer-queue-v1';
 const DAY = 86_400_000;
-function restoreQueue(): Row[] {
-  const rows = loadSession<Row[]>(QUEUE_KEY);
+type QueueDraft = {
+  rows: Row[]; profile: Profile; activeTemplateId: string; paintingChanged: boolean;
+  batchImages: PaintingImages; requireConfirm: boolean; outputVolume: number;
+};
+type QueueStore = Awaited<ReturnType<typeof openCopyQueue<QueueDraft>>>;
+
+function restoreQueue(rows: Row[] | null): Row[] {
   if (!Array.isArray(rows)) return [];
   return rows.filter(row => row?.key && (row.expiresAt ?? 0) > Date.now()).map(row => {
-    if (row.requiresImage && !row.planId) row.imageMode = 'custom';
-    if (!row.sourceId && !row.planId) return { ...row, stage:'失败', error:'本地文件尚未上传完成，请重新选择文件。' };
+    if (row.requiresImage && !row.planId) row = { ...row, imageMode:'custom', requiresImage:false };
+    if (row.sourceId && row.stage === '上传中' && !row.jobId)
+      return { ...row, stage:'待处理', progress:0, detail:'已恢复上传素材' };
+    if (row.file && !row.sourceId && !row.jobId && ['待处理','上传中'].includes(row.stage))
+      return { ...row, stage:'待处理', progress:0, detail:'本地素材已恢复' };
+    if (!row.sourceId && !row.planId && !row.jobId) return { ...row, stage:'失败', error:'本地文件尚未上传完成，请重新选择文件。' };
     if (row.jobId) return { ...row, stage:row.planId ? '生成中' : '分析中', detail:'正在核对原任务' };
     if (['上传中','分析中','生成中'].includes(row.stage)) return { ...row, stage:'失败', error:'提交被中断，请核对后继续。', uncertain:true };
     return row;
@@ -616,15 +627,42 @@ function uploadFile(file: File, onProgress: (percent: number) => void, workflow?
   });
 }
 
-export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, onSwitchToClip, onSwitchToCopy, onSwitchToVoiceTransfer }: Props) {
+export default function CopyTransferPage(props: Props) {
+  const [store, setStore] = useState<QueueStore | null>();
+  useEffect(() => {
+    let disposed = false;
+    let opened: QueueStore | undefined;
+    openCopyQueue<QueueDraft>().then(value => {
+      if (disposed) return value.close();
+      opened = value;
+      setStore(value);
+    }).catch(() => { if (!disposed) setStore(null); });
+    return () => { disposed = true; opened?.close(); };
+  }, []);
+  if (store === undefined) return <div className="p-8 text-sm text-slate-500">正在恢复文案转移队列…</div>;
+  return <CopyTransferWorkspace {...props} store={store} />;
+}
+
+function CopyTransferWorkspace({ store, onBack, onNavigate, onSwitchToVideo, onSwitchToClip, onSwitchToCopy, onSwitchToVoiceTransfer }: Props & { store: QueueStore | null }) {
+  const [rows, setRows] = useState<Row[]>(() => restoreQueue(store?.initial?.rows ?? loadSession<Row[]>(QUEUE_KEY)));
+  const initialRows = useRef(rows);
+  const draft = initialRows.current.length ? store?.initial : null;
+  const saved = useRef(Promise.resolve(true));
+  const untouched = useRef(true);
+  const hadQueue = useRef(Boolean(store?.initial));
+
+  const [saving, setSaving] = useState(false);
+  const [restored, setRestored] = useState(rows.length > 0);
+  const [conflict, setConflict] = useState(false);
   const [templates, setTemplates] = useState<SavedTemplate[]>([]);
   const [templatesLoaded, setTemplatesLoaded] = useState(false);
   const [templateSaving, setTemplateSaving] = useState(false);
-  const [activeTemplateId, setActiveTemplateId] = useState<string>('');
+  const [activeTemplateId, setActiveTemplateId] = useState<string>(draft?.activeTemplateId || '');
   const [templateMenuOpen, setTemplateMenuOpen] = useState<boolean>(false);
   const templateMenuRef = useRef<HTMLDivElement>(null);
   const [editorOpen, setEditorOpen] = useState<boolean>(false);
   const [profile, setProfile] = useState<Profile>(() => {
+    if (draft) return draft.profile;
     try { return normalizeProfile(JSON.parse(localStorage.getItem('copy-transfer-profile') || '{}')); }
     catch { return emptyProfile(); }
   });
@@ -634,8 +672,6 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
   const [onlineProgress, setOnlineProgress] = useState<OnlineLoadProgress | null>(null);
   const [onlineElapsedSeconds, setOnlineElapsedSeconds] = useState(0);
 
-  const [rows, setRows] = useState<Row[]>(restoreQueue);
-  const initialRows = useRef(rows);
   const [storageFailed, setStorageFailed] = useState(false);
   const [expandedRowKey, setExpandedRowKey] = useState<string | null>(null);
   const [onlyChangedByRow, setOnlyChangedByRow] = useState<Record<string, boolean>>({});
@@ -651,10 +687,11 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
   const [now, setNow] = useState(Date.now());
   const [message, setMessage] = useState(rows.length ? '已恢复上次队列。正在执行的任务将继续查询，未提交的步骤请核对后手动继续。' : '');
   const [archive, setArchive] = useState<{ archiveUrl: string; fileName: string } | null>(null);
-  const [paintingChanged, setPaintingChanged] = useState<boolean>(false);
-  const [batchImages, setBatchImages] = useState<PaintingImages>({ source: null, target: null });
+  const [paintingChanged, setPaintingChanged] = useState<boolean>(draft?.paintingChanged ?? false);
+  const [batchImages, setBatchImages] = useState<PaintingImages>(draft?.batchImages ?? { source: null, target: null });
   const [requireConfirm, setRequireConfirm] = useState<boolean>(() => {
     try {
+      if (draft) return draft.requireConfirm;
       const saved = localStorage.getItem('copy-transfer-require-confirm');
       return saved === null ? true : saved === 'true';
     } catch {
@@ -663,6 +700,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
   });
   const [outputVolume, setOutputVolume] = useState<number>(() => {
     try {
+      if (draft) return draft.outputVolume;
       const raw = Number(localStorage.getItem('copy-transfer-output-volume'));
       if (Number.isFinite(raw) && raw >= 50 && raw <= 250) return Math.round(raw);
     } catch {}
@@ -704,13 +742,62 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
   }, [volumeMenuOpen]);
   const patch = (key: string, update: Partial<Row>) => setRows((current) => current.map((row) => row.key === key ? { ...row, ...update } : row));
 
+  useLayoutEffect(() => {
+    if (!rows.length && !hadQueue.current) return;
+    if (untouched.current && draft && rows === initialRows.current && rows.length === draft.rows.length &&
+        profile === draft.profile && activeTemplateId === draft.activeTemplateId &&
+        batchImages === draft.batchImages && paintingChanged === draft.paintingChanged &&
+        outputVolume === draft.outputVolume && requireConfirm === draft.requireConfirm) return;
+    untouched.current = false;
+    hadQueue.current = rows.length > 0;
+    if (!store) {
+      const snapshot = rows.map(({ file, images, reviewImages, ...row }) => ({
+        ...row, requiresImage: Boolean(images?.target || row.imageMode === 'custom' ||
+          (paintingChanged && row.imageMode !== 'same')),
+      }));
+      saveSession(QUEUE_KEY, snapshot.length ? snapshot : null, DAY);
+      setStorageFailed(Boolean(rows.length));
+      return;
+    }
+    if (!rows.length) setRestored(false);
+    setSaving(true);
+
+    const write = store.save(rows.length ? {
+      rows, profile, activeTemplateId, paintingChanged, batchImages, requireConfirm, outputVolume,
+    } : null).then(() => {
+      try { sessionStorage.removeItem(QUEUE_KEY); } catch {}
+      return true;
+    }, error => {
+      if (error instanceof QueueConflict) setConflict(true);
+      return false;
+    });
+    saved.current = write;
+    void write.then(ok => {
+      if (saved.current !== write) return;
+      setStorageFailed(!ok);
+      setSaving(false);
+
+    });
+  }, [rows, profile, activeTemplateId, paintingChanged, batchImages, requireConfirm, outputVolume, store]);
+
   useEffect(() => {
-    const snapshot = rows.map(({file, images, reviewImages, ...row}) => ({
-      ...row, requiresImage: Boolean(images?.target || row.imageMode === 'custom' ||
-        (paintingChanged && row.imageMode !== 'same')),
-    }));
-    setStorageFailed(!saveSession(QUEUE_KEY, snapshot.length ? snapshot : null, DAY));
-  }, [rows, paintingChanged]);
+    if (!saving && !storageFailed && !onlineLoading) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [saving, storageFailed, onlineLoading]);
+
+  // Commit the operation ID before a paid request can leave the browser.
+  async function recordAttempt(key: string, update: Partial<Row>) {
+    flushSync(() => patch(key, update));
+    if (!await saved.current) {
+      stopRequestedRef.current = true;
+      throw new Error('队列未保存，已暂停提交。请检查浏览器存储空间或其他标签页。');
+    }
+  }
 
   function jobFailed(row: Row, error: unknown) {
     const uncertain = error instanceof UnconfirmedJob;
@@ -857,7 +944,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
         if (cancelled) return;
         setTemplates(list);
         setTemplatesLoaded(true);
-        if (list.length > 0) {
+        if (!draft && list.length > 0) {
           let preferredId = '';
           try { preferredId = localStorage.getItem('copy-transfer-active-template-id') || ''; } catch {}
           const initial = list.find((item) => item.id === preferredId) || list[list.length - 1];
@@ -1071,7 +1158,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
       const analyzeMin = needsUpload ? uploadMax : 0;
       const operationId = createCopyId();
       const attempt = operationId.replaceAll('-','');
-      patch(row.key, { jobId:attempt, uncertain:false, stage: '分析中', detail: '进入分析队列', progress: advanceProgress(analyzeMin), startedAt: analyzeStartedAt, error: '' });
+      await recordAttempt(row.key, { jobId:attempt, uncertain:false, stage: '分析中', detail: '进入分析队列', progress: advanceProgress(analyzeMin), startedAt: analyzeStartedAt, error: '' });
       const jobId = await submitJob('analyze',row.key,JSON.stringify({ sourceId,profile:currentProfile,painting,operationId }),attempt, row.stage === '失败');
       patch(row.key,{jobId});
       const plan = await waitForJob(jobId, (detail, progress) => patch(row.key, {
@@ -1123,7 +1210,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
     setMessage(
       requireConfirm
         ? '同时处理最多 2 条；分析完一条即可立即展开试听、修改并确认生成 MP3，无需等全部完成。请保持页面打开。'
-        : '同时处理最多 2 条；一条等待人声分离时，另一条继续。完成后自动生成 MP3，请保持页面打开。'
+        : '同时处理最多 2 条；一条等待人声分离时，另一条继续。完成后自动生成 MP3。关页后未提交的步骤需重进继续。'
     );
     try {
       await runCopyBatch(targetRows, 2, () => stopRequestedRef.current, async (row, onPark) => {
@@ -1160,7 +1247,6 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
     let highestProgress = progressStart;
     const operationId = createCopyId();
     const attempt = operationId.replaceAll('-','');
-    patch(row.key, { jobId:attempt, uncertain:false, approved: true, confirmation: row.confirmation, humanConfirmed: Boolean(row.humanConfirmed), stage: '生成中', detail: '准备阿里云配音', progress: progressStart, startedAt: renderStartedAt, error: '' });
     try {
       let confirmedHash: string | undefined;
       if (row.humanConfirmed && row.confirmation && crypto.subtle) {
@@ -1169,6 +1255,7 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
           confirmedHash = Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, '0')).join('');
         } catch { /* Missing proof must not interfere with audio production. */ }
       }
+      await recordAttempt(row.key, { jobId:attempt, uncertain:false, approved: true, confirmation: row.confirmation, humanConfirmed: Boolean(row.humanConfirmed), stage: '生成中', detail: '准备阿里云配音', progress: progressStart, startedAt: renderStartedAt, error: '' });
       const jobId = await submitJob('render',row.key,serializeRenderAttempt({
           planId: row.planId, revisions: row.revisions, humanConfirmed: Boolean(row.humanConfirmed),
           draftHash: row.draftHash, confirmedHash,
@@ -2228,7 +2315,9 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
             </div>
 
             <div className="flex flex-wrap items-center gap-2.5">
-              {storageFailed && <span className="text-xs text-amber-700">浏览器无法保存进度，请保持页面打开</span>}
+              {conflict ? <span role="alert" className="text-xs text-rose-700">其他标签页已更新队列，请在原页面继续，或刷新同步。</span>
+                : storageFailed ? <span role="alert" className="text-xs text-amber-700">未能保存到本机，请保持页面打开并检查浏览器存储空间</span>
+                : rows.length > 0 && <span className="text-xs text-slate-500">{saving ? '正在保存，请暂勿关页' : '本机保留 24 小时 · 重进后可继续'}</span>}
               {rows.length > 0 && !busy && !activeRows.length && !onlineLoading && !isRenderBatchRunning && (
                 <button type="button" className="text-xs text-slate-500 hover:text-rose-600" onClick={()=>{
                   if (window.confirm('清空本页队列和恢复记录？请先下载需要的成品。')) {
@@ -2362,12 +2451,12 @@ export default function CopyTransferPage({ onBack, onNavigate, onSwitchToVideo, 
 
               <button
                 type="button"
-                disabled={busy || onlineLoading || !canStartBatch}
+                disabled={busy || onlineLoading || conflict || !canStartBatch}
                 onClick={analyzeAll}
                 className="btn-light-sweep inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-4 text-xs font-semibold text-white shadow-[0_6px_16px_-6px_rgba(79,70,229,0.55)] transition-all hover:from-indigo-500 hover:to-violet-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none"
               >
                 {busy ? <LoaderCircle className="size-3.5 animate-spin motion-reduce:animate-none" /> : <Sparkles className="size-3.5" />}
-                开始批量处理
+                {restored && canStartBatch ? '继续批量处理' : '开始批量处理'}
               </button>
 
               {isBatchRunning && (
