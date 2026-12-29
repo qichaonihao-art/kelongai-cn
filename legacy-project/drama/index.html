@@ -1967,13 +1967,16 @@ function copyNarrator(){
  const selected=narrator&&['upload','free'].includes(narrator.mode)?'旁白':suggested
  return '<div class=strategy><label for=copyNarrator>旁白安排</label><select id=copyNarrator>'+
    '<option value="">请选择说话人</option>'+[...targets,'旁白'].map(n=>'<option value="'+esc(n)+'" '+(n===selected?'selected':'')+'>'+esc(n==='旁白'?'保留独立旁白':n+'本人离镜继续讲')+'</option>').join('')+
-   '</select><small>两个人说话时保留独立旁白，直接确认文案即可。只有同一个人继续讲时才选本人续讲。</small></div>'
+   '</select><small>独立解说保留旁白，直接确认文案即可。只有同一个人继续讲时才选本人续讲。</small></div>'
 }
 function copyDesk(){
+ const people=new Map()
+ for(const g of p.plan.groups)for(const s of g.shots)if(s.text&&s.speaker!=='旁白')people.set(s.speaker,(people.get(s.speaker)||0)+1)
+ const dialogue=people.size>1?'<div class=strategy><strong>多人对白</strong>　'+Array.from(people,([name,n])=>esc(name)+' · '+n+' 镜').join('　')+'<small>按原片顺序核对问答。离镜续讲仍用本人声音，独立旁白另列。</small></div>':''
  const rows=p.plan.groups.flatMap((g,i)=>g.shots.flatMap((s,j)=>s.text?['<div class="copyLine shot"><b>'+esc(s.speaker)+'<small>第 '+(i+1)+' 段</small></b><div data-copy="t'+i+'-'+j+'"></div></div>']:[]))
  const notes=currentWarnings().filter(x=>/商品寓意|原话|衔接句|漏词|丁未羊年/.test(x))
  return '<div id=copyDesk><h3>确认全片文案</h3><p>'+esc(p.provider.toUpperCase())+' · '+esc(p.res)+' · '+p.plan.duration+' 秒　改完台词直接确认。画面、口型和时长会随文案核对，检查通过后自动交付轻剪。</p>'+
- (p.kind==='video'?'<p>目标商品　<strong>'+esc(p.product)+'</strong>　<button onclick="repairProduct()">重新转移商品文案</button></p>':'')+
+ dialogue+(p.kind==='video'?'<p>目标商品　<strong>'+esc(p.product)+'</strong>　<button onclick="repairProduct()">重新转移商品文案</button></p>':'')+
  (p.sourceCast&&missingPeople().length?'<div class=strategy><strong>主讲人形象 · 可选</strong><p>'+esc(p.portraitIssue||'暂无固定人物图')+'。不选照片也能继续，系统沿用人物描述和已选音色，跨段长相可能变化。</p>'+
    missingPeople().map((name,i)=>'<div><label for=quickPortrait'+i+'>'+esc(name)+'</label> <button onclick="openPortrait('+i+')">从原片手动截图</button><input type=file id=quickPortrait'+i+' accept=".jpg,.jpeg,.png,.webp"></div>').join('')+
    '<button onclick="retryPortrait()">重新自动选图（另计费）</button><small>确认生成时使用已选照片，不会再次自动选图。</small></div>':'')+
@@ -2113,6 +2116,11 @@ function draw(poll=false){
  if(['待增强','增强中','提交增强中'].includes(x.status))s+='<small>保留生成时的人声，增强完成后自动核对音画。'+(x.retryAt?'正在等待重试。':'')+'</small>'
  if(v){s+=btn((v.enhanced?'预览增强版 V':'预览 V')+(x.selected+1),"play('"+v.id+"',this)")+' '+x.versions.map((_,j)=>p.cleaned||['等待轻剪','合成中'].includes(p.phase)||j===x.selected?'':btn('选 V'+(j+1),"send('select',{index:"+i+",version:"+j+"})")).join('')
  if(canDub&&x.canDub)s+=btn(v.pendingDub?'只重查已保存配音':'只重配本段旁白','redub('+i+')')
+ if(v.dialogue){
+   const d=v.dialogue
+   s+='<small>多人对白 · 台词已对齐 '+esc(String(d.aligned))+' / '+esc(String(d.turns))+' 镜 · 有声音编号 '+esc(String(d.known))+' 镜 · 已比对参考音色 '+esc(String(d.compared))+' 镜</small>'
+   if(d.note)s+='<p class=warn>试听提示（不影响交付） · '+esc(d.note)+'</p>'
+ }
  if(v.dubIssue)s+='<p class=warn>'+esc(v.dubIssue)+'</p>'
  if(v.dubbed)s+='<p>已按确认稿重配'+(v.dubbed==='mixed'?'旁白，保留人物对白':'独立旁白')+'，原版可回看。</p>'
  else if(v.repaired)s+='<p>统一音色候选 · 可切换上一版对比原声</p>'

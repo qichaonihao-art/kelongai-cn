@@ -30,8 +30,9 @@ export function profile(samples){
  if(pitch.length<12)return null
  return {level:median(levels),pitch:median(pitch),brightness:median(brightness)}
 }
-export async function measureTone(path){
- const {stdout}=await ff('-i',path,'-vn','-t','30','-ar','8000','-ac','1','-af','highpass=f=85','-f','s16le','pipe:1')
+export async function measureTone(path,start,end){
+ const clip=Number.isFinite(start)&&Number.isFinite(end)&&end>start&&start>=0
+ const {stdout}=await ff(...(clip?['-ss',String(start)]:[]),'-i',path,'-vn','-t',clip?String(Math.min(30,end-start)):'30','-ar','8000','-ac','1','-af','highpass=f=85','-f','s16le','pipe:1')
  return profile(new Int16Array(stdout.buffer,stdout.byteOffset,stdout.length/2))
 }
 export function deviation(a,b){

@@ -1,3 +1,4 @@
+import {ensemble,divideTurns} from './dialogue.mjs'
 import {speechRules} from './speech-flow.mjs'
 // Keep speech on one timeline. Cutaway times use seconds on the planned main timeline.
 import {identity,fitSpeech,budget,scene} from './continuity.mjs'
@@ -61,7 +62,8 @@ export function arrange(p,draft){
  let inserts=style==='talk'&&Array.isArray(draft.inserts)?[...draft.inserts].sort((a,b)=>a.at-b.at):[]
  if(inserts.length>12)throw Error('辅助镜头过多，请核对原片')
  if(p.quality)inserts=budget(p,main,inserts,notes)
- let groups=style==='talk'||style==='dialogue'?combine(p,main,max,inserts):[...main]
+ let groups=ensemble(p,main)?divideTurns(p,main,max):
+   style==='talk'||style==='dialogue'?combine(p,main,max,inserts):[...main]
  const mainCount=groups.length
  for(const x of inserts){
   if(typeof x.action!=='string'||!x.action.trim())throw Error('辅助镜头缺少动作')

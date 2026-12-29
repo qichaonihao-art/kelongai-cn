@@ -9,6 +9,7 @@ import {conflict} from './plan.mjs'
 import {secondLook,mergeRoles,enforceSolo,speaking} from './speaker-review.mjs'
 import {mixFor} from './music.mjs'
 import {dramaTransfer} from './transfer.mjs'
+import {checkTurns} from './dialogue-check.mjs'
 import {expandLines} from './line-order.mjs'
 import {catalog,sceneCandidates,frames,cleanPrompt,still} from './scenes.mjs'
 import {identity,fitSpeech,lipFixes} from './continuity.mjs'
@@ -767,6 +768,7 @@ export function createDrama(c){
          if(base?.pitch>0&&fixed.tone?.pitch>0)fixed.pitchShift=Math.round(120*Math.log2(fixed.tone.pitch/base.pitch))/10
        }catch{fixed.toneDelta='unknown'}
      }
+     await checkTurns(p,g,fixed,ops)
      fixed.warning=[fixed.visualIssue&&'画面抽检 · '+fixed.visualIssue,fixed.toneDelta==='strong'&&'音色与参考差异较大，请试听'].filter(Boolean).join(' · ')
      db.files[id]={owner:p.owner}
      clip.selected=clip.versions.push(fixed)-1
@@ -785,6 +787,7 @@ export function createDrama(c){
    }
  }
  async function inspect(p,g,clip,v){
+   delete v.dialogue
    if(p.visualCheck&&!v.visualDone){
      await checkPicture(p,g,v)
      if(p.copyRun&&!v.visualDone&&!/HTTP · 4(?!29)|无法转换/.test(v.visualIssue)){
@@ -828,6 +831,7 @@ export function createDrama(c){
    }
    await inspectSpeech(p,g,v,ops)
    if(!p.quality)return
+   await checkTurns(p,g,v,ops)
    const warn=m=>{v.warning=[v.warning,m].filter(Boolean).join(' · ')}
    if(picture)warn(picture)
    if(v.seconds-v.rows.at(-1)?.end<.12)warn('末尾几乎无停顿，请试听尾字是否完整')

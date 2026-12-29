@@ -137,6 +137,7 @@ function snapshot(p,index,events,now){
      narratorOnly:!!voiced.length&&voiced.every(s=>s.speaker==='旁白'),voiceRepaired:!!v?.repaired,
      dubMode:pick(v?.dubbed||v?.ref?.dubMode,['pure','mixed']),dubAttempted:!!(v?.dubAttempt||v?.dubbed),
      ...(v?.dubIssue?{dubIssue:classify(v.dubIssue).reason}:{}),
+     ...(v?.dialogue?{dialogue:Object.fromEntries(['turns','aligned','known','compared','shared','changed','late','suspect'].map(k=>[k,num(v.dialogue[k])]))}:{}),
      pitchShiftSemitones:num(v?.pitchShift),toneDelta:pick(v?.toneDelta,['ok','suspect','strong','unknown']),
      subtitleMode:!p.sub?'关闭':!v?'待生成':v.customRows?'手动校对':v.applyEdits?'已纠错':expected&&!recognized?'估算时间':'随识别',
      retries:stamp(c.retries),enhanced:!!v?.enhanced,visualChecked:!!v?.visualDone,voiceRows:v?.rows?.length??null,
