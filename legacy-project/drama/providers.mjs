@@ -195,8 +195,8 @@ export function providers(c,root,file,publish){
    for(const [i,v] of clips.entries()){
      const g=p.plan.groups[i],[a,b]=sourceRange(p,g)
      content.push({type:'text',text:JSON.stringify({segment:i+1,overlay:g.at,approved:g.shots.map(s=>s.text),start:g.start,end:g.end,effects:decorations(p,g),order:'原片、新版开头、中间、结尾'})})
-     content.push(await frame(p.source,Math.max(0,Math.min(p.duration-.15,(a+b)/2)),384))
-     for(const t of [.07,.5,.93])content.push(await frame(v.id,t*v.seconds,384))
+     content.push(await frame(p.source,Math.max(0,Math.min(p.duration-.15,(a+b)/2)),640))
+     for(const t of [.07,.5,.93])content.push(await frame(v.id,t*v.seconds,640))
    }
    const raw=await chat(ark,keys.arkApiKey,vision,content,{},120000,trackText('drama_visual_check','volcengine',vision))
    return readReport(JSON.parse(raw),clips.length)

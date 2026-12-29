@@ -61,12 +61,24 @@ export function readReport(data,count){
    }).slice(0,4)
  })
 }
+export function severeVisualIssue(v){
+ if(!v||v.accepted)return ''
+ const text=[v.visualIssue,v.directorNote].filter(Boolean).join(' · ')
+ if(!text)return ''
+ if(/内嵌文字|花字|乱码|双字幕|动态大字|裁切标题|烧录字幕/.test(text))return '画面出现异常文字或花字：'+text.slice(0,80)
+ if(/商品.{0,8}(变形|消失|残影|融合|半透明|错|变|失焦|涂抹)|图案.{0,8}(改变|消失|变形)|凭空.*(底座|支架)|悬空|旧商品/.test(text))return '商品外观存在硬伤：'+text.slice(0,80)
+ if(/分身|换人|换装|重复出现|裁切额头|头部.*裁切|眼睛.*裁切/.test(text))return '人物形象或构图存在硬伤：'+text.slice(0,80)
+ return ''
+}
 export function retryChoice(p,report){
- if(!p.auto||p.redoUsed||!p.redoSeconds||!['la','h3'].includes(p.provider))return
+ const used=Array.isArray(p.redoHistory)?p.redoHistory:(p.redoUsed?[p.redoUsed]:[])
+ const maxRedos=Number.isInteger(p.redoMax)?p.redoMax:(Array.isArray(p.redoHistory)?2:1)
+ if(!p.auto||used.length>=maxRedos||!p.redoSeconds||!['la','h3'].includes(p.provider))return
+ const proof={subtitle:/字幕|花字|叠字|乱码/,product:/商品|图案|支架|变形|摆台/,cast:/换装|换人|衣服|服装|发型|分身/,continuity:/重复摆放|跳位|衔接/}
  for(const [i,issues] of report.entries()){
+   if(used.some(r=>r.i===i))continue
    const c=p.clips[i],v=c.versions[c.selected]
    if(!v.visualDone||!v.visualIssue||v.accepted||v.repaired||v.group.seconds>p.redoSeconds)continue
-   const proof={subtitle:/字幕|花字|叠字|乱码/,product:/商品|图案|支架|变形|摆台/,cast:/换装|换人|衣服|服装|发型|分身/,continuity:/重复摆放|跳位|衔接/}
    const issue=issues.find(x=>proof[x.kind].test(v.visualIssue))
    if(issue)return {i,kind:issue.kind,previous:c.selected}
  }

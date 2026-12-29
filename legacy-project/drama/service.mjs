@@ -1,4 +1,4 @@
-import {lessons,retryChoice,remedies,safeEffects} from './director.mjs'
+import {lessons,retryChoice,remedies,safeEffects,severeVisualIssue} from './director.mjs'
 import {checkTransfer,verifyTransfer,copyKey,needsProductCheck,manualProductKey} from './product-check.mjs'
 import {approvedCopy,alignPictures} from './copy-review.mjs'
 import {protectDraft,portraitChoices} from './transfer-guide.mjs'
@@ -138,7 +138,7 @@ export function createDrama(c){
    const task=r.cleanup
    if(!task.id&&task.state==='new')check(task.refs?.[0]===r.pendingImage,'请换图后再试')
    const decor=p.keepEffects?'保留不遮挡主体的无字喜庆装饰，去掉带字及遮挡主体的贴纸。':'清除所有贴纸和装饰特效。'
-   const id=await image(p,'room',decor+'只局部修复参考照片，除遮挡区域外保留原画面、人物、家具、颜色、光线和构图。移除所有叠加字幕、花字、红印章、平台角标、水印、界面、马赛克和涂抹块，按周围真实纹理补全，不得以模糊、色块、虚化代替修复。打码的人脸请移除整个人并补全背景，禁止猜测五官。保留实物印字。只输出一张照片。',task)
+   const id=await image(p,'room',decor+'只局部修复参考照片，除遮挡区域和旧商品外保留原画面、家具、颜色、光线和构图。移除所有叠加字幕、花字、红印章、平台角标、水印、界面、马赛克、涂抹块以及原片中的旧商品，按周围真实桌面和背景纹理自然补全，不得以模糊、色块、虚化代替修复。打码的人脸请移除整个人并补全背景，禁止猜测五官。只输出一张照片。',task)
    const audit=await auditRoom(p,id)
    if(!audit.clean)throw Object.assign(Error('修复后仍有遮挡，请换图或仅用描述'),{dirtyFrame:true})
    Object.assign(r,{image:id,audited:id,manual:false,generated:true,skip:false,message:(Number.isFinite(r.frameAt)?'原片 '+r.frameAt+' 秒 · ':'')+'已局部修复并复检通过'})
@@ -642,7 +642,8 @@ export function createDrama(c){
        setPortraitFallback(p,speaking(p.plan).filter(n=>n!=='旁白'&&!p.actors.some(a=>a.name===n&&a.image)))
      }
      if(p.auto&&(p.plan.billable??p.plan.duration)>p.limit)p.plan.warnings.push('超过自动生成秒数上限，请审稿')
-     if(p.auto&&!p.plan.warnings.length){
+     const blockingWarnings=p.plan.warnings.filter(w=>!/^未匹配到同款学习文案/.test(w))
+     if(p.auto&&!blockingWarnings.length){
        if(p.quality){
          stage(p,'审核全片连续性')
          try{
@@ -883,24 +884,27 @@ export function createDrama(c){
        if(v.directorNote)v.accepted=false
      }
      p.directorResult=report.some(r=>r.length)?'全片对照发现异常，详见对应段落':'全片抽帧对照通过'
-     const retry=retryChoice(p,report)
-     if(retry){
-       const {i,kind}=retry
-       p.redoUsed=retry
-       enqueue(p,[i],remedies[kind])
-       p.directorResult='第 '+(i+1)+' 段两次检查均发现问题，已安排一次局部重做，保留原版'
-       return
-     }
-     if(p.auto&&p.redoUsed&&!p.redoUsed.decided){
-       const {i,previous}=p.redoUsed,c=p.clips[i],before=c.versions[previous],after=selected(i)
-       const score=v=>10*Number(!!speechHold(p,v))+Number(!!v.directorNote)+Number(!!v.visualIssue)+
+     p.redoHistory??=p.redoUsed?[p.redoUsed]:[]
+     const activeRedo=p.redoHistory.find(r=>!r.decided)
+     if(p.auto&&activeRedo){
+       const {i,previous}=activeRedo,c=p.clips[i],before=c.versions[previous],after=selected(i)
+       const score=v=>10*Number(!!speechHold(p,v))+5*Number(!!severeVisualIssue(v))+Number(!!v.directorNote)+Number(!!v.visualIssue)+
          3*Number((v.warning||'').split(' · ').some(s=>s&&s!==v.directorNote&&!s.startsWith('画面抽检')))
        if(score(after)>score(before)){
          c.selected=previous;c.ref=before.ref;c.task=before.task
          compareCast(p)
          p.directorResult='重做版问题较多，已恢复原版，请核对第 '+(i+1)+' 段'
        }else p.directorResult+='，已选用第 '+(i+1)+' 段重做版'
-       p.redoUsed.decided=true
+       activeRedo.decided=true
+     }
+     const retry=retryChoice(p,report)
+     if(retry){
+       const {i,kind}=retry
+       p.redoHistory.push(retry)
+       p.redoUsed=retry
+       enqueue(p,[i],remedies[kind])
+       p.directorResult='第 '+(i+1)+' 段两次检查均发现问题，已安排一次局部重做（'+p.redoHistory.length+'/2），保留原版'
+       return
      }
      if(p.auto)autoDeliver(p)
    }catch{
@@ -915,6 +919,13 @@ export function createDrama(c){
      p.error='第 '+blocked.join('、')+' 段语音待处理，已保留素材，未交付轻剪。请查看对应分段。'
      delete p.autoCompose
      for(const segment of blocked)flow.record(p,'语音交付核对','提醒',{segment},speechHold(p,p.clips[segment-1].versions[p.clips[segment-1].selected]))
+     return
+   }
+   const visualBlocked=p.quality&&p.kind==='video'?p.clips.map((x,i)=>severeVisualIssue(x.versions[x.selected])?i+1:0).filter(Boolean):[]
+   if(visualBlocked.length){
+     p.error='第 '+visualBlocked.join('、')+' 段画面存在硬伤，已暂停自动交付。可单段重做，或确认无碍后点击交付轻剪。'
+     delete p.autoCompose
+     for(const segment of visualBlocked)flow.record(p,'画面交付核对','提醒',{segment},severeVisualIssue(p.clips[segment-1].versions[p.clips[segment-1].selected]))
      return
    }
    try{deliver(p)}catch(e){flow.record(p,'交给轻剪','异常',{},e);p.auto=false;p.error=msg(e)}
@@ -1060,21 +1071,30 @@ export function createDrama(c){
      const source=clip.enhance?.source
      if(enhanced){v.enhanced=true;v.enhanceTask=clip.enhance.task;delete clip.enhance}
      clip.selected=clip.versions.push(v)-1;clip.status='核对中';save()
-     if(canTransfer(p,v))transfer.warm(id)
      if(source){try{rmSync(path(source),{force:true})}catch{}}
      operation='核对中'
      const inspectAt=Date.now()
      await inspect(p,g,clip,v)
+     const finalV=clip.versions[clip.selected]
+     if(finalV&&canTransfer(p,finalV))transfer.warm(finalV.id)
      note('核对中','完成',{ms:Date.now()-inspectAt})
      clip.status='已完成'
      compareCast(p)
      if(p.phase==='分段生成'&&p.clips.every(x=>x.status==='已完成')){
+       p.redoHistory??=p.redoUsed?[p.redoUsed]:[]
+       const activeSpeechRedo=p.redoHistory.find(r=>!r.decided&&r.kind==='speech')
+       if(activeSpeechRedo){
+         const {i:ri,previous}=activeSpeechRedo,rc=p.clips[ri],before=rc.versions[previous],after=rc.versions[rc.selected]
+         if(speechHold(p,after)&&!speechHold(p,before)){rc.selected=previous;rc.ref=before.ref;rc.task=before.task;compareCast(p)}
+         activeSpeechRedo.decided=true
+       }
        const retry=speechRetry(p)
        if(retry){
+         p.redoHistory.push(retry)
          p.redoUsed=retry
          try{
            enqueue(p,[retry.i],'上版有加词或漏句。只说本段指定台词，每句一次，不朗读音色样本、摆放说明和前后段。保持自然语速，禁止赶读。')
-           flow.record(p,'口播纠偏','开始',{segment:retry.i+1})
+           flow.record(p,'口播纠偏','开始',{segment:retry.i+1,redoCount:p.redoHistory.length})
          }catch(e){
            flow.record(p,'口播纠偏','异常',{segment:retry.i+1},e)
            autoDeliver(p)
@@ -1134,7 +1154,7 @@ export function createDrama(c){
        for(const x of interrupted){
          const v=x.versions[x.selected]
          if(!v?.group||!existsSync(path(v.id))){x.issue='素材缺失，请重做本段';hold(p);return}
-         await inspect({...p,visualCheck:false,quality:false},v.group,x,v)
+         await inspect({...p,visualCheck:false,repair:false},v.group,x,v)
          x.status='已完成'
        }
        compareCast(p);autoDeliver(p)

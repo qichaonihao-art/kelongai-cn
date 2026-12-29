@@ -64,11 +64,18 @@ export function makeRepair(keys,file,probe,service,record){
        if(p.enrolling?.[ref.voice])throw Error('音色创建状态待核对')
        p.enrolling??={};p.enrolling[ref.voice]=true;save()
        inflight.set(key,(async()=>{
-         const ext=ref.voice.split('.').pop()
-         const audioData='data:audio/'+ext+';base64,'+(await readFile(file(ref.voice))).toString('base64')
-         const result=await service.create({apiKey,preferredName:'drama',audioData})
-         p.dramaVoices[ref.voice]=result.output.voice
-         delete p.enrolling[ref.voice];save()
+         try{
+           const ext=ref.voice.split('.').pop()
+           const audioData='data:audio/'+ext+';base64,'+(await readFile(file(ref.voice))).toString('base64')
+           const result=await service.create({apiKey,preferredName:'drama',audioData})
+           p.dramaVoices[ref.voice]=result.output.voice
+           delete p.enrolling[ref.voice];save()
+         }catch(e){
+           if((e.statusCode>=400&&e.statusCode<500)||/timeout|fetch|ECONN|ENOTFOUND|network|abort/i.test(String(e.message))){
+             delete p.enrolling[ref.voice];save()
+           }
+           throw e
+         }
        })().finally(()=>inflight.delete(key)))
      }
      await inflight.get(key)
@@ -81,7 +88,7 @@ export function makeRepair(keys,file,probe,service,record){
      }
    }
    if(typeof text==='object')return muxNarration(file(v.id),file(target),v.seconds,text,synth,probe)
-   const wav=await synth(text)
+   const wav=await synth(spoken(text).replace(/(\d)\s*[×xX*]\s*(?=\d)/g,'$1乘以'))
    const tmp=file(target)+'.wav'
    try{
      await writeFile(tmp,wav,{flag:'wx',mode:0o600})
@@ -129,8 +136,30 @@ export async function muxNarration(source,target,duration,{windows,pure},synth,p
      const voice=await decode(path,'atempo='+speed,span+.2)
      const start=at(w.start),end=at(w.end),offset=start+at(delay/1000)
      if(!voice.length||offset+voice.length>end)throw Error('旁白过长，无法自然读完')
-     pcm.fill(0,start,end)
-     voice.copy(pcm,offset)
+     const fadeFrames=Math.min(Math.round(rate*.035),Math.floor((end-start)/8))
+     for(let f=0;f<fadeFrames;f++){
+       const gOut=1-(f+1)/fadeFrames,gIn=(f+1)/fadeFrames
+       for(const ch of [0,2]){
+         const pOut=start+f*4+ch,pIn=end-(fadeFrames-f)*4+ch
+         if(pOut+2<=pcm.length)pcm.writeInt16LE(Math.round(pcm.readInt16LE(pOut)*gOut),pOut)
+         if(pIn>=start&&pIn+2<=pcm.length)pcm.writeInt16LE(Math.round(pcm.readInt16LE(pIn)*gIn),pIn)
+       }
+     }
+     if(end-fadeFrames*4>start+fadeFrames*4)pcm.fill(0,start+fadeFrames*4,end-fadeFrames*4)
+     const vFade=Math.min(Math.round(rate*.02),Math.floor(voice.length/8))
+     for(let f=0;f<vFade;f++){
+       const g=(f+1)/vFade
+       for(const ch of [0,2]){
+         const head=f*4+ch,tail=voice.length-(vFade-f)*4+ch
+         voice.writeInt16LE(Math.round(voice.readInt16LE(head)*g),head)
+         voice.writeInt16LE(Math.round(voice.readInt16LE(tail)*(1-g)),tail)
+       }
+     }
+     for(let pos=0;pos+2<=voice.length;pos+=2){
+       const dst=offset+pos
+       const mixed=Math.max(-32768,Math.min(32767,pcm.readInt16LE(dst)+voice.readInt16LE(pos)))
+       pcm.writeInt16LE(mixed,dst)
+     }
      cursor=w.end
    }
    const raw=target+'.pcm'

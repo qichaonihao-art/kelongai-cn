@@ -246,13 +246,16 @@ export function deliveryPreview(p,clip){
 // A missing ASR result, a pronunciation variant or a failed dub is not a reason
 // to purchase a new video.
 export function speechRetry(p){
- if(!p.auto||!p.copyRun||!p.allowSpeechRedo||p.redoUsed||!p.redoSeconds||!['la','h3'].includes(p.provider))return
+ const used=Array.isArray(p.redoHistory)?p.redoHistory:(p.redoUsed?[p.redoUsed]:[])
+ const maxRedos=Number.isInteger(p.redoMax)?p.redoMax:(Array.isArray(p.redoHistory)?2:1)
+ if(!p.auto||!p.copyRun||!p.allowSpeechRedo||used.length>=maxRedos||!p.redoSeconds||!['la','h3'].includes(p.provider))return
  for(const [i,c] of p.clips.entries()){
+   if(used.some(r=>r.i===i))continue
    const v=c.versions[c.selected]
    if(!v?.rows?.length||v.accepted||v.repaired||v.dubRequired||v.group.seconds>p.redoSeconds||
       v.group.shots.some(s=>s.text&&s.speaker==='旁白')||!speechHold(p,v))continue
    const wanted=speechKey(content(v.group.shots)),got=speechKey(content(v.rows))
    if(got&&Math.abs(got.length-wanted.length)>Math.max(4,wanted.length*.20))
-     return {i,kind:'speech',previous:c.selected,decided:true}
+     return {i,kind:'speech',previous:c.selected}
  }
 }

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {safeEffects,decorations,lessons,retryChoice,readReport} from './director.mjs'
+import {safeEffects,decorations,lessons,retryChoice,readReport,severeVisualIssue} from './director.mjs'
 import {prepare} from './plan.mjs'
 import {providers} from './providers.mjs'
 import {execFileSync} from 'node:child_process'
@@ -53,4 +53,28 @@ test('使用真实 FFmpeg 装饰代理和四张对照帧，视觉调用进入计
  assert.equal((await ops.effects(x))[0].end,2)
  assert.deepEqual(await ops.direct(x),[[]])
  assert.deepEqual(usage.map(x=>x.subType),['drama_visual_check','drama_visual_check'])
+})
+test('方案B：致命画面硬伤拦截且人工确认可放行，全片最多重做2段且同段不重复',()=>{
+ assert.ok(severeVisualIssue({visualIssue:'画面顶部出现AI乱码花字'}))
+ assert.ok(severeVisualIssue({visualIssue:'商品严重变形且旧商品残影'}))
+ assert.ok(severeVisualIssue({directorNote:'主角在背景重复出现分身'}))
+ assert.equal(severeVisualIssue({visualIssue:'抽检未完成，请手动预览'}),'')
+ assert.equal(severeVisualIssue({visualIssue:'画面顶部出现AI乱码花字',accepted:true}),'')
+ const clip=(issue)=>({selected:0,versions:[{visualIssue:issue,visualDone:true,group:g}]})
+ const proj={auto:true,redoSeconds:8,provider:'h3',redoHistory:[],clips:[clip('商品严重变形'),clip('画面出现乱码花字'),clip('主角换装')]}
+ const rep=[[{kind:'product',reason:'变形'}],[{kind:'subtitle',reason:'花字'}],[{kind:'cast',reason:'换装'}]]
+ const first=retryChoice(proj,rep)
+ assert.equal(first.i,0)
+ proj.redoHistory.push(first)
+ const second=retryChoice(proj,rep)
+ assert.equal(second.i,1)
+ proj.redoHistory.push(second)
+ assert.equal(retryChoice(proj,rep),undefined)
+})
+test('speechFlow 提示词保留尺寸与材质关键词，不带营销文案且去除负面底座枚举',()=>{
+ const built=prepare({...p,speechFlow:true,facts:'红色亚克力三羊开泰摆台，尺寸18×13厘米，自带底座，可以摆放在玄关书桌'},g)
+ assert.match(built.prompt,/18×13厘米/)
+ assert.match(built.prompt,/亚克力/)
+ assert.doesNotMatch(built.prompt,/可以摆放在玄关/)
+ assert.doesNotMatch(built.prompt,/木质底座、铁丝支架/)
 })

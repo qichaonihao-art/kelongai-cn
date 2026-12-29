@@ -120,7 +120,7 @@ export function validate(p,plan,manual=false){
   return {groups:result,patches,duration,warnings,...(pronunciations.length?{pronunciations}:{}),...(layout?{layout,billable}:{})}
 }
 // Keep the physical print separate from screen overlays, including in insert shots.
-const productFocus='背景不新增招牌、题字、标语或乱码，优先无字装饰，不改动商品原有文字和印章。商品出镜时，以商品实拍图为准。印字、印章、图案及图中面孔均属实物，随商品同步运动，逐帧保留位置、纹理和轮廓。人物与商品同框用深景深，两者同时清晰，仅远处背景可虚化。中景让商品外缘完整可辨，按真实尺寸调整机位，手扶边缘避开主图。切回中景或拉远时保持可见图案清晰连续，不与衣服或背景融合。'
+const productFocus='商品出镜时以图1实拍为准，完整保留实物印字、印章、图案与比例，随商品自然运动；深景深让人物与商品同时清晰，手扶边缘不挡主图。'
 export function prepare(p,g,{draftOnly=false}={}){
   const issue=conflict(p,g)
   check(!issue,issue)
@@ -141,7 +141,7 @@ export function prepare(p,g,{draftOnly=false}={}){
   }
   for(const [label,id] of refs)addImage(id,'同一商品「'+p.product+'」'+label)
   map.push(productFocus)
-  if(p.quality)map.push('同一角色跨镜沿用人物参考的发型、上衣主色、衣领和配饰，换场或群像不换装，除非明确要求换装。用柔光，避免高光盖住商品印字和主体图案。承接起始动作与手持状态，已放稳的商品不重复落桌，换地点可直接切到新环境。','只忽略屏幕叠加层及播放器界面，不对实物做擦字、涂抹或局部模糊。商品相对手掌及家具的比例全片稳定，按实情尺寸，底座与支架结构全片保持唯一且与实拍图一致，严禁在不同镜头间变换木质底座、铁丝支架、单钩或无支架悬空。')
+  if(p.quality)map.push('人物跨镜沿用参考照发型、上衣主色与配饰，不换装；柔光拍摄，避免强反光遮字。承接起始状态，已放稳的商品不重复落桌。','底座、支架及尺寸比例全程以图1实拍为准，保持唯一稳定；不对实物做涂抹或模糊。')
   const sourceRoom=p.rooms?.find(r=>r.id===g.room)
   const room=sourceRoom?.skip?{name:sourceRoom.name,description:sourceRoom.description}:sourceRoom
   if(room){
@@ -217,9 +217,12 @@ export function prepare(p,g,{draftOnly=false}={}){
   const hints=(p.plan?.pronunciations||[]).filter(x=>x?.term&&x?.reading&&segmentSpeech.includes(x.term)).slice(0,3)
   if(segmentSpeech.includes('本命年')&&!hints.some(x=>x.term==='本命年'))hints.push({term:'本命年',reading:'běn mìng nián，命字清晰'})
   const pronunciationLine=hints.length?'重点读音清晰：'+hints.map(x=>'“'+x.term+'”读作 '+x.reading).join('；')+'，吐字清楚不念偏。':''
-  const prompt=[...map,viewRule(p),...(p.quality?context(p,g).filter(line=>!dub?.pure||!/讲话|语句|说完/.test(line)):[]),...(!dub&&p.plan?.layout?.style==='talk'&&scene(g)==='main'&&!room?['保持主讲人、固定机位、光线与背景一致。连续讲话，句间自然停顿，镜头中不插入其他场景。']:[]),p.speechFlow?'商品仅按实拍参考图呈现，尺寸参考：'+(String(p.facts||'').match(/\d+(?:\.\d+)?\s*(?:厘米|公分|cm)?\s*(?:乘以?|[xX×*])\s*\d+(?:\.\d+)?\s*(?:厘米|公分|cm|毫米|mm)/i)?.[0]||'按比例'):'商品资料：'+p.facts,room||p.quality&&scene(g)!=='main'?'按指定环境拍摄，角色沿用参考形象':'角色与空间：'+p.cast,'开场：'+view(g.start),...shots,'结束：'+view(g.end),
+  const sizeMatch=String(p.facts||'').match(/\d+(?:\.\d+)?\s*(?:厘米|公分|cm)?\s*(?:乘以?|[xX×*])\s*\d+(?:\.\d+)?\s*(?:厘米|公分|cm|毫米|mm)/i)?.[0]
+  const materialTags=[...new Set((String(p.facts||'').match(/亚克力|实木|木质|陶瓷|金属|水晶|琉璃|玉石|黄铜|铜质|合金|树脂|丝绸|纯棉|布艺|纸质|磨砂|亮面|哑光|浮雕|烫金|自带底座/g)||[]))].slice(0,4).join('、')
+  const visualFact=[sizeMatch,materialTags].filter(Boolean).join('，')||'按比例'
+  const prompt=[...map,viewRule(p),...(p.quality?context(p,g).filter(line=>!dub?.pure||!/讲话|语句|说完/.test(line)):[]),...(!dub&&p.plan?.layout?.style==='talk'&&scene(g)==='main'&&!room?['保持主讲人、固定机位、光线与背景一致。连续讲话，句间自然停顿，镜头中不插入其他场景。']:[]),p.speechFlow?'商品仅按实拍参考图呈现，外观参考：'+visualFact:'商品资料：'+p.facts,room||p.quality&&scene(g)!=='main'?'按指定环境拍摄，角色沿用参考形象':'角色与空间：'+p.cast,'开场：'+view(g.start),...shots,'结束：'+view(g.end),
     ...(pronunciationLine?[pronunciationLine]:[]),
-    '保持目标商品文字、结构、底座支架形态和尺寸比例不变，无人接触时商品静止。人物出镜口播时保持中景或中近景、头部完整且头顶留白，禁止裁切额头、眼睛或半张脸；纯商品或手部特写镜头不露半截嘴或半张脸。动作做完再切，保持人物左右位置。只生成指定台词与自然环境声，不加音乐或分屏。后期叠加层禁止添加字幕、花字、带字贴纸和水印，商品本身的印字与印章须完整保留。'].join('\n')
+    '人物出镜口播保持中景或中近景、头部完整且头顶留白，不裁切额头或眼睛；纯商品特写不露半张脸。动作做完再切，只生成指定台词与自然环境声，不加音乐、字幕、花字、带字贴纸、水印或分屏，完整保留商品实物印字。'].join('\n')
   return {images,audio,prompt,...(dub?{dubMode:dub.pure?'pure':'mixed'}:{})}
 }
 export function instructions(p){
