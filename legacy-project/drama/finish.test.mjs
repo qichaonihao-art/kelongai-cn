@@ -27,12 +27,17 @@ test('同一说话人语速、响度异常独立提醒，多人段跳过',()=>{
  const v=p.clips[1].versions[0];v.tone.level=49;v.rows[0].end=5
  compareCast(p);assert.match(v.warning,/语速、响度/)
 })
-test('人工校对不改识别稿，保留句时间，变长时废弃旧字时间',()=>{
+test('人工校对不改识别稿，保留句时间，变长时废弃旧字时间，支持留空删除误识别行',()=>{
  const rows=[{text:'三阳开泰百面店',start:1,end:4,words:[{}]}]
  const [v]=subtitleRows(rows,['三羊开泰摆台面'])
  assert.equal(v.end,4);assert.equal(rows[0].text,'三阳开泰百面店')
  assert.equal(subtitleRows(rows,['三羊开泰'])[0].words,undefined)
  for(const data of [[],[''],['{abc}'],['a\nb']])assert.throws(()=>subtitleRows(rows,data))
+ const multi=[{text:'弥山弥勒银签',start:.7,end:2.2,words:[{}]},{text:'穿金戴银都不如',start:2.9,end:5,words:[{}]}]
+ const edited=subtitleRows(multi,['','穿金戴银都不如'])
+ assert.equal(edited[0].text,'');assert.equal(edited[0].words,undefined)
+ assert.equal(edited[1].text,'穿金戴银都不如')
+ assert.throws(()=>subtitleRows(multi,['','']))
 })
 test('抽检失败不冒充通过',()=>{
  assert.throws(()=>visualResult({}))

@@ -5,10 +5,11 @@ import {deviation} from './voice-check.mjs'
 // Keep recognition, approved dialogue and explicitly edited subtitles separate.
 export function subtitleRows(rows,texts){
  if(!Array.isArray(texts)||!rows?.length||texts.length!==rows.length)throw Error('字幕行数变化，请刷新')
+ if(!texts.some(t=>typeof t==='string'&&t.trim()))throw Error('至少保留一行有效字幕')
  return rows.map((row,i)=>{
    const text=texts[i]
    if(text===row.text)return row
-   if(typeof text!=='string'||!text.trim()||text.length>row.text.length+20||/[{}<>\\\x00-\x1f]/.test(text))throw Error('请检查第'+(i+1)+'行字幕')
+   if(typeof text!=='string'||text.length>row.text.length+20||/[{}<>\\\x00-\x1f]/.test(text))throw Error('请检查第'+(i+1)+'行字幕')
    return withSubtitleText(row,text.trim())
  })
 }

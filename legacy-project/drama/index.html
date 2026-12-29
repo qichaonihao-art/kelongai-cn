@@ -607,7 +607,7 @@ dialog :is(.row>*,.charge>*,.flowEntry>*,.jobRow>*,#historyList>div,#jobStats>di
 <dialog id=viewer aria-labelledby=stageTitle><div class=dialogTop><h3 id=stageTitle></h3><button onclick="$('viewer').close()">关闭</button></div><div id=stageMedia></div></dialog>
 <dialog id=proof aria-labelledby=proofTitle><form id=proofForm>
 <div class=dialogTop><h3 id=proofTitle>试听后校对字幕</h3><button type=button onclick="$('proof').close()">取消</button></div>
-<p>输入框中是当前的最终字幕。保存只改字幕，保留原声和时间。若人声说错，请重做该段。</p>
+<p>输入框中是当前的最终字幕。保存只改字幕，保留原声和时间；某行若为噪音误识可留空删除。若人声说错，请重做该段。</p>
 <div id=proofLines></div><button class=blue>保存最终字幕</button></form></dialog>
 <dialog id=productionDialog aria-labelledby=productionTitle>
 <div class=dialogTop><h3 id=productionTitle>确认生成整片</h3><button type=button autofocus onclick="$('productionDialog').close()">取消</button></div>
@@ -1992,11 +1992,12 @@ function proofread(index){
  const clip=p.clips[index],version=clip.selected,v=clip.versions[version]
  $('proofTitle').textContent='第 '+(index+1)+' 段 · 校对字幕'
  $('proofLines').innerHTML='<p>原定台词　'+esc(v.group.shots.map(s=>s.text).join(''))+'</p>'+v.rows.map((r,j)=>
-  '<label>'+Number(r.start).toFixed(1)+' 秒 · 语音识别　'+esc(r.text)+'<textarea required rows=2 maxlength="'+(r.text.length+20)+'">'+esc(clip.finalTexts?.[j]??r.text)+'</textarea></label>').join('')
+  '<label>'+Number(r.start).toFixed(1)+' 秒 · 语音识别　'+esc(r.text)+'<textarea rows=2 placeholder="留空则删除本条误识别字幕" maxlength="'+(r.text.length+20)+'">'+esc(clip.finalTexts?.[j]??r.text)+'</textarea></label>').join('')
  $('proofForm').onsubmit=e=>{
   e.preventDefault()
   const texts=Array.from($('proofLines').querySelectorAll('textarea'),x=>x.value.trim())
-  if(texts.some(t=>!t||/[{}<>\\\r\n]/.test(t)))return alert('每行请输入一条完整的纯文字字幕')
+  if(!texts.some(Boolean))return alert('至少保留一行有效字幕')
+  if(texts.some(t=>/[{}<>\\\r\n]/.test(t)))return alert('字幕中不能包含换行或特殊符号')
   $('proof').close()
   send('select',{index,version,subtitleOnly:true,texts})
  }

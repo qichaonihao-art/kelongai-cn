@@ -959,7 +959,7 @@ export function createDrama(c){
      check(Array.isArray(v?.rows)&&v.group?.shots,'缺少分段或字幕信息')
      check(existsSync(path(v.id))&&statSync(path(v.id)).size>0,'分段文件不存在或为空，请重做缺失段落')
      if(canTransfer(p,v))transfer.warm(v.id)
-     const rows=review.corrected||finalRows(v)
+     const rows=(review.corrected||finalRows(v)).filter(r=>String(r.text||'').trim())
      return {id:v.id,rows,edits:[],seconds:v.seconds}
    })
    const count=p.plan.layout?.mainCount??parts.length
