@@ -28,7 +28,7 @@ function setup(t,overrides={},lookupDramaTask,usage){
    const result=await call('new',{kind:'text',text:'甲\n乙\n丙\n丁',productImage:pic.id,product:'摆件',actors:[{name:'奶奶',image:pic.id}],bgm:'none',res:'720p',ratio:'9:16',auto:true,provider,...extra},owner)
    assert.ok(result.id,result.error)
  }
- return {call,create,state:async owner=>(await call('list',null,owner))[0],tick:async()=>{app.tick();await flush()},restart(change){
+ return {root,call,create,state:async owner=>(await call('list',null,owner))[0],tick:async()=>{app.tick();await flush()},restart(change){
    const db=JSON.parse(readFileSync(file))
    change?.(db.projects[0]);writeFileSync(file,JSON.stringify(db));app=createDrama(opts)
  }}
@@ -207,7 +207,8 @@ test('默认480P，增强异常不重复生成，重启可续查，只有带原�
  assert.equal(posts,1);assert.equal(uploads,2);assert.equal(captions,1)
  const v=p.clips[0].versions[0]
  assert.equal(v.enhanced,true)
- assert.ok((await a.call('deliver',p)).ok)
+ assert.equal(p.phase,'等待轻剪')
+ assert.ok((await a.call('deliver',p)).error)
  assert.equal((await a.call('claim',{})).parts[0].id,v.id)
 })
 test('拒绝低清增强结果，横版编码偏差标准化并保留生成原声',async t=>{
@@ -546,8 +547,9 @@ test('原片造型全程复用、只改商品片段，未授权不可抽取',asy
  const face='b'.repeat(32)+'.jpg',voice='c'.repeat(32)+'.wav'
  const a=setup(t,{
    analyze:async()=>({duration:16,rows:['原话','安静独处','可以买红袜','新年快乐'].map(text=>({text,speakerId:'0'})),samples:[{speakerId:'0',voice,length:4}]}),
-   guide:async()=>({zones:[{line:2,type:'product',span:'买红袜'}],uncertain:[],people:[{name:'奶奶',times:[2]}]}),
+   guide:async()=>({zones:[{line:2,type:'product',span:'买红袜'}],uncertain:[],people:[{name:'奶奶',look:'酒红色盘扣上衣',times:[2]}]}),
    portrait:async()=>face,
+   review:async()=>({ok:true,targetQuote:'摆台',edits:[]}),
    plan:p=>{p.learningInfo={exact:1};return {...draft(),patches:[{line:0,from:'原话',to:'乱改'},{line:2,from:'买红袜',to:'摆上摆台'}]}}
  })
  const src=await a.call('upload?ext=mp4',Buffer.from('1234ftyp0000'))
@@ -568,9 +570,9 @@ test('原片选帧的同一参考和声音覆盖口播、特写与回镜，自�
  const face='d'.repeat(32)+'.jpg',voice='e'.repeat(32)+'.wav'
  const a=setup(t,{
    analyze:async()=>({duration:16,rows:['原话','安静独处','可以买红袜','新年快乐'].map((text,i)=>({text,speakerId:'0',start:i*4,end:i*4+3})),samples:[{speakerId:'0',voice,length:4}]}),
-   guide:async()=>({zones:[{line:2,type:'product',span:'买红袜'}],uncertain:[],people:[{name:'奶奶',times:[2]}]}),
+   guide:async()=>({zones:[{line:2,type:'product',span:'买红袜'}],uncertain:[],people:[{name:'奶奶',look:'酒红色盘扣上衣',times:[2]}]}),
    portrait:async()=>face,
-   review:async prompt=>({results:JSON.parse(prompt.split('\n').at(-1)).targets.map(segment=>({segment,ok:true}))}),
+   review:async prompt=>prompt.startsWith('商品转移独立复核')?{ok:true,targetQuote:'摆台',edits:[]}:({results:JSON.parse(prompt.split('\n').at(-1)).targets.map(segment=>({segment,ok:true}))}),
    plan:p=>{
      p.learningInfo={exact:1}
      const d=draft()
@@ -583,5 +585,526 @@ test('原片选帧的同一参考和声音覆盖口播、特写与回镜，自�
  const p=await a.state()
  assert.equal(p.phase,'分段生成',JSON.stringify([p.error,p.plan?.warnings]))
  assert.equal(p.plan.groups[2].shots[0].speaker,'奶奶')
+ assert.ok(p.clips.every(x=>x.ref.prompt.includes('酒红色盘扣上衣')))
  assert.ok(p.clips.every(x=>x.ref.images.includes(face)&&x.ref.audio[0]===voice))
+})
+
+for(const [provider,noFrame] of [['la',false],['h3',false],['h3',true]])test(noFrame?'自动场景截图不可用时不使用带遮挡的截图，按描述完成交付':provider+' 只审文案：原片取图、纠正分镜、重查画面、保留确认稿并自动交付，不重复提交',async t=>{
+ const {execFileSync}=await import('node:child_process')
+ const media=execFileSync('ffmpeg',['-v','error','-f','lavfi','-i','color=blue:s=480x854:d=4:r=24','-f','lavfi','-i','sine=f=360:d=4','-c:a','aac','-c:v','libx264','-threads','1','-f','mp4','-movflags','frag_keyframe+empty_moov','pipe:1'])
+ const hd=execFileSync('ffmpeg',['-v','error','-f','lavfi','-i','color=blue:s=1080x1920:d=4:r=24','-c:v','libx264','-threads','1','-f','mp4','-movflags','frag_keyframe+empty_moov','pipe:1'])
+ const lines=['三羊开泰摆台','放在书桌上']
+ let checks=0,posts=0,judged=0,recognitions=0,framesChecked=0,recovered=false
+ const a=setup(t,{
+   analyze:async()=>({duration:4,rows:['三羊开泰摆台','放在床头柜上'].map((text,i)=>({text,start:i*2,end:i*2+1.9,speakerId:1}))}),
+   checkRoomFrame:async()=>({clean:++framesChecked>1&&!noFrame,reason:'花字遮挡'}),
+   plan:()=>({rooms:[{id:'A',name:'卧室',times:[1]}],groups:draft().groups.slice(0,2).map((g,i)=>({...g,room:'A',shots:[{...g.shots[0],action:i?'放在床头柜上':'正面展示'}]}))}),
+   review:async prompt=>{
+     if(prompt.startsWith('商品转移独立复核'))return {ok:true,targetQuote:'三羊开泰摆台',edits:[]}
+     if(prompt.includes('分镜修订员'))return {edits:[{segment:2,shot:1,action:'放在书桌上',text:'绝不能替换用户台词'}]}
+     return {results:[{segment:1,ok:true},++judged<=2?{segment:2,shot:1,ok:false,kind:'dialogue',reason:'位置不符',spoken:lines[1],visualQuote:'床头柜'}:{segment:2,ok:true}]}
+   },
+   submit:async(p,g)=>String(++posts),poll:async()=>({url:'test'}),
+   uploadSource:async path=>path,submitEnhance:async path=>path,pollEnhance:async()=>({url:'hd'}),
+   download:async(url,path)=>writeFileSync(path,url==='hd'?hd:media),
+   checkFrames:async()=>{if(!checks++)throw Error('offline');return '商品边缘可能模糊'},
+   captions:async id=>{
+     if(posts>2){
+       if(noFrame&&!recovered)throw Error('HTTP 503')
+       if(noFrame)return [{text:lines[1],start:.1,end:3.8}]
+       return [{text:'声音有差异',start:.1,end:3.8}]
+     }
+     if(!recognitions++){
+       if(provider==='la')throw Error('HTTP 503')
+       return []
+     }
+     const p=await a.state()
+     const i=p.clips.findIndex(x=>x.versions.some(v=>v.id===id))
+     return [{text:lines[i],start:.1,end:3.8}]
+   }
+ })
+ const source=(await a.call('upload?ext=mp4',media)).id
+ await a.create('a',provider,{source,kind:'video',quality:true,roomMode:'frame',visualCheck:true,res:provider==='la'?'480p':'1080p',auto:false})
+ async function wait(phase){
+   for(let i=0;i<250;i++){
+     const p=await a.state()
+     if(p.error||p.clips?.some(x=>x.issue))throw Error(p.error||p.clips.find(x=>x.issue).issue)
+     if(!p.working&&p.phase===phase)return p
+     await a.tick();await new Promise(r=>setTimeout(r,20))
+   }
+   const p=await a.state()
+   throw Error(JSON.stringify([p.phase,p.clips?.map(x=>[x.status,x.versions[0]?.warning])]))
+ }
+ const p=await wait('待审稿')
+ const body={id:p.id,rev:p.rev,lines,confirmed:true,cap:8}
+ assert.equal((await a.call('quoteCopy',body)).seconds,8)
+ assert.ok((await a.call('approveCopy',{...body,cap:7})).error)
+ assert.equal(posts,0)
+ assert.ok((await a.call('approveCopy',body)).ok)
+ assert.ok((await a.call('approveCopy',body)).error)
+ const done=await wait('等待轻剪')
+ assert.equal(done.plan.groups[1].shots[0].action,'放在书桌上')
+ assert.ok(done.clips.every(c=>!!c.versions[0].enhanced===(provider==='la')))
+ assert.ok(done.clips.every(c=>!c.reviewReason&&c.versions[0].warning));assert.equal(posts,2);assert.equal(checks,3);assert.equal(recognitions,3);if(noFrame){
+   assert.ok(framesChecked>0)
+   assert.equal(done.rooms[0].skip,true)
+   assert.ok(!done.rooms[0].image)
+ }else{
+   assert.equal(framesChecked,2)
+   assert.notEqual(done.rooms[0].frameAt,1)
+ }
+ const job=await a.call('claim',{})
+ assert.deepEqual(job.parts.map(x=>x.rows[0].text),lines)
+ if(process.env.DRAMA_COMPOSE_TEST){
+   const {compose}=await import(process.env.DRAMA_COMPOSE_TEST)
+   for(const [i,part] of job.parts.entries())writeFileSync(join(a.root,i+'.mp4'),readFileSync(join(a.root,'drama-v1',part.id)))
+   const out=await compose(job,{dir:a.root})
+   assert.ok(readFileSync(out).length>1000)
+ }
+ assert.ok((await a.call('finish',{id:p.id,job:job.job,lease:job.lease,name:'test.mp4'})).ok)
+ assert.equal((await a.state()).phase,'已交付')
+ if(provider!=='h3')return
+ a.restart(x=>{if(noFrame)delete x.outputs})
+ const first=await a.state()
+ assert.deepEqual(first.outputs.map(o=>o.versions),[[1,1]])
+ const redo=await a.call('redo',{id:p.id,rev:first.rev,index:1,group:first.plan.groups[1]})
+ assert.ok(redo.ok,JSON.stringify(redo))
+ // A redo with a different transcript or an ASR outage must not silently ship.
+ let held
+ for(let j=0;j<160;j++){
+   held=await a.state()
+   if(held.error)break
+   await a.tick();await new Promise(r=>setTimeout(r,20))
+ }
+ assert.match(held.error,/第 2 段语音待处理/)
+ assert.equal(held.outputs.length,1)
+ assert.ok(held.clips[1].reviewReason)
+ assert.deepEqual(await a.call('claim',{}),{})
+ assert.ok((await a.call('deliver',held)).error)
+ if(noFrame){
+   assert.ok((await a.call('select',{...held,index:1,version:1,accept:true})).error)
+   recovered=true
+   assert.ok((await a.call('inspect',{...held,index:1})).ok)
+ }else{
+   assert.ok((await a.call('select',{...held,index:1,version:1,accept:true})).ok)
+   assert.ok((await a.call('deliver',await a.state())).ok)
+ }
+ const next=await wait('等待轻剪')
+ assert.equal(posts,3)
+ assert.equal(next.clips[1].reviewReason,'')
+ assert.ok((await a.call('select',{id:p.id,rev:next.rev,index:1,version:0})).error)
+ a.restart()
+ const second=await a.call('claim',{})
+ assert.notEqual(second.job,job.job)
+ assert.equal(second.parts[0].id,job.parts[0].id)
+ assert.notEqual(second.parts[1].id,job.parts[1].id)
+ assert.equal(second.parts[1].rows[0].text,noFrame?lines[1]:'声音有差异')
+ if(process.env.DRAMA_COMPOSE_TEST){
+   const {compose}=await import(process.env.DRAMA_COMPOSE_TEST)
+   for(const [i,part] of second.parts.entries())writeFileSync(join(a.root,i+'.mp4'),readFileSync(join(a.root,'drama-v1',part.id)))
+   assert.ok(readFileSync(await compose(second,{dir:a.root})).length>1000)
+ }
+ const receipt={id:p.id,job:second.job,lease:second.lease,name:'test2.mp4'}
+ assert.ok((await a.call('finish',receipt)).ok)
+ assert.ok((await a.call('finish',receipt)).error)
+ a.restart()
+ assert.deepEqual((await a.state()).outputs.map(o=>[o.name,o.versions]),[['test.mp4',[1,1]],['test2.mp4',[1,2]]])
+ assert.deepEqual(await a.call('claim',{}),{})
+ if(noFrame){
+   a.restart(x=>{
+     x.delivery=null;x.phase='分段生成';x.autoCompose=true
+     x.clips[1].status='核对中';delete x.clips[1].versions[1].rows
+   })
+   await wait('等待轻剪')
+   assert.equal(posts,3)
+   assert.equal((await a.call('claim',{})).parts[1].rows[0].text,lines[1])
+ }
+})
+
+test('鸿运袜转三羊开泰：分镜已换、台词零替换时自动补改，仅重试文字，双重复核阻止旧品提交',async t=>{
+ const original=['开头保留','五人要穿红','穿一双鸿运袜','七星连珠，脚踏七星']
+ const target=['开头保留','家里添点红','摆上三羊开泰摆台','三只吉羊，寓意新春吉祥']
+ let posts=0,plans=0,mode='bad'
+ const a=setup(t,{
+   analyze:async()=>({duration:16,rows:original.map((text,i)=>({text,speakerId:0,start:i*4,end:i*4+3}))}),
+   guide:async()=>({zones:[{line:2,type:'product',span:'鸿运袜'}],people:[],uncertain:[]}),
+   plan:p=>{plans++;p.learningInfo={exact:3};return {...draft(),patches:[{line:2,from:'不存在的片段',to:'三羊开泰摆台'}]}},
+   submit:async()=>{posts++;return 'unexpected'},
+   review:async prompt=>{
+     if(!prompt.startsWith('商品转移独立复核'))return {results:[1,2,3,4].map(segment=>({segment,ok:true}))}
+     const {input}=JSON.parse(prompt.split('\n').at(-1))
+     if(input[2].current===original[2])return {ok:false,edits:original.slice(1).map((from,i)=>({id:i+2,from,to:target[i+1]}))}
+     return {ok:mode==='good',targetQuote:'三羊开泰摆台',edits:[]}
+   }
+ })
+ const src=await a.call('upload?ext=mp4',Buffer.from('1234ftyp0000'))
+ const cfg={kind:'video',source:src.id,quality:true,product:'三羊开泰摆台',auto:true,smartTransfer:true}
+ await a.create('a','wan',cfg)
+ let p=await a.state()
+ assert.equal(p.phase,'待审稿',p.error)
+ assert.equal(p.productCheck.failed,true)
+ assert.deepEqual(p.plan.groups.map(g=>g.shots[0].text),original)
+ assert.ok((await a.call('generate',{id:p.id,rev:p.rev})).error)
+ await a.tick();assert.equal(posts,0)
+ mode='good'
+ assert.ok((await a.call('repairProduct',{id:p.id,rev:p.rev,confirmed:true})).ok)
+ p=await a.state()
+ assert.equal(p.phase,'待审稿',p.error)
+ assert.deepEqual(p.plan.groups.map(g=>g.shots[0].text),target)
+ assert.equal(plans,1);assert.equal(posts,0)
+ await a.create('a','wan',cfg)
+ p=await a.state()
+ assert.equal(p.phase,'分段生成',JSON.stringify([p.error,p.plan.warnings]))
+ assert.deepEqual(p.plan.groups.map(g=>g.shots[0].text),target)
+ assert.ok(p.clips.every(x=>!/(鸿运袜|脚踏七星|穿红)/.test(x.ref.prompt)))
+})
+
+test('非精简模式也检查商品，误放行后自动重转，保留开场，提交前再查用户编辑',async t=>{
+ const lines=['过年啦','属羊、扭牛的朋友','穿一双鸿运袜','脚踏七星']
+ let calls=0,posts=0
+ const a=setup(t,{
+   analyze:async()=>({duration:16,rows:lines.map((text,i)=>({text,start:i*4,end:i*4+3,speakerId:0}))}),
+   submit:async()=>{posts++;return 'bad'},
+   review:async prompt=>{
+     assert.ok(prompt.startsWith('商品转移独立复核'))
+     calls++
+     const {feedback,input}=JSON.parse(prompt.split('\n').at(-1))
+     if(calls===2){
+       assert.ok(feedback)
+       return {ok:false,edits:[{id:3,from:lines[2],to:'摆上三羊开泰摆台'},{id:4,from:lines[3],to:'新春好彩头'}]}
+     }
+     return {ok:true,targetQuote:input[2].current,edits:[]}
+   }
+ })
+ const src=await a.call('upload?ext=mp4',Buffer.from('1234ftyp0000'))
+ await a.create('a','wan',{kind:'video',source:src.id,quality:true,product:'三羊开泰摆台',auto:false,smartTransfer:false})
+ const p=await a.state()
+ assert.equal(calls,3)
+ assert.deepEqual(p.plan.groups.map(g=>g.shots[0].text),['过年啦','属羊、属牛的朋友','摆上三羊开泰摆台','新春好彩头'])
+ const bad=['过年啦','属羊、属牛的朋友','摆上三羊开泰摆台','脚踏七星']
+ await a.call('approveCopy',{id:p.id,rev:p.rev,confirmed:true,lines:bad,cap:16})
+ await a.tick()
+ const next=await a.state()
+ assert.equal(next.productCheck.failed,true)
+ assert.equal(next.plan.groups[3].shots[0].text,bad[3])
+ assert.equal(posts,0)
+})
+
+for(const silent of [true,false])test(silent?'有台词的 H3 视频无音轨时不能交付': '只审文案授权一次局部返工，保留原版并复核新版本，干净段不重生成',async t=>{
+ const {execFileSync}=await import('node:child_process')
+ const media=execFileSync('ffmpeg',['-loglevel','error','-f','lavfi','-i','color=blue:s=180x320:d=4',...(silent?[]:['-f','lavfi','-i','sine=f=360:d=4','-c:a','aac']),'-c:v','libx264','-f','mp4','-movflags','frag_keyframe+empty_moov','pipe:1'])
+ let directs=0
+ const posts=[]
+ const a=setup(t,{
+   analyze:async()=>({duration:16,rows:['三羊开泰摆台','摆在桌上','新年快乐','阖家幸福'].map((text,i)=>({text,start:i*4,end:i*4+3,speakerId:0}))}),
+   effects:async()=>[{style:'烟花',position:'顶部',start:0,end:4}],
+   checkFrames:async(p,g)=>g===p.plan.groups[1]&&directs===0?'商品变形':'',
+   direct:async()=>[[],directs++?[]:[{kind:'product',reason:'商品变形'}],[],[]],
+   review:async prompt=>prompt.startsWith('商品转移独立复核')?{ok:true,targetQuote:'三羊开泰摆台',edits:[]}:({results:[1,2,3,4].map(segment=>({segment,ok:true}))}),
+   submit:async(p,g,ref)=>{posts.push(ref.prompt);return String(posts.length)},poll:async()=>({url:'test'}),
+   download:async(url,path)=>writeFileSync(path,media),
+   captions:async id=>{
+     const p=await a.state(),i=p.clips.findIndex(c=>c.versions.some(v=>v.id===id))
+     return [{text:p.rows[i].text,start:.1,end:3.6}]
+   }
+ })
+ const source=(await a.call('upload?ext=mp4',Buffer.from('1234ftyp0000'))).id
+ await a.create('a','h3',{source,product:'三羊开泰摆台',kind:'video',quality:true,visualCheck:true,director:true,keepEffects:true,res:'1080p',auto:false})
+ const p=await a.state()
+ assert.ok((await a.call('approveCopy',{id:p.id,rev:p.rev,lines:p.rows.map(r=>r.text),confirmed:true,cap:16,allowOneRedo:true})).ok)
+ for(let n=0;n<200;n++){await a.tick();await new Promise(r=>setTimeout(r,15));if((await a.state()).phase===(silent?'已暂停':'等待轻剪'))break}
+ const done=await a.state()
+ if(silent){
+   assert.equal(done.phase,'已暂停')
+   assert.ok(done.clips.some(c=>c.issue?.includes('没有音轨')))
+   assert.equal(directs,0)
+   return
+ }
+ assert.equal(done.phase,'等待轻剪',JSON.stringify([done.error,done.directorResult,done.clips.map(c=>[c.status,c.issue])]))
+ assert.equal(posts.length,5)
+ assert.match(posts[0],/无字烟花/)
+ assert.match(posts[4],/本次修正/)
+ assert.deepEqual(done.clips.map(c=>c.versions.length),[1,2,1,1])
+ assert.equal(done.clips[1].selected,1)
+ assert.equal(directs,2)
+})
+
+test('原片人物图首次失败，旧待审任务自动补选，保留文案且未绑定前不下单',async t=>{
+ const face='d'.repeat(32)+'.jpg'
+ let ok=false,posts=0,plans=0
+ const a=setup(t,{
+   analyze:async()=>({duration:16,rows:['三羊开泰摆台','摆在桌上','新年快乐','阖家幸福'].map((text,i)=>({text,start:i*4,end:i*4+3,speakerId:0}))}),
+   guide:async()=>({people:[{name:'奶奶',times:[2]}],zones:[],uncertain:[]}),
+   plan:()=>{plans++;return draft()},
+   portrait:async()=>ok?face:null,
+   review:async prompt=>prompt.startsWith('商品转移独立复核')?{ok:true,targetQuote:'三羊开泰摆台',edits:[]}:({results:[1,2,3,4].map(segment=>({segment,ok:true}))}),
+   submit:async()=>String(++posts)
+ })
+ const source=(await a.call('upload?ext=mp4',Buffer.from('1234ftyp0000'))).id
+ await a.create('a','wan',{source,kind:'video',actors:[],product:'三羊开泰摆台',quality:true,soloTalk:true,portraitConsent:true,sourceCast:true,auto:false})
+ let p=await a.state()
+ assert.equal(p.actors.length,0)
+ const lines=['三羊开泰摆台','摆在桌上','新春快乐','阖家幸福']
+ const approve=()=>a.call('approveCopy',{id:p.id,rev:p.rev,confirmed:true,cap:16,lines})
+ assert.ok((await approve()).ok)
+ p=await a.state()
+ assert.match(p.error,/未选到清晰/)
+ assert.equal(p.plan.groups[2].shots[0].text,lines[2])
+ assert.equal(posts,0)
+ a.restart(x=>{delete x.portraitIssue})
+ ok=true
+ assert.ok((await approve()).ok)
+ p=await a.state()
+ assert.equal(p.phase,'分段生成',p.error)
+ assert.equal(p.actors[0].name,'主讲人')
+ assert.ok(p.clips.every(c=>c.ref.images.includes(face)))
+ assert.equal(plans,1)
+})
+
+test('旧任务商品核对误报，人工放行绑定本稿，保留分镜审核且不重复提交',async t=>{
+ const lines=['过年啦','有人说要穿红','三羊开泰摆台','新年快乐']
+ let audits=0
+ const a=setup(t,{
+   analyze:async()=>({duration:16,rows:lines.map((text,i)=>({text,start:i*4,end:i*4+3,speakerId:0}))}),
+   review:async prompt=>{
+     if(prompt.startsWith('商品转移独立复核'))return {ok:false,edits:[]}
+     audits++
+     return {results:[1,2,3,4].map(segment=>({segment,ok:true}))}
+   }
+ })
+ const src=await a.call('upload?ext=mp4',Buffer.from('1234ftyp0000'))
+ await a.create('a','wan',{kind:'video',source:src.id,quality:true,product:'三羊开泰摆台',auto:false,smartTransfer:false})
+ a.restart(p=>{p.productCheck={failed:true};p.error='第4句仍有原商品、用法或图案。商品文案未通过核对'})
+ const p=await a.state()
+ const body={id:p.id,rev:p.rev,lines,confirmed:true,cap:16,manualProduct:true}
+ assert.ok((await a.call('approveCopy',body)).error)
+ body.manualKey=(await a.call('quoteCopy',body)).manualKey
+ assert.ok(body.manualKey)
+ assert.ok((await a.call('approveCopy',{...body,lines:[...lines.slice(0,3),'改过了']})).error)
+ assert.ok((await a.call('approveCopy',{...body,cap:8})).error)
+ assert.ok((await a.call('approveCopy',body)).ok)
+ const done=await a.state()
+ assert.equal(done.phase,'分段生成',done.error)
+ assert.equal(done.productCheck.manual,true)
+ assert.deepEqual(done.plan.groups.map(g=>g.shots[0].text),lines)
+ assert.equal(audits,1)
+ assert.ok((await a.call('approveCopy',body)).error)
+})
+
+test('选帧超时自动缩图重试，历史人物照随确认稿绑定，拒绝跨设备素材',async t=>{
+ const lines=['三羊开泰摆台','摆在桌上','新春快乐','阖家幸福']
+ const attempts=[]
+ const a=setup(t,{
+   analyze:async()=>({duration:16,rows:lines.map((text,i)=>({text,start:i*4,end:i*4+3,speakerId:0}))}),
+   guide:async()=>({people:[{name:'奶奶',times:[2]}],zones:[],uncertain:[]}),
+   portrait:async(p,c)=>{
+     attempts.push(c)
+     throw Object.assign(Error('视觉识别超时'),{portraitStep:'视觉识别'})
+   },
+   review:async prompt=>prompt.startsWith('商品转移独立复核')?{ok:true,targetQuote:'三羊开泰摆台',edits:[]}:({results:[1,2,3,4].map(segment=>({segment,ok:true}))})
+ })
+ const source=(await a.call('upload?ext=mp4',Buffer.from('1234ftyp0000'))).id
+ await a.create('a','wan',{source,kind:'video',actors:[],product:'三羊开泰摆台',quality:true,soloTalk:true,portraitConsent:true,sourceCast:true,auto:false})
+ const p=await a.state()
+ assert.match(p.portraitIssue,/视觉识别超时/)
+ assert.equal(attempts.length,2)
+ assert.ok(attempts[1].compact&&attempts[1].times.length<=2)
+ const submit=async owner=>{
+   const image=(await a.call('upload?ext=jpg',Buffer.from([255,216,255,218,255,217]),owner)).id
+   return a.call('approveCopy',{id:p.id,rev:p.rev,confirmed:true,cap:16,lines,portraits:[{name:'主讲人',image}]})
+ }
+ assert.ok((await submit('b')).error)
+ assert.ok((await submit('a')).ok)
+ const next=await a.state()
+ assert.equal(next.phase,'分段生成',next.error)
+ assert.ok(next.clips.every(c=>c.ref.images.includes(next.actors[0].image)))
+ assert.equal(next.portraitIssue,undefined)
+ assert.equal(attempts.length,2)
+})
+
+for(const auto of [false,true])test('人物选图失败后'+(auto?'已授权全自动按描述生成':'原任务确认文案后按描述生成')+'，不循环选图，保留声音与文案',async t=>{
+ const lines=['三羊开泰摆台','摆在桌上','新春快乐','阖家幸福']
+ let picks=0,checks=0
+ const voice='b'.repeat(32)+'.wav'
+ const a=setup(t,{
+   analyze:async()=>({duration:16,rows:lines.map((text,i)=>({text,start:i*4,end:i*4+3,speakerId:'0'})),samples:[{voice,length:4,speakerId:'0'}]}),
+   guide:async()=>({people:[{name:'奶奶',look:'酒红色盘扣上衣',times:[2]}],zones:[],uncertain:[]}),
+   portrait:async()=>{picks++;return null},
+   review:async prompt=>{
+     if(prompt.startsWith('商品转移独立复核')){checks++;return {ok:true,targetQuote:lines[0],edits:[]}}
+     return {results:[1,2,3,4].map(segment=>({segment,ok:true}))}
+   }
+ })
+ const source=(await a.call('upload?ext=mp4',Buffer.from('1234ftyp0000'))).id
+ await a.create('a','wan',{source,kind:'video',quality:true,product:lines[0],actors:[],voiceConsent:true,defaultVoice:'source',sourceCast:true,portraitConsent:true,smartTransfer:true,auto,useDescription:auto})
+ let p=await a.state()
+ const initial=picks
+ assert.ok(initial>0)
+ assert.ok(p.timing.steps.some(x=>x.unsuccessful&&x.end))
+ if(!auto){
+   assert.equal(p.phase,'待审稿')
+   const approve=()=>a.call('approveCopy',{id:p.id,rev:p.rev,lines,confirmed:true,cap:16,useDescription:true})
+   const old={id:p.id,rev:p.rev,lines,confirmed:true,cap:16}
+   assert.ok((await a.call('approveCopy',old)).ok)
+   p=await a.state()
+   assert.equal(p.phase,'待审稿')
+   assert.equal(picks,initial)
+   assert.ok((await approve()).ok)
+   assert.ok((await approve()).error)
+   p=await a.state()
+ }
+ assert.equal(p.phase,'分段生成',JSON.stringify([p.error,p.plan?.warnings]))
+ assert.deepEqual(p.descriptionRoles,['奶奶'])
+ assert.equal(picks,initial)
+ assert.equal(checks,1)
+ assert.ok(p.clips.every(x=>x.ref.prompt.includes('酒红色盘扣上衣')&&x.ref.audio[0]===voice))
+ assert.deepEqual(p.plan.groups.map(g=>g.shots[0].text),lines)
+})
+
+test('第2段超过15秒，报价不改原稿，确认后自动扩容排队且不漏发续段',async t=>{
+ const lines=['甲','新年好，'.repeat(27),'丙','丁']
+ const a=setup(t,{review:async()=>({results:Array.from({length:5},(_,i)=>({segment:i+1,ok:true}))})})
+ await a.create('a','h3',{auto:false,quality:true,res:'1080p'})
+ a.restart(p=>{
+   p.adaptive=true;p.plan.layout={mainCount:4,max:15,style:'talk'}
+   p.allowedSeconds=Array.from({length:12},(_,i)=>i+4);p.segmentMax=15
+ })
+ const p=await a.state()
+ const body={id:p.id,rev:p.rev,confirmed:true,lines}
+ const quote=await a.call('quoteCopy',body)
+ assert.equal(quote.segments,5,JSON.stringify(quote))
+ assert.equal((await a.state()).clips.length,4)
+ assert.ok((await a.call('approveCopy',{...body,cap:quote.seconds-1})).error)
+ assert.ok((await a.call('approveCopy',{...body,cap:quote.seconds})).ok)
+ const ready=await a.state()
+ assert.equal(ready.phase,'分段生成',ready.error)
+ assert.equal(ready.clips.length,5)
+ assert.ok(ready.clips.every(c=>c.status==='排队'))
+ assert.equal(ready.plan.groups.flatMap(g=>g.shots).map(s=>s.text).join(''),lines.join(''))
+})
+
+for(const choice of ['奶奶','旁白',undefined,'高级设置'])test('审稿处理不确定的旁白，使用已确认音色：'+(choice??'旧页面'),async t=>{
+ const samples=['a','b'].map(speakerId=>({speakerId,voice:speakerId.repeat(32)+'.wav',length:4.8}))
+ const lines=['第一句','第二句','第三句','这个摆件']
+ const a=setup(t,{
+   analyze:async()=>({samples,rows:lines.map((text,i)=>({speakerId:i<2?'a':'b',text}))}),
+   plan:()=>{const d=draft();for(const g of d.groups.slice(2))Object.assign(g.shots[0],{speaker:'旁白',action:'商品正面特写，无人入镜'});return d},
+   review:async prompt=>prompt.startsWith('商品转移独立复核')?{ok:true,targetQuote:'摆件',edits:[]}:prompt.startsWith('复核原片')?{kind:'uncertain'}:{results:[1,2,3,4].map(segment=>({segment,ok:true}))}
+ })
+ const src=await a.call('upload?ext=mp4',Buffer.from('1234ftyp0000'))
+ const pic=await a.call('upload?ext=jpg',Buffer.from([255,216,255,217]))
+ await a.create('a','wan',{kind:'video',source:src.id,quality:true,actors:[{name:'奶奶',image:pic.id,voiceMode:'source'}],voiceConsent:true,auto:false})
+ let p=await a.state()
+ assert.equal(p.speakerReview?.kind,'uncertain')
+ const body={id:p.id,rev:p.rev,confirmed:true,cap:16,narratorChoice:choice,lines}
+ if(choice==='高级设置'){
+   const old='旁白身份存疑，请在高级设置核对说话人'
+   a.restart(x=>{x.error=old})
+   assert.equal((await a.state()).error,old)
+   assert.ok((await a.call('generate',body)).error)
+   assert.equal((await a.state()).error,old)
+   const result=await a.call('generate',{...body,confirmNarrator:true})
+   assert.ok(result.ok,result.error)
+   p=await a.state()
+   assert.equal(p.phase,'分段生成')
+   assert.equal(p.speakerReview.kind,'separate')
+   assert.equal(p.error,'')
+   assert.ok(!p.plan.warnings.some(w=>w.includes('检测到主讲和旁白')))
+   assert.equal(p.clips[2].ref.audio[0],samples[1].voice)
+   a.restart(x=>{x.error=old})
+   assert.equal((await a.state()).error,'')
+   a.restart(x=>{x.error='交付异常'})
+   assert.equal((await a.state()).error,'交付异常')
+   return
+ }
+ assert.ok((await a.call('approveCopy',body)).ok)
+ p=await a.state()
+ assert.equal(p.phase,'分段生成',p.error)
+ assert.deepEqual(p.plan.groups.map(g=>g.shots[0].text),lines)
+ assert.equal(p.plan.groups[2].shots[0].speaker,choice??'旁白')
+ assert.equal(p.clips[0].ref.audio[0],samples[0].voice)
+ if(!choice)assert.equal(p.bindings.length,2)
+ assert.equal(p.clips[2].ref.audio[0],samples[choice==='奶奶'?0:1].voice)
+ if(choice==='奶奶')assert.ok(p.plan.groups[2].shots[0].offscreen)
+})
+test('视觉分析失败重启后复用已完成的分离和逐字稿',async t=>{
+ let separated=0,resumed=0
+ const a=setup(t,{analyze:async(id,extract,onStage,saved,checkpoint)=>{
+   if(!saved){
+     separated++
+     checkpoint({duration:16,rows:['甲','乙','丙','丁'].map(text=>({text}))})
+     throw Error('视觉超时')
+   }
+   resumed++
+   return {...saved,visual:'ok'}
+ }})
+ const source=(await a.call('upload?ext=mp4',Buffer.from('1234ftyp0000'))).id
+ await a.create('a','wan',{kind:'video',source,auto:false})
+ const p=await a.state()
+ assert.equal(p.phase,'分析中断')
+ a.restart()
+ await a.call('retryAnalysis',p)
+ assert.equal((await a.state()).phase,'待审稿')
+ assert.equal(separated,1)
+ assert.equal(resumed,1)
+})
+test('纯旁白无需模型人声，混合段保留现场对白，历史重配不再提交视频且保留旧版',async t=>{
+ const {execFileSync}=await import('node:child_process')
+ const media=execFileSync('ffmpeg',['-v','error','-f','lavfi','-i','color=blue:s=240x420:d=4:r=12','-c:v','libx264','-threads','1','-f','mp4','-movflags','frag_keyframe+empty_moov','pipe:1'])
+ let posts=0,repairs=0,attempts=0
+ const a=setup(t,{
+   submit:async(p,g,r)=>{posts++;assert.equal(r.dubMode,'pure');assert.deepEqual(r.audio,[]);return 'remote'},
+   poll:async()=>({url:'video'}),download:async(url,path)=>writeFileSync(path,media),
+   repair:async(p,ref,v,id,track)=>{
+     assert.equal(ref.voice,'b'.repeat(32)+'.wav')
+     repairs++
+     assert.equal(track.windows[0].text,'新年快乐')
+     assert.equal(track.windows[0].start,track.pure?0:1)
+     writeFileSync(join(a.root,'drama-v1',id),media)
+   },
+   captions:async()=>{attempts++;return repairs===1?[{text:'新年快乐',start:.2,end:3}]:
+   [{text:'开场',start:.1,end:.9},{text:'新年快乐',start:1.1,end:2.85},{text:'结束',start:3.1,end:3.9}]}
+ })
+ await a.create('a','h3',{res:'1080p',auto:false})
+ a.restart(p=>{
+   const voice='b'.repeat(32)+'.wav'
+   Object.assign(p,{kind:'video',quality:true,speechFlow:true,uniformNarrator:true,dubMixed:true,voiceConsent:true,extract:true,
+     bindings:[{name:'旁白',mode:'source',voice,length:4}],samples:[{voice}],rows:[{text:'新年快乐'}]})
+   p.plan.groups=p.plan.groups.slice(0,1);p.clips=p.clips.slice(0,1)
+   const g=p.plan.groups[0]
+   Object.assign(g.shots[0],{speaker:'旁白',text:'新年快乐',lines:[0]})
+   p.clips[0].status='排队'
+   p.clips[0].ref={dubMode:'pure',audio:[],images:[],prompt:'无台词'}
+   p.phase='分段生成';p.autoCompose=true
+ })
+ for(let n=0;n<120;n++){
+   const s=await a.state()
+   if(s.phase==='等待轻剪'||s.error||s.clips[0].issue)break
+   await a.tick();await new Promise(r=>setTimeout(r,15))
+ }
+ const ready=await a.state()
+ assert.equal(ready.phase,'等待轻剪',ready.error||ready.clips[0].issue)
+ assert.equal(ready.clips[0].selected,1)
+ assert.equal(ready.clips[0].versions[1].dubbed,'pure')
+ assert.equal(attempts,1)
+ const job=await a.call('claim',{})
+ assert.equal(job.parts[0].rows[0].text,'新年快乐')
+ await a.call('finish',{id:ready.id,job:job.job,lease:job.lease,name:'test.mp4'})
+ a.restart(p=>{
+   const clip=p.clips[0],v=clip.versions[clip.selected]
+   v.group.shots=['开场','新年快乐','结束'].map((text,i)=>({seconds:i===1?2:1,speaker:i===1?'旁白':'甲',text}))
+   delete v.dubbed;delete v.dubRequired
+   v.rows=[{text:'开场',start:.1,end:.9},{text:'多余乱说',start:1.1,end:2.85},{text:'结束',start:3.1,end:3.9}]
+   p.plan.groups[0]=v.group
+ })
+ const current=await a.state()
+ assert.ok(current.clips[0].canDub)
+ assert.ok((await a.call('redub',current)).error)
+ assert.ok((await a.call('redub',{...current,confirmed:true})).ok)
+ const updated=await a.state()
+ assert.equal(updated.clips[0].versions[2]?.dubbed,'mixed',updated.error)
+ assert.equal(updated.outputs.length,1)
+ assert.equal(updated.phase,'分段生成')
+ assert.equal(posts,1);assert.equal(repairs,2)
+ assert.ok((await a.call('redub',{...updated,confirmed:true})).error)
 })

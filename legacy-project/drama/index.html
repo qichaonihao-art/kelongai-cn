@@ -162,6 +162,13 @@ input[type=checkbox]{align-self:flex-start;margin-top:4px}
 #detail .shot>.spoken{padding-top:36px}
 #detail article>button{margin-top:12px}
 .warn:not(:empty){background:#fff3e3;color:#893710;border-left:3px solid #d27a29;border-radius:6px;padding:10px 14px;font-size:15px;line-height:1.7}
+.finalCaption{margin:14px 0 10px;padding:14px 18px;background:#edf8ff;border:1px solid #b5d9f6;border-radius:14px;color:#123456}
+.finalCaption strong{font-size:15px;color:#12598e}
+.finalCaption small{margin-left:12px;font-size:13px}
+.finalCaption p{font-size:18px;color:#102e4b;line-height:1.75;margin:7px 0 0;overflow-wrap:anywhere;white-space:pre-wrap}
+.finalCaption details{margin:10px 0 0}
+.finalCaption summary{cursor:pointer;color:#305b7a;font-size:14px}
+.finalCaption mark{background:#fff0bb;color:#694300;border-radius:4px;padding:1px 4px}
 .transcript{display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px 18px;padding:14px 16px;background:white;border:1px solid var(--rule);border-radius:12px;margin:10px 0;line-height:1.8}
 .transcript dt{font-size:14px;font-weight:600;color:#31597e;padding-top:2px}
 .transcript dd{margin:0;overflow-wrap:anywhere;white-space:pre-wrap}
@@ -230,15 +237,277 @@ dialog.ledger{width:min(96vw,1040px);max-height:88dvh;padding:clamp(14px,3vw,28p
 .guideRow.bridge b{color:#985109}.guideRow.product b{color:#1254a0}.guideRow del{color:#92502c}
 .guideRow p{margin:5px 0}.guideRow button,.guide .warn button{font-size:13px;padding:5px 10px}
 #smartBox small{display:block;margin:6px 0 10px}
+#copyDesk{padding:clamp(16px,3vw,32px);background:linear-gradient(135deg,#f1f9ff,#fff);border:1px solid #bdd9ee;border-radius:20px;margin:18px 0}
+#copyDesk h3{margin:0 0 8px;color:#123c68}
+#copyDesk .copyLine{display:grid;grid-template-columns:minmax(72px,14%) 1fr;gap:14px;align-items:start;margin:14px 0}
+#copyDesk .copyLine b{color:#285789;font-size:15px;padding-top:12px;overflow-wrap:anywhere}
+#copyDesk textarea{width:100%;font-size:18px;line-height:1.8;min-height:58px;resize:vertical;padding:10px 14px;field-sizing:content}
+#copyDesk .copyLine label{font-size:0;margin:0}
+#copyDesk .copyLine textarea{font-weight:500;color:#102d48}
+#copyDesk button{padding:13px 24px}
+#advancedReview>summary{cursor:pointer;color:#225889;padding:15px 0;font-weight:650}
+@media(max-width:600px){#copyDesk .copyLine{grid-template-columns:1fr;gap:5px}}
+#flowDialog .row{flex-wrap:wrap;gap:8px}
+#flowScope{width:auto;min-width:118px}
+#flowDialog small{display:block;line-height:1.65;color:#456584}
+#flowBody{overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.flowCards,.flowColumns{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:16px 0}
+.flowCards div,.flowColumns section,#flowBody details{border:1px solid #cde5fa;background:#ffffffce;border-radius:16px;padding:14px}
+.flowCards div{background:linear-gradient(125deg,#e1f3ff,#f7fcff);color:#375e82;font-size:14px}
+.flowCards b{display:block;color:#134d8b;font-size:25px;margin-top:4px}
+.flowColumns{grid-template-columns:1fr 1fr}
+#flowBody h4{margin:0 0 10px;color:#183c63}
+#flowBody details{margin:8px 0}
+#flowBody summary{cursor:pointer;color:#194f89;font-weight:650}
+.flowEntry{display:flex;gap:8px;justify-content:space-between;padding:9px 0;border-top:1px solid #e6f0f9;font-size:15px}
+.flowEntry span:last-child{flex-shrink:0;color:#31577c}
+#flowBody .attention{color:#a54511}
+#flowStatus{min-height:24px;margin-top:8px}
+@media(max-width:680px){.flowCards{grid-template-columns:1fr 1fr}.flowColumns{grid-template-columns:1fr}.flowEntry{flex-wrap:wrap}}
+/* Shared visual rhythm across creation, review and delivery */
+body{
+ --line:#cedfee;--rule:#e1ebf5;--muted:#516981;--ink:#112f50;--accent:#145cb8;
+ --primary:linear-gradient(115deg,#1357c3,#1477d6);
+ --surface:0 8px 24px -14px #194e802c,0 2px 4px #23518204;
+ color:var(--ink);background:radial-gradient(ellipse 78% 420px at 86% 0,#d5f1ff,transparent),linear-gradient(#e6f1ff,#f2f7fc 660px);
+ font-size:15px;line-height:1.65;
+}
+body:has(dialog[open]){overflow:hidden}
+main,nav{max-width:1280px}
+header{background:#f9fcfff2;border-color:#d5e5f4;box-shadow:none}
+nav{padding-block:10px;min-height:60px}
+nav button,.headline button{padding:8px 13px;font-size:14px}
+nav>button{background:none;border-color:transparent;box-shadow:none;padding-left:0}
+#device{font-size:13px;font-weight:500}
+.headline{gap:14px;margin:26px 0 22px}
+h1{display:flex;align-items:center;gap:12px;font-size:26px;letter-spacing:.015em}
+.headline small{border-left:1px solid #abc4df;padding-left:12px;font-size:15px;font-weight:500;line-height:1.2}
+.headline .row{min-width:0;gap:8px}
+.headline button{white-space:nowrap}
+#projects{flex:1 1 auto;width:clamp(205px,24vw,320px);min-height:39px;font-size:14px;padding-block:7px;text-overflow:ellipsis}
+button{font-size:14px;line-height:1.55;color:#1b548f;padding:9px 14px;border-radius:10px;box-shadow:0 1px 2px #16477c08}
+button:hover{background-color:#f1f8ff;transform:none;box-shadow:0 2px 7px #145ca412}
+button:active{transform:translateY(1px)}
+button.blue{box-shadow:0 3px 8px #135bb627}
+button.blue:hover{filter:brightness(1.065)}
+:where(button,summary,label,h3,article,section,.row>*,.actions>*,.strategy){overflow-wrap:anywhere}
+input:not([type=file]),select,textarea{font-size:15px;line-height:1.65}
+textarea{padding:11px 13px}
+select{min-height:43px;text-overflow:ellipsis}
+label{font-size:15px;margin:16px 0 7px}
+small,p,pre{line-height:1.7}
+section,#journey,#gallery:not([hidden]),.actions{background:#fff;border:1px solid #dce9f5;box-shadow:var(--surface);border-radius:18px}
+section:before{display:none}
+h3{font-size:19px;line-height:1.5}
+.formStack{display:grid;grid-template-columns:minmax(0,1fr);gap:20px}
+#newForm h3{font-size:18px;gap:11px;margin-bottom:16px;padding-bottom:14px}
+#newForm h3 b{color:#115db6;border:0;background:#e7f3ff;padding:6px 9px;border-radius:9px;font-size:13px}
+#newForm h3+label,#newForm h3+div>label:first-child,#newForm label[for=library],#roomControls,#newForm label[for=provider]{margin-top:0;border:0;padding-top:0}
+#newForm small:not([hidden]):not(:empty):not(#linkState){color:var(--muted)}
+#newForm :is(#lookHint,#roomNote,#resolutionHint,#reuseNote,#musicSettings small,#referenceStyle small):not(:empty){display:block;font-size:14px;margin:6px 0 0}
+#newForm label:has(>input[type=checkbox]){display:grid;grid-template-columns:17px minmax(0,1fr);align-items:start;gap:4px 10px;line-height:1.65}
+#newForm label:has(>input[type=checkbox])>small{grid-column:2;margin:0;font-size:14px}
+#smartBox label+small,#directorOption+small{display:block;margin:4px 0 0 27px}
+#newForm #consentBox{background:#edf6ff;border:1px solid #cae2fc;padding:11px 13px;border-radius:11px;color:#134d8c;font-weight:600}
+#consentBox+p{margin-left:0}
+#linkBox{border-color:#daebfa;background:#f3f9ff}
+#sourceHistory{margin-left:4px}
+#videoSources label[for=src]{margin-top:4px}
+#newForm .dialogTop{margin:14px 0 7px}
+#newForm .dialogTop label{margin:0}
+#newForm .viewGrid{gap:10px}
+.viewBox{border-color:#a7c6e6;color:#215b9a;background:#f6faff;font-size:14px}
+.viewCard label[for=photo] small{color:#994414!important}
+.viewCard button{padding:5px 4px;font-size:13px}
+#newForm .viewCard label small{font-size:12px;margin-left:2px}
+#mode,#reviewHint{padding:12px 15px;border-radius:11px;color:#235580;background:#eff7ff;line-height:1.7}
+#start,#copyDesk>button.blue{font-size:16px;padding:12px 22px;min-height:48px}
+#start{margin-top:8px}
+#notice{top:61px}
+#msg:not(:empty){max-height:24dvh;overflow:auto}
+
+#msg:not(:empty),#reviewPanel:not([hidden]),.warn:not(:empty){border:1px solid #f3d9b6;background:#fff8ed;border-radius:12px;padding:12px 15px;font-size:15px;line-height:1.75;color:#854212;box-shadow:none;overflow-wrap:anywhere}
+#activity:not([hidden]){position:relative;isolation:isolate;overflow:hidden;padding:17px 22px;gap:18px;box-shadow:0 7px 18px -10px #0c459c55}
+#activity:before{content:'';position:absolute;inset:0;z-index:-1;pointer-events:none;background:radial-gradient(ellipse 36% 160% at 65% 0,#ffffff18,transparent)}
+#activity.running:after{content:'';position:absolute;inset:auto 0 0;height:3px;background:linear-gradient(90deg,transparent,#8afaff,transparent);width:34%;animation:glide 3.2s ease-in-out infinite;pointer-events:none}
+@keyframes glide{from{transform:translateX(-110%)}to{transform:translateX(310%)}}
+#activity:not(.running) i{width:12px;height:12px;border:0;box-shadow:0 0 0 5px #fff2}
+.taskLabel strong{font-size:18px;line-height:1.45}
+.taskLabel span{font-size:14px;margin-top:3px;white-space:normal;line-height:1.5}
+#totalTime,#costValue{font-size:20px;line-height:1.4;letter-spacing:.015em}
+#costButton:not([hidden]){border-radius:11px;gap:0;padding:5px 14px}
+.taskCount{min-width:0}
+.taskCount progress{margin-top:6px;border:0;overflow:hidden;border-radius:6px;background:#ffffff40}
+.taskCount progress::-webkit-progress-bar{background:#ffffff20}
+.taskCount progress::-webkit-progress-value{background:#82f2dd;border-radius:6px}
+#journey{padding:15px 18px}
+.trailHead{font-size:13px;color:var(--muted);gap:8px 14px}
+.trailHead span:last-of-type{margin-left:auto}
+.trailHead button{font-size:13px;padding:5px 10px}
+#journey ol{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-top:12px}
+#journey li{min-width:0;padding:10px 12px;overflow-wrap:anywhere;line-height:1.55}
+#journey li.ok{color:#244b60;background:#f3f8fb}
+#journey li.ok b{color:#09735e}
+#journey li.now{background:#135fbf}
+#journey li small{margin-top:4px;font-size:13px}
+#journey li.ok small{color:#4b647a}
+.stageCounts{margin-top:12px;color:#365878;line-height:1.8}
+#gallery:not([hidden]){padding:14px;scroll-snap-type:x proximity}
+#gallery>div{scroll-snap-align:start}
+.mediaTile{background:#f4f9fd;border-color:#deebf7}
+.mediaTile :is(img,video){background:#eaf2fa}
+#gallery .mediaTile :is(img,video){height:110px}
+#detail .castNote{font-size:15px;color:#38546b;line-height:1.85}
+#detail .strategy,.roomCard,#voiceReview,details{background:#f6faff;border-color:#dae8f5;color:#21456c}
+summary{line-height:1.65;font-size:15px}
+details[open]>summary{margin-bottom:12px}
+#detail details p,#factsList p{font-size:15px;line-height:1.8}
+#copyDesk{background:#f5faff;border:1px solid #d7e7f7;padding:clamp(16px,2.2vw,28px);margin:18px 0;border-radius:16px}
+#copyDesk h3,#copyDesk .copyMeta{display:inline-block;margin:0 12px 0 0}
+#copyDesk .copyLine{grid-template-columns:minmax(110px,16%) minmax(0,1fr);border-top:1px solid #dce9f5;padding:14px 0;margin:0;gap:12px}
+#copyDesk .copyLine b{font-size:15px;padding-top:9px}
+#copyDesk .copyLine b small{display:block;font-size:13px;font-weight:400;margin:3px 0 0}
+#copyDesk .copyLine textarea{margin-top:0;font-size:17px;font-weight:400;line-height:1.85;color:#102d4b}
+#copyDesk>button.blue{margin-top:14px;margin-right:10px}
+#copyDesk .strategy small{display:block;margin-top:6px}
+#detail article{border:1px solid #d5e4f2;background:#fbfdff;border-radius:16px;padding:20px;margin:16px 0}
+#detail .segmentHead{gap:10px;font-size:18px}
+#detail .shot textarea{font-weight:400;line-height:1.8}
+#detail .shot textarea.action{font-size:15px}
+#detail .shot textarea.dialogue{font-size:17px}
+#detail .shot>.spoken{padding-top:36px}
+#detail .shot.mismatch{outline-width:1px;outline-offset:5px}
+#detail article>.warn:not(:empty){margin-block:10px}
+#detail .actions{gap:8px;padding:14px;border-radius:13px}
+#detail .actions small{flex-basis:100%}
+#detail .resolved{color:#24577a;background:#ecf6ff;border-radius:10px;padding:10px 12px;font-size:14px}
+#detail .finalCaption{background:#edf8ff;border-color:#c3e1f7}
+#detail .finalCaption p{font-size:17px}
+/* Dialogs share a title bar and a single scrolling surface. */
+dialog[open]{--pad:clamp(18px,2.4vw,28px);max-width:calc(100vw - 28px);max-height:90dvh;overscroll-behavior:contain;overflow:auto;scroll-padding-top:78px;box-shadow:0 20px 80px #082f6433,0 4px 12px #183e7012;border:1px solid #e2eff9;border-radius:21px;color:var(--ink)}
+dialog[open]:is(dialog.ledger,#pair,#replaceRoom,#grabDialog,#viewer,#factsDialog,#historyDialog,#proof){padding:0 var(--pad) var(--pad);background:#fff}
+dialog::backdrop{background:#10294e59;backdrop-filter:blur(6px)}
+dialog .dialogTop{position:sticky;top:0;z-index:2;background:linear-gradient(100deg,#f0f7ff,#f8fcff);min-height:65px;padding:14px var(--pad);margin:0 calc(-1 * var(--pad)) 18px;border-bottom:1px solid #ddeaf6}
+dialog .dialogTop h3{font-size:19px;line-height:1.45;max-height:18dvh;overflow:auto}
+dialog .dialogTop button{font-size:14px;padding:6px 13px}
+dialog .row{gap:9px;margin-top:12px}
+dialog :is(.row>*,.charge>*,.flowEntry>*,.jobRow>*,#historyList>div,#jobStats>div){min-width:0;overflow-wrap:anywhere}
+#viewer{width:min(94vw,960px)}
+#viewer #stageMedia{background:#101f35;border-radius:14px;padding:12px}
+#stageMedia :is(img,video){object-fit:contain;vertical-align:middle;max-height:65dvh}
+#historyDialog{width:min(94vw,960px)}
+#historyList>div{padding:10px;border-radius:14px;border:1px solid #dfebf6;background:#f8fbff}
+#historyList .mediaTile{padding:0 0 6px;gap:6px;border:0;box-shadow:none;background:transparent}
+#historyList small{font-size:13px;line-height:1.55}
+#historyList .blue{font-size:14px}
+#count{margin-right:auto}
+#factsList article{background:#f6faff;border-color:#dfebf6}
+#fixBody p,#proofLines p{line-height:1.8;overflow-wrap:anywhere}
+#proofLines textarea{font-size:16px}
+#proofForm>.blue,#fixApply{margin-top:16px}
+#frameCanvas{border-radius:12px}
+#frameChoices:empty{display:none}
+#jobStats div,.flowCards div{background:#eff7ff;border:1px solid #deedfb;padding:14px;border-radius:13px;line-height:1.6;color:#42617f}
+#jobStats strong,.flowCards b{font-size:clamp(17px,1.8vw,22px);line-height:1.4;color:#103f78;overflow-wrap:anywhere}
+#flowDialog .row{justify-content:flex-start}
+#flowScope{margin-right:auto;flex:0 1 180px}
+.flowEntry span:last-child{max-width:60%}
+#flowBody section{box-shadow:none}
+.jobHead,.jobRow{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr) minmax(0,1fr) minmax(0,1fr) minmax(162px,1.4fr);align-items:center;gap:14px;padding:14px 10px}
+.jobHead{background:#f1f7fd;border-radius:10px;margin-top:16px;font-size:13px;color:#405d7b;padding-block:9px}
+.jobHead span:nth-child(4){text-align:center}
+.jobRow:hover{background:#f7fbff}
+.jobRow [data-act=bill]{background:#eef7ff;border-color:transparent}
+.jobRow strong{font-size:15px}
+.jobRow>div:last-child{display:flex;gap:6px;flex-wrap:wrap}
+.charge{font-size:15px}
+.charge:first-child{background:#ebf5ff;border:0;border-radius:14px;padding:14px 16px;margin:12px 0 6px}
+#billName{overflow-wrap:anywhere}
+@media(max-width:1060px){
+ .headline .row{width:100%}
+ #projects{max-width:none;flex:1;width:0}
+ #journey ol{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:800px){
+ .jobHead{display:none}
+ #jobStats,.jobRow{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #jobStats div:last-child{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between}
+ #jobRows{margin-top:14px}
+ .jobRow{border:1px solid var(--rule);margin-bottom:12px;border-radius:13px;padding:14px;gap:10px}
+ .jobRow>div:nth-child(2){text-align:right}
+ .jobRow>div:last-child button{flex:1}
+ #activity:not([hidden]){gap:10px;padding:14px 16px}
+ #activity .taskLabel{flex:1 1 55%}
+ #elapsedBox{margin-left:auto}
+ #flowScope{min-width:115px}
+}
+@media(max-width:790px){
+ .formStack{gap:15px}
+ #detail .shot>.spoken{padding-top:0}
+ #detail article{padding:14px}
+ #detail .shot textarea.action{min-height:calc(2lh + 22px)}
+ #notice{position:static}
+ .trailHead span:last-of-type{display:none}
+ .trailHead button{margin-left:auto}
+ #newForm .viewGrid{grid-template-columns:repeat(4,minmax(0,1fr))}
+ .headline{margin:18px 0}
+}
+@media(max-width:620px){
+ .headline .row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+ #projects{grid-column:1/-1;grid-row:1;width:100%}
+ .headline button{padding-inline:4px}
+ h1{font-size:23px;gap:9px}
+ h1 svg{width:32px;height:32px}
+ #newForm .viewGrid,#historyList{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #activity:not([hidden]){display:grid;grid-template-columns:auto 1fr auto;gap:10px}
+ #activity i{display:none}
+ #activity .taskLabel{grid-column:1/-1}
+ #elapsedBox{text-align:left;margin:0}
+ #totalTime,#costValue{font-size:17px}
+ #costButton:not([hidden]){justify-self:start;padding:3px 9px}
+ .taskCount progress{width:100%}
+ .taskCount{min-width:64px}
+ #journey{padding:13px}
+ .trailHead span:first-of-type{order:3;flex-basis:100%}
+ #journey ol{grid-template-columns:minmax(0,1fr);gap:6px}
+ #journey li{padding:8px 10px}
+ #journey li small{font-size:12px;margin-top:1px}
+ #copyDesk .copyLine{grid-template-columns:minmax(0,1fr);gap:7px}
+ #copyDesk .copyLine b{display:flex;flex-wrap:wrap;align-items:baseline;gap:10px;padding-top:0}
+ #copyDesk>button.blue{width:100%;margin-inline:0;padding-inline:10px}
+ #detail article{margin-inline:0;padding:12px}
+ #detail .actions button{flex:auto}
+ #detail .finalCaption small{display:block;margin:4px 0}
+ #voiceReview .row{align-items:start;flex-direction:column}
+ #voiceReview .row>*{max-width:100%}
+ dialog[open]{--pad:15px;max-width:calc(100vw - 18px);border-radius:16px}
+ dialog .dialogTop{min-height:56px;margin-bottom:14px;padding-block:11px}
+ dialog .dialogTop h3{font-size:17px}
+ #flowScope{flex-basis:100%}
+ #flowDialog .row button{flex:auto;font-size:13px;padding-inline:6px}
+ #historyList{gap:8px}
+ #historyList>div{padding:7px}
+ #historyList .mediaTile img{height:112px}
+ #count{flex-basis:100%}
+ input:not([type=file]),select,textarea,#detail .shot textarea.action{font-size:16px}
+}
+@media(max-height:560px){dialog .dialogTop{position:static}#notice{position:static}}
+@media(prefers-reduced-motion:reduce){#activity.running:after{display:none}button:active{transform:none}}
+#productionDialog[open]{width:min(94vw,660px);padding:0 var(--pad) var(--pad);background:#fff}
+#productionSummary h4{margin:16px 0 6px;font-size:15px}
+#productionSummary p{white-space:pre-wrap;margin:0;line-height:1.8;color:#324d68}
+#productionSummary p:first-of-type{background:#edf6ff;border-radius:12px;color:#124f94;padding:12px 16px;font-size:16px}
+#productionSummary p:last-child{color:#754015}
+#productionDialog .row{border-top:1px solid var(--rule);padding-top:16px;margin-top:18px}
 </style>
-<header><nav><button onclick="location.href='/'">‹　返回平台</button><div class=row><small id=device></small><button onclick="bind()">绑定轻剪</button></div></nav></header>
-<main><div class=headline><h1>剧情剪辑 <small>（视频转移）</small></h1><div class=row><button onclick="openJobs()">历史任务</button><select id=projects aria-label="切换项目" onchange="switchProject()"><option value="">＋ 新建项目</option></select><button onclick="manualRefresh()">刷新进度</button></div></div>
+<header><nav><button onclick="location.href='/'">‹ 返回平台</button><div class=row><small id=device></small><button onclick="bind()">绑定轻剪</button></div></nav></header>
+<main><div class=headline><h1><svg aria-hidden="true" width="38" height="38" viewBox="0 0 40 40" fill="none"><rect width="40" height="40" rx="12" fill="url(#ice)"/><path d="M9 17h22v10a3 3 0 0 1-3 3H12a3 3 0 0 1-3-3V17ZM9 13l20-4" stroke="white" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/><path d="M18 20v7l6-3.5Z" fill="white"/><defs><linearGradient id="ice" x1="0" y1="40" x2="40" y2="0" gradientUnits="userSpaceOnUse"><stop stop-color="#124CB4"/><stop offset="1" stop-color="#21A3EB"/></linearGradient></defs></svg>剧情剪辑 <small>视频转移</small></h1><div class=row><button onclick="openFlow()">流程监控</button><button onclick="openJobs()">历史任务</button><select id=projects aria-label="切换项目" onchange="switchProject()"><option value="">＋ 新建项目</option></select><button onclick="manualRefresh()">刷新进度</button></div></div>
 <div id=notice><div id=activity role=status hidden><i></i><div class=taskLabel><strong id=activityTitle></strong><span id=activityText></span></div><div id=elapsedBox hidden aria-live=off><span id=timeLabel></span><time id=totalTime></time></div><button id=costButton hidden onclick="showBill(costProject)"><span id=costLabel></span><strong id=costValue></strong></button><div class=taskCount><b id=meterCount></b><progress hidden id=meter></progress></div></div><div id=msg role=alert></div><div id=reviewPanel hidden aria-live=polite></div></div>
 <div id=connection class=warn role=status hidden><span id=connectionText></span> <a id=loginLink href="/" target="_blank" rel="noopener" hidden>打开平台登录</a></div>
-<div id=journey hidden></div>
+<div id=journey hidden aria-label="任务进度"></div>
 <div id=gallery hidden aria-label="当前项目参考素材"></div>
-<form id=newForm><div class=grid>
-<section><h3><b>01</b>参考与商品</h3>
+<form id=newForm><div class=grid><div class=formStack>
+<section><h3><b>01</b>创意与原片</h3>
 <label for=kind>创意来源</label><select id=kind onchange="toggle()"><option value=video>参考视频</option><option value=text>逐字稿 · 每句一行</option><option value=idea>原创想法</option></select>
 <div id=videoSources>
 <div id=linkBox><label for=shareText>分享链接</label>
@@ -246,7 +515,9 @@ dialog.ledger{width:min(96vw,1040px);max-height:88dvh;padding:clamp(14px,3vw,28p
 <div class=row><button type=button id=resolveVideo class=blue onclick="loadShare()">解析视频</button><button type=button id=clearVideo hidden onclick="clearShare()">清除</button><small role=status id=linkState>解析成功后直接作为原片</small></div>
 </div>
 <label for=src>本地视频</label><button type=button id=sourceHistory onclick="historyFor($('src'))">原片历史</button><input id=src type=file accept=".mp4,.mov" aria-label="参考视频"><div id=linkPreview></div></div><textarea hidden id=text rows=5 aria-label="文案内容"></textarea><small id=hint>MP4 或 MOV，最长 3 分钟，最大 180 MB</small>
-<label for=library>商品资料</label><div class=row><select id=library onchange="reuse(this.value)"><option value="">新商品</option></select><select id=category aria-label="商品类型"><option>摆台</option><option>贴画</option><option>挂画</option></select></div>
+</section>
+<section><h3><b>02</b>商品资料</h3>
+<label for=library>选择商品</label><div class=row><select id=library onchange="reuse(this.value)"><option value="">新商品</option></select><select id=category aria-label="商品类型"><option>摆台</option><option>贴画</option><option>挂画</option></select></div>
 <small id=reuseNote role=status></small><label for=product>商品名称</label><input id=product placeholder="例如，锦鲤聚财摆台" required maxlength=100>
 <label>商品参考图 <small>同一件商品，每张 ≤ 15 MB</small></label><div class="viewGrid"><div class="viewCard"><label for="photo">正面 <small>必填</small>
  <input id="photo" type="file" accept=".jpg,.jpeg,.png,.webp" aria-label="商品正面图">
@@ -263,49 +534,72 @@ dialog.ledger{width:min(96vw,1040px);max-height:88dvh;padding:clamp(14px,3vw,28p
  <button type=button onclick="historyFor($('closeup'))">历史</button><button type=button hidden id="closeupZoom" onclick="inspectMedia($('closeup').files[0]||remote(savedViews.closeup),'image',$('closeupThumb').alt)">放大</button><button type="button" hidden id="closeupClear" onclick="clearView('closeup')" aria-label="移除细节图">移除</button></div></div><p id="viewTip" aria-live="polite">只有正面图时，镜头限定在商品正面。</p>
 <div class=dialogTop><label for=facts>商品实情</label><button type=button id=factsHistory>文字历史</button></div><textarea id=facts rows=3 required placeholder="尺寸、材质、用途、图案和不能改动的细节"></textarea>
 <label for=tip>额外调整 <small>选填</small></label><textarea id=tip rows=3 placeholder="保留立意、人物关系和节奏，只调整商品及相关动作"></textarea></section>
-<section><h3><b>02</b>角色与制作</h3>
+<section><h3><b>03</b>场景与画面</h3>
+<div id=roomControls><label for=roomMode>场景来源</label><select id=roomMode onchange="sceneOptions()"><option value=frame>原片直接截图（默认）</option><option value=auto>参考原片重绘空景 · Nano 3</option><option value=manual>手动指定场景</option><option value=free>自由生成场景</option></select><label id=cleanOption><input type=checkbox id=cleanFrames checked> 无干净截图时自动局部修复（Nano 3 约 ¥0.18/张，每处最多 2 张，全项目最多 5 张）</label><p id=roomNote></p></div>
+<div id=sceneField><label for=scene>主场景 <small>选填</small></label><input id=scene type=file accept=".jpg,.jpeg,.png,.webp"></div>
+<div id=referenceStyle>
+<label for=effectMode>原片装饰效果</label>
+<select id=effectMode><option value=clean>干净画面 · 去除贴纸和特效</option><option value=keep>保留氛围 · 还原无字贴纸和光效</option></select>
+<small>两种模式都排除原片字幕、标题和水印。保留氛围时按原片时间和位置重新生成装饰，另计视觉分析费，无法分离的带字效果不保留。</small>
+</div>
+</section>
+</div><div class=formStack>
+<section><h3><b>04</b>人物与声音</h3>
 <div id=smartBox>
 <label for=lookMode>人物形象</label><select id=lookMode onchange="changeLook()"><option value=source>沿用原片人物 · 自动截图</option><option value=manual>从人物库选择或上传</option><option value=draw>AI 重新设计 · Nano 3 另计费</option></select>
 <small id=lookHint></small>
-<label><input type=checkbox id=smartCopy checked onchange="voiceFields()">自动保留原话，只改商品衔接与介绍</label>
-<small>优先参考同款团队文案。新增切入点分析与人物选帧会产生文字、视觉模型费用。</small></div>
+<label><input type=checkbox id=smartCopy checked onchange="voiceFields()">保留原话，只改商品介绍和衔接</label>
+<small>优先参考团队同款文案。分析商品切入点和人物选帧会产生模型费用。</small></div>
 <div id=manualCast><label for=actors>人物库</label><div class=row><select id=actors><option value="">上传新演员</option></select><button type=button onclick="addActor()">＋ 添加演员</button></div><div id=cast></div></div>
 <label id=soloBox><input type=checkbox id=soloTalk>单人连续口播<small>全片由一人讲述，特写和多人画面沿用主讲人声音。多人对话请勿勾选。</small></label>
 <div id=defaultBox><label for=defaultVoice>默认音色来源</label><select id=defaultVoice onchange="voiceFields()"><option value=source>自动提取原视频角色音色</option><option value=free>模型自由生成</option></select></div>
 <label id=consentBox><input type=checkbox id=voiceConsent><span id=consentText>我有权在本次视频使用原片人物的形象和声音</span></label>
-<p>审稿时可试听和调整音色。每段最多参考 15 秒音频，成片使用新生成人声。音色匹配不确定时会暂停。</p>
-<label id=repairBox><input type=checkbox id=repair checked>自动修复明显偏离的单人画外音</label>
-<small id=repairNote>仅用已授权的原片音色。阿里云克隆和重配另计费，保留原版供试听。露脸对白只提醒。</small>
-<div id=roomControls><label for=roomMode>场景来源</label><select id=roomMode onchange="sceneOptions()"><option value=frame>原片直接截图（默认）</option><option value=auto>参考原片重绘空景 · Nano 3</option><option value=manual>手动指定场景</option><option value=free>自由生成场景</option></select><p id=roomNote></p></div>
-<div id=sceneField><label for=scene>主场景 <small>选填</small></label><input id=scene type=file accept=".jpg,.jpeg,.png,.webp"></div>
+<p>审稿时可试听和调整音色。每段参考音频合计最多 15 秒。无法匹配音色时会请你确认。</p>
+<label id=repairBox><input type=checkbox id=repair>自动修复明显偏离的单人画外音</label>
+<label id=uniformBox><input type=checkbox id=uniformNarrator>按确认稿重配独立旁白，含人物与旁白交替的镜头（另计费）</label>
+<small id=repairNote>仅用已授权的原片音色。阿里云克隆和重配另计费，保留原版供试听。人物出镜和本人离镜续讲均不当作旁白。</small>
 <label id=artBox><input type=checkbox id=art><span id=artText></span></label>
+</section>
+<section><h3><b>05</b>视频与配乐</h3>
 <label for=provider>视频模型与规格</label><div class=specs><select id=provider onchange="resolutionHint(true)"><option value=la selected>万相 3.0 · LA（480P 增强）</option><option value=h3>MiniMax H3 · 普通版</option><option value=relay>第三方万相 3.0</option><option value=wan>官方万相 3.0</option><option value=seed>Seedance 2.5</option></select><select id=ratio aria-label="画面比例"><option>9:16</option><option>16:9</option></select><select id=res aria-label="生成分辨率" onchange="resolutionHint()"><option value=480p selected>480P → 增强至 1080P</option><option value=720p>720P 直出</option><option value=1080p>1080P 直出</option><option value=768p disabled hidden>768P 直出</option></select></div>
 <small id=resolutionHint></small>
-<label for=bgm>背景音乐</label><select id=bgm onchange="toggle()"><option value=source>沿用原片配乐</option><option value=none>无配乐</option><option value=custom>自选音乐</option></select><div id=musicSettings><label for=musicLevel>配乐强度</label><select id=musicLevel><option value=match>跟随原片</option><option value=strong>稍强（+3 dB）</option><option value=soft>稍弱（−3 dB）</option></select><small>按整条视频统一混音，保留音乐自然起伏。缺少原片响度时使用均衡音量。</small></div><input id=music type=file aria-label="自选音乐" accept=".wav,.mp3,.m4a" style="display:none">
-<label><input type=checkbox id=sub checked>按实说内容生成字幕，差异处提供纠错建议</label>
-<label><input type=checkbox id=visualCheck checked>生成后抽检画面 <small>每段另计一次视觉模型费用</small></label>
+<label for=bgm>背景音乐</label><select id=bgm onchange="toggle()"><option value=source>沿用原片配乐</option><option value=none>无配乐</option><option value=custom>自选音乐</option></select><div id=musicSettings><label for=musicLevel>配乐强度</label><select id=musicLevel><option value=match>跟随原片</option><option value=strong>稍强（+3 dB）</option><option value=soft>稍弱（−3 dB）</option></select><small>轻剪会平滑调整偏轻的配乐。无法获取原片响度时使用均衡音量。</small></div><input id=music type=file aria-label="自选音乐" accept=".wav,.mp3,.m4a" style="display:none">
+<label><input type=checkbox id=sub checked>按实说内容生成字幕，自动校正常见错字，存疑时提醒试听</label>
+</section>
+<section><h3><b>06</b>制作与交付</h3>
+<details><summary>高级检查 · 可选，另计费</summary><label><input type=checkbox id=visualCheck onchange="updateMode()">生成后抽检画面 <small>H3 加查首帧闪图和顶部字幕。每段抽取 6 帧，检查商品局部消失、失焦、遮挡和字幕残留，提示可疑时间和部位，另计视觉模型费用</small></label>
 <small id=visualNote>抽查首、中、尾画面和商品图，提示界面残留、商品或场景异常。不会自动重做。</small>
-<label><input type=checkbox id=auto onchange="toggle()">全自动生成并交付（仅需确认时暂停）</label>
+<label id=directorOption><input type=checkbox id=director>交付前对照原片检查全片 <small>按段对比人物、商品、字幕残留及镜头衔接，另计视觉核对费。需开启画面抽检。</small></label>
+<small>素材齐全后自动交给轻剪。画面、音色和台词差异只作提醒，可看完成片再单独重做。</small></details>
+<label><input type=checkbox id=auto onchange="toggle()">跳过文案确认，检查通过后直接生成（会产生视频费用）</label>
 <div id=budget hidden><small id=estimate></small><label for=limit>全自动上限（含辅助画面，额外最多30%）</label><input type=number id=limit min=4 max=360 value=120></div>
-<p id=mode>先审稿，再试前两段。请使用有权处理的素材。</p>
-<button id=start class=blue>开始分析与转移</button></section></div></form>
+<p id=mode>默认只审文案。确认后自动核对画面、生成、检查并交付轻剪。</p>
+<button id=start class=blue>开始分析与转移</button></section></div></div></form>
 <div id=detail></div></main>
 <dialog id=grabDialog aria-labelledby=grabTitle>
 <div class=dialogTop><h3 id=grabTitle>从原片取图</h3><button onclick="$('grabDialog').close()">取消</button></div>
 <div class=row id=frameChoices></div>
 <div class=row><label for=frameAt>原片秒数</label><input id=frameAt type=number min=0 step=0.01><button onclick="loadStill($('frameAt').valueAsNumber)">查看此帧</button></div>
 <p id=frameNote role=status></p><canvas hidden id=frameCanvas></canvas>
-<p>请检查人脸、旧商品及字幕。应用后，使用这个场景的所有分段都会引用这张图。</p>
+<p id=frameHelp>请检查人脸、旧商品及字幕。应用后，使用这个场景的所有分段都会引用这张图。</p>
 <div class=row><button id=undoBox>撤销打码</button><button class=blue id=useFrame>使用当前截图</button></div></dialog>
-<dialog id=replaceRoom><div class=dialogTop><h3>替换场景图</h3><button onclick="$('replaceRoom').close()">关闭</button></div><input type=file id=roomFile accept=".jpg,.jpeg,.png,.webp"><button class=blue onclick="applyRoom()">应用到该场景</button></dialog>
+<dialog id=replaceRoom aria-labelledby=replaceTitle><div class=dialogTop><h3 id=replaceTitle>替换场景图</h3><button onclick="$('replaceRoom').close()">关闭</button></div><input type=file id=roomFile accept=".jpg,.jpeg,.png,.webp"><button class=blue onclick="applyRoom()">应用到该场景</button></dialog>
 <dialog id=factsDialog aria-labelledby=factsTitle><div class=dialogTop><h3 id=factsTitle>商品实情历史</h3><button type=button onclick="$('factsDialog').close()">关闭</button></div>
 <input id=factsSearch type=search placeholder="搜索商品名称或实情内容" aria-label="搜索商品实情" autofocus>
 <p>只填入文字，保留当前图片和商品名称。已提交的项目可复用，未提交的内容在本浏览器按绑定设备保留最近 50 条。</p><div id=factsList></div></dialog>
 <dialog class=ledger id=fixDialog aria-labelledby=fixTitle><div class=dialogTop><h3 id=fixTitle>AI 分镜修正预览</h3><button onclick="$('fixDialog').close()">关闭</button></div>
 <div id=fixBody></div><button class=blue id=fixApply onclick="applyRevision()">应用到审稿区</button> <button onclick="$('fixDialog').close()">保留原稿</button></dialog>
+<dialog id=flowDialog class=ledger aria-labelledby=flowTitle>
+<div class=dialogTop><h3 id=flowTitle>流程监控</h3><button onclick="$('flowDialog').close()">关闭</button></div>
+<div class=row>
+<select id=flowScope aria-label="诊断范围" onchange="readFlow()"><option value=current>当前任务</option><option value=7>近 7 天</option><option value=30>近 30 天</option></select>
+<button onclick="readFlow()">刷新监控</button><button id=flowCopy onclick="exportFlow(true)">复制诊断</button><button class=blue id=flowFile onclick="exportFlow(false)">下载诊断包</button></div>
+<small id=flowStatus role=status aria-live=polite></small>
+<small>仅限当前绑定设备。诊断包不含文案原文、商品名称、图片、音视频、链接、密钥或绑定码。需要排查时，把下载的 JSON 文件发给我。</small>
+<div id=flowBody></div></dialog>
 <dialog id=jobsDialog class=ledger aria-labelledby=jobsTitle><div class=dialogTop><h3 id=jobsTitle>历史任务</h3><button onclick="$('jobsDialog').close()">关闭</button></div>
 <div class=row><input type=search id=jobSearch placeholder="搜索商品名称" aria-label="搜索商品名称" oninput="drawJobs()"><select id=jobDays aria-label="按创建日期筛选" onchange="drawJobs()"><option value=0>全部时间</option><option value=1>今天</option><option value=7>近 7 天</option><option value=30>近 30 天</option></select></div>
-<div id=jobStats></div><small id=jobScope></small><div id=jobRows onclick="jobAction(event)"></div></dialog>
+<div id=jobStats></div><small id=jobScope></small><div class=jobHead aria-hidden=true><span>商品与创建时间</span><span>任务状态</span><span>耗时</span><span>累计费用</span><span>操作</span></div><div id=jobRows onclick="jobAction(event)"></div></dialog>
 <dialog id=billDialog class=ledger aria-labelledby=billTitle><div class=dialogTop><h3 id=billTitle>费用明细</h3><button onclick="$('billDialog').close()">关闭</button></div><small id=billName></small><div id=billBody></div></dialog>
 <dialog id=historyDialog aria-labelledby=historyTitle><div class=dialogTop><h3 id=historyTitle>素材历史</h3><button onclick="$('historyDialog').close()">关闭</button></div>
 <input type=search id=filter aria-label="搜索历史" placeholder="搜索文件名、商品或用途" oninput="historyPage(0)">
@@ -313,14 +607,19 @@ dialog.ledger{width:min(96vw,1040px);max-height:88dvh;padding:clamp(14px,3vw,28p
 <dialog id=viewer aria-labelledby=stageTitle><div class=dialogTop><h3 id=stageTitle></h3><button onclick="$('viewer').close()">关闭</button></div><div id=stageMedia></div></dialog>
 <dialog id=proof aria-labelledby=proofTitle><form id=proofForm>
 <div class=dialogTop><h3 id=proofTitle>试听后校对字幕</h3><button type=button onclick="$('proof').close()">取消</button></div>
-<p>仅修正听写错字，保留原始识别稿和时间。若人声确实说错，请取消并重做该段。</p>
-<div id=proofLines></div><button class=blue>已试听，确认本段并使用校对字幕</button></form></dialog>
-<dialog id=pair><form id=pairForm><h3>绑定轻剪</h3><p>在轻剪侧栏打开「剧情剪辑」，点击「复制绑定码」，再粘贴到这里。请勿分享绑定码。</p><label for=code>本机绑定码</label><input id=code type=password required autocomplete=off autofocus placeholder="粘贴 32 位绑定码"><p class=warn id=pairError></p><div class=row><button type=button onclick="$('pair').close()">取消</button><button class=blue>确认绑定</button></div></form></dialog>
+<p>输入框中是当前的最终字幕。保存只改字幕，保留原声和时间。若人声说错，请重做该段。</p>
+<div id=proofLines></div><button class=blue>保存最终字幕</button></form></dialog>
+<dialog id=productionDialog aria-labelledby=productionTitle>
+<div class=dialogTop><h3 id=productionTitle>确认生成整片</h3><button type=button autofocus onclick="$('productionDialog').close()">取消</button></div>
+<div id=productionSummary></div>
+<div class=row><button type=button onclick="$('productionDialog').close()">返回审稿</button><button type=button class=blue onclick="$('productionDialog').close('submit')">确认并付费生成</button></div>
+</dialog>
+<dialog id=pair aria-labelledby=pairTitle><form id=pairForm><div class=dialogTop><h3 id=pairTitle>绑定轻剪</h3></div><p>在轻剪侧栏打开「剧情剪辑」，点击「复制绑定码」，再粘贴到这里。请勿分享绑定码。</p><label for=code>本机绑定码</label><input id=code type=password required autocomplete=off autofocus placeholder="粘贴 32 位绑定码"><p class=warn id=pairError></p><div class=row><button type=button onclick="$('pair').close()">取消</button><button class=blue>确认绑定</button></div></form></dialog>
 <script>
 
 const $=id=>document.getElementById(id),value=id=>$(id).value.trim(),esc=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 let dirty=false,changed=new Set()
-$('detail').oninput=e=>{reviewChanged();dirty=true;changed.add(e.target.closest('#voiceReview')?-1:Number(e.target.id.slice(1).split('-')[0]));rememberReview()}
+$('detail').oninput=e=>{if(e.target.id==='allowOneRedo')return;if(e.target.id==='copyNarrator'){dirty=true;rememberReview();return}if(e.target.id.startsWith('quickPortrait')){dirty=true;return}if($('advancedReview')&&!/^t\d+-\d+$/.test(e.target.id))$('advancedReview').dataset.modified='1';reviewChanged();dirty=true;changed.add(e.target.closest('#voiceReview')?-1:Number(e.target.id.slice(1).split('-')[0]));rememberReview()}
 
 let token=localStorage.dramaDevice||'',list=[],current='',libraryId='',actors=[],sending=false,p,urls=[]
 const selected=new WeakMap(),uploaded=new WeakMap(),pool=new Map()
@@ -647,12 +946,15 @@ function tickClock(){
 setInterval(tickClock,1000)
 function needsReview(x){
  const selected=x.versions?.[x.selected]
- return x.status==='已完成'&&!!selected?.warning&&!selected.accepted
+ return x.status==='已完成'&&(x.reviewReason!=null?!!x.reviewReason:!!selected?.warning&&!selected.accepted)
 }
 function journey(item){
  const box=$('journey')
+ box.trailItem=item
  box.hidden=$('elapsedBox').hidden=!item
- if(!item){box.replaceChildren();delete box.dataset.render;return}
+ if(!item){box.replaceChildren();delete box.dataset.render;delete box.dataset.project;delete box.dataset.expanded;return}
+ const project=String(item.id??item.created)
+ if(box.dataset.project!==project){box.dataset.project=project;delete box.dataset.expanded}
  const t=item.timing,final=item.phase==='已交付',end=t?.finishedAt
  if(!received.has(item))received.set(item,(item.serverNow||Date.now())-performance.now())
  clockOrigin=received.get(item)
@@ -664,14 +966,17 @@ function journey(item){
  }else timer.dataset.startMs=item.created
  const stamp=ms=>new Date(ms).toLocaleTimeString('zh-CN',{hour12:false})
  const date=ms=>new Date(ms).toLocaleString('zh-CN',{hour12:false})
- let html='<div class="trailHead"><strong>任务进度</strong><span>开始 '+date(item.created)+(end!=null?'　交付 '+date(end):'')+'</span><span>含排队、审稿和等待轻剪的时间</span></div><ol>'
  const steps=t?.steps||[]
- for(const step of steps){
+ const expanded=box.dataset.expanded==='yes'
+ const toggle=steps.length>4?'<button type=button aria-controls="stepTrail" aria-expanded="'+expanded+'" onclick="toggleTrail()">'+(expanded?'收起记录':'全部 '+steps.length+' 步')+'</button>':''
+ let html='<div class="trailHead"><strong>任务进度</strong><span>开始 '+date(item.created)+(end!=null?'　交付 '+date(end):'')+'</span><span>含排队、审稿和等待轻剪的时间</span>'+toggle+'</div><ol id=stepTrail>'
+ for(const step of expanded?steps:steps.slice(-4)){
    const open=step.end==null
    const waiting=/^等待|暂停/.test(step.label)
-   const state=step.failed?'stop':open?(waiting?'wait':'now'):'ok'
+   const unselected=step.unsuccessful||(!open&&item.portraitIssue&&/^从原片(选取人物造型|补选主讲人出镜画面)/.test(step.label))
+   const state=step.failed||unselected?'stop':open?(waiting?'wait':'now'):'ok'
    const duration=open?'<time data-start-ms="'+Number(step.start)+'"></time>':elapsed(step.end-step.start)
-   html+='<li class="'+state+'"><b>'+({stop:'! 中断',wait:'当前',now:'进行中',ok:'✓ 已完成'})[state]+'</b> '+esc(step.label)+'<small>'+stamp(step.start)+(open?' 起':' – '+stamp(step.end))+' · '+duration+'</small></li>'
+   html+='<li class="'+state+'"><b>'+({stop:unselected?'! 未选到人物照':'! 中断',wait:'当前',now:'进行中',ok:'✓ 已完成'})[state]+'</b> '+esc(step.label)+'<small>'+stamp(step.start)+(open?' 起':' – '+stamp(step.end))+' · '+duration+'</small></li>'
  }
  if(!steps.length&&!final)html+='<li class="now">当前 · '+esc(item.currentStep||item.stage||item.phase)+'</li>'
  if(final)html+='<li class="ok">✓ 已交付'+(end!=null?'<small>'+stamp(end)+'</small>':'')+'</li>'
@@ -683,11 +988,18 @@ function journey(item){
    const ready=checked+clips.filter(x=>['核对中','待核对'].includes(x.status)).length
    const generated=ready+clips.filter(x=>x.status.includes('增强')).length
    const count=n=>n+' / '+clips.length+' 段'
-   html+='<div style="margin-top:8px">已生成 '+count(generated)+(item.res==='480p'?'　已增强 '+count(ready):'')+'　已核对 '+count(checked-pending)+(pending?'　待确认 '+pending+' 段':'')+'</div>'
+   html+='<div class=stageCounts>已生成 '+count(generated)+(item.res==='480p'?'　已增强 '+count(ready):'')+'　已核对 '+count(checked-pending)+(pending?'　待确认 '+pending+' 段':'')+'</div>'
  }
  if(!t||t.partial)html+='<small>旧项目仅显示已记录的进度，更新前的分步耗时未记录。</small>'
  if(box.dataset.render!==html){box.innerHTML=html;box.dataset.render=html}
  tickClock()
+}
+function toggleTrail(){
+ const box=$('journey')
+ if(!box.trailItem)return
+ box.dataset.expanded=box.dataset.expanded==='yes'?'no':'yes'
+ journey(box.trailItem)
+ box.querySelector('button')?.focus({preventScroll:true})
 }
 const costLabels={drama_guide:'商品切入点分析',drama_portrait:'人物选帧',drama:'视频生成',drama_product:'商品识别',drama_analyze:'原片分析',drama_visual_check:'画面抽检',drama_plan:'分镜编排',drama_review:'分镜审核',drama_captions:'字幕纠错',drama_separate:'人声分离',drama_enhance:'画质增强',asr:'语音识别',tts:'声音修复'}
 const yuan=n=>Number.isFinite(n)?'¥'+n.toFixed(n>0&&n<.01?4:2):'暂无记录'
@@ -746,6 +1058,88 @@ function drawJobs(){
    return '<div class=jobRow data-id="'+esc(x.id)+'"><div><strong>'+esc(x.product)+'</strong><small>'+cnDate(x.created)+'</small></div><div>'+esc(x.phase)+'<small>'+(b?.duration?(done?'成片约 ':'计划 ')+Number(b.duration.toFixed(1))+' 秒':'—')+'</small></div><div>'+(done&&!end?'—':elapsed((end||x.serverNow)-x.created))+'<small>'+(done?'总耗时':'已用时')+'</small></div><button data-act="bill">'+yuan(b?.total)+'<small>'+(costFlag(b)||'费用明细')+'</small></button><div><button data-act="open">'+(done?'查看':'继续')+'</button> <button data-act="reuse">复用资料</button></div></div>'
  }).join('')||'<p>没有符合条件的任务。</p>'
 }
+// Tab-local network failures are not sent back to the server.
+const browserEvents=[]
+function noteBrowser(op,status=0){
+ const labels={upload:'上传素材','import-link':'链接解析',list:'刷新任务',new:'新建任务',save:'保存草稿',quoteCopy:'文案报价',approveCopy:'确认文案',generate:'生成分段',redo:'单段重做',file:'素材预览',poster:'缩略图','stream-link':'视频预览'}
+ const key=op.split('?')[0]
+ const step=Object.hasOwn(labels,key)?labels[key]:'页面请求'
+ const at=Date.now(),last=browserEvents.at(-1)
+ const project=['upload','import-link','new'].includes(key)?'':current
+ if(last&&last.project===project&&last.step===step&&last.http===status&&at-last.lastAt<60000){
+   last.count++;last.lastAt=at;return
+ }
+ browserEvents.push({project,at,lastAt:at,step,http:status,count:1})
+ if(browserEvents.length>50)browserEvents.shift()
+}
+function browserSnapshot(id,days){
+ return browserEvents.filter(e=>id?e.project===id:e.at>=Date.now()-days*86400000)
+   .map(({at,lastAt,step,http,count})=>({at,lastAt,step,http,count}))
+}
+let flowData,flowRequest=0
+function openFlow(){
+ if(!token)return bind()
+ $('flowScope').options[0].disabled=!current
+ $('flowScope').value=current?'current':'7'
+ $('flowDialog').showModal()
+ readFlow()
+}
+async function readFlow(){
+ const seq=++flowRequest,scope=value('flowScope')
+ flowData=null
+ $('flowCopy').disabled=$('flowFile').disabled=true
+ $('flowBody').textContent=''
+ $('flowStatus').textContent='正在汇总任务记录…'
+ try{
+   const data=await api('monitor?'+(scope==='current'?'id='+encodeURIComponent(current):'days='+scope))
+   if(seq!==flowRequest)return
+   data.browser=browserSnapshot(scope==='current'?current:'',data.days)
+   $('flowBody').innerHTML=flowView(data)
+   flowData=data
+   $('flowCopy').disabled=$('flowFile').disabled=false
+   $('flowStatus').textContent=(data.partial?'部分诊断记录不可用 · ':'')+'截至 '+cnDate(data.generatedAt)+(data.days?' · 按任务创建时间统计':'')
+ }catch{
+   if(seq===flowRequest)$('flowStatus').textContent='监控暂不可用。请检查登录和服务端版本，原任务不受影响。'
+ }
+}
+function flowView(data){
+ const {summary:s,tasks,intake}=data
+ const entry=(a,b,alert=false)=>'<div class="flowEntry'+(alert?' attention':'')+'"><span>'+esc(a)+'</span><span>'+esc(b)+'</span></div>'
+ const event=e=>entry([e.segment?'第 '+e.segment+' 段':'',e.shot?'镜头 '+e.shot:'',e.step,e.result,e.reason,e.http?'HTTP '+e.http:'',
+   e.characters!=null?e.characters+' 字 · 分配 '+e.seconds+' 秒 · 预计需 '+e.requiredSeconds+' 秒':'',e.ms!=null?e.ms+' ms':''].filter(Boolean).join(' · '),cnDate(e.at),!!e.reason)
+ let html='<div class=flowCards>'+[['任务',s.tasks],['已交付',s.delivered],['当前中断或暂停',s.blocked],['有多版素材',s.redo]].map(([label,n])=>'<div>'+label+'<b>'+n+'</b></div>').join('')+'</div>'
+ html+='<div class=flowColumns><section><h4>常见问题</h4><small>按涉及任务数排序，含已恢复的提醒</small>'+
+ (s.problems.slice(0,6).map(x=>entry(x.name+' · '+x.reason,x.tasks+' 条 / '+x.count+' 次',true)).join('')||'<p>暂无已记录的问题</p>')+
+ '</section><section><h4>最耗时的环节</h4><small>已结束环节的平均用时，不含等你审稿</small>'+
+ (s.slow.slice(0,6).map(x=>entry(x.name+' · '+x.samples+' 次',elapsed(x.averageMs))).join('')||'<p>暂无已结束环节</p>')+'</section></div>'
+ if(s.models.length)html+='<details><summary>各模型的交付与人工干预</summary><small>按任务计数。出现过异常的任务可能已恢复并交付。</small>'+s.models.map(m=>entry(m.model.toUpperCase()+' · '+m.tasks+' 条','交付 '+m.delivered+' · 曾异常 '+m.interrupted+' · 人工放行 '+m.manualOverride+' · 手动重做 '+m.segmentRedo+' · 自动拆段 '+m.automaticSplit)).join('')+'</details>'
+ if(data.browser?.length)html+='<details><summary>本页连接或请求异常 · '+data.browser.reduce((n,e)=>n+e.count,0)+' 次</summary>'+data.browser.slice().reverse().map(e=>entry(e.step+' · '+(e.http?'HTTP '+e.http:'请求中断')+' × '+e.count,cnDate(e.lastAt),true)).join('')+'</details>'
+ if(intake.length)html+='<details><summary>建任务前的异常 · '+intake.length+' 次</summary>'+intake.slice(-15).reverse().map(event).join('')+'</details>'
+ html+='<small>旧任务仅展示已有进度和检查结果。诊断明细从更新后开始记录，较早的事件会滚动清理。</small>'
+ return html+tasks.map(t=>{
+   const warnings=t.events.filter(e=>e.reason)
+   return '<details'+(tasks.length===1?' open':'')+'><summary>'+esc(cnDate(t.created))+'　'+esc(t.model.toUpperCase())+' · '+esc(t.resolution)+'　'+esc(t.current)+'</summary>'+
+    entry('总耗时 '+elapsed(t.elapsedMs)+' · 其中审稿 '+elapsed(t.reviewMs),t.cost.yuan==null?'费用未知':'已记 ¥'+t.cost.yuan)+
+    (t.issue?entry('当前问题',t.issue.reason,true):'')+
+    (warnings.length?'<h4>最近的异常与提醒</h4>'+warnings.slice(-5).reverse().map(event).join(''):'')+
+    t.clips.map(c=>entry('第 '+c.segment+' 段 · '+c.seconds+' 秒 · '+c.status+(c.stageMs!=null?' '+elapsed(c.stageMs):'')+'　'+[c.issue?.reason,...c.warnings].filter(Boolean).join('、'),c.versions+' 版',!!c.issue)).join('')+
+    '<details><summary>阶段用时和操作记录</summary>'+t.timeline.map(x=>entry(x.step+' · '+x.status,elapsed(x.ms),x.status==='中断')).join('')+t.events.slice().reverse().map(event).join('')+'</details></details>'
+ }).join('')
+}
+async function exportFlow(copy){
+ if(!flowData)return
+ const text=JSON.stringify(flowData,null,2)
+ try{
+   if(copy)await navigator.clipboard.writeText(text)
+   else{
+     const a=document.createElement('a')
+     const url=URL.createObjectURL(new Blob([text],{type:'application/json'}))
+     a.href=url;a.download='剧情剪辑诊断-'+flowData.generatedAt+'.json';a.click()
+     setTimeout(()=>URL.revokeObjectURL(url),30000)
+   }
+   $('flowStatus').textContent=copy?'已复制脱敏诊断，可直接粘贴到对话中。':'已请求下载，请把 JSON 文件发到对话中。'
+ }catch{$('flowStatus').textContent='导出失败，请改用另一种导出方式。'}
+}
 function openJobs(){
  if(!token)return bind()
  if(sending||loadingLink)return
@@ -768,8 +1162,10 @@ function jobAction(event){
  $('library').value=x.id;reuse(x.id)
  for(const k of ['kind','provider','ratio','res','bgm','musicLevel','roomMode','defaultVoice'])if(x[k])$(k).value=x[k]
  $('text').value=x.kind==='text'?x.rows.map(r=>r.text).join('\n'):x.idea||''
+ $('effectMode').value=x.keepEffects?'keep':'clean'
+ $('director').checked=$('visualCheck').checked=$('repair').checked=$('uniformNarrator').checked=false
  $('auto').checked=false;$('soloTalk').checked=!!x.solo
- for(const k of ['sub','visualCheck','repair','art'])$(k).checked=!!x[k]
+ for(const k of ['sub','art'])$(k).checked=!!x[k]
  if(x.source){
    linked=x.source;$('clearVideo').hidden=false;$('resolveVideo').disabled=true
    $('linkState').textContent='复用原片 · '+x.product
@@ -798,7 +1194,9 @@ function statusFor(item){
  })
  const waiting=clips.filter(x=>x.status==='排队').length
  let text=item.stage||item.phase,info='',tone='running'
- if(item.error||/中断|失败|暂停/.test(item.phase)||issues.length){
+ if(!item.working&&item.phase==='待审稿'&&item.portraitIssue&&!item.productCheck?.failed){
+   text='待确认文案';info='未选到人物照，可手动截图或按描述继续';tone='review'
+ }else if(item.error||/中断|失败|暂停/.test(item.phase)||issues.length){
   text=issues[0]||item.phase;info=issues.slice(1,3).join(' · ')||'请查看下方提示';tone='attention'
  }else if(active.length||waiting){
   text=active.slice(0,2).join(' · ')||'等待生成'
@@ -810,10 +1208,10 @@ function statusFor(item){
  else if(clips.some(needsReview)){
    const pending=clips.map((x,i)=>needsReview(x)?i+1:null).filter(Boolean)
    tone='attention';text=pending.length+' 段待确认'
-   info='请核对第 '+pending.slice(0,4).join('、')+(pending.length>4?' 等':'')+' 段的画面、声音或字幕'
+   info='请核对第 '+pending.slice(0,4).join('、')+(pending.length>4?' 等':'')+' 段的实说台词'
  }
- else if(clips.length&&done===clips.length){tone='complete';text='分段已完成';info='请核对素材和字幕，再交付轻剪'}
- else{tone='review';text=item.phase==='分段生成'?'等待继续生成':item.phase;info='请核对下方分镜和音色'}
+ else if(clips.length&&done===clips.length){tone='complete';text='分段已完成';info='可直接交付轻剪'}
+ else{tone='review';text=item.phase==='分段生成'?'等待继续生成':item.phase;info=item.quality&&item.phase==='待审稿'?'请确认全片文案':'请核对下方分镜和音色'}
  banner(text,item.product+(info?' · '+info:''),tone,done,clips.length)
 }
 
@@ -832,11 +1230,11 @@ function rememberReview(){
  if(!dirty||!p?.plan||p.id!==current)return
  const fields={}
  for(const el of $('detail').querySelectorAll('textarea[id],select[id],input[id]')){
-   if(!/^(?:[aostecfrbv]\d+(?:-\d+)?|roleTarget|roleFrom)$/.test(el.id)||el.type==='file')continue
+   if(!/^(?:[aostecfrbv]\d+(?:-\d+)?|roleTarget|roleFrom|copyNarrator)$/.test(el.id)||el.type==='file')continue
    if(el.id.startsWith('v')&&el.value==='upload')continue
    fields[el.id]=el.type==='checkbox'?el.checked:el.value
  }
- storeTab(draftKey(current),{rev:p.rev,fields,changed:[...changed]})
+ storeTab(draftKey(current),{rev:p.rev,fields,changed:[...changed],advanced:!!$('advancedReview')?.dataset.modified})
 }
 function restoreReview(){
  if(!p?.plan)return
@@ -853,6 +1251,7 @@ function restoreReview(){
    if(el.type==='checkbox')el.checked=v
    else el.value=v
  }
+ if(copy.advanced&&$('advancedReview')){$('advancedReview').dataset.modified='1';$('advancedReview').open=true}
  changed=new Set(copy.changed);dirty=true;fitAllShots()
  $('msg').textContent='已恢复本标签页的审稿修改。未保存的本地文件请重新选择。'
 }
@@ -921,7 +1320,8 @@ function sceneOptions(){
  const video=value('kind')==='video',mode=value('roomMode')
  $('roomControls').hidden=!video
  $('sceneField').hidden=video&&mode==='free'
- $('roomNote').textContent=mode==='frame'?'每个地点直接截取原视频画面，不重绘、不收场景生图费。可在审稿时换帧、框选打码，或上传主场景覆盖第一处。截图会作为参考图发送给视频模型，请确认有权使用。':mode==='auto'?'每处提取 1–3 帧，Nano 3 最多生成 5 张无人场景图。\n1K 约 0.18 元/张，以实际扣费为准。可上传主场景替换第一处。请确保有权使用原片。':mode==='manual'?'请指定主场景，其余地点可在审稿时上传，不自动生成场景图。':'Nano 3 按分镜设计环境，最多自动生成 5 张，另计费。'
+ $('cleanOption').hidden=mode!=='frame'
+ $('roomNote').textContent=mode==='frame'?'每处尽量比较 8–12 帧，优先选环境完整的干净原帧。字幕必须去除，无字装饰按你的选择处理。修复后仍有遮挡时可换帧再试一次。场景图检查按视觉模型计费，请确认有权使用原片。':mode==='auto'?'每处提取 1–3 帧，Nano 3 最多生成 5 张无人场景图。\n1K 约 0.18 元/张，以实际扣费为准。可上传主场景替换第一处。请确保有权使用原片。':mode==='manual'?'请指定主场景，其余地点可在审稿时上传，不自动生成场景图。':'Nano 3 按分镜设计环境，最多自动生成 5 张，另计费。'
  $('artText').textContent=video?'补齐空人物库（Nano 3 最多 3 张，另计费）':'补齐空人物库和场景图（Nano 3 最多 4 张，另计费）'
 }
 let replaceIndex
@@ -949,6 +1349,13 @@ function paintFrame(){
  if(!grab?.bitmap)return
  pen.drawImage(grab.bitmap,0,0)
  for(const [x,y,w,h] of grab.boxes){
+   if(grab.target){
+     pen.fillStyle='rgba(5,22,47,.55)'
+     pen.fillRect(0,0,screenShot.width,screenShot.height)
+     pen.drawImage(grab.bitmap,x,y,w,h,x,y,w,h)
+     pen.strokeStyle='#00eaff';pen.lineWidth=3;pen.strokeRect(x,y,w,h)
+     continue
+   }
    const tile=document.createElement('canvas')
    tile.width=Math.max(1,Math.floor(w/22));tile.height=Math.max(1,Math.floor(h/22))
    tile.getContext('2d').drawImage(grab.bitmap,x,y,w,h,0,0,tile.width,tile.height)
@@ -956,6 +1363,7 @@ function paintFrame(){
    pen.drawImage(tile,x,y,w,h)
  }
  $('undoBox').disabled=!grab.boxes.length
+ if(grab.target)$('useFrame').disabled=!grab.boxes.length
 }
 function point(e){
  const r=screenShot.getBoundingClientRect()
@@ -977,13 +1385,40 @@ screenShot.onpointermove=e=>{
 screenShot.onpointerup=e=>{
  if(!grab?.origin||!e.isPrimary)return
  const box=region(e);grab.origin=null
- if(box[2]>3&&box[3]>3)grab.boxes.push(box)
+ if(grab.target){
+   if(box[2]>=64&&box[3]>=64)grab.boxes=[box]
+   else $('frameNote').textContent='选区太小，请拖框选中完整头发、脸和双肩。'
+ }else if(box[2]>3&&box[3]>3)grab.boxes.push(box)
  paintFrame()
 }
 screenShot.onpointercancel=()=>{if(grab){grab.origin=null;paintFrame()}}
 $('undoBox').onclick=()=>{grab.boxes.pop();paintFrame()}
 $('grabDialog').onclose=()=>{serial++;grab?.bitmap?.close();grab=null;screenShot.width=1}
+const sceneHelp=$('frameHelp').textContent
+function openPortrait(i){
+ const name=missingPeople()[i],target=$('quickPortrait'+i)
+ if(!name||!target||sending||p.working)return
+ const spans=p.plan.groups.flatMap(g=>g.shots).filter(s=>s.speaker===name&&!s.offscreen)
+   .flatMap(s=>s.lines||[]).map(n=>p.rows[n]).filter(r=>r&&Number.isFinite(r.start)&&Number.isFinite(r.end))
+ const times=[...new Set([...spans.map(r=>(r.start+r.end)/2),...[.08,.25,.5,.75,.9].map(k=>k*p.duration)]
+   .map(t=>Number(t.toFixed(2))).filter(t=>t>=0&&t<p.duration))]
+ grab={id:p.id,rev:p.rev,target,boxes:[]}
+ $('grabTitle').textContent='从原片截取「'+name+'」人物照'
+ $('frameHelp').textContent='拖框保留头发、脸和双肩，避开字幕、商品和其他人。只用框内画面，确认生成时才上传。'
+ $('undoBox').textContent='重选范围'
+ $('useFrame').textContent='使用框内人物照'
+ $('frameChoices').replaceChildren()
+ const choices=times.length>8?Array.from({length:8},(_,j)=>times[Math.round(j*(times.length-1)/7)]):times
+ for(const t of choices.sort((a,b)=>a-b)){
+   const b=document.createElement('button');b.textContent=t+' 秒';b.onclick=()=>loadStill(t);$('frameChoices').append(b)
+ }
+ $('grabDialog').showModal()
+ loadStill(times[0]??0)
+}
 function openGrab(i){
+ $('frameHelp').textContent=sceneHelp
+ $('undoBox').textContent='撤销打码'
+ $('useFrame').textContent='使用当前截图'
  if(dirty)return alert('请先保存分镜修改')
  const room=p.rooms[i]
  grab={id:p.id,rev:p.rev,roomIndex:i,boxes:[]}
@@ -997,7 +1432,7 @@ function openGrab(i){
 }
 async function loadStill(time){
  if(!Number.isFinite(time)||time<0||time>=p.duration)return $('frameNote').textContent='请输入 0 至 '+p.duration+' 秒以内的时间'
- if(grab.boxes.length&&!confirm('更换时间将清除当前打码，继续吗？'))return
+ if(grab.boxes.length&&!confirm('更换时间将清除当前框选，继续吗？'))return
  const seq=++serial
  $('frameAt').value=time
  $('frameNote').textContent='正在读取原片…'
@@ -1009,12 +1444,32 @@ async function loadStill(time){
    if(seq!==serial){bitmap.close();return}
    Object.assign(grab,{bitmap,blob,time})
    screenShot.width=bitmap.width;screenShot.height=bitmap.height;screenShot.hidden=false
-   paintFrame();$('useFrame').disabled=false
-   $('frameNote').textContent='当前画面 '+time+' 秒。拖框打码，可多次框选。'
+   paintFrame();$('useFrame').disabled=!!grab.target
+   $('frameNote').textContent='当前画面 '+time+' 秒。'+(grab.target?'请拖框选取人物。':'拖框打码，可多次框选。')
  }catch(e){if(seq===serial)$('frameNote').textContent=e.message}
 }
 $('useFrame').onclick=()=>{
  const {id,rev,roomIndex,time,boxes,blob}=grab
+ if(grab.target){
+   if(!boxes.length||!grab.bitmap)return
+   const {target,bitmap}=grab
+   const [x,y,w,h]=boxes[0],crop=document.createElement('canvas')
+   crop.width=w;crop.height=h
+   crop.getContext('2d').drawImage(bitmap,x,y,w,h,0,0,w,h)
+   const seq=++serial
+   $('useFrame').disabled=true
+   crop.toBlob(data=>{
+     if(seq!==serial||!target.isConnected||id!==p.id||rev!==p.rev)return
+     if(!data){$('frameNote').textContent='裁剪失败，请重选';$('useFrame').disabled=false;return}
+     const transfer=new DataTransfer()
+     transfer.items.add(new File([data],'主讲人-'+time+'秒.jpg',{type:'image/jpeg'}))
+     target.files=transfer.files
+     target.dispatchEvent(new Event('change',{bubbles:true}))
+     target.dispatchEvent(new Event('input',{bubbles:true}))
+     $('grabDialog').close()
+   },'image/jpeg',.95)
+   return
+ }
  const masked=boxes.length>0
  paintFrame()
  const encoded=masked?new Promise(resolve=>screenShot.toBlob(resolve,'image/jpeg',.95)):Promise.resolve(blob)
@@ -1029,16 +1484,22 @@ $('useFrame').onclick=()=>{
 
 function roomLibrary(clean){
  if(!p.rooms)return ''
- const locked=!clean||p.working||p.phase!=='待审稿'
- let html='<h3>项目场景库 · '+p.rooms.length+' 处</h3><p>'+(p.working?'正在准备场景，请稍候…':locked?'已开始生成。可在重做分段时改选场景。':'选择下方分段的场景可调整对应地点。更换图片会应用到使用它的全部分段。')+'</p><div class=roomGrid>'
+ const locked=p.working||!['待审稿','已交付'].includes(p.phase)&&(!p.clips.every(x=>['已完成','失败','待生成','待核对'].includes(x.status))||['等待轻剪','合成中'].includes(p.phase))
+ let html='<h3>项目场景库 · '+p.rooms.length+' 处</h3><p>'+(p.working?'正在准备场景，请稍候…':locked?'已开始生成。可在重做分段时改选场景。':clean?'更换场景会应用到使用它的全部分段。':'更换场景只影响后续重做。已有视频不会自动改变，请只重做有问题的段落。')+'</p><div class=roomGrid>'
  p.rooms.forEach((r,i)=>{
    const parts=p.plan.groups.flatMap((g,j)=>g.room===r.id?[j+1]:[])
-   html+='<div class=roomCard><b>'+esc(r.name)+'</b><small id=roomParts'+i+'>'+(parts.length?'第 '+parts.join('、')+' 段':'未使用')+'</small><div id=roomPic'+i+'></div><small>'+esc(r.message||(r.image?'已就绪':'未生成'))+'</small><p>'+esc(r.description)+'</p>'
+   html+='<div class=roomCard><b>'+esc(r.name)+'</b><small id=roomParts'+i+'>'+(parts.length?'第 '+parts.join('、')+' 段':'未使用')+'</small><div id=roomPic'+i+'></div><small>'+esc((r.sampleCount?'已抽 '+r.sampleCount+' 帧 · ':'')+(r.repairCount?'修复 '+r.repairCount+' 次 · ':'')+(r.message||(r.image?'已就绪':'未生成')))+'</small><p>'+esc(r.description)+'</p>'
    if(r.times.length&&['auto','frame'].includes(p.roomMode))html+='<small>原片参考 · '+r.times.map(t=>Number(t.toFixed(2))+' 秒').join(' / ')+'</small>'
-   if(r.warning)html+='<div class=warn>'+esc(r.warning)+'</div>'
-  if(r.error)html+='<div class=warn>'+esc(r.error)+'</div>'
+   if(r.estimatedTimes&&!r.manual&&!r.skip)html+='<small>已根据原片时间补选，请确认地点与分镜一致。</small>'
+   if(!r.skip&&r.warning)html+='<div class=warn>'+esc(r.warning.replace(/，请局部打码.*|，如需去除可点.*/, '，请修复或换图'))+'</div>'
+  if(!r.skip&&r.error)html+='<div class=warn>'+esc(!r.times.length&&!r.image&&!r.pendingImage&&p.roomMode==='frame'?'缺少场景时间，请点「自动选帧」或手动从原片取图。':r.error)+'</div>'
    if(!locked){
-     if(p.source)html+=btn('从原片取图','openGrab('+i+')')
+     if(r.image&&r.audited!==r.image)html+='<small>旧场景图需检查通过后才能用于重做。</small>'
+     if(r.pendingImage||r.image&&r.audited!==r.image||!r.skip&&!r.image&&p.roomMode==='frame'){
+       if(!r.cleanup)html+=btn(!r.times.length&&!r.pendingImage&&!r.image?'自动选帧':'重新检查场景',"send('room',{roomIndex:"+i+",recheck:true},true)")
+       if(r.cleanup||r.pendingImage||r.image)html+=btn(r.cleanup?'继续查询并复检':'检查并局部修复 · 约 ¥0.18',"send('room',{roomIndex:"+i+",clean:true,confirmed:true},true)")
+     }
+     if(clean&&p.source)html+=btn('从原片取图','openGrab('+i+')')
      html+=btn('上传替换','replaceRoom('+i+')')
      if(p.roomMode==='auto'&&r.times.length||p.roomMode==='free'){
        if(r.job?.remote&&!r.job.id)html+=btn('继续查询',"send('room',{roomIndex:"+i+",resume:true})")
@@ -1058,12 +1519,15 @@ function drawRoom(i){
 function updateMode(){
  sceneOptions()
  const v=value('kind')
+ $('referenceStyle').hidden=v!=='video'
+ $('directorOption').hidden=v!=='video'
+ $('director').disabled=!$('visualCheck').checked
  $('text').required=v!=='video'
  $('text').placeholder=v==='idea'?'人物关系、开场冲突、想表达的利益点和结尾':'按原片顺序粘贴逐字稿，每句一行'
  $('hint').textContent=v==='video'?'MP4 或 MOV，最长 3 分钟，最大 180 MB':v==='idea'?'可补充建议时长和拍摄场景。':'保留原句顺序，优先替换与商品有关的内容。'
  $('music').required=value('bgm')==='custom'&&!selected.has($('music'))
  $('budget').hidden=$('limit').disabled=!$('auto').checked
- $('mode').textContent=$('auto').checked?'审稿检查通过后直接生成整片并发送至轻剪。':'先审稿，再试前两段。请使用有权处理的素材。'
+ $('mode').textContent=$('auto').checked?'审稿检查通过后直接生成整片并发送至轻剪。':'默认只审文案。确认后自动核对画面、生成、检查并交付轻剪。需要试做时可展开高级设置。'
 }
 $('newForm').addEventListener('change',e=>{
  if(!e.target.files)return
@@ -1073,7 +1537,10 @@ $('newForm').addEventListener('change',e=>{
  if(!Object.hasOwn(angles,e.target.id))$('msg').textContent=''
 })
 async function api(op,data){
- const r=await fetch('/api/drama/'+op,{...(op==='list'?{signal:AbortSignal.timeout(12000)}:op.startsWith('stream-link?')?{signal:AbortSignal.timeout(5000)}:{}),headers:{'X-Drama-Device':token},method:data?'POST':'GET',body:data instanceof File?data:data?JSON.stringify(data):undefined})
+ let r
+ try{r=await fetch('/api/drama/'+op,{...(op==='list'?{signal:AbortSignal.timeout(12000)}:op.startsWith('stream-link?')?{signal:AbortSignal.timeout(5000)}:{}),headers:{'X-Drama-Device':token},method:data?'POST':'GET',body:data instanceof File?data:data?JSON.stringify(data):undefined})}
+ catch(e){noteBrowser(op);throw e}
+ if(!r.ok&&(r.status>=500||[401,403,413,429].includes(r.status)))noteBrowser(op,r.status)
  if((op==='still'||op.startsWith('file?')||op.startsWith('poster?'))&&r.ok)return r.blob()
  if(r.status===401)throw Object.assign(Error('登录已过期，请登录后返回本页。'),{login:true})
  if(r.status>=500)throw Error('平台暂时不可用，请稍后重试')
@@ -1097,9 +1564,10 @@ async function upload(el){
    banner(percent===100?'正在确认上传':'正在上传素材',f.name,'running',percent,100)
    $('meterCount').textContent=percent+'%'
   }
-  request.onerror=request.onabort=()=>reject(Error('上传中断，请检查网络后重试'))
+  request.onerror=request.onabort=()=>{noteBrowser('upload');reject(Error('上传中断，请检查网络后重试'))}
   request.onload=()=>{
    if(request.status===200&&request.response?.id)return resolve(request.response.id)
+   noteBrowser('upload',request.status)
    reject(Error(request.response?.error||(request.status===413?'文件超出服务器上传限制':'上传失败，请检查登录和网络')+'（'+request.status+'）'))
   }
   request.send(f)
@@ -1221,7 +1689,12 @@ function showConflict(issue){
  shot.classList.add('mismatch')
  shot.scrollIntoView({block:'center'})
 }
-async function run(fn){if(sending)return;$('detail').querySelectorAll('.mismatch').forEach(el=>el.classList.remove('mismatch'));epoch++;sending=true;document.body.classList.add('busy');$('newForm').inert=true;$('detail').inert=true;$('msg').textContent='';banner('正在提交','正在核对本次操作','running');try{await fn();storeTab(draftKey(current),null);dirty=false;$('msg').textContent='';await refresh()}catch(e){if(e.login)reconnect(e.message,true);statusFor(p);$('msg').textContent=e.message;if(e.review)displayIssues(e);else if(e.conflict)showConflict(e.conflict);if(p&&!e.login)void refreshBill(p)}finally{sending=false;document.body.classList.remove('busy');$('newForm').inert=false;$('detail').inert=false}}
+async function run(fn,keepDraft=false){if(sending)return;$('detail').querySelectorAll('.mismatch').forEach(el=>el.classList.remove('mismatch'));epoch++;sending=true;document.body.classList.add('busy');$('newForm').inert=true;$('detail').inert=true;$('msg').textContent='';banner('正在提交','正在核对本次操作','running');try{await fn()
+ if(keepDraft){
+   const key=draftKey(current),d=readTab(key)
+   if(d&&d.rev===p.rev)storeTab(key,{...d,rev:p.rev+1})
+ }else storeTab(draftKey(current),null)
+ dirty=false;$('msg').textContent='';await refresh()}catch(e){if(e.login)reconnect(e.message,true);statusFor(p);$('msg').textContent=e.message;if(e.review)displayIssues(e);else if(e.conflict)showConflict(e.conflict);if(p&&!e.login)void refreshBill(p)}finally{sending=false;document.body.classList.remove('busy');$('newForm').inert=false;$('detail').inert=false}}
 let epoch=0
 async function refresh(poll=false){
  const seq=++epoch
@@ -1346,7 +1819,7 @@ function voiceFields(){
  if(video)$('art').checked=value('lookMode')==='draw'
  else if($('art').dataset?.video==='1')$('art').checked=false
  if($('art').dataset)$('art').dataset.video=video?'1':'0'
- $('lookHint').textContent=source?'从原片自动选取清晰人物照，跨段固定使用。无法确认时再补照片。':value('lookMode')==='draw'?'按分镜重新设计，最多 3 张，另计费。':'手动指定外形，音色可单独设置。'
+ $('lookHint').textContent=source?'从原片自动选取清晰人物照，跨段固定使用。选图失败时可手动截图，或按人物描述继续，跨段长相可能变化。':value('lookMode')==='draw'?'按分镜重新设计，最多 3 张，另计费。':'手动指定外形，音色可单独设置。'
  $('soloBox').hidden=!video||cards.length>1
  if($('soloBox').hidden)$('soloTalk').checked=false
  $('defaultBox').hidden=!video||!!cards.length
@@ -1364,7 +1837,8 @@ function voiceFields(){
  if($('consentText').textContent!=='我有权在本次视频中使用原片人物的'+rights)$('voiceConsent').checked=false
  $('consentText').textContent='我有权在本次视频中使用原片人物的'+rights
  $('voiceConsent').required=video&&!!rights
- $('repairBox').hidden=$('repairNote').hidden=!video||!extract
+ $('uniformBox').hidden=$('repairBox').hidden=$('repairNote').hidden=!video||!extract
+ if(!video||!extract)$('uniformNarrator').checked=false
  $('consentBox').hidden=!$('voiceConsent').required
  if(!video||!rights)$('voiceConsent').checked=false
 }
@@ -1416,7 +1890,7 @@ async function loadShare(){
    state.className='ready'
    state.textContent='已选用 · '+info.title+' · '+info.duration.toFixed(1)+' 秒 · '+(info.size/1e6).toFixed(1)+' MB · 未建项目保留 24 小时'
    display($('linkPreview'),info,'video',info.title||'链接原片')
- }catch(e){state.className='warn';state.textContent=e instanceof SyntaxError?'解析响应异常，请刷新后重试':e.message}
+ }catch(e){if(e instanceof TypeError||e.name==='AbortError'||e.message==='载入中断，请重试')noteBrowser('import-link');state.className='warn';state.textContent=e instanceof SyntaxError?'解析响应异常，请刷新后重试':e.message}
  finally{loadingLink=false;banner('');for(const id of controls)$(id).disabled=false;$('resolveVideo').disabled=!!linked}
 }
 function removeActor(el){release(el);el.remove();$('actors').value='';voiceFields()}
@@ -1436,7 +1910,7 @@ function addActor(saved){
 $('newForm').onsubmit=e=>{e.preventDefault();if(!token)return bind()
  const picked=value('actors')
  if(picked!==''&&!Array.from($('cast').children).some(card=>card.actor?.image===actors[picked]?.image))return alert('人物库选中了演员，但尚未加入项目。请点「＋ 添加演员」，或改回「上传新演员」取消选择。')
- if(!value('facts')||!value('product'))return alert('请填写商品名称与实情');if(value('kind')!=='video'&&!value('text'))return alert('请填写参考内容');if(loadingLink)return;if(value('kind')==='video'&&!linked&&!$('src').files.length)return alert(value('shareText')?'请先点击「解析视频」':'请粘贴分享链接或上传参考视频');if(!hasView('photo'))return alert('请提供商品正面图');if(!confirm((value('kind')==='video'&&value('roomMode')==='frame'&&$('auto').checked?'全自动会直接把原片截图发给视频模型，可能含人脸、字幕或旧商品。需要打码请取消并关闭全自动。':'')+(['la','h3'].includes(value('provider'))?'选择 '+value('provider').toUpperCase()+' 渠道，生成时会上传所需参考图和参考声音。':'')+($('auto').checked&&value('res')==='480p'?'每段 480P 生成后自动增强至 1080P，增强另计费。':'')+($('art').checked?'启用付费参考图，最多4张。':'')+($('auto').checked?'将调用付费分析及整片视频生成，上限 '+value('limit')+' 秒（含辅助画面）。确认按供应商计费？':'将调用付费分析模型。视频生成需另行确认。')))return
+ if(!value('facts')||!value('product'))return alert('请填写商品名称与实情');if(value('kind')!=='video'&&!value('text'))return alert('请填写参考内容');if(loadingLink)return;if(value('kind')==='video'&&!linked&&!$('src').files.length)return alert(value('shareText')?'请先点击「解析视频」':'请粘贴分享链接或上传参考视频');if(!hasView('photo'))return alert('请提供商品正面图');if(!confirm(($('auto').checked&&value('kind')==='video'&&value('lookMode')==='source'?'未选到人物照时将按描述继续，跨段长相可能变化。':'')+(value('kind')==='video'&&value('roomMode')==='frame'&&$('cleanFrames').checked?'无干净截图时将发送原帧给 Nano 3 修复，每处最多 2 张，全项目最多 5 张，约 0.18 元/张。请确认有权使用截图中的人物及商品。':'')+(['la','h3'].includes(value('provider'))?'选择 '+value('provider').toUpperCase()+' 渠道，生成时会上传所需参考图和参考声音。':'')+($('auto').checked&&value('res')==='480p'?'每段 480P 生成后自动增强至 1080P，增强另计费。':'')+($('art').checked?'启用付费参考图，最多4张。':'')+($('auto').checked?'将调用付费分析及整片视频生成，上限 '+value('limit')+' 秒（含辅助画面）。确认按供应商计费？':'将调用付费分析模型，含商品文案核对与必要的补改。视频生成需另行确认。')))return
  run(async()=>{
  if(value('kind')==='video'&&value('roomMode')==='manual'&&!chosen($('scene')))throw Error('请先上传主场景图')
  rememberFacts()
@@ -1446,15 +1920,20 @@ $('newForm').onsubmit=e=>{e.preventDefault();if(!token)return bind()
  b.productImage=await upload($('photo'))||savedViews.photo
  b.views={}
  for(const [k,key] of Object.entries(angles))if(k!=='photo'&&hasView(k))b.views[key]=await upload($(k))||savedViews[k]
- if(b.kind==='video')b.roomMode=value('roomMode')
+ if(b.kind==='video'){b.roomMode=value('roomMode');b.cleanFrames=b.roomMode==='frame'&&$('cleanFrames').checked;b.retryFrame=b.cleanFrames}
  b.scene=b.roomMode==='free'?'':await upload($('scene'))
  if(b.bgm==='custom')b.track=await upload($('music'))
  b.defaultVoice=b.kind==='video'?value('defaultVoice'):'free'
  b.soloTalk=b.kind==='video'&&$('soloTalk').checked
  b.voiceConsent=$('voiceConsent').checked
+ b.uniformNarrator=b.kind==='video'&&b.voiceConsent&&$('uniformNarrator').checked
+ b.dubMixed=b.uniformNarrator
+ b.keepEffects=b.kind==='video'&&value('effectMode')==='keep'
+ b.director=b.kind==='video'&&b.visualCheck&&$('director').checked
  b.smartTransfer=b.kind==='video'&&$('smartCopy').checked
  b.sourceCast=b.kind==='video'&&value('lookMode')==='source'
  b.portraitConsent=b.sourceCast&&b.voiceConsent
+ b.useDescription=b.sourceCast&&b.auto
  for(const el of $('cast').children){
    const mode=el.querySelector('select').value
    b.actors.push({name:el.querySelector('input').value.trim(),image:el.actor?.image||await upload(el.querySelector('.look')),
@@ -1477,7 +1956,7 @@ $('limit').addEventListener('input',estimate)
 $('provider').addEventListener('change',estimate)
 $('auto').addEventListener('change',estimate)
 estimate()
-const btn=(label,act)=>'<button class="'+(['交付轻剪','试前两段','仅纠正字幕'].includes(label)?'blue':'')+'" onclick="'+act+'">'+label+'</button>'
+const btn=(label,act)=>'<button class="'+(['交付轻剪','另存合成新版','试前两段','已试听，仍采用本段原声和当前字幕','采用字幕建议'].includes(label)?'blue':'')+'" onclick="'+act+'">'+label+'</button>'
 function bindTask(index){
  const task=prompt('原任务ID')
  if(task?.trim())send('bind',{index,task:task.trim()})
@@ -1490,20 +1969,47 @@ function resumeHD(index,bind){
    send('resumeEnhance',{index,confirmed:true})
  }
 }
+function captionCard(x,i){
+ const v=x.versions[x.selected]
+ const raw=v.rows.map(r=>r.text).join('')
+ const final=(x.finalTexts||v.rows.map(r=>r.text)).join('')
+ const script=v.group.shots.map(r=>r.text).join('')
+ const mode=x.matchedSpelling?'已按确认稿校正同音字':v.customRows?'手动校对':v.applyEdits?'已纠错':'使用语音识别'
+ const changes=(v.edits||[]).map(e=>'<mark>'+esc(e.from)+' → '+esc(e.to)+'</mark>').join('　')
+ const change=flag=>"send('select',{index:"+i+",version:"+x.selected+",subtitleOnly:true,applyEdits:"+flag+"})"
+ let html='<section class="finalCaption"><strong>最终字幕</strong><small>'+mode+' · 不改变人声</small><p>'+esc(final)+'</p>'
+ if(changes&&!v.customRows&&!x.matchedSpelling)html+='<p>'+(v.applyEdits?'已应用　':'建议修改（未应用）　')+changes+'</p>'
+ html+='<details><summary>对照原定台词和语音识别</summary><dl class="transcript"><dt>原定台词</dt><dd>'+esc(script)+'</dd><dt>语音识别</dt><dd>'+esc(raw)+'</dd></dl></details></section>'
+ if(p.cleaned||['等待轻剪','合成中'].includes(p.phase))return html
+ if(!x.matchedSpelling&&!v.applyEdits&&!v.customRows&&changes)html+=btn('采用字幕建议',change(true))
+ html+=btn('编辑最终字幕','proofread('+i+')')
+ if(x.matchedSpelling||v.applyEdits||v.customRows)html+=btn('恢复语音识别文字',change(false))
+ return html
+}
 function proofread(index){
  if(dirty)return alert('请先保存分镜修改')
  const clip=p.clips[index],version=clip.selected,v=clip.versions[version]
  $('proofTitle').textContent='第 '+(index+1)+' 段 · 校对字幕'
- $('proofLines').innerHTML='<p>审定稿　'+esc(v.group.shots.map(s=>s.text).join(''))+'</p>'+v.rows.map((r,j)=>
-  '<label>'+Number(r.start).toFixed(1)+' 秒 · 原识别　'+esc(r.text)+'<textarea required rows=2 maxlength="'+(r.text.length+20)+'">'+esc(v.customRows?.[j]?.text??r.text)+'</textarea></label>').join('')
+ $('proofLines').innerHTML='<p>原定台词　'+esc(v.group.shots.map(s=>s.text).join(''))+'</p>'+v.rows.map((r,j)=>
+  '<label>'+Number(r.start).toFixed(1)+' 秒 · 语音识别　'+esc(r.text)+'<textarea required rows=2 maxlength="'+(r.text.length+20)+'">'+esc(clip.finalTexts?.[j]??r.text)+'</textarea></label>').join('')
  $('proofForm').onsubmit=e=>{
   e.preventDefault()
   const texts=Array.from($('proofLines').querySelectorAll('textarea'),x=>x.value.trim())
   if(texts.some(t=>!t||/[{}<>\\\r\n]/.test(t)))return alert('每行请输入一条完整的纯文字字幕')
   $('proof').close()
-  send('select',{index,version,accept:true,texts})
+  send('select',{index,version,subtitleOnly:true,texts})
  }
  $('proof').showModal()
+}
+function redub(index){
+ if(dirty)return alert('请先保存修改，重配使用已确认的台词。')
+ const n=index==null?p.clips.filter(c=>c.canDub).length:1
+ const clip=p.clips[index]
+ if(clip?.versions[clip.selected]?.pendingDub){
+   if(confirm('复用已保存配音，只重查语音，不重新合成声音。语音识别另计费。'))send('redub',{index,confirmed:true})
+   return
+ }
+ if(confirm('按已确认的台词重配 '+n+' 段独立旁白，复用原片授权音色。人物对白保留，不重新生成视频。克隆、配音和语音核对另计费。保留旧版，核对通过后可另存成片。'))send('redub',{index,confirmed:true})
 }
 function send(op,b={},paid=false){
  if(['generate','redo'].includes(op)&&p.clips.some(x=>['增强暂停','增强失败','增强结果未知'].includes(x.status)))return alert('请先处理暂停或失败的增强任务')
@@ -1511,10 +2017,12 @@ function send(op,b={},paid=false){
  if(['generate','redo'].includes(op)&&p.clips.some(x=>['结果未知','查询暂停'].includes(x.status)))return alert('请先核对本项目的原任务，不会自动重发。')
  if(op==='generate'&&p.clips.some(x=>x.status==='待核对'))return alert('请先处理待核对的语音。')
  if(op==='deliver'){
- const n=p.clips.findIndex(x=>x.versions[x.selected]?.warning&&!x.versions[x.selected].accepted)
+ const n=p.clips.findIndex(needsReview)
  if(n>=0){$('detail').querySelectorAll('article')[n]?.scrollIntoView({block:'center'});$('msg').textContent='请先核对第 '+(n+1)+' 段的提示并确认';return}
  }
- if(dirty&&!['save','redo'].includes(op))return alert('请先保存修改或刷新放弃编辑');if(paid){
+ const keepDraft=dirty&&['deliver','inspect','recheckPicture'].includes(op)
+ if(keepDraft&&op==='deliver'&&!confirm('仍有未重做的分镜修改。交付只使用现有视频和已保存字幕，不包含这些修改。继续交付？'))return
+ if(dirty&&!keepDraft&&!['save','redo'].includes(op))return alert('请先保存修改或刷新放弃编辑');if(paid){
  if(op==='generate'&&p.kind==='video'&&p.clips.every(c=>c.status==='待生成')&&roleNames().includes('旁白')&&roleNames().length>1){
    if(!confirm('当前仍有独立旁白。确定是另外一位解说者吗？如果是同一人，请取消并在说话人核对处合并。'))return
    b.confirmNarrator=true
@@ -1525,7 +2033,7 @@ function send(op,b={},paid=false){
 }run(()=>{
  if(op==='redo'||op==='generate')banner('正在核对分镜','修改过的画面和台词需先通过审核，通过后才会提交视频','running')
  return api(op,{...b,id:p.id,rev:p.rev})
-})}
+},keepDraft)}
 function reviewField(id,label,text,kind=''){
  return '<textarea rows="1" wrap="soft" class="'+kind+'" id="'+id+'" aria-label="'+esc(label)+'">'+esc(text)+'</textarea>'
 }
@@ -1589,14 +2097,14 @@ function guideSummary(){
  let learned={}
  try{learned=JSON.parse(p.learning)}catch{}
  const samples=(learned?.examples||[]).map(e=>'<p><b>'+esc(e.match)+' · '+esc(e.product?.name)+'</b>　'+esc([...(e.expressions||[]),...(e.rules||[])].join(' / '))+'</p>').join('')
- return '<section class="strategy guide"><strong>初稿对照 · 保留 '+(p.rows.length-lines.size)+' 句，调整 '+lines.size+' 句</strong>'+
+ return '<section class="strategy guide"><strong>分镜初稿（商品复核前） · 保留 '+(p.rows.length-lines.size)+' 句，调整 '+lines.size+' 句</strong>'+
  '<p>'+(first==null?'未确定商品切入点':'第 '+(first+1)+' 句开始衔接'+(Number.isFinite(at)?'（原片约 '+Math.round(at)+' 秒）':''))+(refs?'　·　沿用原片人物 '+refs:'')+'</p>'+
  '<p>分镜参考 · 同款 '+(info.exact||0)+' 条，团队写法 '+(info.team||0)+' 条　'+esc(info.names?.join('、')||'')+'</p>'+
  (focus.length?'<div class=warn>优先核对　'+focus.map(link).join(' ')+'</div>':'')+
  '<details id=originalScript><summary>查看原句、替换内容与学习资料</summary>'+rows+samples+'<p>'+esc(learned?.teamWriting?.join(' / '))+'</p></details></section>'
 }
 function reviewPhotos(){
- const missing=missingPeople(),editable=p.phase==='待审稿'&&p.clips.every(x=>x.status==='待生成'&&!x.versions.length)
+ const missing=missingPeople().filter(n=>!p.descriptionRoles?.includes(n)),editable=p.phase==='待审稿'&&p.clips.every(x=>x.status==='待生成'&&!x.versions.length)
  const summary=missing.length?'<p class=warn>未绑定人物照 · '+esc(missing.join('、'))+'。音色不等于人物照片，跨段长相可能变化。</p>':''
  if(!editable)return summary
  const field=(id,name)=>'<div><label for="'+id+'">'+esc(name)+'</label><input type=file id="'+id+'" accept=".jpg,.jpeg,.png,.webp"></div>'
@@ -1617,7 +2125,7 @@ async function selectedPhotos(){
  }
  if(actors.length||Object.keys(views).length)return {actors,views}
 }
-function materialSummary(groups){
+function materialSummary(groups,added=[],described=false){
  const names=[...new Set(groups.flatMap(g=>g.shots.filter(s=>s.text).map(s=>s.speaker)))]
  const voices=names.map(name=>{
    const a=p.bindings?.find(b=>b.name===name)||p.actors.find(a=>a.name===name)
@@ -1625,10 +2133,10 @@ function materialSummary(groups){
    return name+' · '+(n>=0?'原片声音 '+(n+1):a?.voice?'上传音频':a?.mode==='pending'?'未确认':'自由生成')
  })
  const scenes=[...new Set(groups.map(g=>p.rooms?.find(r=>r.id===g.room)).filter(Boolean).map(r=>r.name+(r.image?'（有图）':'（仅描述）')))]
- const missing=missingPeople()
- return [missing.length?'⚠ '+missing.join('、')+'没有固定人物照片，建议取消并补图。':'',
+ const missing=missingPeople().filter(n=>!added.includes(n)&&!(p.phase!=='待审稿'&&p.descriptionRoles?.includes(n)))
+ return [missing.length?'⚠ '+missing.join('、')+(described?'按人物描述生成，跨段长相可能变化。':'没有固定人物照片，建议取消并补图。'):'',
  '商品图　'+['正面',p.views?.side&&'侧面',p.views?.back&&'背面',p.views?.detail&&'细节'].filter(Boolean).join('、'),
- '人物照　'+(p.actors.map(a=>a.name).join('、')||'未绑定'),
+ '人物照　'+(p.actors.map(a=>a.name).concat(added).join('、')||'未绑定'),
  '声音　'+(voices.join('，')||'无台词'),'场景　'+(scenes.join('、')||(p.scene?'固定场景图':'按描述拍摄'))].filter(Boolean).join('\n')+'\n\n'
 }
 function currentWarnings(){
@@ -1700,6 +2208,120 @@ function save(merge=null){
  })
 }
 function play(id,el){inspectMedia({...remote(id),fast:true},/\.(wav|mp3|m4a)$/.test(id)?'audio':'video',el?.textContent?.trim()||'媒体预览')}
+function retryPortrait(){
+ if(dirty)return alert('文案有修改，请直接确认文案，或手动截图。重新自动选图前请先保存修改。')
+ if(confirm('从原片补选人物图，可能产生视觉分析费。不会生成视频或重新绘制人物。'))send('retryPortrait',{confirmed:true})
+}
+function repairProduct(){
+ if(dirty)return alert('你有尚未保存的修改，请先在高级设置保存，或直接确认当前文案。')
+ if(confirm('只核对商品相关的台词和过渡，复用现有分镜与素材。会产生文字模型费用，不生成视频。继续吗？'))send('repairProduct',{confirmed:true})
+}
+function copyNarrator(){
+ const review=p.speakerReview
+ if(!review||review.kind==='separate')return ''
+ const names=roleNames()
+ if(!names.includes('旁白')||names.length<2)return ''
+ const targets=names.filter(n=>n!=='旁白')
+ const narrator=p.bindings?.find(v=>v.name==='旁白')
+ const suggested=review.kind==='same'&&targets.includes(review.name)?review.name:'旁白'
+ const selected=narrator&&['upload','free'].includes(narrator.mode)?'旁白':suggested
+ return '<div class=strategy><label for=copyNarrator>旁白安排</label><select id=copyNarrator>'+
+   '<option value="">请选择说话人</option>'+[...targets,'旁白'].map(n=>'<option value="'+esc(n)+'" '+(n===selected?'selected':'')+'>'+esc(n==='旁白'?'保留独立旁白':n+'本人离镜继续讲')+'</option>').join('')+
+   '</select><small>独立解说保留旁白，直接确认文案即可。只有同一个人继续讲时才选本人续讲。</small></div>'
+}
+function copyDesk(){
+ const people=new Map()
+ for(const g of p.plan.groups)for(const s of g.shots)if(s.text&&s.speaker!=='旁白')people.set(s.speaker,(people.get(s.speaker)||0)+1)
+ const dialogue=people.size>1?'<div class=strategy><strong>多人对白</strong>　'+Array.from(people,([name,n])=>esc(name)+' · '+n+' 镜').join('　')+'<small>按原片顺序核对问答。离镜续讲仍用本人声音，独立旁白另列。</small></div>':''
+ const rows=p.plan.groups.flatMap((g,i)=>g.shots.flatMap((s,j)=>s.text?['<div class="copyLine shot"><b>'+esc(s.speaker)+'<small>第 '+(i+1)+' 段 · 镜头 '+(j+1)+'</small></b><div data-copy="t'+i+'-'+j+'"></div></div>']:[]))
+ const notes=currentWarnings().filter(x=>/商品寓意|原话|衔接句|漏词|丁未羊年/.test(x))
+ return '<div id=copyDesk><h3>确认全片文案</h3><p class=copyMeta>'+esc(p.provider.toUpperCase())+' · '+esc(p.res)+' · '+p.plan.duration+' 秒</p><p>只需核对台词。确认后自动校对画面、口型与时长，完成后交给轻剪。</p>'+
+ dialogue+(p.kind==='video'?'<p>目标商品　<strong>'+esc(p.product)+'</strong>　<button onclick="repairProduct()">重新转移商品文案</button></p>':'')+
+ (p.sourceCast&&missingPeople().length?'<div class=strategy><strong>主讲人形象 · 可选</strong><p>'+esc(p.portraitIssue||'暂无固定人物图')+'。不选照片也能继续，系统沿用人物描述和已选音色，跨段长相可能变化。</p>'+
+   missingPeople().map((name,i)=>'<div><label for=quickPortrait'+i+'>'+esc(name)+'</label> <button onclick="openPortrait('+i+')">从原片手动截图</button><input type=file id=quickPortrait'+i+' accept=".jpg,.jpeg,.png,.webp"></div>').join('')+
+   '<button onclick="retryPortrait()">重新自动选图（另计费）</button><small>确认生成时使用已选照片，不会再次自动选图。</small></div>':'')+
+ copyNarrator()+
+ (p.productCheck?.failed?'<div class=warn>'+esc((p.productCheck.reason||(p.error?.includes('商品文案未通过核对')?p.error:'商品文案尚未通过核对。')).replace('请点「重新转移商品文案」。',''))+'<p>如果下方文案已正确，可保留当前文字，仅跳过商品复核。提交前仍会显示费用。</p><button class=blue onclick="approveCopy(true)">我已核对，按当前文案生成</button></div>':p.smartTransfer&&!p.productCheck&&!p.plan.patches?.length?'<p class=warn>商品转移尚未核实，请确认商品名称与用法。</p>':'')+
+ (p.productChanges?.length?'<details><summary>已修正 '+p.productChanges.length+' 处商品文案，查看对照</summary>'+p.productChanges.map(x=>'<p>'+esc(x.before)+' → '+esc(x.after)+'</p>').join('')+'</details>':'')+
+ (notes.length?'<p class=warn>'+esc([...new Set(notes)].join('\n'))+'</p>':'')+rows.join('')+
+ (p.kind==='video'&&['la','h3'].includes(p.provider)&&!p.redoUsed?'<label><input type=checkbox id=allowOneRedo>人物口播明显加词或漏句时，允许自动重做一段（最多 15 秒，另计费，保留原版）</label>'+(p.director?'<small>与两次画面检查确认的返工共用一次额度。</small>':''):'')+
+ '<button class=blue onclick="approveCopy()">确认文案并生成整片</button>'+(p.sourceCast&&missingPeople().length?'<small>可不选人物照，直接按描述继续生成。</small>':'')+'<p>提交前显示预计费用。未授权不会自动重做收费视频。</p></div>'
+}
+// Both views share the original input nodes, including draft recovery and undo.
+function switchReview(){
+ const details=$('advancedReview')
+ if(!details)return
+ const compact=!details.open
+ $('copyDesk').hidden=!compact
+ for(const slot of $('copyDesk').querySelectorAll('[data-copy]')){
+   const field=$(slot.dataset.copy),label=field.parentElement
+   if(!slot.home)slot.home=label.parentElement
+   const dest=compact?slot:slot.home
+   if(label.parentElement!==dest)dest.append(label)
+ }
+ fitAllShots()
+}
+function approveCopy(manual=false){
+ if(sending||p.working)return
+ if($('advancedReview').dataset.modified){
+   $('advancedReview').open=true
+   return alert('高级设置有修改，请先保存，避免丢失。')
+ }
+ const body={id:p.id,rev:p.rev,lines:Array.from($('copyDesk').querySelectorAll('[data-copy]'),slot=>value(slot.dataset.copy))}
+ run(async()=>{
+   const speaker=$('copyNarrator')
+   if(speaker){
+     if(!speaker.value){speaker.focus();return alert('请选择由谁讲述标为旁白的台词')}
+     body.narratorChoice=speaker.value
+   }
+   const voiceNote=body.narratorChoice?(body.narratorChoice==='旁白'?'保留独立旁白。':'旁白台词由「'+body.narratorChoice+'」本人离镜继续讲。')+'\n':''
+   const quote=await api('quoteCopy',body)
+   if(manual){
+     if(!quote.manualKey)throw Error('当前任务状态已变化，请重新确认文案')
+     body.manualProduct=true
+     body.manualKey=quote.manualKey
+   }
+   const repairScenes=!!p.cleanFrames&&p.rooms?.some(r=>!r.skip&&!r.cleanup&&(!r.image||r.image!==r.audited))
+   const repairs=repairScenes?'必要时修复未通过检查的场景，约 ¥0.18/张，全项目最多自动处理 5 张。':''
+   const splitNotice=quote.segments>p.plan.groups.length?'为保留全部台词，已从 '+p.plan.groups.length+' 段自动拆为 '+quote.segments+' 段。\n':''
+   const price=['la','h3'].includes(p.provider)?cost(quote.seconds,p.provider,p.res):'按所选模型计费。'
+   const allowOneRedo=!!$('allowOneRedo')?.checked
+   const missing=p.sourceCast?missingPeople():[]
+   const picks=missing.map((name,i)=>({name,el:$('quickPortrait'+i)})).filter(x=>x.el&&chosen(x.el))
+   if(missing.length>picks.length)body.useDescription=true
+   const portrait=body.useDescription?'未选照片的角色按描述继续，不再自动补图。':''
+   const extra=allowOneRedo?'口播明显跑稿或已授权的画面复查发现同类问题时，允许额外生成一段，最多 15 秒。'+cost(15,p.provider,p.res)+'可能另计增强、复查费用。':''
+   const accepted=await confirmProduction([
+     ['视频生成费','成片预计 '+quote.duration+' 秒，计费生成 '+quote.seconds+' 秒。\n'+price],
+     ['本次素材',materialSummary(p.plan.groups,picks.map(x=>x.name),body.useDescription)],
+     ['生成安排',[voiceNote,splitNotice,manual?'你已核对「'+p.product+'」的名称和用法。仅本次按当前文字跳过商品复核，不重新改写文案。':'',portrait,'将发送所需素材给所选服务商。自动修正画面并复核，检查通过后生成并交付轻剪。'].filter(Boolean).map(t=>t.trim()).join('\n')],
+     ['其他费用',[extra,repairs,p.uniformNarrator?'独立旁白将按确认稿使用原片授权音色重配，克隆和配音另计费。':'',p.visualCheck?'已开启付费画面抽检，失败最多补查一次。':'','文字与语音核对另计，语音识别暂时异常最多补查一次。'].filter(Boolean).join('\n')]
+   ])
+   if(!accepted)throw Error('已取消，文案修改已保留')
+   if(picks.length){
+     body.portraits=[]
+     for(const {name,el} of picks)body.portraits.push({name,image:await upload(el)})
+   }
+   return api('approveCopy',{...body,confirmed:true,repairScenes,allowOneRedo,allowSpeechRedo:allowOneRedo,cap:quote.seconds})
+ })
+}
+async function confirmProduction(sections){
+ const dialog=$('productionDialog')
+ if(!dialog?.showModal)return confirm(sections.map(([name,text])=>name+'\n'+text).join('\n\n')+'\n确认提交？')
+ if(dialog.open)return false
+ const body=$('productionSummary')
+ body.replaceChildren()
+ for(const [name,text] of sections){
+   const title=document.createElement('h4'),content=document.createElement('p')
+   title.textContent=name;content.textContent=text.trim()
+   body.append(title,content)
+ }
+ // Esc and Cancel must never inherit a previous approval.
+ dialog.returnValue=''
+ dialog.showModal()
+ dialog.scrollTop=0
+ return new Promise(resolve=>dialog.addEventListener('close',()=>resolve(dialog.returnValue==='submit'),{once:true}))
+}
 function draw(poll=false){
  resetSuggestions()
  const open=poll&&$('originalScript')?.open
@@ -1711,18 +2333,40 @@ function draw(poll=false){
  gallery(p);statusFor(p);if(!p){release($('detail'));return}
  $('linkPreview').querySelector('video')?.pause()
  const clean=p.clips?.every(x=>x.status==='待生成')
- let html='<section><h3>'+esc(p.product)+'<time>'+new Date(p.created).toLocaleString()+'</time></h3><p>'+esc(p.tip)+'</p><div class=warn>'+esc(p.error)+'</div>'
+ let html='<section><h3>'+esc(p.product)+'<time>'+new Date(p.created).toLocaleString()+'</time></h3><p>'+esc(p.tip)+'</p><div class=warn>'+esc(p.phase==='待审稿'&&(p.productCheck?.failed&&p.error?.includes('商品文案未通过核对')||p.portraitIssue&&p.error?.includes(p.portraitIssue))?'':p.error?.includes('旁白身份存疑')?'若是两个人说话，保留独立旁白并确认文案即可。':p.error)+'</div>'
+ if(p.outputs?.length){
+   html+='<div class="strategy"><b>成片记录 · '+p.outputs.length+' 版</b><p>在轻剪「打开成片目录」按文件名查找。单段重做完成后自动另存新版，旧版保留。</p>'+
+     p.outputs.map((o,i)=>'<p style="overflow-wrap:anywhere"><strong>第 '+(i+1)+' 版</strong>　'+esc(cnDate(o.finishedAt))+'　'+esc(o.name)+'<br><small>'+esc(o.versions.map((v,j)=>'第 '+(j+1)+' 段 V'+v).join('　'))+'</small></p>').reverse().join('')+
+     '<small>'+(p.cleaned?'服务器分段已清理，本机成片不受影响。':'最后一次交付 7 天后，服务器可能清理分段。请在清理前重做。')+'</small></div>'
+ }
+ if(p.kind==='video'&&p.plan){
+   const styles=[...new Set((p.effects||[]).map(e=>e.style))]
+   html+='<p>原片装饰 · '+esc(p.keepEffects?(p.effectError||styles.join('、')||'未发现可保留的无字装饰'):'干净画面')+'　不保留原片字幕</p>'
+   if(p.lessons)html+='<p>已参考同款已交付项目的 '+p.lessons.lines.length+' 句人工修订和 '+p.lessons.actions.length+' 条镜头选择</p>'
+   if(p.directorResult)html+='<p>'+esc(p.directorResult)+'</p>'
+   if(p.director&&!p.working&&p.phase==='分段生成'&&p.clips?.every(c=>c.status==='已完成'))html+=btn('重新对照全片（另计视觉费）',"if(confirm('只重新检查，不生成视频。继续吗？'))send('recheckDirector')")
+ }
  if(p.phase==='分析中')html+='<p>正在分析参考内容并规划分镜，可稍后回到此项目。</p>'
  if(p.phase==='分析中断')html+=btn(p.planError?'重新生成分镜':'重新分析','send(\'retryAnalysis\',{},true)')
- if(p.plan&&p.clips){
+ if(p.working&&p.phase==='待审稿')html+='<p>正在处理，请稍候。完成后会自动更新。</p>'
+ if(p.plan&&p.clips&&!(p.working&&p.phase==='待审稿')){
+ const compact=clean&&p.quality&&p.phase==='待审稿'&&!p.working&&p.plan.groups.some(g=>g.shots.some(s=>s.text))
+ if(compact)html+=copyDesk()+'<details id=advancedReview ontoggle="switchReview()" '+(p.error&&!p.productCheck?.failed&&!p.portraitIssue&&!/未找到可用的「.*」人物图|旁白身份存疑|请在确认全片文案处选择/.test(p.error)?'open':'')+'><summary>高级设置 · 场景、人物、音色与分镜 / 分段试做</summary>'
  if(p.phase==='已暂停')html+='<p class=warn>后续提交已暂停。已受理的任务继续查询，请核对异常分段后手动继续。</p>'
- if(p.phase==='等待轻剪')html+='<p>请在已绑定的电脑打开轻剪的「剧情剪辑」，等待接单。</p>'
+ if(p.working&&p.stage==='旁白重配')html+='<p>按确认稿重配旁白并核对声音，原版已保留。</p>'
+ const canDub=!p.working&&['分段生成','已交付','合成失败'].includes(p.phase)&&p.clips.every(c=>c.status==='已完成')
+ const nDub=canDub?p.clips.filter(c=>c.canDub).length:0
+ if(nDub)html+='<div class=actions>'+btn('只重配旁白 · '+nDub+' 段','redub()')+'<small>保留画面和人物对白，配音及核对另计费。</small></div>'
+ if(!p.working&&p.phase==='分段生成'&&p.clips.some(x=>x.status!=='已完成'))html+='<p>素材齐全且台词核对通过后，自动交给轻剪合成。</p>'
+ if(!p.working&&p.phase==='分段生成'&&p.clips.length&&p.clips.every(x=>x.status==='已完成'&&!needsReview(x)))html+='<div class=actions>'+btn(p.outputs?.length?'另存合成新版':'交付轻剪',"send('deliver')")+'<small>使用现有分段，无需重新生成。</small></div>'
+ if(p.phase==='等待轻剪')html+='<p>素材已齐，已自动排队。保持已绑定电脑的轻剪在线即可自动合成。</p>'
+ if(p.descriptionRoles?.length&&p.phase!=='待审稿')html+='<p>按人物描述生成 · '+esc(p.descriptionRoles.join('、'))+'，保留角色音色设置。</p>'
  if(p.phase==='合成中')html+='<p>轻剪正在本机下载并合成视频。</p>'
  if(p.phase==='已交付')html+='<p>已保存至本机。在轻剪的「剧情剪辑」中点击「打开成片目录」。</p>'
 
 
  if(p.clips.some(x=>x.status==='结果未知'))html+='<p class=warn>请先查供应商记录，系统不会自动重发</p>'
- html+='<p>'+({h3:'MiniMax H3 · 普通版 · 最多 5 段并发',la:'万相 3.0 · LA · 最多 5 段并发',relay:'第三方万相 3.0',wan:'官方万相 3.0',seed:'Seedance 2.5'}[p.provider])+' · '+p.ratio+' · '+(p.res==='480p'?'480P 生成 → 1080P 增强':p.res+' 直出')+' · '+p.plan.duration+' 秒　'+p.plan.groups.length+' 段</p><p class=warn>'+esc(currentWarnings().join(' / '))+'</p><p class=castNote>'+esc(p.cast)+'</p>'
+ html+='<p>'+({h3:'MiniMax H3 · 普通版 · 最多 5 段并发',la:'万相 3.0 · LA · 最多 5 段并发',relay:'第三方万相 3.0',wan:'官方万相 3.0',seed:'Seedance 2.5'}[p.provider])+' · '+p.ratio+' · '+(p.res==='480p'?'480P 生成 → 1080P 增强':p.res+' 直出')+' · '+p.plan.duration+' 秒　'+p.plan.groups.length+' 段</p><p class=warn>'+esc([...new Set(currentWarnings())].join('\n'))+'</p><p class=castNote>'+esc(p.cast)+'</p>'
  if(p.plan.layout){
   const l=p.plan.layout,extra=p.plan.groups.length-l.mainCount
   html+='<div class="strategy"><b>自动判断 · '+esc(l.label)+'</b><p>'+esc(l.reason)+'</p><strong>预计成片 '+p.plan.duration+' 秒　·　计费生成 '+p.plan.billable+' 秒</strong><p>主线 '+l.mainCount+' 段，辅助画面 '+extra+' 段。'+(extra?'辅助画面只覆盖画面，保留主线人声与字幕。请用已更新的 Mac 轻剪合成。':'')+'</p></div>'
@@ -1753,33 +2397,44 @@ function draw(poll=false){
  if(x.status==='增强结果未知')s+=btn('绑定已受理的增强任务',"resumeHD("+i+",true)")
  if(['增强失败','增强结果未知'].includes(x.status)||(x.status==='增强暂停'&&x.enhance?.task))s+=btn('仅重试增强',"resumeHD("+i+",false)")
  if(['待增强','增强中','提交增强中'].includes(x.status))s+='<small>保留生成时的人声，增强完成后自动核对音画。'+(x.retryAt?'正在等待重试。':'')+'</small>'
- if(v){s+=btn((v.enhanced?'预览增强版 V':'预览 V')+(x.selected+1),"play('"+v.id+"',this)")+' '+x.versions.map((_,j)=>j===x.selected?'':btn('选 V'+(j+1),"send('select',{index:"+i+",version:"+j+"})")).join('')
- if(v.repaired)s+='<p>统一音色候选 · 可切换上一版对比原声</p>'
- if(v.visualDone&&!v.visualIssue)s+='<small>三帧抽检未发现明显问题</small>'
+ if(v){s+=btn((v.enhanced?'预览增强版 V':'预览 V')+(x.selected+1),"play('"+v.id+"',this)")+' '+x.versions.map((_,j)=>p.cleaned||['等待轻剪','合成中'].includes(p.phase)||j===x.selected?'':btn('选 V'+(j+1),"send('select',{index:"+i+",version:"+j+"})")).join('')
+ if(canDub&&x.canDub)s+=btn(v.pendingDub?'只重查已保存配音':'只重配本段旁白','redub('+i+')')
+ if(v.dialogue){
+   const d=v.dialogue
+   s+='<small>多人对白 · 台词已对齐 '+esc(String(d.aligned))+' / '+esc(String(d.turns))+' 镜 · 有声音编号 '+esc(String(d.known))+' 镜 · 已比对参考音色 '+esc(String(d.compared))+' 镜</small>'
+   if(d.note)s+='<p class=warn>试听提示（不影响交付） · '+esc(d.note)+'</p>'
+ }
+ if(v.dubIssue)s+='<p class=warn>'+esc(v.dubIssue)+'</p>'
+ if(v.dubbed)s+='<p>已按确认稿重配'+(v.dubbed==='mixed'?'旁白，保留人物对白':'独立旁白')+'，原版可回看。</p>'
+ else if(v.repaired)s+='<p>统一音色候选 · 可切换上一版对比原声</p>'
+ if(!p.cleaned&&p.visualCheck&&!v.visualDone&&x.status==='已完成'&&!['等待轻剪','合成中'].includes(p.phase))s+=btn('只重查画面，不重做视频',"send('recheckPicture',{index:"+i+"},true)")
+ if(v.visualDone&&v.visualIssue)s+='<p class=warn>请预览本段。若商品被遮挡，可先修复项目场景图，再单独重做本段。</p>'
+ if(v.visualDone&&!v.visualIssue)s+='<small>画面抽检未发现明显问题</small>'
  if(v.compareIndex!=null){
    const ref=p.clips[v.compareIndex]
    if(ref?.versions[ref.selected])s+=btn('对比第 '+(v.compareIndex+1)+' 段',"play('"+ref.versions[ref.selected].id+"',this)")
  }
- if(p.sub&&v.rows?.length&&x.status==='已完成')s+=btn('试听后校对字幕','proofread('+i+')')
- if(v.applyEdits&&!v.customRows&&!v.warning&&v.edits?.length)s+='<p>已按审定稿校正字幕　'+v.edits.map(e=>esc(e.from)+' → '+esc(e.to)).join('　')+'</p>'
- if(v.customRows)s+='<p>已校对字幕　'+esc(v.customRows.map(r=>r.text).join(''))+'</p>'
- if(v.warning){
-  const accept=use=>"send('select',{index:"+i+",version:"+x.selected+",accept:true,applyEdits:"+use+"})"
-  s+='<p class="'+(v.accepted?'resolved':'warn')+'">'+(v.accepted?'已确认 · ':'')+esc(v.warning)+'</p>'+(v.rows.length?'<dl class=transcript><dt>审定稿</dt><dd>'+esc(v.group.shots.map(r=>r.text).join(''))+'</dd><dt>识别稿</dt><dd>'+esc(v.rows.map(r=>r.text).join(''))+'</dd></dl>':'')
-  if(v.edits?.length)s+='<p>仅修改字幕　'+v.edits.map(e=>'<mark>'+esc(e.from)+' → '+esc(e.to)+'</mark>').join('　')+'</p>'
-  if(v.accepted&&!v.customRows)s+='<p>'+(v.applyEdits?'已采纳字幕纠错':'已确认保留原识别稿')+'</p>'
-  if(!v.accepted||v.applyEdits||v.customRows)s+=btn(v.rows.length?'已核对，保留原识别稿':'已核对画面，保留本段',accept(false))
-  if(v.edits?.length&&!v.applyEdits)s+=btn('已试听，仅纠正字幕',accept(true))
+ if(p.sub&&v.rows?.length&&x.status==='已完成')s+=captionCard(x,i)
+ if(p.sub&&!v.rows?.length&&x.finalTexts?.length)s+='<p>预计字幕（按确认稿估时） · '+esc(x.finalTexts.join(''))+'</p>'
+ if(v.warning||pendingReview||x.reviewNote){
+   const note=(v.warning||x.reviewNote||'').split(' · ').filter(t=>pendingReview||x.reviewNote||v.accepted||!t.startsWith('实说与审定稿')).join(' · ')
+   if(pendingReview)s+='<p class=warn>'+esc(x.reviewReason||note)+'</p>'
+   else if(note)s+='<p class=resolved>'+(v.accepted?'已确认 · ':'提示（不影响交付） · ')+esc(note)+'</p>'
+   if(!p.sub&&v.rows?.length)s+='<dl class="transcript"><dt>原定台词</dt><dd>'+esc(v.group.shots.map(r=>r.text).join(''))+'</dd><dt>语音识别</dt><dd>'+esc(v.rows.map(r=>r.text).join(''))+'</dd></dl>'
+   if(v.dubRequired&&!v.dubbed)s+='<p>此版需重配旁白后才能交付。</p>'
+   else if(x.missingVoice&&p.phase==='分段生成')s+=btn('重试语音核对',"send('inspect',"+k+",true)")
+   else if(pendingReview)s+=btn(p.sub&&v.rows?.length?'已试听，仍采用本段原声和当前字幕':'已核对，确认本段',"send('select',{index:"+i+",version:"+x.selected+",accept:true})")
  }}
- if(['已完成','失败','待核对'].includes(x.status))s+=btn('按当前编辑重做本段',"send('redo',{index:"+i+",group:edit("+i+")},true)")
+ if(!p.cleaned&&!['等待轻剪','合成中'].includes(p.phase)&&['已完成','失败','待核对'].includes(x.status))s+=btn(x.status==='失败'&&!x.task&&/上传素材(?:超时|连接异常| HTTP 408)/.test(x.issue)?'重试上传并生成本段':'按当前编辑重做本段',"send('redo',{index:"+i+",group:edit("+i+")},true)")
  if(x.status==='查询暂停')s+=(x.retryAt?'<p>稍后自动核对原任务，不会重新提交。</p>':'')+btn('仅恢复查询',"send('resume',"+k+")")
  if(x.status==='待核对')s+=btn('重试语音核对',"send('inspect',"+k+",true)")
  if(x.status==='结果未知')s+=btn('已核实未受理',"if(confirm('仅在供应商后台确认没有受理、没有扣费时继续。不会自动重发。'))send('confirmFailed',{index:"+i+",confirmed:true})")+
  btn('绑定已确认的供应商任务',"bindTask("+i+")")
  return s+'</article>'}).join('')
- html+='<div class=actions>'+(p.clips.some(x=>x.status==='排队')?btn('停止后续排队',"send('halt')"):'')+(p.clips.some(x=>x.status==='待生成')?btn(p.bindings?.length?'核对并保存音色与分镜':'核对并保存修改','save()'):'')+(clean?btn('试前两段',"send('generate',{trial:true},true)"):'')+(p.clips.some(x=>x.status==='待生成')?btn('生成全部待处理段',"send('generate',{},true)"):'')+(p.clips.every(x=>x.status==='已完成')&&!['合成中','等待轻剪','已交付'].includes(p.phase)?btn('交付轻剪',"send('deliver')"):'')+'</div><p>生成使用已保存稿。生成后修改请选单段重做。'+esc(p.delivery?.result)+'</p>'
+ html+='<div class=actions>'+(p.clips.some(x=>x.status==='排队')?btn('停止后续排队',"send('halt')"):'')+(p.clips.some(x=>x.status==='待生成')?btn(p.bindings?.length?'核对并保存音色与分镜':'核对并保存修改','save()'):'')+(clean?btn('试前两段',"send('generate',{trial:true},true)"):'')+(p.clips.some(x=>x.status==='待生成')?btn('生成全部待处理段',"send('generate',{},true)"):'')+(p.clips.every(x=>x.status==='已完成')&&!['合成中','等待轻剪','已交付','分段生成'].includes(p.phase)?btn(p.outputs?.length?'另存合成新版':'交付轻剪',"send('deliver')"):'')+'</div><p>生成使用已保存稿。生成后修改请选单段重做。'+esc(p.delivery?.result)+'</p>'
+ if(compact)html+='</details>'
  }
- release($('detail'));$('detail').innerHTML=html+'</section>';fitAllShots();$('detail').querySelectorAll('input[type=file]').forEach(makeSlot);p.rooms?.forEach((r,i)=>{if(r.image&&$('roomPic'+i))display($('roomPic'+i),remote(r.image),'image',r.name)});if(open&&$('originalScript'))$('originalScript').open=true
+ release($('detail'));$('detail').innerHTML=html+'</section>';switchReview();fitAllShots();$('detail').querySelectorAll('input[type=file]').forEach(makeSlot);p.rooms?.forEach((r,i)=>{if((r.image||r.pendingImage)&&$('roomPic'+i))display($('roomPic'+i),remote(r.image||r.pendingImage),'image',r.name)});if(open&&$('originalScript'))$('originalScript').open=true
 }
 function defaultModel(){$('provider').value='la';resolutionHint()}
 makeSlot($('roomFile'));makeSlot($('scene'));makeSlot($('music'));defaultModel();toggle();refresh()

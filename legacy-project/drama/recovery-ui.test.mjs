@@ -198,3 +198,153 @@ test('转移摘要列出同款和待核对原句，定位对应镜头并转义�
  assert.match(summary,/优先核对.*goToSpeech\(0,1\)/)
  assert.ok(!summary.includes('<新商品>'))
 })
+
+test('简洁审稿和高级分镜共享同一个台词输入框，切换不丢修改、不重复提交',async()=>{
+ const home={append(label){label.parentElement=this}}
+ const slot={dataset:{copy:'t0-0'},append:home.append}
+ const label={parentElement:home}
+ const field={parentElement:label,value:'修改后的台词'}
+ const nodes={copyDesk:{querySelectorAll:()=>[slot]},advancedReview:{open:false,dataset:{}},'t0-0':field}
+ const calls=[]
+ const ctx={p:{id:'a',rev:4,plan:{groups:[]},provider:'la'},$:k=>nodes[k],fitAllShots(){},sending:false,
+   value:id=>nodes[id].value,materialSummary:()=>'',cost:()=>'',confirm:()=>true,
+   api:async(op,b)=>{calls.push([op,b]);return {seconds:8,duration:8}}}
+ ctx.run=fn=>ctx.done=fn()
+ vm.runInNewContext(section('function copyDesk()', 'function draw(poll'),ctx)
+ ctx.switchReview();assert.equal(label.parentElement,slot)
+ nodes.advancedReview.open=true;ctx.switchReview();assert.equal(label.parentElement,home)
+ nodes.advancedReview.open=false;ctx.switchReview()
+ ctx.approveCopy();await ctx.done
+ assert.deepEqual(calls.map(x=>x[0]),['quoteCopy','approveCopy'])
+ assert.equal(calls[1][1].lines[0],field.value)
+ assert.equal(calls[1][1].cap,8)
+})
+
+test('局部返工必须主动勾选，勾选不触发高级编辑，也不改动台词',async()=>{
+ const nodes={detail:{},allowOneRedo:{checked:true},advancedReview:{dataset:{}},copyDesk:{querySelectorAll:()=>[]}}
+ const ctx={$:id=>nodes[id],p:{id:'p',rev:3,director:true,provider:'h3',plan:{groups:[]}},sending:false,
+   cost:()=>'',materialSummary:()=>'',confirm:text=>text.includes('额外生成一段')}
+ ctx.api=async(op,b)=>{if(op==='approveCopy')ctx.body=b;return {duration:10,seconds:10}}
+ ctx.run=fn=>ctx.pending=fn()
+ vm.runInNewContext(section("$('detail').oninput=",'let token=')+section('function approveCopy(', 'function draw(poll'),ctx)
+ nodes.detail.oninput({target:{id:'allowOneRedo'}})
+ assert.equal(nodes.advancedReview.dataset.modified,undefined)
+ ctx.approveCopy();await ctx.pending
+ assert.equal(ctx.body.allowOneRedo,true)
+ assert.doesNotMatch(html.match(/<input [^>]*id=allowOneRedo[^>]*>/)[0],/checked/)
+ assert.match(html,/value=clean>干净画面.*value=keep>保留氛围/)
+})
+
+test('商品误报可人工放行，取消费用确认时不生成',async()=>{
+ const nodes={advancedReview:{dataset:{}},copyDesk:{querySelectorAll:()=>[{dataset:{copy:'line'}}]}}
+ let accepted=false,submitted
+ const ctx={$:id=>nodes[id],value:()=> '我确认的台词',p:{id:'p',rev:3,product:'摆台',provider:'h3',plan:{groups:[]}},sending:false,
+   cost:()=>'',materialSummary:()=>'',confirm:text=>accepted&&text.includes('跳过商品复核')}
+ ctx.api=async(op,b)=>{if(op==='approveCopy')submitted=b;return {duration:10,seconds:10,manualKey:'quote'}}
+ ctx.run=fn=>ctx.pending=fn()
+ vm.runInNewContext(section('function approveCopy(', 'function draw(poll'),ctx)
+ ctx.approveCopy(true);await assert.rejects(ctx.pending,/已取消/)
+ assert.equal(submitted,undefined)
+ accepted=true
+ ctx.approveCopy(true);await ctx.pending
+ assert.equal(submitted.manualKey,'quote')
+ assert.equal(submitted.manualProduct,true)
+ assert.equal(submitted.lines[0],'我确认的台词')
+})
+
+test('人物框选只输出选区，不打码、不提前上传、不清空文案',async()=>{
+ const events=[],calls=[],draws=[]
+ const pen={drawImage(){},fillRect(){},strokeRect(){}}
+ const canvas={getContext:()=>pen,setPointerCapture(){},getBoundingClientRect:()=>({left:0,top:0,width:200,height:300})}
+ const nodes={frameCanvas:canvas,frameHelp:{textContent:'场景'},quickPortrait0:{isConnected:true,dispatchEvent:e=>events.push(e.type)},
+   frameChoices:{replaceChildren(){},append(){}},grabDialog:{showModal(){},close(){this.onclose()}}}
+ const crop={getContext:()=>({drawImage:(...args)=>draws.push(args.slice(1))}),toBlob:cb=>cb(new Blob(['jpeg']))}
+ const ctx={$:id=>nodes[id]??={},missingPeople:()=>['主讲人'],p:{id:'p',rev:2,duration:6,plan:{groups:[{shots:[{speaker:'主讲人',lines:[0]}]}]},rows:[{start:0,end:2}]},
+   sending:false,dirty:true,File,Event,DataTransfer:class{files=[];items={add:f=>this.files.push(f)}},
+   document:{createElement:tag=>tag==='canvas'?crop:{}},api:async(op,b)=>{calls.push(op);return {}},
+   createImageBitmap:async()=>({width:400,height:600,close(){}})}
+ vm.runInNewContext(section('let grab,serial=','function roomLibrary('),ctx)
+ ctx.openPortrait(0)
+ await new Promise(r=>setImmediate(r))
+ assert.equal(nodes.useFrame.disabled,true)
+ canvas.onpointerdown({isPrimary:true,button:0,clientX:130,clientY:170})
+ canvas.onpointerup({isPrimary:true,clientX:30,clientY:20})
+ assert.equal(nodes.useFrame.disabled,false)
+ nodes.useFrame.onclick()
+ assert.deepEqual(draws,[[60,40,200,300,0,0,200,300]])
+ assert.deepEqual(events,['change','input'])
+ assert.deepEqual(calls,['still'])
+ assert.equal(nodes.quickPortrait0.files[0].type,'image/jpeg')
+ assert.equal(ctx.dirty,true)
+})
+
+test('审稿缺图时随费用确认提交描述模式，已选图片优先',async()=>{
+ const nodes={advancedReview:{dataset:{}},copyDesk:{querySelectorAll:()=>[]},quickPortrait0:{files:[]}}
+ const ctx={$:id=>nodes[id],p:{id:'p',rev:3,sourceCast:true,provider:'h3',plan:{groups:[]}},sending:false,
+   missingPeople:()=>['主讲人'],chosen:el=>el.files[0],upload:async()=> 'actor.jpg',
+   cost:()=>'',materialSummary:()=>'',confirm:()=>true}
+ ctx.api=async(op,b)=>{if(op==='approveCopy')ctx.body=b;return {duration:10,seconds:10}}
+ ctx.run=fn=>ctx.pending=fn()
+ vm.runInNewContext(section('function approveCopy(', 'function draw(poll'),ctx)
+ ctx.approveCopy();await ctx.pending
+ assert.equal(ctx.body.useDescription,true)
+ nodes.quickPortrait0.files.push({})
+ ctx.approveCopy();await ctx.pending
+ assert.ok(!ctx.body.useDescription)
+ assert.equal(ctx.body.portraits[0].image,'actor.jpg')
+})
+
+test('旁白存疑默认保留原分工，确认同人时建议本人续讲，修改旁白不触发高级设置未保存',()=>{
+ const nodes={detail:{},advancedReview:{dataset:{}}}
+ const ctx={rememberReview(){},p:{speakerReview:{kind:'uncertain'}},roleNames:()=>['奶奶','旁白'],esc:x=>x,$:id=>nodes[id],dirty:false}
+ vm.runInNewContext(section("$('detail').oninput=",'let token=')+section('function copyNarrator()', 'function copyDesk()'),ctx)
+ assert.match(ctx.copyNarrator(),/value="旁白" selected/)
+ ctx.p.speakerReview.strong=true
+ assert.match(ctx.copyNarrator(),/value="旁白" selected/)
+ ctx.p.speakerReview.strong=false
+ ctx.roleNames=()=>['奶奶','孙女','旁白']
+ assert.match(ctx.copyNarrator(),/value="旁白" selected/)
+ ctx.p.speakerReview={kind:'same',name:'奶奶'}
+ assert.match(ctx.copyNarrator(),/value="奶奶" selected/)
+ nodes.detail.oninput({target:{id:'copyNarrator'}})
+ assert.equal(nodes.advancedReview.dataset.modified,undefined)
+})
+
+test('整片收费确认只响应当前明确提交，取消、Esc 和重复打开不沿用上次批准',async()=>{
+ let onClose
+ const dialog={open:false,returnValue:'submit',showModal(){this.open=true},
+   addEventListener(name,fn,options){assert.equal(name,'close');assert.equal(options.once,true);onClose=fn}}
+ const body={items:[],replaceChildren(){this.items=[]},append(...nodes){this.items.push(...nodes)}}
+ const ctx={$:id=>({productionDialog:dialog,productionSummary:body})[id],document:{createElement:()=>({})}}
+ vm.runInNewContext(section('async function confirmProduction','function draw(poll'),ctx)
+ const sections=[['生成费','¥1.89'],['本次素材','<img src=x>']]
+ const initial=ctx.confirmProduction(sections)
+ assert.equal(dialog.returnValue,'')
+ assert.equal(body.items[3].textContent,'<img src=x>')
+ assert.equal(await ctx.confirmProduction(sections),false)
+ dialog.returnValue='submit';dialog.open=false;onClose()
+ assert.equal(await initial,true)
+ const cancelled=ctx.confirmProduction(sections)
+ assert.equal(dialog.returnValue,'')
+ dialog.open=false;onClose()
+ assert.equal(await cancelled,false)
+})
+test('长任务默认仅列最近四步，展开后自动刷新不收起，切换项目重置',()=>{
+ const fields={},get=id=>fields[id]??={dataset:{},querySelector:()=>null,replaceChildren(){}}
+ const ctx={$:get,performance:{now:()=>100},document:{querySelectorAll:()=>[]},esc:String,setInterval:()=>{}}
+ vm.runInNewContext(section('const received=', 'const costLabels='),ctx)
+ const steps=Array.from({length:9},(_,i)=>({start:1000*i,end:i===8?null:1000*(i+1),label:'环节'+i}))
+ const item={id:'a',created:0,serverNow:10000,phase:'分析中',timing:{steps}}
+ const trail=get('journey')
+ ctx.journey(item)
+ assert.doesNotMatch(trail.innerHTML,/环节4/)
+ assert.match(trail.innerHTML,/环节5/)
+ assert.match(trail.innerHTML,/环节8/)
+ ctx.toggleTrail()
+ ctx.journey({...item,serverNow:12000})
+ assert.match(trail.innerHTML,/环节0/)
+ assert.match(trail.innerHTML,/收起记录/)
+ ctx.journey({...item,id:'b'})
+ assert.doesNotMatch(trail.innerHTML,/环节0/)
+ assert.match(trail.innerHTML,/全部 9 步/)
+})

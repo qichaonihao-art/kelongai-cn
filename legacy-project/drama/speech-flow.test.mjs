@@ -93,7 +93,7 @@ test('ASR管时间+审定稿管文字：同音/近音含百字自动对齐，原
  const gs=plan(proj,[{...group([{...shot('A',0),seconds:6}]),room:'A'}])
  assert.match(proj.plan.warnings.join(''),/在家里上面/)
  const prompt=prepare(proj,gs[0]).prompt
- assert.match(prompt,/严禁生成任何内嵌文字/)
+ assert.match(prompt,/后期叠加层禁止添加字幕/)
  assert.match(prompt,/底座与支架结构全片保持唯一/)
  assert.match(prompt,/禁止裁切额头/)
 })
@@ -114,4 +114,18 @@ test('动态生僻字读音提示按段命中，年份与汉字间仅在视频�
  assert.match(p0,/“丁未”读作 dīng wèi；“貔貅”读作 pí xiū/)
  assert.match(p1,/2027年祝您顺心/)
  assert.doesNotMatch(p1,/重点读音清晰/)
+})
+
+test('跨段意外复读和无声给出提示，正常重复与替换成功后清除提示',()=>{
+ const clip=(text,actual,i)=>({status:'已完成',selected:0,versions:[{seconds:5,rows:[{text:actual,start:0,end:4.7}],group:{shots:[{speaker:'奶奶',text,lines:[i]}]}}]})
+ const p={speechFlow:true,rows:[{end:4},{start:4}],clips:[clip('给家里添喜气','给家里添喜气',0),clip('新年好彩头','给家里添喜气，新年好彩头',1)]}
+ const v=p.clips[1].versions[0]
+ checkPauses(p)
+ assert.match(v.warning,/重复/)
+ v.group.shots[0].text=v.rows[0].text
+ checkPauses(p)
+ assert.equal(v.warning,'')
+ v.rows=[]
+ checkPauses(p)
+ assert.match(v.warning,/未识别到人声/)
 })

@@ -77,7 +77,7 @@ export function enhancer({keys,mediaBase}){
  }
 }
 const input=file=>['-protocol_whitelist','file,pipe','-threads','1','-i',file]
-async function tracks(file){
+export async function tracks(file){
  const r=await exec('ffprobe',['-v','error','-protocol_whitelist','file,pipe','-show_entries','stream=codec_type,codec_name,width,height,duration,start_time:format=duration','-of','json',file],{timeout:30000})
  const {streams,format}=JSON.parse(r.stdout)
  const video=streams.find(s=>s.codec_type==='video'),audio=streams.find(s=>s.codec_type==='audio')

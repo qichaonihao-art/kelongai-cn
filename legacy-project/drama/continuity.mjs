@@ -68,6 +68,24 @@ export function fitSpeech(p,draft){
    }
    offset+=g.seconds
  }
+ // Only remove idle time from untimed, single-shot drafts before review.
+ if(p.kind!=='video'||!(p.duration>0)||draft.inserts?.length)return
+ const target=Math.ceil(p.duration*1.15)
+ const slack=[]
+ for(const g of draft.groups){
+   const s=g.shots[0]
+   if(g.shots.length!==1||!s?.lines?.length||/秒|时间码|\d[:：]\d/.test(s.action))continue
+   const chars=length(s.lines.map(i=>texts[i]).join(''))
+   if(!chars||Math.abs(s.seconds-g.seconds)>.01)continue
+   const min=Math.max(4,Math.ceil(chars/4.35+.4),Math.ceil(g.seconds*.8))
+   for(let n=min;n<g.seconds;n++)if(!p.allowedSeconds||p.allowedSeconds.includes(n))slack.push({g,s,n,left:n-min})
+ }
+ for(const {g,s,n} of slack.sort((a,b)=>b.left-a.left)){
+   if(offset<=target)break
+   if(n>=g.seconds||offset-(g.seconds-n)<target)continue
+   offset-=g.seconds-n
+   s.seconds=g.seconds=n
+ }
 }
 export function budget(p,main,inserts,notes){
  const duration=main.reduce((n,g)=>n+g.seconds,0)

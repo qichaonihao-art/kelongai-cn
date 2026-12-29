@@ -5,22 +5,34 @@ import {rm} from 'node:fs/promises'
 import {check} from './plan.mjs'
 const exec=promisify(execFile)
 
-// Cut only isolated lines on the original, uncompressed timeline.
-export async function samplesFor(rows,vocal,file){
+// Keep clean takes first. Only salvage isolated fragments if full lines are scarce.
+export function cleanTakes(rows){
  const choices=new Map()
  for(const r of rows){
-   if(r.unknownSpeaker||r.end-r.start<.65||rows.some(x=>x!==r&&x.speakerId!==r.speakerId&&x.start<r.end&&x.end>r.start))continue
-   if(!choices.has(r.speakerId))choices.set(r.speakerId,[])
-   choices.get(r.speakerId).push(r)
+   if(r.unknownSpeaker||r.speakerId==null||r.end-r.start<.65)continue
+   const collisions=rows.filter(x=>x!==r&&(x.unknownSpeaker||x.speakerId!==r.speakerId)&&x.start<r.end&&x.end>r.start)
+   let spans=[r]
+   for(const x of collisions)spans=spans.flatMap(a=>{
+     if(a.end<=x.start-.12||a.start>=x.end+.12)return [a]
+     return [{...a,end:x.start-.12},{...a,start:x.end+.12}].filter(t=>t.end-t.start>=.65)
+   })
+   for(const a of spans){
+     if(!choices.has(r.speakerId))choices.set(r.speakerId,[])
+     choices.get(r.speakerId).push(a===r?r:{...a,partial:true,text:'原片独白片段'})
+   }
  }
+ return choices
+}
+export async function samplesFor(rows,vocal,file){
+ const choices=cleanTakes(rows)
  const out=[]
  for(const [speakerId,lines] of [...choices].slice(0,6)){
    const id=randomBytes(16).toString('hex')+'.wav'
    try{
      let left=4.8
      const parts=[]
-     for(const r of lines.sort((a,b)=>(b.end-b.start)-(a.end-a.start))){
-       if(left<.65)break
+     for(const r of lines.sort((a,b)=>Number(!!a.partial)-Number(!!b.partial)||(b.end-b.start)-(a.end-a.start))){
+       if(left<.65||r.partial&&4.8-left>=2)break
        const len=Math.min(left,r.end-r.start)
        parts.push({start:r.start,end:r.start+len,text:r.text})
        left-=len

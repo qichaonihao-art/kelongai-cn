@@ -3,8 +3,8 @@ import {promisify} from 'node:util'
 const exec=promisify(execFile)
 
 // Bounded, in-memory copies for vision only. Do not replace assets used for generation.
-export async function visionImage(path,label){
- for(const [size,q] of [[1536,3],[1024,5]]){
+export async function visionImage(path,label,preview=false){
+ for(const [size,q] of preview==='portrait'?[[896,4],[640,5]]:preview==='single'?[[640,4],[512,5]]:preview?[[768,4],[512,5]]:[[1536,3],[1024,5]]){
    try{
      const {stdout}=await exec('ffmpeg',['-nostdin','-v','error','-threads','1','-protocol_whitelist','file,pipe',
        '-i',path,'-frames:v','1','-an','-filter_threads','1','-vf',
@@ -22,7 +22,7 @@ export async function productContent(refs,file){
  for(const [label,id] of refs){
    parts.push({type:'text',text:'同一件商品的'+label+'图'},await visionImage(file(id),label))
  }
- parts.push({type:'text',text:'按角度分别记录，未提供的角度不推断。仅描述图中商品真实可见的结构、外观、文字，禁止猜测材质尺寸或功能'})
+ parts.push({type:'text',text:'按角度分别记录，未提供的角度不推断。仅描述图中商品真实可见的结构、外观、文字，注明实物上可辨的印字、印章和主体图案的位置及轮廓，区分屏幕叠字。禁止猜测材质尺寸或功能'})
  return parts
 }
 

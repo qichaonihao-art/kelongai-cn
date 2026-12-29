@@ -207,7 +207,7 @@ test('H3 普通版两档直出，校验时长、素材和调用名，不发送�
 test('场景图与演员造型复用同一原片截图时，prepare 去重并复用同一图号避免 H3 422',()=>{
  const proj={
    provider:'h3',res:'1080p',ratio:'9:16',product:'摆台',facts:'实情',productImage:'prod.jpg',views:{},
-   roomMode:'frame',rooms:[{id:'A',name:'客厅',description:'木桌',image:'same.jpg',frameAt:1.5}],
+   roomMode:'frame',rooms:[{id:'A',name:'客厅',description:'木桌',image:'same.jpg',audited:'same.jpg',frameAt:1.5}],
    actors:[{name:'奶奶',image:'same.jpg',frameRef:true}]
  }
  const group={room:'A',seconds:6,start:'开场',end:'结束',shots:[{seconds:6,speaker:'奶奶',text:'你好',action:'对镜头'}]}
@@ -216,4 +216,74 @@ test('场景图与演员造型复用同一原片截图时，prepare 去重并复
  assert.match(built.prompt,/图2：本镜环境/)
  assert.match(built.prompt,/图2：奶奶/)
  assert.doesNotMatch(built.prompt,/图3：/)
+})
+
+function uploadFixture(statuses,{sleep=async()=>{},orderStatus=202,h3=true}={}){
+ const uploads=[],orders=[],retries=[]
+ const project={...p,res:h3?'1080p':'480p',phase:'分段生成'}
+ const row={model:'MiniMax H3视频生成',resolutions:['1080p'],endpoint:'/v1/videos'}
+ const api=createLA(()=>new URL('youkou.test.mjs',import.meta.url),'test',async(url,o)=>{
+   if(url===base+'/catalog')return h3?Response.json({data:[row]}):catalog()
+   if(url===base+'/media/uploads'){
+     const file=o.body.get('file')
+     assert.ok(file.size>0)
+     uploads.push(file.type)
+     const status=statuses.shift()??201
+     if(status instanceof Error)throw status
+     return Response.json(status===201?{media_id:'ref'+uploads.length,status:'ready'}:{},{status})
+   }
+   assert.equal(url,base+'/videos')
+   orders.push({key:o.headers['Idempotency-Key'],body:JSON.parse(o.body)})
+   return Response.json({id:123},{status:orderStatus})
+ },{h3,sleep})
+ const submit=(id,refs=ref)=>api.submit(project,g,refs,id,(metrics,issue)=>retries.push({metrics,issue}))
+ return {submit,uploads,orders,retries,project}
+}
+
+test('H3 408 只重传中断的音频，原图片和提交编号不变',async()=>{
+ const {submit,uploads,orders,retries}=uploadFixture([201,408,201])
+ await submit('one',{...ref,audio:['voice.wav']})
+ assert.deepEqual(uploads,['image/jpeg','audio/wav','audio/wav'])
+ assert.equal(orders.length,1)
+ assert.equal(orders[0].key,'one')
+ assert.deepEqual(orders[0].body.input_images,[{media_id:'ref1'}])
+ assert.deepEqual(orders[0].body.input_audios,[{media_id:'ref3'}])
+ assert.match(retries[0].issue,/HTTP 408.*音频/)
+})
+test('多段共享同一上传重试，连续超时不下单，手动重试可恢复',async()=>{
+ const {submit,uploads,orders,retries}=uploadFixture([408,408,408,201])
+ const results=await Promise.allSettled([submit('a'),submit('b')])
+ for(const x of results){
+   assert.equal(x.status,'rejected')
+   assert.ok(x.reason.beforeSend)
+   assert.match(x.reason.message,/MiniMax H3 上传素材超时 HTTP 408.*未提交视频/)
+ }
+ assert.equal(uploads.length,3)
+ assert.equal(retries.length,2)
+ assert.equal(orders.length,0)
+ await submit('c')
+ assert.equal(uploads.length,4)
+ assert.equal(orders.length,1)
+})
+test('本地超时和断连可恢复，暂停时不再上传或下单',async()=>{
+ const a=uploadFixture([new DOMException('timeout','TimeoutError'),new TypeError('fetch failed',{cause:{code:'ECONNRESET'}}),201],{h3:false})
+ await a.submit('a')
+ assert.equal(a.uploads.length,3)
+ assert.equal(a.orders.length,1)
+ const b=uploadFixture([408,201],{sleep:async()=>{b.project.phase='已暂停'}})
+ await assert.rejects(b.submit('b'),e=>e.laCancelled&&e.beforeSend)
+ assert.equal(b.uploads.length,1)
+ assert.equal(b.orders.length,0)
+})
+test('素材参数或权限错误不重传，视频下单 408 绝不重发',async()=>{
+ for(const status of [400,401,403,413,422]){
+   const a=uploadFixture([status])
+   await assert.rejects(a.submit('a'),e=>e.beforeSend&&e.rejected)
+   assert.equal(a.uploads.length,1)
+   assert.equal(a.orders.length,0)
+ }
+ const b=uploadFixture([201],{orderStatus:408})
+ await assert.rejects(b.submit('b'),e=>!e.beforeSend&&!e.rejected&&/提交视频 HTTP 408/.test(e.message))
+ assert.equal(b.orders.length,1)
+ assert.equal(b.retries.length,0)
 })

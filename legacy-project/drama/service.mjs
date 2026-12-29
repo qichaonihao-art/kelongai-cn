@@ -1,4 +1,7 @@
-import {protectDraft} from './transfer-guide.mjs'
+import {lessons,retryChoice,remedies,safeEffects,severeVisualIssue} from './director.mjs'
+import {checkTransfer,verifyTransfer,copyKey,needsProductCheck,manualProductKey} from './product-check.mjs'
+import {approvedCopy,alignPictures} from './copy-review.mjs'
+import {protectDraft,portraitChoices} from './transfer-guide.mjs'
 import {projectMeter,billFor} from './billing.mjs'
 import {nanoEstimate} from '../nano-banana-image.mjs'
 import {withPhotos} from './review-assets.mjs'
@@ -6,9 +9,11 @@ import {conflict} from './plan.mjs'
 import {secondLook,mergeRoles,enforceSolo,speaking} from './speaker-review.mjs'
 import {mixFor} from './music.mjs'
 import {dramaTransfer} from './transfer.mjs'
+import {checkTurns} from './dialogue-check.mjs'
 import {expandLines} from './line-order.mjs'
-import {catalog,frames,cleanPrompt,still} from './scenes.mjs'
+import {catalog,sceneCandidates,frames,cleanPrompt,still} from './scenes.mjs'
 import {identity,fitSpeech,lipFixes} from './continuity.mjs'
+import {voiceRoute,fitWindows,safeCuts} from './voice-route.mjs'
 import {deviation} from './voice-check.mjs'
 import {reviewEdits,signature,suggestEdits} from './consistency.mjs'
 import {track,stepFor} from './timeline.mjs'
@@ -17,12 +22,13 @@ import {execFile} from 'node:child_process'
 import {promisify} from 'node:util'
 const runPoster=promisify(execFile)
 const cleanName=v=>String(v||'').replace(/[\/\\\x00-\x1f]/g,' ').trim().slice(0,160)
+import {monitor} from './monitor.mjs'
 import {laTask,isYoukou} from './youkou.mjs'
-import {enhancer,finishEnhance,checkSource} from './enhance.mjs'
+import {enhancer,finishEnhance,checkSource,tracks} from './enhance.mjs'
 import {importShare} from './link.mjs'
 import {matchVoices,revisedVoices} from './voices.mjs'
 import {compareCast,subtitleRows} from './finish.mjs'
-import {inspectSpeech} from './captions.mjs'
+import {inspectSpeech,finalRows,deliveryPreview,deliveryReview,speechHold,speechRetry,chooseSubtitle} from './captions.mjs'
 import {statfsSync,readFileSync,writeFileSync,mkdirSync,renameSync,existsSync,createReadStream,statSync,rmSync} from 'node:fs'
 import {randomBytes,createHash} from 'node:crypto'
 import {join} from 'node:path'
@@ -39,6 +45,7 @@ function limited(limit){return new Transform({transform(b,_,cb){limit-=b.length;
 export function createDrama(c){
  const root=join(c.root,'drama-v1')
  mkdirSync(root,{recursive:true,mode:0o700})
+ const flow=monitor(root)
  const state=join(root,'projects.json')
  const db=existsSync(state)?JSON.parse(readFileSync(state,'utf8')):{projects:[],files:{},cache:{}}
  function save(){
@@ -120,28 +127,120 @@ export function createDrama(c){
    }
    throw Error('图片仍在生成，可稍后继续查询')
  }
- async function makeRoom(p,r){
-   if(p.roomMode==='frame'){
-     reserve()
-     for(const time of r.times){
-       const [id]=await frames(p.source,[time],path).catch(()=>[])
-       if(!id)continue
-       let audit=null
-       if(ops.checkRoomFrame){
-         try{audit=await ops.checkRoomFrame(id)}catch{audit=null}
+ async function auditRoom(p,id){
+   try{
+     const result=await ops.checkRoomFrame(id,p.keepEffects)
+     if(typeof result?.clean==='boolean')return result
+   }catch{}
+   throw Error('场景检查未完成，请重查或仅用描述')
+ }
+ async function cleanRoom(p,r){
+   const task=r.cleanup
+   if(!task.id&&task.state==='new')check(task.refs?.[0]===r.pendingImage,'请换图后再试')
+   const decor=p.keepEffects?'保留不遮挡主体的无字喜庆装饰，去掉带字及遮挡主体的贴纸。':'清除所有贴纸和装饰特效。'
+   const id=await image(p,'room',decor+'只局部修复参考照片，除遮挡区域和旧商品外保留原画面、家具、颜色、光线和构图。移除所有叠加字幕、花字、红印章、平台角标、水印、界面、马赛克、涂抹块以及原片中的旧商品，按周围真实桌面和背景纹理自然补全，不得以模糊、色块、虚化代替修复。打码的人脸请移除整个人并补全背景，禁止猜测五官。只输出一张照片。',task)
+   const audit=await auditRoom(p,id)
+   if(!audit.clean)throw Object.assign(Error('修复后仍有遮挡，请换图或仅用描述'),{dirtyFrame:true})
+   Object.assign(r,{image:id,audited:id,manual:false,generated:true,skip:false,message:(Number.isFinite(r.frameAt)?'原片 '+r.frameAt+' 秒 · ':'')+'已局部修复并复检通过'})
+   delete r.warning;delete r.error;delete r.pendingImage;delete r.masked
+ }
+ async function verifyRoom(p,r,repair=false,masked=false){
+   const id=r.pendingImage||r.image
+   if(masked)r.masked=true
+   r.pendingImage=id;delete r.image;delete r.audited
+   r.message='待检查，未用于生成'
+   const audit=masked?{clean:false,reason:'手动打码'}:await auditRoom(p,id)
+   if(audit.clean){
+     Object.assign(r,{image:id,audited:id,message:'场景检查通过',skip:false})
+     delete r.pendingImage;delete r.warning;delete r.error
+     return
+   }
+   r.warning='已拦截：'+String(audit.reason||'画面有遮挡').slice(0,80)
+   if(!repair)throw Error('请修复场景、换图或仅用描述')
+   r.cleanup={state:'new',refs:[id]}
+   await cleanRoom(p,r)
+ }
+ function reserveCleanup(p,r,id=r.pendingImage){
+   // Count submissions, including a second candidate and unresolved remote jobs.
+   p.frameRepairs??=p.rooms.filter(x=>x.cleanup).length
+   if(p.frameRepairs>=5)return false
+   p.frameRepairs++
+   r.cleanup={state:'new',refs:[id]}
+   return true
+ }
+ async function selectFrame(p,r){
+   const times=sceneCandidates(p,r)
+   if(!times.length)throw Error('缺少该场景的原片时间，请点「从原片取图」指定秒数')
+   if(!r.times?.length){
+     r.times=times;r.estimatedTimes=true
+     if(p.phase==='分析中'&&!p.autoTransfer){p.auto=false;p.roomReview=true}
+   }
+   const pool=[]
+   try{
+     for(const time of times){
+       const [id]=await (ops.frames||frames)(p.source,[time],path).catch(()=>[])
+       if(id)pool.push({id,time})
+     }
+     r.sampleCount=pool.length
+     if(!pool.length)throw Error('原片取图失败，请换图或仅用描述')
+     delete r.rankNote
+     let ranked
+     if(ops.rankRoomFrames){
+       try{ranked=await ops.rankRoomFrames(pool.map(x=>x.id),r,p.keepEffects)}
+       catch{r.rankNote='批量比较不可用，改为逐帧检查'}
+     }
+     const order=ranked??pool.slice(0,3).map((_,i)=>({index:i+1,clean:true}))
+     if(!order.length)throw Error('未找到匹配地点的清晰全景')
+     const blocked=[]
+     let checked=0
+     for(const row of order){
+       const candidate=pool[row.index-1]
+       if(!row.clean){
+         blocked.push({...candidate,score:row.score,reason:'截图存在字幕或叠加元素'})
+         continue
        }
+       if(checked++>=3)continue
+       const audit=await auditRoom(p,candidate.id).catch(()=>null)
+       if(!audit)continue
+       if(!audit.clean){blocked.push({...candidate,score:row.score,reason:audit.reason});continue}
+       const {id,time}=candidate
        db.files[id]={owner:p.owner}
-       if(audit&&audit.clean===false){
-         const warn='参考帧含'+String(audit.reason||'原片文字或贴纸').slice(0,60)+'，如需去除可点「局部打码」或切换帧'
-         Object.assign(r,{image:id,frameAt:time,generated:false,manual:false,skip:false,warning:warn,message:'原片截图 · '+time+' 秒'})
-       }else{
-         Object.assign(r,{image:id,frameAt:time,generated:false,manual:false,skip:false,message:'原片截图 · '+time+' 秒'})
-         delete r.warning
-       }
-       delete r.error
+       Object.assign(r,{image:id,audited:id,frameAt:time,generated:false,manual:false,skip:false,message:'原片截图 · '+time+' 秒 · 已检查'})
+       delete r.warning;delete r.error;delete r.pendingImage
        return
      }
-     throw Error('没有可用的原片截图，请点击「从原片取图」或上传替换')
+     if(!blocked.length)throw Error('场景检查未完成，请重试选帧或换图')
+     blocked.sort((a,b)=>(b.score??0)-(a.score??0))
+     const second=blocked.find(x=>Math.abs(x.time-blocked[0].time)>.4)??blocked[1]
+     for(const [i,frame] of [blocked[0],second].entries()){
+       if(!frame)break
+       const {id,time,reason}=frame
+       const authorized=p.cleanFrames&&p.phase==='分析中'&&reserveCleanup(p,r,id)
+       if(i&&!authorized)break
+       r.pendingImage=id
+       db.files[id]={owner:p.owner}
+       Object.assign(r,{frameAt:time,warning:'已拦截：'+String(reason||'遮挡').slice(0,60),message:'原片截图未用于生成'})
+       if(!authorized)throw Error('请修复场景、换图或仅用描述')
+       r.repairCount=i+1
+       stage(p,(i?'换帧局部修复 · ':'局部修复场景 · ')+r.name)
+       try{await cleanRoom(p,r);return}
+       catch(e){
+         // A timeout or unknown receipt must never create a second paid job.
+         if(!e.dirtyFrame||i||!second||!p.retryFrame)throw e
+         r.firstCleanup=r.cleanup
+       }
+     }
+     throw Error('修复后仍有遮挡，请换图或仅用描述')
+   }finally{
+     for(const {id} of pool)if(!db.files[id])rmSync(path(id),{force:true})
+   }
+ }
+ async function makeRoom(p,r){
+   if(p.roomMode==='frame'){
+     if(r.cleanup)return cleanRoom(p,r)
+     if(r.pendingImage)throw Error('请检查场景或换图')
+     reserve()
+     return selectFrame(p,r)
    }
    const task=r.job??={state:'new'}
    const auto=p.roomMode==='auto'
@@ -159,16 +258,36 @@ export function createDrama(c){
      delete task.refs
    }
    delete r.frameAt;r.image=id;r.manual=false;r.generated=true;r.message='已生成';r.skip=false
-   delete r.error
+   delete r.error;delete r.warning;delete r.pendingImage;delete r.masked;delete r.cleanup
+   await verifyRoom(p,r)
    save()
+ }
+ function useDescription(r){
+   if(r.image)r.pendingImage??=r.image
+   delete r.image;delete r.audited;delete r.frameAt
+   r.skip=true;r.message='未获得合格场景图，已自动使用分镜场景描述'
  }
  async function buildRooms(p){
    const used=p.rooms.filter(r=>p.plan.groups.some(g=>g.room===r.id))
    let done=0
    const jobs=[]
    for(const r of used){
-     if(r.image||r.skip)continue
+     if(r.skip)continue
+     if(r.image){
+       if(r.audited!==r.image)try{await verifyRoom(p,r,false,r.masked)}catch(e){r.error=msg(e)}
+       continue
+     }
      if(p.roomMode==='manual'){r.skip=true;r.message='按分镜描述，可上传替换';continue}
+     if(p.roomMode==='frame'&&!r.manual&&!r.pendingImage&&!r.cleanup&&r.times?.length&&db.files[p.source]?.hash){
+       const reusable=db.projects.filter(x=>x!==p&&x.owner===p.owner&&x.phase==='已交付'&&x.roomMode==='frame'&&
+         x.ratio===p.ratio&&!!x.keepEffects===!!p.keepEffects&&db.files[x.source]?.hash===db.files[p.source].hash)
+         .flatMap(x=>x.rooms||[]).find(a=>a.name===r.name&&a.image&&a.audited===a.image&&!a.warning&&!a.skip&&!a.manual&&
+           Number.isFinite(a.frameAt)&&r.times.some(t=>Math.abs(t-a.frameAt)<.5)&&db.files[a.image]?.owner===p.owner&&existsSync(path(a.image)))
+       if(reusable){
+         Object.assign(r,{image:reusable.image,audited:reusable.image,frameAt:reusable.frameAt,generated:!!reusable.generated,reused:true,message:'已复用同一原片的已检查场景'})
+         continue
+       }
+     }
      if(p.roomMode==='auto'&&!r.job){
        const match=db.projects.find(x=>x!==p&&x.owner===p.owner&&x.source===p.source&&x.ratio===p.ratio&&x.roomMode==='auto'&&
          x.rooms?.some(prev=>sameRoom(prev,r)))
@@ -178,7 +297,8 @@ export function createDrama(c){
        }
        if(match){
          r.image=match.rooms.find(prev=>sameRoom(prev)).image
-         r.message='已复用同一原片场景';continue
+         try{await verifyRoom(p,r);r.message='已复用同一原片场景'}catch(e){r.error=msg(e)}
+         continue
        }
      }
      if(p.roomMode!=='frame'&&jobs.length>=5){r.error='超过自动生成上限，请单独确认或上传';continue}
@@ -194,6 +314,12 @@ export function createDrama(c){
      }
    }
    await Promise.all([worker(),worker()])
+   if(p.autoTransfer&&p.roomMode==='frame'){
+     for(const r of used)if(!r.manual&&!r.skip&&(!r.image||r.audited!==r.image||r.warning))useDescription(r)
+     if(used.every(r=>r.skip||r.audited&&r.image===r.audited)){
+       delete p.roomReview
+     }
+   }
    if(used.some(r=>!r.image&&!r.skip)||p.roomReview){
      p.auto=false
      p.plan.warnings.push('请核对场景库和各段对应地点，缺图可上传或选择仅按描述')
@@ -203,21 +329,29 @@ export function createDrama(c){
  function referencedFile(id,skip){
    return db.projects.some(p=>p!==skip&&(p.source===id||p.productImage===id||p.scene===id||p.track===id||p.music===id||
      Object.values(p.views||{}).includes(id)||p.actors?.some(a=>a.image===id||a.voice===id)||
-     p.rooms?.some(r=>r.image===id)||p.speakerUndo?.bindings?.some(b=>b.voice===id)||p.bindings?.some(b=>b.voice===id)||p.samples?.some(s=>s.voice===id)||
+     p.rooms?.some(r=>r.image===id||r.pendingImage===id||r.cleanup?.id===id)||p.speakerUndo?.bindings?.some(b=>b.voice===id)||p.bindings?.some(b=>b.voice===id)||p.samples?.some(s=>s.voice===id)||
      p.clips?.some(x=>x.enhance?.source===id||x.versions?.some(v=>v.id===id))))
  }
  function cleanupDelivered(now=Date.now()){
    let changed=false
    for(const p of db.projects){
      const doneAt=p.timing?.finishedAt||p.delivery?.finishedAt||0
-     if(p.phase!=='已交付'||p.cleaned||!doneAt||now-doneAt<7*86400000)continue
+     if(pending.has(p.id)||p.phase!=='已交付'||p.cleaned||!doneAt||now-doneAt<7*86400000)continue
      for(const x of p.clips||[]){
        if(x.enhance?.source&&!referencedFile(x.enhance.source,p)){rmSync(path(x.enhance.source),{force:true});delete db.files[x.enhance.source]}
        for(const v of x.versions||[]){
+         if(v.pendingDub&&!referencedFile(v.pendingDub,p)){rmSync(path(v.pendingDub),{force:true});delete db.files[v.pendingDub];delete v.pendingDub}
          if(v.id&&!referencedFile(v.id,p)){rmSync(path(v.id),{force:true});delete db.files[v.id]}
        }
      }
      p.cleaned=now;changed=true
+   }
+   const cacheEntries=Object.entries(db.cache||{})
+   if(cacheEntries.length>30||cacheEntries.some(([,v])=>v?.cachedAt&&now-v.cachedAt>=14*86400000)){
+     const kept=cacheEntries.filter(([,v])=>!v?.cachedAt||now-v.cachedAt<14*86400000)
+       .sort((a,b)=>(b[1]?.cachedAt||0)-(a[1]?.cachedAt||0)).slice(0,30)
+     const keepKeys=new Set(kept.map(([k])=>k))
+     for(const [k] of cacheEntries)if(!keepKeys.has(k)){delete db.cache[k];changed=true}
    }
    if(changed)save()
  }
@@ -250,6 +384,7 @@ export function createDrama(c){
    reviewing.add(p.id)
    try{
      enforceSolo(scope,plan)
+     if(scope.checkProductBeforeSubmit)await verifyTransfer(p,plan,ops)
      if(approval){
        const r=activeReview(p,approval.key)
        check(r.requestHash===requestHash&&r.hash===signature(plan.groups)&&Array.isArray(approval.ignore)&&r.issues.every((_,i)=>approval.ignore.includes(i)),'稿件或审核项已变化，请重新核对')
@@ -271,10 +406,97 @@ export function createDrama(c){
      return hash
    }finally{reviewing.delete(p.id)}
  }
- function queue(p,work){
+ function queue(p,work,{heavy=false}={}){
    check(!pending.has(p.id),'任务处理中')
    p.error='';pending.add(p.id);save()
-   analysis=analysis.then(()=>meter.run(p,work)).catch(e=>{p.error=msg(e);if(p.phase==='分析中')p.phase='分析中断'}).finally(()=>{pending.delete(p.id);stages.delete(p.id);save()}).catch(e=>console.warn('剧情计划存储失败',msg(e)))
+   const runWork=()=>meter.run(p,work).then(()=>{
+     if(p.rooms&&p.plan?.warnings&&!p.roomReview&&p.plan.groups.every(g=>p.rooms.some(r=>r.id===g.room&&(r.skip||r.image&&r.audited===r.image))))
+       p.plan.warnings=p.plan.warnings.filter(s=>!s.startsWith('请核对场景库'))
+   }).catch(e=>{flow.record(p,stepFor(p,stages.get(p.id)),'异常',{},e);p.error=msg(e);if(p.phase==='分析中')p.phase='分析中断'}).finally(()=>{pending.delete(p.id);stages.delete(p.id);save()}).catch(e=>console.warn('剧情计划存储失败',msg(e)))
+   if(heavy)analysis=analysis.then(runWork)
+   else void runWork()
+ }
+ function installDraft(p,plan){
+   if(p.clips&&p.clips.length!==plan.groups.length){
+     check(p.clips.every(c=>c.status==='待生成'&&!c.versions.length),'已有生成素材，不能重新拆段')
+     p.clips=plan.groups.map(()=>({versions:[],selected:-1,status:'待生成'}))
+     delete p.reviewHash
+   }
+   p.plan=plan
+ }
+ async function repairProduct(p){
+   stage(p,'核对口播商品和使用方式')
+   const {plan,changes}=await checkTransfer(p,p.plan,ops,true)
+   if(changes.length){
+     p.productChanges=changes
+     delete p.reviewHash
+   }
+   installDraft(p,plan)
+   p.productCheck={key:copyKey(p,plan)}
+   p.plan.warnings=p.plan.warnings.filter(x=>!/^商品转移未完成|^请核对标记的衔接句|^未可靠定位商品/.test(x))
+ }
+ async function fillPortraits(p,retry){
+   const names=speaking(p.plan).filter(n=>n!=='旁白')
+   const missing=names.filter(n=>!p.actors.some(a=>a.name===n&&a.image))
+   if(p.portraitIssue)p.plan.warnings=p.plan.warnings.filter(x=>x!==p.portraitIssue)
+   delete p.portraitIssue
+   if(!missing.length)return
+   const markFailure=()=>{
+     const step=p.timing?.steps.at(-1)
+     if(step&&!step.end&&step.label===stages.get(p.id))step.unsuccessful=true
+   }
+   stage(p,retry?'从原片补选主讲人出镜画面':'从原片选取人物造型')
+   const problems=[]
+   for(const name of missing){
+     if(p.actors.length>=3){problems.push('演员已达三人上限');break}
+     const choices=portraitChoices(p,name,retry)
+     const hash=db.files[p.source]?.hash
+     let image
+     // Only a confirmed frame from the identical source and unambiguous role is reusable.
+     if(choices.length&&hash){
+       for(const old of db.projects){
+         if(old===p||old.owner!==p.owner||old.phase!=='已交付'||!old.sourceCast||db.files[old.source]?.hash!==hash)continue
+         const ref=old.actors?.find(a=>a.frameRef&&a.name===name&&a.image)
+         if(ref&&db.files[ref.image]?.owner===p.owner&&existsSync(path(ref.image))){image=ref.image;break}
+       }
+     }
+     const errors=[]
+     for(let i=0;!image&&i<choices.length&&i<2;i++){
+       const candidate=choices[i],started=Date.now()
+       const compact=errors.length>0
+       if(compact){
+         markFailure()
+         stage(p,'缩小候选图重试人物识别 · '+name)
+       }
+       try{
+         const times=compact?candidate.times.slice(0,2):candidate.times
+         image=await ops.portrait(p,{...candidate,compact,times,legacy:errors.some(x=>/HTTP (400|422)/.test(x))})
+         flow.record(p,'选取人物',image?'完成':'提醒',{attempt:i+1,candidates:times.length,ms:Date.now()-started,compact:Number(compact)},image?undefined:'未找到人物图')
+       }catch(e){
+         flow.record(p,'选取人物','提醒',{attempt:i+1,ms:Date.now()-started,compact:Number(compact)},e)
+         const reason=e.portraitStep?e.message:'人物选帧服务异常'
+         errors.push(reason)
+         if(/HTTP (401|403)|密钥未配置/.test(reason))break
+         if(i===0&&choices.length===1&&e.portraitStep==='视觉识别')choices.push({...candidate,times:candidate.times.slice(-2)})
+       }
+     }
+     if(image){
+       db.files[image]??={owner:p.owner}
+       p.actors.push({name,image,frameRef:true,length:0})
+       continue
+     }
+     const why=!choices.length?'没有可靠的出镜时间或角色对应关系':errors.length?[...new Set(errors)].join('、'):'未选到清晰无遮挡的正脸'
+     problems.push('「'+name+'」'+why)
+   }
+   if(problems.length){markFailure();p.portraitIssue=problems.join('；')}
+   else p.plan.warnings=p.plan.warnings.filter(x=>!x.startsWith('没有固定演员')&&!x.startsWith('未找到足够清晰的原片人物照')&&!names.some(n=>x===n+'尚未绑定演员照片'||x.startsWith('「'+n+'」')))
+ }
+ function setPortraitFallback(p,names){
+   if(names.length)flow.record(p,'选取人物','提醒',{changes:names.length},'描述生成')
+   p.descriptionRoles=names
+   const issue=p.portraitIssue
+   delete p.portraitIssue
+   p.plan.warnings=p.plan.warnings.filter(x=>x!==issue&&!x.startsWith('没有固定演员')&&!x.startsWith('未找到足够清晰的原片人物照')&&!names.some(n=>x===n+'尚未绑定演员照片'))
  }
  function launch(p){
    p.timing??={steps:[],partial:true}
@@ -282,19 +504,42 @@ export function createDrama(c){
    p.phase='分析中'
    queue(p,async()=>{
      if(p.source){
-       const k=sha(p.owner+db.files[p.source].hash+(p.roomMode?'rooms-v1':'')+(p.extract?'voice-v1':'v1'))
+       const k=sha(p.owner+(db.files[p.source].hash||p.source)+(p.roomMode?'rooms-v1':'')+(p.extract?'voice-v1':'v1'))
        stage(p,db.cache[k]?'复用原片分析':'解析原片、识别台词与镜头')
        if(!db.cache[k]){
-         const a=await ops.analyze(p.source,p.extract)
+         // Same device, source hash, extraction consent and analysis mode as the full cache.
+         const key='audio:'+k
+         const prior=db.cache[key]
+         const intact=prior&&[prior.music,...(prior.samples||[]).map(x=>x.voice)].filter(Boolean)
+           .every(id=>db.files[id]?.owner===p.owner&&existsSync(path(id)))
+         const a=await ops.analyze(p.source,p.extract,(label,e)=>{
+           if(e)flow.record(p,'原片视觉分析','提醒',{attempt:1},e)
+           stage(p,label)
+         },intact?prior:undefined,part=>{
+           for(const s of part.samples||[])db.files[s.voice]={owner:p.owner,sample:true}
+           if(part.music)db.files[part.music]={owner:p.owner}
+           db.cache[key]=part;save()
+         })
+         delete db.cache[key]
          for(const sample of a.samples||[])db.files[sample.voice]={owner:p.owner,sample:true}
          if(a.music)db.files[a.music]={owner:p.owner}
-         db.cache[k]=a;save()
+         db.cache[k]={...a,cachedAt:Date.now()};save()
        }
        if(p.bgm==='source'&&db.cache[k].music&&!db.cache[k].musicProfile&&ops.estimateMusic){
          const profile=await ops.estimateMusic(p.source,db.cache[k].music)
          if(profile)db.cache[k].musicProfile=profile
        }
        Object.assign(p,db.cache[k])
+       if(p.keepEffects){
+         stage(p,'辨认原片无字装饰')
+         const prior=db.projects.find(x=>x!==p&&x.owner===p.owner&&x.keepEffects&&Array.isArray(x.effects)&&db.files[x.source]?.hash&&db.files[x.source].hash===db.files[p.source].hash)
+         try{
+           p.effects=safeEffects({effects:prior?.effects??await ops.effects(p)},p.duration)
+           delete p.effectError
+         }catch{delete p.effects;p.effectError='未能识别原片装饰，本次按干净画面制作'}
+       }
+       const samples=lessons(db.projects,p)
+       if(samples.lines.length||samples.actions.length)p.lessons=samples
        if(p.provider==='h3'&&p.samples)p.samples=p.samples.filter(s=>s.length>=2)
      }
      if((p.smartTransfer||p.sourceCast)&&(!p.guide||p.guide.failed)){
@@ -348,24 +593,11 @@ export function createDrama(c){
        acceptDraft(next)
      }
      const draft=p.draft
-     if(p.sourceCast&&!p.actors.length){
-       stage(p,'从原片选取人物造型')
-       const names=speaking(p.plan).filter(x=>x!=='旁白')
-       const people=[]
-       for(const name of names.slice(0,3)){
-         const options=p.guide.people||[]
-         const person=options.length===1&&names.length===1?options[0]:options.find(x=>x.name===name)
-         if(!person?.times.length)continue
-         try{
-           const image=await ops.portrait(p,person)
-           if(!image)continue
-           db.files[image]={owner:p.owner}
-           people.push({name,image,frameRef:true,length:0})
-         }catch{ /* Missing photos are actionable in the review panel. */ }
-       }
-       p.actors=people
-       if(people.length)p.plan=validate(p,draft)
-       if(!people.length||people.length<names.length)p.plan.warnings.push('未找到足够清晰的原片人物照，请在本次生成素材中补选，未自动付费绘制')
+     if(p.sourceCast){
+       const before=p.actors.length
+       await fillPortraits(p,false)
+       if(p.actors.length!==before)p.plan=validate(p,draft)
+       if(p.portraitIssue)p.plan.warnings.push(p.portraitIssue)
      }
      if(p.art){
        stage(p,'补齐演员与场景')
@@ -382,12 +614,21 @@ export function createDrama(c){
        if(!p.roomMode&&!p.scene)p.scene=await image(p,'scene','按以下设定生成主要场景单张实拍空镜，禁止人物、文字、商品、分屏。'+p.cast)
        p.plan=validate(p,draft)
      }
-     if(p.smartTransfer&&p.guide){
+     if(needsProductCheck(p)){
+       try{await repairProduct(p)}
+       catch(e){
+         flow.record(p,'商品复核','异常',{},e)
+         p.productCheck={failed:true,reason:e.message?.includes('商品文案未通过核对')?msg(e):''};p.auto=false
+         p.plan.warnings.push('商品转移未完成，已暂停生成。请重新转移商品文案或修改台词后核对。')
+       }
+     }
+     if(p.smartTransfer&&p.guide&&!p.productCheck?.key){
        const g=p.guide
        if(g.failed||!g.zones.length)p.plan.warnings.push('未可靠定位商品切入点，已保留原话，请核对转场和商品介绍')
        else if(g.missing.length||g.uncertain.length)p.plan.warnings.push('请核对标记的衔接句和商品介绍')
        if(!p.learningInfo?.exact&&g.zones.some(z=>z.type==='product'))p.plan.warnings.push('未匹配到同款学习文案，请核对商品寓意')
      }
+     if(p.smartTransfer&&p.productCheck?.key&&!p.learningInfo?.exact&&p.guide?.zones?.some(z=>z.type==='product'))p.plan.warnings.push('未匹配到同款学习文案，请核对商品寓意')
      if(p.roomMode)await buildRooms(p)
      if(p.extract){
        stage(p,'匹配角色音色')
@@ -395,27 +636,37 @@ export function createDrama(c){
        p.bindings=matchVoices(p)
        if(p.bindings.some(a=>a.mode==='pending'))p.plan.warnings.push('部分角色无法可靠匹配，请在角色音色中试听并选择')
        if(!p.bindings.length)p.plan.warnings.push('没有找到需要提取音色的对白，请核对说话人')
-       try{for(const g of p.plan.groups)prepare(p,g)}catch(e){
+       try{for(const g of p.plan.groups)prepare(p,g,{draftOnly:true})}catch(e){
          if(!p.bindings.some(a=>a.mode==='pending'))p.plan.warnings.push(msg(e))
        }
      }
      if(p.speechFlow&&speaking(p.plan).includes('旁白')&&speaking(p.plan).length>1){
        stage(p,'复核主讲人与旁白')
        p.speakerReview=await secondLook(p,ops)
-       p.plan.warnings.push('检测到主讲和旁白，请试听并确认是否同一人')
+       p.plan.warnings.push(narratorWarning)
      }
      p.clips=p.plan.groups.map(()=>({versions:[],selected:-1,status:'待生成'}))
      p.phase='待审稿'
+     if(p.auto&&p.autoDescription&&p.sourceCast&&p.portraitIssue){
+       setPortraitFallback(p,speaking(p.plan).filter(n=>n!=='旁白'&&!p.actors.some(a=>a.name===n&&a.image)))
+     }
      if(p.auto&&(p.plan.billable??p.plan.duration)>p.limit)p.plan.warnings.push('超过自动生成秒数上限，请审稿')
-     if(p.auto&&!p.plan.warnings.length){
+     const blockingWarnings=p.plan.warnings.filter(w=>!/^未匹配到同款学习文案/.test(w))
+     if(p.auto&&!blockingWarnings.length){
        if(p.quality){
          stage(p,'审核全片连续性')
-         try{p.reviewHash=await reviewEdits(p,p.plan,ops)}
+         try{
+           if(needsProductCheck(p)){
+             const fixed=await alignPictures(p,ops)
+             check(copyKey(p,fixed.plan)===p.productCheck.key,'修订后文案已变化，请重新核对')
+             p.plan=fixed.plan;p.reviewHash=fixed.hash
+           }else p.reviewHash=await reviewEdits(p,p.plan,ops)
+         }
          catch(e){p.plan.warnings.push(msg(e));p.auto=false;return}
        }
        enqueue(p,p.clips.map((_,i)=>i))
      }
-   })
+   },{heavy:true})
  }
  const uncertain=p=>p.clips?.some(x=>['结果未知','查询暂停'].includes(x.status))
  const blocked=p=>uncertain(p)||p.clips?.some(stoppedHD)||p.clips?.some(x=>x.status==='待核对')
@@ -429,32 +680,168 @@ export function createDrama(c){
      }
    }
  }
- function enqueue(p,indices){
+ const narratorWarning='检测到主讲和旁白，请试听并确认是否同一人'
+ // Older projects can retain the previous review error after successful queueing.
+ function projectView(p){
+   if(!p.clips?.some(x=>x.status!=='待生成')||p.phase==='待审稿')return p
+   const stale=/^(旁白身份存疑|请在确认全片文案处选择由谁继续讲)/.test(p.error)
+   const warnings=p.plan?.warnings
+   const changed=warnings?.includes(narratorWarning)
+   if(!stale&&!changed)return p
+   return {...p,error:stale?'':p.error,plan:changed?{...p.plan,warnings:warnings.filter(w=>w!==narratorWarning)}:p.plan}
+ }
+ function enqueue(p,indices,correction,confirmNarrator=false){
    check(!uncertain(p)&&!p.clips.some(stoppedHD),'请先处理本项目中未确认的分段或增强任务')
    check(p.res!=='480p'||c.mock||c.keys?.mediakitApiKey,'缺少 MediaKit 增强配置，尚未生成')
    if(p.roomMode)for(const i of indices){
      const r=p.rooms.find(r=>r.id===p.plan.groups[i].room)
-     check(r&&(r.image||r.skip),'请先处理第'+(i+1)+'段的场景图')
+     check(r&&(r.image||r.skip),'第'+(i+1)+'段「'+(r?.name||'场景')+'」缺少场景图。'+(r?.pendingImage?'请在项目场景库修复或换图':!r?.times?.length?'请在项目场景库点「自动选帧」或「从原片取图」':'请在项目场景库重新检查或手动取图'))
    }
    enforceSolo(p,p.plan)
    if(p.speechFlow){
      const names=new Set(p.plan.groups.flatMap(g=>g.shots.filter(s=>s.text).map(s=>s.speaker)))
      for(const b of p.bindings||[])if(names.has(b.name))check(b.mode!=='pending','请先为'+b.name+'确认音色')
    }
+   if(p.sourceCast)for(const name of speaking(p.plan))check(name==='旁白'||p.descriptionRoles?.includes(name)||p.actors.some(a=>a.name===name&&a.image),'请先从原片补选「'+name+'」人物照')
+   if(needsProductCheck(p))check(p.productCheck?.key===copyKey(p,p.plan),'商品文案尚未核对，请重新转移商品文案')
    const refs=indices.map(i=>prepare(p,p.plan.groups[i]))
+   if(p.uniformNarrator&&!p.solo)for(const [j,i] of indices.entries()){
+     const shots=p.plan.groups[i].shots.filter(s=>s.text)
+     if(shots.some(s=>s.speaker==='旁白')&&(p.dubMixed||shots.every(s=>s.speaker==='旁白')))
+       check(refs[j].dubMode,'请为独立旁白绑定原片声音，尚未提交视频')
+   }
+   if(refs.some(r=>r.dubMode)){
+     check(ops.repair&&(c.mock||c.keys?.aliyunApiKey||c.keys?.dashscopeApiKey),'旁白重配缺少阿里云配置，未提交视频')
+     const ref=p.bindings.find(b=>b.name==='旁白')
+     check(c.mock||existsSync(path(ref.voice)),'原片旁白音色已过期，请重新绑定')
+   }
+   if(correction)refs[0].prompt+='\n本次修正：'+correction
    indices.forEach((i,j)=>Object.assign(p.clips[i],{status:'排队',retries:0,retryAt:0,lookupAt:0,attempt:uid(),ref:refs[j],task:'',issue:''}))
-   p.phase='分段生成';p.delivery=null;save()
+   if(p.phase==='待审稿'){
+     p.error=''
+     if(confirmNarrator){
+       p.speakerReview={kind:'separate'}
+       p.plan.warnings=p.plan.warnings.filter(w=>w!==narratorWarning)
+     }
+   }
+   flow.record(p,'分段排队','开始',{segments:indices.length,seconds:indices.reduce((n,i)=>n+p.plan.groups[i].seconds,0)})
+   rememberOutput(p);p.phase='分段生成';p.delivery=null;p.autoCompose=true;save()
+ }
+ async function checkPicture(p,g,v){
+   try{v.visualIssue=await ops.checkFrames(p,g,v);v.visualDone=true}
+   catch(e){
+     flow.record(p,'画面抽检','提醒',{segment:p.plan.groups.indexOf(g)+1},e)
+     v.visualDone=false
+     const reason=/^(抽帧失败|商品正面图无法转换|豆包画面抽检 · HTTP|画面检查返回异常|模型未返回有效内容)/.test(e?.message)?msg(e):e?.name==='TimeoutError'?'视觉模型超时':'视觉服务或返回格式异常'
+     v.visualIssue='抽检未完成（'+reason+'），请重查或手动预览'
+   }
+ }
+ async function dubNarrator(p,g,clip,v,route){
+   const resume=v.pendingDub&&db.files[v.pendingDub]?.owner===p.owner&&existsSync(path(v.pendingDub))
+   const id=resume?v.pendingDub:uid()+'.mp4',segment=p.clips.indexOf(clip)+1,start=Date.now()
+   const note=(result,err)=>flow.record(p,'旁白重配',result,{segment,ms:Date.now()-start,changes:route.windows.length},err)
+   try{
+     reserve()
+     const windows=fitWindows(route,v.seconds)
+     if(!route.pure&&!v.rows?.length)v.rows=await ops.captions(v.id)
+     if(!route.pure&&(!v.rows?.length||!safeCuts(v.rows,windows)))throw Error('人物对白与旁白边界重叠，请调整分镜')
+     if(!resume){
+       v.dubAttempt=true;save()
+       await ops.repair(p,route.ref,v,id,{windows,pure:route.pure},save)
+       db.files[id]={owner:p.owner}
+       v.pendingDub=id;save()
+     }
+     let rows
+     for(let i=0;i<2;i++){
+       try{rows=await ops.captions(id)}catch{}
+       if(rows?.some(r=>r.text?.trim()))break
+       if(!i&&!c.mock)await new Promise(resolve=>setTimeout(resolve,1500))
+     }
+     if(!rows?.length)throw Error('重配语音识别未完成')
+     const fixed={id,seconds:v.seconds,task:v.task,group:structuredClone(g),ref:v.ref,enhanced:v.enhanced,
+       enhanceTask:v.enhanceTask,visualDone:v.visualDone,visualIssue:v.visualIssue,rows,
+       repaired:true,dubbed:route.pure?'pure':'mixed',dubRequired:true,accepted:false}
+     await inspectSpeech(p,g,fixed,ops)
+     const review=deliveryReview(p,fixed)
+     if(review.block)throw Error('重配台词未通过核对')
+     if(!route.pure){
+       for(const w of windows){
+         const text=rows.filter(r=>r.start>=w.start-.12&&r.end<=w.end+.12)
+         if(deliveryReview(p,{group:{shots:[{text:w.text}]},rows:text}).block)throw Error('重配旁白时间与人物对白不符')
+       }
+     }
+     if(route.pure&&ops.tone){
+       try{
+         fixed.tone=await ops.tone(id)
+         const base=await ops.tone(route.ref.voice)
+         fixed.toneDelta=deviation(fixed.tone,base)
+         if(base?.pitch>0&&fixed.tone?.pitch>0)fixed.pitchShift=Math.round(120*Math.log2(fixed.tone.pitch/base.pitch))/10
+       }catch{fixed.toneDelta='unknown'}
+     }
+     await checkTurns(p,g,fixed,ops)
+     fixed.warning=[fixed.visualIssue&&'画面抽检 · '+fixed.visualIssue,fixed.toneDelta==='strong'&&'音色与参考差异较大，请试听'].filter(Boolean).join(' · ')
+     db.files[id]={owner:p.owner}
+     clip.selected=clip.versions.push(fixed)-1
+     delete v.dubIssue;delete v.pendingDub
+     note('完成')
+     if(p.provider==='h3'&&canTransfer(p,fixed))transfer.warm(id)
+     return true
+   }catch(e){
+     if(v.pendingDub!==id||e.message!=='重配语音识别未完成'){
+       rmSync(path(id),{force:true});delete db.files[id];delete v.pendingDub
+     }
+     const reason=['旁白过长，无法自然读完','旁白时间不足','人物对白与旁白边界重叠，请调整分镜','重配语音识别未完成','重配台词未通过核对','重配旁白时间与人物对白不符','音色创建状态待核对','未配置配音'].includes(e.message)?e.message:'旁白重配失败，请核对语音服务'
+     v.dubIssue=reason+(v.pendingDub?'，配音已保存，重试只核对声音':'，保留原版，未自动交付')
+     note('异常',e)
+     return false
+   }
  }
  async function inspect(p,g,clip,v){
+   delete v.dialogue
    if(p.visualCheck&&!v.visualDone){
-     try{v.visualIssue=await ops.checkFrames(p,g,v);v.visualDone=true}
-     catch{v.visualIssue='抽检未完成，请手动预览'}
+     await checkPicture(p,g,v)
+     if(p.copyRun&&!v.visualDone&&!/HTTP · 4(?!29)|无法转换/.test(v.visualIssue)){
+       if(!c.mock)await new Promise(resolve=>setTimeout(resolve,1500))
+       await checkPicture(p,g,v)
+     }
    }
    const picture=v.visualIssue?'画面抽检 · '+v.visualIssue:''
    if(g.shots.every(s=>!s.text)){v.rows=[];v.warning=picture;return}
-   v.rows=await ops.captions(v.id)
+   const route=v.dubRequired&&!v.dubbed&&p.quality&&!v.dubAttempt?voiceRoute(p,g):null
+   if(route?.pure){
+     v.rows=[]
+     await dubNarrator(p,g,clip,v,route)
+     return
+   }
+   // Retry recognition on the downloaded clip, never resubmit the video.
+   const recognize=async()=>await ops.captions(v.id)
+   let rows
+   for(let attempt=0;attempt<2;attempt++){
+     if(attempt&&!c.mock)await new Promise(resolve=>setTimeout(resolve,1800))
+     try{
+       rows=await recognize()
+       if(Array.isArray(rows)&&rows.some(r=>r?.text?.trim()))break
+       flow.record(p,'语音识别','提醒',{reason:'识别结果为空',segment:p.clips.indexOf(clip)+1,attempt:attempt+1})
+       rows=null
+     }catch(e){
+       flow.record(p,'语音识别','提醒',{segment:p.clips.indexOf(clip)+1,attempt:attempt+1},e)
+       rows=null
+       if(!/(?:429|50[0234]|408|timeout|timed out|超时|限流|ECONNRESET|fetch failed|暂时不可用)/i.test([e.name,e.code,e.message,e.cause?.code].join(' ')))break
+     }
+   }
+   if(!rows){
+     v.rows=[]
+     v.warning=[picture,'语音识别未完成，请试听成片'+(p.sub?'，字幕按确认稿估算时间':'')].filter(Boolean).join(' · ')
+     return
+   }
+   v.rows=rows
+   if(route){
+     await dubNarrator(p,g,clip,v,route)
+     return
+   }
    await inspectSpeech(p,g,v,ops)
    if(!p.quality)return
+   await checkTurns(p,g,v,ops)
    const warn=m=>{v.warning=[v.warning,m].filter(Boolean).join(' · ')}
    if(picture)warn(picture)
    if(v.seconds-v.rows.at(-1)?.end<.12)warn('末尾几乎无停顿，请试听尾字是否完整')
@@ -465,13 +852,14 @@ export function createDrama(c){
    try{
      const tone=v.tone=await ops.tone(v.id)
      const base=ref?.voice?await ops.tone(ref.voice):null
-     const delta=deviation(tone,base)
+     const delta=v.toneDelta=deviation(tone,base)
+     if(tone?.pitch>0&&base?.pitch>0)v.pitchShift=Math.round(120*Math.log2(tone.pitch/base.pitch))/10
      if(delta==='unknown'||delta==='ok')return
      warn('音高或音色与参考差异较大，请试听')
      const norm=s=>String(s||'').replace(/[\s\p{P}]/gu,'')
      const expLen=norm(shots.map(s=>s.text).join('')).length,gotLen=norm(v.rows.map(r=>r.text).join('')).length
      const majorMismatch=expLen>0&&(gotLen===0||Math.abs(gotLen-expLen)>Math.max(4,Math.ceil(expLen*.2)))
-     if(delta!=='strong'||!p.repair||!p.voiceConsent||ref?.mode!=='source'||!ref.voice||!ops.repair||
+     if((delta!=='strong'||!p.repair)||!p.voiceConsent||ref?.mode!=='source'||!ref.voice||!ops.repair||
        v.repairAttempt||v.repaired||shots.some(s=>!s.offscreen&&s.speaker!=='旁白')||majorMismatch)return
      reserve()
      v.repairAttempt=true;save()
@@ -481,6 +869,8 @@ export function createDrama(c){
        const fixed={...v,id,repaired:true,accepted:false,applyEdits:false,rows:await ops.captions(id),tone:await ops.tone(id)}
        await inspectSpeech(p,g,fixed,ops)
        if(fixed.warning||fixed.seconds-fixed.rows.at(-1)?.end<.15||deviation(fixed.tone,base)!=='ok')throw Error('未通过复核')
+       fixed.toneDelta='ok'
+       fixed.pitchShift=Math.round(120*Math.log2(fixed.tone.pitch/base.pitch))/10
        fixed.warning=['已生成统一音色候选，请试听后确认。上一版保留原声',picture].filter(Boolean).join(' · ')
        db.files[id]={owner:p.owner}
        clip.selected=clip.versions.push(fixed)-1
@@ -488,20 +878,95 @@ export function createDrama(c){
      }catch{rmSync(path(id),{force:true});warn('音色修复未通过或服务不可用，已保留原声，不自动重试')}
    }catch{warn('声音检测未完成，请试听原声')}
  }
+ async function finishReview(p){
+   if(pending.has(p.id))return
+   pending.add(p.id)
+   const selected=i=>p.clips[i].versions[p.clips[i].selected]
+   try{
+     stage(p,'对照原片检查全片衔接')
+     const report=await ops.direct(p)
+     for(const [i,issues] of report.entries()){
+       const v=selected(i)
+       const other=(v.warning||'').split(' · ').filter(t=>t&&t!==v.directorNote)
+       v.directorNote=issues.length?'全片对照：'+issues.map(x=>x.reason).join('、'):''
+       v.warning=[...other,v.directorNote].filter(Boolean).join(' · ')
+       if(v.directorNote)v.accepted=false
+     }
+     p.directorResult=report.some(r=>r.length)?'全片对照发现异常，详见对应段落':'全片抽帧对照通过'
+     p.redoHistory??=p.redoUsed?[p.redoUsed]:[]
+     const activeRedo=p.redoHistory.find(r=>!r.decided)
+     if(p.auto&&activeRedo){
+       const {i,previous}=activeRedo,c=p.clips[i],before=c.versions[previous],after=selected(i)
+       const score=v=>10*Number(!!speechHold(p,v))+5*Number(!!severeVisualIssue(v))+Number(!!v.directorNote)+Number(!!v.visualIssue)+
+         3*Number((v.warning||'').split(' · ').some(s=>s&&s!==v.directorNote&&!s.startsWith('画面抽检')))
+       if(score(after)>score(before)){
+         c.selected=previous;c.ref=before.ref;c.task=before.task
+         compareCast(p)
+         p.directorResult='重做版问题较多，已恢复原版，请核对第 '+(i+1)+' 段'
+       }else p.directorResult+='，已选用第 '+(i+1)+' 段重做版'
+       activeRedo.decided=true
+     }
+     const retry=retryChoice(p,report)
+     if(retry){
+       const {i,kind}=retry
+       p.redoHistory.push(retry)
+       p.redoUsed=retry
+       enqueue(p,[i],remedies[kind])
+       p.directorResult='第 '+(i+1)+' 段两次检查均发现问题，已安排一次局部重做（'+p.redoHistory.length+'/2），保留原版'
+       return
+     }
+     if(p.auto)autoDeliver(p)
+   }catch{
+     p.directorResult='全片对照未完成，已保留素材，可手动预览'
+     if(p.auto&&p.clips.every(x=>x.status==='已完成'))autoDeliver(p)
+   }finally{pending.delete(p.id);stages.delete(p.id);save()}
+ }
+ function autoDeliver(p){
+   if(p.delivery||p.phase!=='分段生成'||!p.clips?.length||!p.clips.every(x=>x.status==='已完成'))return
+   const blocked=p.clips.map((x,i)=>speechHold(p,x.versions[x.selected])?i+1:0).filter(Boolean)
+   if(blocked.length){
+     p.error='第 '+blocked.join('、')+' 段语音待处理，已保留素材，未交付轻剪。请查看对应分段。'
+     delete p.autoCompose
+     for(const segment of blocked)flow.record(p,'语音交付核对','提醒',{segment},speechHold(p,p.clips[segment-1].versions[p.clips[segment-1].selected]))
+     return
+   }
+   const visualBlocked=p.quality&&p.kind==='video'?p.clips.map((x,i)=>severeVisualIssue(x.versions[x.selected])?i+1:0).filter(Boolean):[]
+   if(visualBlocked.length){
+     p.error='第 '+visualBlocked.join('、')+' 段画面存在硬伤，已暂停自动交付。可单段重做，或确认无碍后点击交付轻剪。'
+     delete p.autoCompose
+     for(const segment of visualBlocked)flow.record(p,'画面交付核对','提醒',{segment},severeVisualIssue(p.clips[segment-1].versions[p.clips[segment-1].selected]))
+     return
+   }
+   try{deliver(p)}catch(e){flow.record(p,'交给轻剪','异常',{},e);p.auto=false;p.error=msg(e)}
+ }
+ function rememberOutput(p){
+   const d=p.delivery
+   if(d?.state!=='已交付'||!d.job||!d.result)return
+   p.outputs??=[]
+   if(!p.outputs.some(o=>o.job===d.job))p.outputs.push({
+     job:d.job,name:d.result,finishedAt:d.finishedAt,versions:p.clips.map(c=>c.selected+1)
+   })
+ }
  function deliver(p){
+   check(p.clips.length&&p.clips.length===p.plan.groups.length,'分段尚未齐全')
    compareCast(p)
-   const parts=p.clips.map(clip=>{
+   const parts=p.clips.map((clip,i)=>{
      const v=clip.versions[clip.selected]
      check(p.res!=='480p'||v?.enhanced===true,'必须先完成 1080P 增强')
-     check(v&&Array.isArray(v.rows)&&(!v.warning||v.accepted),'请检查各段台词与版本')
+     const review=deliveryReview(p,v)
+     const hold=speechHold(p,v)
+     check(!hold,'第 '+(i+1)+' 段：'+hold)
+     check(Array.isArray(v?.rows)&&v.group?.shots,'缺少分段或字幕信息')
+     check(existsSync(path(v.id))&&statSync(path(v.id)).size>0,'分段文件不存在或为空，请重做缺失段落')
      if(canTransfer(p,v))transfer.warm(v.id)
-     const rows=v.customRows||(v.applyEdits&&v.approvedRows)||v.rows
-     return {id:v.id,rows,edits:!v.customRows&&!v.approvedRows&&v.applyEdits?v.edits:[],seconds:v.seconds}
+     const rows=review.corrected||finalRows(v)
+     return {id:v.id,rows,edits:[],seconds:v.seconds}
    })
    const count=p.plan.layout?.mainCount??parts.length
    const inserts=parts.splice(count).map((part,i)=>({id:part.id,at:p.plan.groups[count+i].at,seconds:p.plan.groups[count+i].seconds}))
    p.delivery={job:uid(),parts,...(inserts.length?{inserts}:{}),bgm:p.bgm==='source'?p.music:p.track,musicMix:mixFor(p),sub:p.sub,state:'等待轻剪'}
-   p.phase='等待轻剪'
+   flow.record(p,'交给轻剪','完成',{segments:p.clips.length})
+   delete p.autoCompose;p.error='';p.phase='等待轻剪'
  }
  async function downloadVideo(url,file,laId,provider){
    if(c.mock)return ops.download(url,file)
@@ -514,12 +979,13 @@ export function createDrama(c){
  // LA orders run remotely. Polling, downloads and local processing retain two workers.
  const laSubmitting=new Set()
  const laLimit=5
+ const holdsSlot=x=>['提交中','生成中'].includes(x.status)||(['查询暂停','结果未知'].includes(x.status)&&(x.retryAt>0||!x.stuckAt||Date.now()-x.stuckAt<1800000))
  function fillLA(){
    if(c.busy?.())return
    const projects=db.projects.filter(p=>isYoukou(p)&&p.clips)
    let slots=laLimit
    for(const p of projects)for(const x of p.clips){
-     if(['提交中','生成中','查询暂停','结果未知'].includes(x.status))slots--
+     if(holdsSlot(x))slots--
    }
    for(const p of projects){
      if(slots<=0)break
@@ -536,13 +1002,28 @@ export function createDrama(c){
  function processOne(p,i){return meter.run(p,()=>processClip(p,i))}
  async function processClip(p,i){
    const clip=p.clips[i],g=p.plan.groups[i]
+   const initial=clip.status,started=Date.now(),visualOnly=g.at!=null||clip.ref?.dubMode==='pure'
+   let operation=initial
+   const note=(label,result,metrics={},err)=>flow.record(p,label,result,{...metrics,segment:i+1},err)
+   async function download(label,file,url,task,provider){
+     operation=label
+     const start=Date.now()
+     await downloadVideo(url,file,task,provider)
+     let bytes
+     try{bytes=statSync(file).size}catch{/* Optional download metric. */}
+     note(label,'完成',{ms:Date.now()-start,bytes})
+     operation=initial
+   }
    busy.add(clip)
    let partial
    try{
      if(clip.status==='排队'){
        try{reserve()}catch(e){clip.status='失败';clip.issue=msg(e);return}
-       clip.status='提交中';save()
-       clip.task=await ops.submit(p,g,clip.ref,clip.attempt)
+       operation='提交中';clip.status='提交中';save()
+       clip.task=await ops.submit(p,g,clip.ref,clip.attempt,(metrics,issue)=>{
+         note('素材上传','提醒',metrics,issue)
+         clip.issue='参考素材传输中断，正在自动重试（'+metrics.attempt+'/2）。本段尚未提交视频'
+       })
        clip.issue=''
        check(clip.task,'未收到任务编号')
        clip.status='生成中';save();return
@@ -553,7 +1034,7 @@ export function createDrama(c){
        if(!job.task){
          reserve()
          const uri=await hd.uploadSource(path(job.source))
-         clip.status='提交增强中';save()
+         operation='提交增强中';clip.status='提交增强中';save()
          job.task=await hd.submitEnhance(uri)
          check(job.task,'未获得增强任务编号')
          clip.status='增强中';clip.issue='';clip.retries=0;save();return
@@ -565,8 +1046,8 @@ export function createDrama(c){
        const cloud=path(uid()+'.mp4')
        id=uid()+'.mp4';partial=path(id)
        try{
-         await downloadVideo(result.url,cloud)
-         seconds=await finishEnhance(path(job.source),cloud,partial,p.ratio,g.at!=null)
+         await download('增强下载',cloud,result.url)
+         seconds=await finishEnhance(path(job.source),cloud,partial,p.ratio,visualOnly)
        }finally{rmSync(cloud,{force:true})}
        meter.usage({eventKey:'drama:enhance:'+job.task,category:'media',subType:'drama_enhance',provider:'volcengine',model:'mediakit-enhance-video',status:'succeeded',durationSeconds:seconds,unit:'second'})
        enhanced=true
@@ -578,11 +1059,17 @@ export function createDrama(c){
        const vModel=({h3:'youkou-minimax-h3',la:'la-wan3.0-video',relay:'apimart-wan3.0-video',wan:'wan3.0-video',seed:'doubao-seedance-2-5-260628'})[p.provider]||p.provider
        meter.usage({eventKey:'drama:video:'+p.provider+':'+clip.task,category:'video',subType:'drama',provider:p.provider,model:vModel,status:'succeeded',durationSeconds:g.seconds,resolution:p.res,unit:'second'})
        reserve();id=uid()+'.mp4';partial=path(id)
-       await downloadVideo(result.url,partial,isYoukou(p)?clip.task:null,p.provider)
-       seconds=await probe(partial)
+       await download('分段下载',partial,result.url,isYoukou(p)?clip.task:null,p.provider)
+       if(p.quality&&p.kind==='video'&&p.res!=='480p'){
+         const media=await tracks(partial)
+         seconds=media.duration
+         if(!visualOnly&&g.shots.some(s=>s.text)&&!media.audio){
+           clip.status='失败';clip.issue='本段有台词但视频没有音轨，请重做本段';rmSync(partial,{force:true});return
+         }
+       }else seconds=await probe(partial)
        check(seconds>0,'成片不可读取')
        if(p.res==='480p'){
-         try{await checkSource(partial,p.ratio,g.at!=null)}catch(e){
+         try{await checkSource(partial,p.ratio,visualOnly)}catch(e){
            clip.status='失败';clip.issue=msg(e);rmSync(partial,{force:true});return
          }
          clip.enhance={source:id};partial=null;clip.retryAt=0;clip.retries=0
@@ -590,16 +1077,41 @@ export function createDrama(c){
        }
      }
      db.files[id]={owner:p.owner};partial=null;clip.retryAt=0;clip.retries=0;clip.issue=''
-     const v={id,seconds,task:clip.task,group:structuredClone(g),ref:clip.ref}
+     const v={id,seconds,task:clip.task,group:structuredClone(g),ref:clip.ref,dubRequired:!!clip.ref?.dubMode}
      const source=clip.enhance?.source
      if(enhanced){v.enhanced=true;v.enhanceTask=clip.enhance.task;delete clip.enhance}
      clip.selected=clip.versions.push(v)-1;clip.status='核对中';save()
-     if(canTransfer(p,v))transfer.warm(id)
      if(source){try{rmSync(path(source),{force:true})}catch{}}
+     operation='核对中'
+     const inspectAt=Date.now()
      await inspect(p,g,clip,v)
+     const finalV=clip.versions[clip.selected]
+     if(finalV&&canTransfer(p,finalV))transfer.warm(finalV.id)
+     note('核对中','完成',{ms:Date.now()-inspectAt})
      clip.status='已完成'
      compareCast(p)
-     if(p.auto&&p.clips.every(x=>x.status==='已完成')&&p.clips.every(x=>!x.versions[x.selected].warning))deliver(p)
+     if(p.phase==='分段生成'&&p.clips.every(x=>x.status==='已完成')){
+       p.redoHistory??=p.redoUsed?[p.redoUsed]:[]
+       const activeSpeechRedo=p.redoHistory.find(r=>!r.decided&&r.kind==='speech')
+       if(activeSpeechRedo){
+         const {i:ri,previous}=activeSpeechRedo,rc=p.clips[ri],before=rc.versions[previous],after=rc.versions[rc.selected]
+         if(speechHold(p,after)&&!speechHold(p,before)){rc.selected=previous;rc.ref=before.ref;rc.task=before.task;compareCast(p)}
+         activeSpeechRedo.decided=true
+       }
+       const retry=speechRetry(p)
+       if(retry){
+         p.redoHistory.push(retry)
+         p.redoUsed=retry
+         try{
+           enqueue(p,[retry.i],'上版有加词或漏句。只说本段指定台词，每句一次，不朗读音色样本、摆放说明和前后段。保持自然语速，禁止赶读。')
+           flow.record(p,'口播纠偏','开始',{segment:retry.i+1,redoCount:p.redoHistory.length})
+         }catch(e){
+           flow.record(p,'口播纠偏','异常',{segment:retry.i+1},e)
+           autoDeliver(p)
+         }
+       }else if(p.auto&&p.director)await finishReview(p)
+       else autoDeliver(p)
+     }
    }catch(e){
      if(partial){try{rmSync(partial,{force:true})}catch{}}
      clip.issue=msg(e)
@@ -618,11 +1130,18 @@ export function createDrama(c){
      }
      if(clip.status==='提交中'&&(e.beforeSend||e.rejected)){clip.status='失败';return}
      clip.status=clip.status==='提交中'?'结果未知':clip.status==='核对中'?'待核对':'查询暂停'
+     if(['结果未知','查询暂停'].includes(clip.status))clip.stuckAt=Date.now()
      if(clip.status==='查询暂停'&&clip.task){
        clip.retries=(clip.retries||0)+1
        clip.retryAt=clip.retries<=3?Date.now()+15000*2**(clip.retries-1):0
      }
    }finally{
+     if(/失败|暂停|未知|待核对/.test(clip.status)||clip.enhance&&clip.retryAt&&clip.issue)
+       note(operation,'异常',{attempt:(clip.retries||0)||1,ms:Date.now()-started},clip.issue||clip.status)
+     else if(initial!==clip.status){
+       if(clip.status==='生成中'||clip.status==='增强中')note(operation,'完成',{ms:Date.now()-started})
+       note(clip.status,clip.status==='已完成'?'完成':'开始')
+     }
      const retryQuery=isYoukou(p)&&clip.status==='查询暂停'&&clip.retryAt
      if(!retryQuery&&(stoppedHD(clip)||['结果未知','查询暂停','失败','待核对'].includes(clip.status)))hold(p)
      busy.delete(clip);laSubmitting.delete(clip);save()
@@ -630,6 +1149,7 @@ export function createDrama(c){
    }
  }
  for(const p of db.projects){
+   rememberOutput(p)
    if(p.phase==='分析中'){p.phase='分析中断';track(p)}
    for(const x of p.clips||[]){
      if(x.status==='提交增强中')x.status='增强结果未知'
@@ -637,7 +1157,22 @@ export function createDrama(c){
      if(x.status==='核对中')x.status='待核对'
      if(x.status==='查询暂停'&&x.task&&x.retryAt==null)x.retryAt=Date.now()+15000
    }
-   if(uncertain(p)||p.clips?.some(stoppedHD)||(p.clips?.some(x=>x.status==='排队')&&p.clips.some(x=>['待核对','失败'].includes(x.status))))hold(p)
+   // Recover only an interrupted automatic handoff. Do not replay archived projects
+   // or resubmit provider jobs, visual audits or paid voice repairs on startup.
+   if(p.autoCompose&&p.phase==='分段生成'&&!p.delivery){
+     const interrupted=p.clips.filter(x=>x.status==='待核对'&&!x.issue)
+     if(interrupted.length)queue(p,async()=>{
+       for(const x of interrupted){
+         const v=x.versions[x.selected]
+         if(!v?.group||!existsSync(path(v.id))){x.issue='素材缺失，请重做本段';hold(p);return}
+         await inspect({...p,visualCheck:false,repair:false},v.group,x,v)
+         x.status='已完成'
+       }
+       compareCast(p);autoDeliver(p)
+     })
+     else if(p.clips.every(x=>x.status==='已完成')){autoDeliver(p);save()}
+   }
+   if(uncertain(p)||p.clips?.some(stoppedHD)||(p.clips?.some(x=>x.status==='排队')&&p.clips.some(x=>x.status==='失败'||x.status==='待核对'&&!pending.has(p.id))))hold(p)
  }
  // Recover only a recorded task belonging to this exact attempt, never a new POST.
  function recover(p,x){
@@ -645,7 +1180,8 @@ export function createDrama(c){
    let id
    try{id=c.lookupDramaTask(x.attempt)}catch{return false}
    if(typeof id!=='string'||!/^[-a-zA-Z0-9_]+$/.test(id))return false
-   x.task=id;x.status='生成中';x.issue='已找回原任务，正在核对';x.retries=0
+   x.task=id;x.status='生成中';x.issue='已找回原任务，正在核对'
+   if(!uncertain(p)&&!p.clips.some(stoppedHD))p.phase='分段生成';x.retries=0
    return true
  }
  const polled=new WeakMap()
@@ -664,7 +1200,7 @@ export function createDrama(c){
        x.lookupAt=Date.now()+60000
        if(recover(p,x)){updated=true;free--}
      }
-     if(['提交中','生成中','查询暂停','结果未知'].includes(x.status))used.set(p.provider,(used.get(p.provider)||0)+1)
+     if(holdsSlot(x))used.set(p.provider,(used.get(p.provider)||0)+1)
    }
    if(updated)save()
    const queries=all.filter(({x})=>x.status==='生成中'||(runningHD(x)&&(!x.retryAt||Date.now()>=x.retryAt))||(x.status==='查询暂停'&&x.task&&x.retryAt&&Date.now()>=x.retryAt))
@@ -757,6 +1293,7 @@ export function createDrama(c){
  function handle(req,res,url){return meter.run(null,()=>request(req,res,url))}
  async function request(req,res,url){
   const op=url.pathname.slice('/api/drama/'.length)
+  let subject,body
   const json=(o,code=200)=>{res.writeHead(code,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(o))}
   try{
     if(op.startsWith('out/')){
@@ -777,6 +1314,12 @@ export function createDrama(c){
     check(/^[a-f0-9]{32}$/.test(device),'请绑定本机轻剪')
     const owner=sha(device)
     const list=db.projects.filter(p=>p.owner===owner)
+    if(op==='monitor'&&req.method==='GET'){
+      const id=url.searchParams.get('id')
+      if(id!==null)check(id&&list.some(x=>x.id===id),'项目不存在')
+      return json(flow.report(owner,list,url.searchParams.get('days')==='30'?30:7,id))
+    }
+    if(['upload','import-link','new'].includes(op))subject={owner}
     if(op==='stream-link'&&req.method==='GET'){
       const id=url.searchParams.get('id')
       check(owns(owner,id)&&streamTypes[id.split('.')[1]],'媒体不可用')
@@ -804,7 +1347,11 @@ export function createDrama(c){
       return json(eligible?await transfer.link(id):{})
     }
     if(op==='file'){const id=url.searchParams.get('id');check(owns(owner,id),'文件不可用');return preview(res,id)}
-    if(op==='list')return json(list.map(p=>({...p,book:undefined,bill:billFor(p),lipFixes:p.quality&&p.phase==='待审稿'&&p.plan?lipFixes(p.plan):undefined,angleIssues:p.phase==='待审稿'?p.plan?.groups.map(g=>conflict(p,g)):undefined,dramaVoices:undefined,enrolling:undefined,serverNow:Date.now(),currentStep:stepFor(p,stages.get(p.id)),stage:stages.get(p.id),working:pending.has(p.id),delivery:p.delivery?{state:p.delivery.state,result:p.delivery.result}:null})))
+    if(op==='list')return json(list.map(p=>({...projectView(p),clips:p.clips?.map(x=>{
+      const v=x.versions[x.selected]
+      const canDub=!!(!p.cleaned&&v?.group&&!v.dubbed&&voiceRoute({...p,uniformNarrator:true,dubMixed:true},v.group))
+      return {...deliveryPreview(p,x),canDub}
+    }),book:undefined,bill:billFor(p),lipFixes:p.quality&&p.phase==='待审稿'&&p.plan?lipFixes(p.plan):undefined,angleIssues:p.phase==='待审稿'?p.plan?.groups.map(g=>conflict(p,g)):undefined,dramaVoices:undefined,enrolling:undefined,serverNow:Date.now(),currentStep:stepFor(p,stages.get(p.id)),stage:stages.get(p.id),working:pending.has(p.id),delivery:p.delivery?{state:p.delivery.state,result:p.delivery.result}:null})))
     check(req.method==='POST','不支持的请求')
     if(op==='upload'){
       reserve()
@@ -860,6 +1407,7 @@ export function createDrama(c){
         emit({type:'done',id:old||id,...info})
       }catch(e){
         delete db.files[id];rmSync(file,{force:true})
+        flow.action(subject,op,null,e)
         emit({type:'error',message:msg(e)})
       }finally{
         clearInterval(heartbeat);imports.delete(owner)
@@ -913,16 +1461,21 @@ export function createDrama(c){
       const p={book:{items:[]},visualCheck:b.quality===true&&b.visualCheck===true,quality:b.quality===true,repair:b.quality===true&&b.repair===true,owner,id:uid(),actors,views,rev:0,rows:[],created:Date.now(),timing:{steps:[]}}
       for(const key of ['product','category','productImage','facts','tip','kind','scene','bgm','provider','ratio','res'])p[key]=String(b[key]||'')
       if(p.kind==='video'&&p.quality&&['frame','auto','manual','free'].includes(b.roomMode)){
-        p.roomMode=b.roomMode
+        p.roomMode=b.roomMode;p.cleanFrames=b.roomMode==='frame'&&b.cleanFrames===true;p.retryFrame=p.cleanFrames&&b.retryFrame===true
         if(p.roomMode==='free')p.scene=''
         if(p.roomMode==='manual')check(p.scene,'请上传指定的主场景图片')
       }
       p.musicLevel=b.musicLevel??'match'
       check(['match','strong','soft'].includes(p.musicLevel),'请选择背景音乐强度')
       p.speechFlow=p.quality&&p.kind==='video'
+      p.keepEffects=p.speechFlow&&b.keepEffects===true
+      p.director=p.speechFlow&&p.visualCheck&&b.director===true
+      // The video-transfer form explicitly sends smartTransfer even when minimal edits are off.
+      if(p.speechFlow&&typeof b.smartTransfer==='boolean')p.autoTransfer=true
       if(p.speechFlow&&(b.smartTransfer===true||b.sourceCast===true)){
         p.smartTransfer=b.smartTransfer===true
         p.sourceCast=b.sourceCast===true&&!actors.length&&!b.art
+        p.autoDescription=p.sourceCast&&b.auto===true&&b.useDescription===true
         if(p.sourceCast)check(b.portraitConsent===true,'请确认原片人物形象可用于本次生成')
       }
       if(p.speechFlow&&b.soloTalk===true){
@@ -946,6 +1499,8 @@ export function createDrama(c){
       }
       check(!p.extract||(p.kind==='video'&&b.voiceConsent===true),'提取音色需要参考视频和声音使用授权确认')
       if(p.extract)p.voiceConsent=true
+      p.uniformNarrator=!!(p.speechFlow&&p.extract&&p.voiceConsent&&b.uniformNarrator===true)
+      p.dubMixed=p.uniformNarrator&&b.dubMixed===true
       if(b.kind==='video'){check(/\.(mov|mp4)$/.test(b.source),'原片格式异常');p.source=b.source;p.sourceTitle=db.files[b.source].title||''}
       if(b.kind==='text')p.rows=b.text.split(/\n+/).filter(s=>s.trim()).map(text=>({text}))
       if(b.kind==='idea')p.idea=b.text
@@ -969,12 +1524,14 @@ export function createDrama(c){
         return json({progress:{...display(item),step:stepFor(item,stages.get(item.id)),total:clips.length,done:clips.filter(x=>x.status==='已完成').length}})
       }
       const until=Date.now()+90000
+      flow.record(p,p.delivery.state==='合成中'?'轻剪重新接单':'轻剪接单','开始')
       Object.assign(p.delivery,{state:'合成中',lease:uid(),until})
       leases.set(p.id,until)
       p.timing??={steps:[],partial:true}
       p.phase='合成中';save();return json({id:p.id,...p.delivery,...(b.progressVersion===1?{progress:display(p)}:{})})
     }
     const p=list.find(x=>x.id===b.id);check(p,'项目不存在')
+    subject=p;body=b
     meter.bind(p)
     const d=p.delivery
     if(['beat','finish'].includes(op)){
@@ -984,14 +1541,17 @@ export function createDrama(c){
       if(op==='finish'){
         leases.delete(p.id)
         p.timing??={steps:[],partial:true}
+        flow.record(p,'轻剪合成',b.error?'异常':'完成',{},b.error)
         d.state=p.phase=b.error?'合成失败':'已交付'
         if(!b.error)d.finishedAt=Date.now()
-        d.result=String(b.error||b.name).slice(0,180)
+        d.result=String(b.error||b.name||('剧情-'+d.job+'.mp4')).slice(0,180)
+        rememberOutput(p)
         save()
       }
       return json({ok:true})
     }
     check(!reviewing.has(p.id)&&!pending.has(p.id)&&d?.state!=='合成中'&&b.rev===p.rev,'任务处理中或版本已更新，请刷新')
+    check(d?.state!=='等待轻剪','已自动排队，请等轻剪完成后再修改')
     const i=b.index,x=p.clips?.[i]
     const requestHash=['save','redo','generate'].includes(op)?signature([op,{...b,approval:undefined}]):null
     if(op==='suggestEdits'){
@@ -1013,7 +1573,7 @@ export function createDrama(c){
       save();throw Error('已找到原任务，正在查询，请刷新')
     }
     if(op==='still'){
-      check(p.kind==='video'&&p.source&&p.rooms&&p.phase==='待审稿'&&p.clips.every(c=>c.status==='待生成'),'请在生成视频前选择原片截图')
+      check(p.kind==='video'&&p.source&&(p.rooms||p.sourceCast)&&p.phase==='待审稿'&&p.clips.every(c=>c.status==='待生成'),'请在生成视频前选择原片截图')
       check(Number.isFinite(b.time)&&b.time>=0&&b.time<p.duration,'截图时间超出原片')
       check(!taking.has(owner)&&taking.size<2,'正在截图，请稍后再试')
       taking.add(owner)
@@ -1026,14 +1586,28 @@ export function createDrama(c){
     }
     if(op==='room'){
       const r=Number.isInteger(b.roomIndex)&&p.rooms?.[b.roomIndex]
-      check(r&&p.clips?.every(c=>c.status==='待生成')&&p.phase==='待审稿','请在视频生成前处理场景')
-      if(b.file){
+      check(r&&(['待审稿','已交付'].includes(p.phase)||p.clips?.every(c=>['已完成','待核对','失败','待生成'].includes(c.status)))&&p.phase!=='等待轻剪','请在任务空闲时处理场景')
+      if(b.clean||b.recheck){
+        check((!r.skip||r.pendingImage||r.cleanup)&&(!r.image||r.audited!==r.image),'场景无需再次处理')
+        check(r.image||r.pendingImage||r.cleanup||p.roomMode==='frame','没有待检查的场景')
+        if(b.clean)check(b.confirmed===true,'请确认修复费用')
+        queue(p,async()=>{
+          try{
+            if(r.cleanup)await cleanRoom(p,r)
+            else if(!r.image&&!r.pendingImage)await makeRoom(p,r)
+            else await verifyRoom(p,r,b.clean===true,!!r.masked||/已打码/.test(r.message||''))
+          }catch(e){r.error=msg(e)}
+        })
+      }else if(b.file){
         check(owns(owner,b.file)&&/\.(jpg|webp|png)$/.test(b.file),'请上传本设备的场景图片')
         const direct=Number.isFinite(b.frameAt)&&b.frameAt>=0&&b.frameAt<p.duration
-        Object.assign(r,{image:b.file,manual:true,generated:false,frameAt:direct?b.frameAt:null,message:direct?'原片截图 · '+b.frameAt+' 秒'+(b.masked?' · 已打码':''):'手动替换',skip:false})
-        delete r.error
+        Object.assign(r,{image:b.file,reused:false,manual:true,generated:false,frameAt:direct?b.frameAt:null,message:direct?'原片截图 · '+b.frameAt+' 秒'+(b.masked?' · 已打码':''):'手动替换',skip:false})
+        delete r.error;delete r.warning;delete r.cleanup;delete r.pendingImage;delete r.sampleCount;delete r.repairCount;delete r.rankNote;delete r.firstCleanup
+        r.masked=!!b.masked
+        queue(p,async()=>{try{await verifyRoom(p,r,false,r.masked)}catch(e){r.error=msg(e)}})
       }else if(b.skip===true){
-        delete r.image;delete r.error;delete r.frameAt
+        delete r.pendingImage;delete r.cleanup;delete r.warning;delete r.masked
+        delete r.image;delete r.error;delete r.frameAt;delete r.reused
         Object.assign(r,{manual:false,generated:false,skip:true,message:'仅按分镜描述'})
       }else{
         check(['auto','free'].includes(p.roomMode),'请从原片取图或上传替换')
@@ -1044,7 +1618,7 @@ export function createDrama(c){
           try{await makeRoom(p,r)}catch(e){r.error=msg(e)}
         })
       }
-      if(!p.roomReview&&p.plan.groups.every(g=>p.rooms.some(r=>r.id===g.room&&(r.image||r.skip))))
+      if(!p.roomReview&&!pending.has(p.id)&&p.plan.groups.every(g=>p.rooms.some(r=>r.id===g.room&&(r.image||r.skip))))
         p.plan.warnings=p.plan.warnings.filter(s=>!s.startsWith('请核对场景库'))
       delete p.reviewHash;p.auto=false
     }else if(op==='halt'&&p.clips?.some(x=>x.status==='排队')){
@@ -1077,39 +1651,181 @@ export function createDrama(c){
         const rev=p.rev
         bindings=await revisedVoices(scope,b.bindings,measure)
         check(rev===p.rev&&!reviewing.has(p.id)&&!pending.has(p.id),'项目已更新，请刷新')
-        if(!merge&&!b.photos)for(const [i,g] of draft.groups.entries())if(p.clips[i].status==='待生成')prepare({...scope,bindings},g)
+        if(!merge&&!b.photos)for(const [i,g] of draft.groups.entries())if(p.clips[i].status==='待生成')prepare({...scope,bindings},g,{draftOnly:true})
       }
       if(p.speechFlow&&bindings)for(const [j,old] of scope.bindings.entries()){
         if(old.voice===bindings[j].voice&&old.mode===bindings[j].mode)continue
         check(!p.plan.groups.some((g,k)=>p.clips[k].status!=='待生成'&&g.shots.some(s=>s.text&&s.speaker===old.name)),old.name+'已有生成段，不能中途更换参考音色')
       }
       if(merge||b.photos){
-        for(const g of draft.groups)prepare({...scope,bindings:bindings??scope.bindings,plan:draft},g)
+        for(const g of draft.groups)prepare({...scope,bindings:bindings??scope.bindings,plan:draft},g,{draftOnly:true})
       }
       const hash=await audit(p,draft,scope,requestHash,b.approval)
       if(merge){
         p.speakerUndo={speakers:p.plan.groups.map(g=>g.shots.map(({speaker,offscreen})=>({speaker,offscreen}))),bindings:p.bindings,solo:p.solo,review:p.speakerReview}
         p.solo=merge.solo;p.bindings=scope.bindings;delete p.speakerReview;p.auto=false
       }
-      if(b.photos){p.views=staged.views;p.actors=staged.actors;p.auto=false}
+      if(b.photos){
+        p.views=staged.views;p.actors=staged.actors;p.auto=false
+        if(p.sourceCast&&speaking(draft).every(n=>n==='旁白'||p.actors.some(a=>a.name===n&&a.image))){
+          setPortraitFallback(p,[])
+          if(p.error?.includes('人物照')||p.error?.includes('原片取帧'))p.error=''
+        }
+      }
       if(bindings)p.bindings=bindings
       p.plan=draft;p.reviewHash=hash
+    }else if(op==='retryPortrait'){
+      check(p.sourceCast&&p.source&&p.phase==='待审稿'&&b.confirmed===true&&p.clips?.every(x=>x.status==='待生成'&&!x.versions.length),'只能在原片造型项目首次生成前补选')
+      p.auto=false
+      queue(p,async()=>{await fillPortraits(p,true)})
+    }else if(op==='repairProduct'){
+      check(b.confirmed===true&&p.kind==='video'&&p.quality&&p.phase==='待审稿'&&p.clips?.length&&p.clips.every(x=>x.status==='待生成'&&!x.versions.length),'仅限未生成的待审项目')
+      p.auto=false
+      queue(p,async()=>{
+        try{await repairProduct(p)}
+        catch(e){p.productCheck={failed:true,reason:e.message?.includes('商品文案未通过核对')?msg(e):''};throw e}
+      })
+    }else if(op==='quoteCopy'){
+      check(p.phase==='待审稿'&&p.clips?.every(x=>x.status==='待生成'&&!x.versions.length),'项目状态已改变，请刷新')
+      const plan=approvedCopy(p,b.lines,360)
+      return json({segments:plan.groups.length,seconds:plan.billable??plan.duration,duration:plan.duration,manualKey:manualProductKey(p,plan)})
+    }else if(op==='approveCopy'){
+      check(b.confirmed===true&&p.quality&&p.phase==='待审稿'&&p.clips?.length&&p.clips.every(x=>x.status==='待生成'&&!x.versions.length),'请在首次生成前确认文案')
+      const draft=approvedCopy(p,b.lines,b.cap)
+      const manual=b.manualProduct===true
+      if(manual)check(b.manualKey&&b.manualKey===manualProductKey(p,draft),'文案或项目状态已变化，请重新确认当前文案')
+      const photos=b.portraits
+      if(photos){
+        check(p.sourceCast&&Array.isArray(photos)&&photos.length>0&&photos.length<=3&&new Set(photos.map(a=>a.name)).size===photos.length&&photos.every(a=>!p.actors.some(old=>old.name===a.name&&old.image)),'只能补选缺失的人物照')
+      }
+      const staged=photos?withPhotos(p,{actors:photos},owns):p
+      const missing=p.sourceCast?speaking(draft).filter(n=>n!=='旁白'&&!staged.actors.some(a=>a.name===n&&a.image)):[]
+      enforceSolo(staged,draft)
+      if(photos){p.actors=staged.actors;delete p.reviewHash}
+      const priorLines=p.plan.groups.flatMap(g=>g.shots.filter(s=>s.text).map(s=>s.text))
+      p.confirmedEdits=b.lines.map(s=>s.trim()).filter((s,i)=>s!==priorLines[i]||p.confirmedEdits?.includes(s))
+      p.allowSpeechRedo=b.allowOneRedo===true&&b.allowSpeechRedo===true
+      p.redoSeconds=(p.director||p.allowSpeechRedo)&&b.allowOneRedo===true&&['la','h3'].includes(p.provider)?Math.min(15,Math.max(...draft.groups.map(g=>g.seconds))):0
+      if(draft.groups.length!==p.clips.length)flow.record(p,'分镜自动拆段','完成',{changes:draft.groups.length-p.clips.length,segments:draft.groups.length})
+      if(manual)flow.record(p,'文案手动放行','人工操作')
+      installDraft(p,draft);p.auto=false
+      if(p.kind==='video')p.autoTransfer=true
+      queue(p,async()=>{
+        if(manual){
+          p.productCheck={key:copyKey(p,draft),manual:true,confirmedAt:Date.now()}
+          p.plan.warnings=p.plan.warnings.filter(x=>!/^商品转移未完成|^请核对标记的衔接句|^未可靠定位商品/.test(x))
+        }else if(needsProductCheck(p)){
+          if(p.productCheck?.key!==copyKey(p,draft))stage(p,'核对已确认文案中的商品')
+          try{await verifyTransfer(p,draft,ops)}catch(e){p.productCheck={failed:true,reason:e.message?.includes('商品文案未通过核对')?msg(e):''};throw e}
+        }
+        if(p.sourceCast){
+          // Never repeat a failed portrait lookup on every approval. Old clients
+          // must explicitly opt in before a missing photo becomes text-only.
+          if(missing.length&&b.useDescription!==true){
+            if(!p.portraitIssue)await fillPortraits(p,true)
+            check(!p.portraitIssue,p.portraitIssue+'。文案已保存。可使用人物描述继续，或手动选图。')
+          }
+          setPortraitFallback(p,b.useDescription===true?missing:[])
+        }
+        stage(p,'检查场景与人物')
+        if(p.roomMode){
+          const used=p.rooms.filter(r=>draft.groups.some(g=>g.room===r.id)&&!r.skip)
+          for(const r of used){
+            if(r.image&&r.audited===r.image&&!r.warning)continue
+            try{
+              if(r.cleanup)await cleanRoom(p,r)
+              else if(r.image||r.pendingImage)await verifyRoom(p,r,false,r.masked||/已打码/.test(r.message||''))
+              else if(p.roomMode==='frame')await makeRoom(p,r)
+            }catch(e){r.error=msg(e)}
+            if(!r.cleanup&&r.pendingImage&&r.warning&&p.cleanFrames&&b.repairScenes===true&&reserveCleanup(p,r)){
+              stage(p,'局部修复场景 · '+r.name)
+              try{await cleanRoom(p,r)}catch(e){r.error=msg(e)}
+            }
+            if(p.roomMode==='frame'&&!r.manual&&(!r.image||r.audited!==r.image||r.warning)){
+              flow.record(p,'场景回退','提醒',{},r.error||'仅用描述')
+              useDescription(r)
+              continue
+            }
+            check(r.image&&r.audited===r.image,'场景「'+r.name+'」'+(r.error||'需要补图')+'。请展开高级设置处理，已保存文案。')
+          }
+        }
+        const review=p.speakerReview
+        const names=speaking(draft)
+        if(review&&names.includes('旁白')&&review.kind!=='separate'){
+          const choice=b.narratorChoice
+          const target=choice??review.name
+          const binding=p.bindings?.find(v=>v.name===target)
+          const auto=review.kind==='same'&&binding?.mode==='source'&&binding.voice&&p.bindings.every(v=>v.name!=='旁白'||v.mode==='source')
+          // Old clients omit the choice. Uncertainty alone must not merge or block existing roles.
+          if(choice==='旁白'||(choice===undefined&&!auto)){
+            p.speakerReview={kind:'separate'}
+          }else{
+            check(typeof target==='string'&&names.includes(target)&&target!=='旁白','请在确认全片文案处选择由谁继续讲，或保留独立旁白')
+            check(binding?.mode!=='pending','请在高级设置确认「'+target+'」的音色')
+            const speakers=draft.groups.map(g=>g.shots.map(({speaker,offscreen})=>({speaker,offscreen})))
+            const merged=mergeRoles(p,draft,{from:'旁白',target})
+            p.speakerUndo={speakers,bindings:p.bindings,solo:p.solo,review}
+            p.solo=merged.solo
+            p.bindings=p.bindings?.filter(v=>v.name!=='旁白')
+            delete p.speakerReview
+          }
+          draft.warnings=draft.warnings.filter(w=>w!==narratorWarning)
+          delete p.reviewHash
+        }
+        const pendingVoice=p.bindings?.find(v=>v.mode==='pending')
+        check(!pendingVoice,'请在高级设置确认「'+pendingVoice?.name+'」的音色')
+        stage(p,'按确认文案核对并修正画面')
+        const {plan,hash}=await alignPictures(p,ops)
+        p.plan=plan;p.reviewHash=hash
+        p.auto=true;p.copyRun=true
+        try{enqueue(p,p.clips.map((_,i)=>i))}
+        catch(e){p.auto=false;delete p.copyRun;throw e}
+      })
     }else if(op==='generate'){
       check(!blocked(p),'请先核对当前项目的异常分段')
       if(p.kind==='video'&&speaking(p.plan).includes('旁白')&&speaking(p.plan).length>1&&p.clips.every(x=>x.status==='待生成'))check(b.confirmNarrator===true,'请确认独立旁白，或先合并到主讲人')
       const indices=p.clips.map((_,i)=>i).filter(i=>p.clips[i].status==='待生成').slice(0,b.trial?2:24)
       check(indices.length,'无待生成分段')
-      const hash=await audit(p,p.plan,p,requestHash,b.approval)
+      const hash=await audit(p,p.plan,{...p,checkProductBeforeSubmit:true},requestHash,b.approval)
       check(!blocked(p)&&indices.every(j=>p.clips[j].status==='待生成'),'分段状态已变化，请刷新')
-      p.reviewHash=hash;enqueue(p,indices)
+      p.reviewHash=hash;enqueue(p,indices,undefined,b.confirmNarrator===true&&speaking(p.plan).includes('旁白'))
+    }else if(op==='redub'){
+      check(b.confirmed===true&&!p.cleaned&&p.voiceConsent&&p.extract&&ops.repair,'请先确认旁白重配及声音授权')
+      check(['分段生成','已交付','合成失败'].includes(p.phase)&&p.clips.every(y=>y.status==='已完成'&&!busy.has(y)),'请等当前任务结束后再处理')
+      const todo=[]
+      for(const [index,clip] of p.clips.entries()){
+        if(i!=null&&i!==index)continue
+        const v=clip.versions[clip.selected]
+        const route=voiceRoute({...p,uniformNarrator:true,dubMixed:true},v.group)
+        if(!route||v.dubbed)continue
+        if(v.pendingDub)check(db.files[v.pendingDub]?.owner===p.owner&&existsSync(path(v.pendingDub)),'已保存配音缺失，请核对服务端素材')
+        check(existsSync(path(v.id))&&(c.mock||existsSync(path(route.ref.voice))),'视频或原片音色已过期')
+        todo.push({clip,v,route})
+      }
+      check(todo.length,'没有可重配的原片旁白，请检查音色绑定')
+      rememberOutput(p)
+      queue(p,async()=>{
+        let changed=0
+        for(const {clip,v,route} of todo){
+          stage(p,'旁白重配')
+          if(await dubNarrator(p,v.group,clip,v,route)){
+            changed++
+            p.delivery=null;p.phase='分段生成';p.auto=false;delete p.autoCompose;delete p.directorResult
+          }
+          save()
+        }
+        if(changed)compareCast(p)
+        if(changed<todo.length)p.error='有 '+(todo.length-changed)+' 段旁白未通过重配，请查看对应分段。原版已保留。'
+      })
     }else if(op==='redo'&&x&&['已完成','失败','待核对'].includes(x.status)){
+      check(!p.cleaned,'原分段已清理，无法单独重做，本机成片仍可使用')
       check(!uncertain(p)&&!p.clips.some(stoppedHD),'请先核对原任务')
       const draft=structuredClone(p.plan)
       draft.groups[i]=b.group
       const checked=validate(p,draft,true);prepare(p,checked.groups[i])
-      const hash=await audit(p,checked,p,requestHash,b.approval)
+      const hash=await audit(p,checked,{...p,checkProductBeforeSubmit:true},requestHash,b.approval)
       check(!uncertain(p)&&!p.clips.some(stoppedHD)&&['已完成','失败','待核对'].includes(x.status),'分段状态已变化，请刷新')
-      p.plan=checked;p.reviewHash=hash;p.auto=false;enqueue(p,[i])
+      p.plan=checked;p.reviewHash=hash;p.auto=false;delete p.copyRun;delete p.directorResult;enqueue(p,[i])
     }else if(op==='resumeEnhance'&&x?.enhance&&stoppedHD(x)&&!busy.has(x)){
       const job=x.enhance
       if(x.status==='增强结果未知'&&b.task){
@@ -1124,10 +1840,8 @@ export function createDrama(c){
       if(!p.clips.some(stoppedHD)&&!uncertain(p))p.phase='分段生成'
     }else if(op==='resume'&&x?.status==='查询暂停'){
       x.status='生成中'
-      if(isYoukou(p)){
-        x.retryAt=0;x.retries=0
-        if(!uncertain(p)&&!p.clips.some(stoppedHD))p.phase='分段生成'
-      }
+      x.retryAt=0;x.retries=0
+      if(!uncertain(p)&&!p.clips.some(stoppedHD))p.phase='分段生成'
     }
     else if(op==='confirmFailed'&&x?.status==='结果未知'&&b.confirmed===true){
       if(p.provider==='relay')ops.channel.release(x.attempt)
@@ -1135,22 +1849,45 @@ export function createDrama(c){
     }else if(op==='bind'&&x?.status==='结果未知'&&typeof b.task==='string'&&(isYoukou(p)||/^[\w-]{4,150}$/.test(b.task||''))){
       if(p.provider==='relay')ops.channel.bind(x.attempt,b.task)
       x.task=isYoukou(p)?laTask(b.task):b.task;x.status='生成中'
+      if(!uncertain(p)&&!p.clips.some(stoppedHD))p.phase='分段生成'
     }
-    else if(op==='inspect'&&x?.status==='待核对'){
-      queue(p,async()=>{await inspect(p,p.plan.groups[i],x,x.versions[x.selected]);x.status='已完成';x.issue='';compareCast(p)})
-    }else if(op==='select'&&Number.isInteger(b.version)&&x?.versions[b.version]&&['已完成','待核对','失败'].includes(x.status)){
-      const custom=b.accept&&b.texts!=null?subtitleRows(x.versions[b.version].rows,b.texts):null
-      x.selected=b.version;p.delivery=null;p.auto=false
+    else if(op==='recheckPicture'&&x?.status==='已完成'&&p.visualCheck&&p.phase!=='等待轻剪'){
       const v=x.versions[x.selected]
-      if(b.accept){v.customRows=custom;v.accepted=true;v.applyEdits=Boolean(b.applyEdits&&v.edits?.length)}
+      check(v&&!v.visualDone&&existsSync(path(v.id)),'该版本已检查或素材已过期')
+      queue(p,async()=>{
+        const old='画面抽检 · '+v.visualIssue
+        const other=(v.warning||'').replace(old,'').replace(/^ · | · $/g,'').replace(' ·  · ',' · ')
+        await checkPicture(p,v.group,v)
+        v.warning=[other,v.visualIssue&&'画面抽检 · '+v.visualIssue].filter(Boolean).join(' · ')
+        if(v.visualIssue)v.accepted=false
+      })
+    }
+    else if(op==='inspect'&&x&&(x.status==='待核对'||p.phase==='分段生成'&&x.status==='已完成'&&deliveryReview(p,x.versions[x.selected]).silent)){
+      queue(p,async()=>{await inspect(p,p.plan.groups[i],x,x.versions[x.selected]);x.status='已完成';x.issue='';compareCast(p)
+        if(p.clips.every(c=>c.status==='已完成')){p.phase='分段生成';autoDeliver(p)}
+      })
+    }else if(op==='select'&&Number.isInteger(b.version)&&x?.versions[b.version]&&['已完成','待核对','失败'].includes(x.status)){
+      if(b.accept)check(!x.versions[b.version].dubRequired||x.versions[b.version].dubbed,'请先完成旁白重配')
+      if(b.accept)check(!deliveryReview(p,x.versions[b.version]).silent,'没有识别到人声，不能直接确认')
+      const custom=(b.accept||b.subtitleOnly)&&b.texts!=null?subtitleRows(x.versions[b.version].rows,b.texts):null
+      if(!b.subtitleOnly&&!b.accept&&x.selected!==b.version)x.userChoice=x.versions[b.version].id
+      if(x.selected!==b.version)delete p.directorResult
+      rememberOutput(p);x.selected=b.version;p.delivery=null;p.auto=false;delete p.autoCompose
+      const v=x.versions[x.selected]
+      if(b.accept||b.subtitleOnly)chooseSubtitle(v,b,custom)
       p.plan.groups[i]=structuredClone(v.group);x.ref=v.ref;x.task=v.task;x.issue=''
       p.plan=validate(p,p.plan,true)
-      x.status=v.rows?'已完成':'待核对';p.phase='分段生成';compareCast(p)
+      x.status=v.rows?'已完成':'待核对';p.phase='分段生成';p.error='';compareCast(p)
+    }else if(op==='recheckDirector'&&p.director&&p.phase==='分段生成'&&p.clips.every(c=>c.status==='已完成')){
+      p.auto=false
+      void finishReview(p)
     }else if(op==='deliver'&&!['合成中','等待轻剪','已交付'].includes(p.phase)&&p.clips.every(x=>x.status==='已完成'))deliver(p)
     else throw Error('当前状态不允许此操作')
     p.timing??={steps:[],partial:true}
-    p.rev++;save();json({ok:true})
-  }catch(e){if(!res.headersSent)json({error:msg(e),conflict:e.conflict,issues:e.issues,reviewKey:e.reviewKey},400);else res.destroy()}
+    p.rev++;save();flow.action(p,op,b);json({ok:true})
+  }catch(e){
+    if(subject)flow.action(subject,op,body,e)
+    if(!res.headersSent)json({error:msg(e),conflict:e.conflict,issues:e.issues,reviewKey:e.reviewKey},400);else res.destroy()}
  }
  return {handle,tick,cleanupDelivered}
 }

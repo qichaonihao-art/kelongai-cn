@@ -1,3 +1,4 @@
+import {setTimeout as wait} from 'node:timers/promises'
 import {readFile} from 'node:fs/promises'
 import {execFile} from 'node:child_process'
 import {promisify} from 'node:util'
@@ -48,7 +49,7 @@ function errorHint(error,key,detail){
 function reason(status){
  return ({401:'密钥无效',402:'余额不足',403:'请检查密钥权限',404:'未找到模型、素材或任务',413:'素材过大',429:'请求过于频繁'})[status]||'请核对服务商记录'
 }
-export function createLA(file,key,request=fetch,{h3=false,gate={next:0}}={}){
+export function createLA(file,key,request=fetch,{h3=false,gate={next:0},sleep=wait}={}){
  const model=h3?'MiniMax H3视频生成':'Wan3.0-Video'
  const media=new Map()
  // Space actual POSTs after shared uploads resolve. Never wait for video generation.
@@ -67,6 +68,7 @@ export function createLA(file,key,request=fetch,{h3=false,gate={next:0}}={}){
      if(route==='/videos'&&r.status===503&&detail?.error?.code==='media_processing_pending'){
        err.message='LA 提示素材仍在处理，本段是否受理尚未确认。请核对本段时长和开场画面，勿重复下单（503 · media_processing_pending）'
      }
+     err.status=r.status
      err.rejected=[400,401,402,403,404,413,415,422].includes(r.status)
      throw err
    }
@@ -121,7 +123,37 @@ export function createLA(file,key,request=fetch,{h3=false,gate={next:0}}={}){
    verifyInput({...fields,duration_seconds:fields.duration_seconds??fields.seconds},input)
    return fields
  }
- async function upload(id){
+ function ensureActive(p){
+   if(p.phase==='已暂停')throw Object.assign(Error('项目已暂停，本段未提交'),{laCancelled:true,beforeSend:true})
+ }
+ // Only retry the file transfer. A /videos timeout may already represent a paid order.
+ async function sendFile(p,blob,ext,onRetry){
+   const delays=[2000,6000]
+   for(let i=0;;i++){
+     ensureActive(p)
+     const body=new FormData()
+     body.append('file',blob,'reference.'+ext)
+     const start=Date.now()
+     try{
+       const r=await call('/media/uploads',{method:'POST',body},120000)
+       const data=await r.json()
+       check(r.status===201&&data&&typeof data.media_id==='string'&&data.media_id,'LA 素材上传未返回编号')
+       return data
+     }catch(e){
+       const timeout=e.name==='TimeoutError'||[408,504].includes(e.status)
+       const transient=timeout||[502,503].includes(e.status)||['ECONNRESET','ETIMEDOUT','EPIPE','UND_ERR_SOCKET','UND_ERR_CONNECT_TIMEOUT','UND_ERR_HEADERS_TIMEOUT','UND_ERR_BODY_TIMEOUT'].includes(e.cause?.code??e.code)
+       if(!transient){
+         if(e instanceof SyntaxError)throw Error('LA 素材上传回执异常，本段未提交视频')
+         throw e
+       }
+       const issue='LA 上传素材'+(timeout?'超时':'连接异常')+(e.status?' HTTP '+e.status:'')+'（'+(blob.type.startsWith('audio')?'音频':'图片')+'）'
+       if(i>=delays.length)throw Error(issue+'，已尝试 3 次，本段未提交视频。请稍后重试本段')
+       onRetry?.({attempt:i+1,ms:Date.now()-start,bytes:blob.size},issue)
+       await sleep(delays[i]+Math.floor(Math.random()*500))
+     }
+   }
+ }
+ async function upload(p,id,onRetry){
    let ext=id.split('.').pop(),bytes
    if(ext==='m4a'){
      const result=await exec('ffmpeg',['-nostdin','-v','error','-protocol_whitelist','file,pipe','-i',file(id),'-vn','-ar','24000','-ac','1','-c:a','pcm_s16le','-f','wav','pipe:1'],{encoding:'buffer',timeout:30000,maxBuffer:15*1024*1024})
@@ -132,28 +164,25 @@ export function createLA(file,key,request=fetch,{h3=false,gate={next:0}}={}){
      bytes.writeUInt32LE(bytes.length-pos-8,pos+4)
    }else bytes=await readFile(file(id))
    check(mime[ext]&&bytes.length<=(mime[ext].startsWith('audio')?15:20)*1024*1024,'LA 素材格式或大小超限')
-   const body=new FormData()
-   body.append('file',new Blob([bytes],{type:mime[ext]}),'reference.'+ext)
-   const r=await call('/media/uploads',{method:'POST',body},120000)
-   const data=await r.json().catch(()=>null)
-   check(r.status===201&&data&&typeof data.media_id==='string'&&data.media_id,'LA 素材上传未返回编号')
+   const data=await sendFile(p,new Blob([bytes],{type:mime[ext]}),ext,onRetry)
    check(data.status==='ready','LA 参考素材尚未确认就绪，未提交视频，请稍后重试')
    if(h3&&mime[ext].startsWith('audio')&&Number.isFinite(Number(data.duration_seconds))&&Number(data.duration_seconds)<2){
      throw Error('H3 参考声音不足 2 秒（实测 '+Number(data.duration_seconds).toFixed(2)+' 秒），请更换更长音频')
    }
    return {media_id:data.media_id}
  }
- function reference(project,id){
-   const k=project+':'+id
+ function reference(p,id,onRetry){
+   ensureActive(p)
+   const k=p.id+':'+id
    const old=media.get(k)
    if(old&&old.until>Date.now())return old.pending
    for(const [name,item] of media)if(item.until<=Date.now())media.delete(name)
    if(media.size>=256)media.delete(media.keys().next().value)
-   const pending=upload(id).catch(e=>{media.delete(k);throw e})
+   const pending=upload(p,id,onRetry).catch(e=>{if(media.get(k)?.pending===pending)media.delete(k);throw e})
    media.set(k,{pending,until:Date.now()+3600000})
    return pending
  }
- async function submit(p,g,ref,attempt){
+ async function submit(p,g,ref,attempt,onRetry){
    let body
    try{
      if(h3)check(['768p','1080p'].includes(p.res)&&['9:16','16:9'].includes(p.ratio),'H3 仅允许 768P 或 1080P')
@@ -164,8 +193,8 @@ export function createLA(file,key,request=fetch,{h3=false,gate={next:0}}={}){
      const fields=await ready({res:p.res,ratio:p.ratio,seconds:g.seconds,images:ref.images.length,audios:ref.audio.length,prompt})
      check(prompt.trim()&&[...prompt].length<=20000&&Buffer.byteLength(prompt)<=80000,'请检查 LA 提示词长度')
      const input_images=[],input_audios=[]
-     for(const id of ref.images)input_images.push(await reference(p.id,id))
-     for(const id of ref.audio)input_audios.push(await reference(p.id,id))
+     for(const id of ref.images)input_images.push(await reference(p,id,onRetry))
+     for(const id of ref.audio)input_audios.push(await reference(p,id,onRetry))
      const payload={model,prompt,resolution:h3?p.res:'480P',aspect_ratio:p.ratio,duration_seconds:g.seconds}
      if(input_images.length)payload.input_images=input_images
      if(input_audios.length)payload.input_audios=input_audios
@@ -177,7 +206,7 @@ export function createLA(file,key,request=fetch,{h3=false,gate={next:0}}={}){
    gate.next=slot+2000
    const delay=slot-Date.now()
    if(delay>0)await new Promise(resolve=>setTimeout(resolve,delay))
-   if(p.phase==='已暂停')throw Object.assign(Error('项目已暂停，本段未提交'),{laCancelled:true,beforeSend:true})
+   ensureActive(p)
    const r=await call('/videos',{method:'POST',headers:{'Content-Type':'application/json','Idempotency-Key':attempt},body},120000)
    check(r.status===202,'LA 提交结果未知，请核对原任务')
    const data=await r.json().catch(()=>null)

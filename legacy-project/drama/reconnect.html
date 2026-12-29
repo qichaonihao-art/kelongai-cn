@@ -1,6 +1,18 @@
 <!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" type="image/svg+xml" href="/favicon.svg?v=2"><title>剧情剪辑 · 重新连接</title>
-<style>body{margin:0;display:grid;min-height:100vh;place-items:center;background:#e9f4ff;color:#173b60;font:16px/1.7 system-ui}main{background:white;padding:32px;border-radius:22px;width:min(82%,440px);box-shadow:0 18px 54px #4478ac1f}h2{margin:0}a{color:#1453ae;font-weight:600}</style>
-<main><h2>剧情剪辑（视频转移）</h2><p id="note" role="status">正在重新连接工作平台，连接后自动返回。</p><a id="login" hidden href="/" target="_blank" rel="noopener">打开平台登录</a>　<a href="/api/drama/">立即重试</a></main>
+<style>
+*{box-sizing:border-box}
+body{margin:0;display:grid;min-height:100dvh;place-items:center;background:linear-gradient(145deg,#dceeff,#f6faff);color:#142f4d;font:16px/1.75 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}
+main{background:white;padding:clamp(21px,5vw,34px);border-radius:20px;border:1px solid #dce9f5;width:min(92%,480px);box-shadow:0 14px 50px #1e568213}
+h2{font-size:21px;margin:0;display:flex;gap:12px;align-items:center}
+h2:before{content:"";flex:none;width:17px;height:17px;border:3px solid #d4eaff;border-top-color:#145cb8;border-radius:50%;animation:turn 1s linear infinite}
+@keyframes turn{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){h2:before{animation:none}}
+p{margin:14px 0 20px;color:#425f7c}
+a{display:inline-block;color:#fff;background:#155fc1;font-size:15px;text-decoration:none;border-radius:10px;padding:9px 16px;font-weight:600}
+a[hidden]{display:none}
+#login{background:#edf6ff;color:#1556a2}
+</style>
+<main><h2>剧情剪辑（视频转移）</h2><p id="note" role="status">正在重新连接工作平台，连接后自动返回。</p><a id="login" hidden href="/" target="_blank" rel="noopener">打开平台登录</a> <a href="/api/drama/">立即重试</a></main>
 <script>
 async function poll(){
  try{
