@@ -999,7 +999,10 @@ export function createDrama(c){
      if(clip.status==='排队'){
        try{reserve()}catch(e){clip.status='失败';clip.issue=msg(e);return}
        operation='提交中';clip.status='提交中';save()
-       clip.task=await ops.submit(p,g,clip.ref,clip.attempt)
+       clip.task=await ops.submit(p,g,clip.ref,clip.attempt,(metrics,issue)=>{
+         note('素材上传','提醒',metrics,issue)
+         clip.issue='参考素材传输中断，正在自动重试（'+metrics.attempt+'/2）。本段尚未提交视频'
+       })
        clip.issue=''
        check(clip.task,'未收到任务编号')
        clip.status='生成中';save();return

@@ -218,9 +218,9 @@ export function providers(c,root,file,publish){
    const model=process.env.DRAMA_DEEPSEEK_MODEL||'deepseek-flash'
    return JSON.parse(await chat(deep,keys.deepseekApiKey,model,prompt,{thinking:{type:'disabled'},response_format:{type:'json_object'}},40000,trackText('drama_review','deepseek',model)))
  },
- async submit(p,g,ref,attempt){
-  if(p.provider==='h3')return h3.submit(p,g,ref,attempt)
-  if(p.provider==='la')return la.submit(p,g,ref,attempt)
+ async submit(p,g,ref,attempt,onRetry){
+  if(p.provider==='h3')return h3.submit(p,g,ref,attempt,onRetry)
+  if(p.provider==='la')return la.submit(p,g,ref,attempt,onRetry)
   const media=[...ref.images.map(id=>({type:'reference_image',url:publish(id)})),...ref.audio.map(id=>({type:'reference_audio',url:publish(id)}))]
   if(p.provider==='relay')return channel.submit(p,g,ref.prompt,media,attempt)
   if(p.provider==='wan'){

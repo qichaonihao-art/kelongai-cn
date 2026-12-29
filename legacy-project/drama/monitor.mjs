@@ -12,6 +12,7 @@ const steps=[...phases,...states,...'等待分析 解析原片、识别台词与
 const actions={redub:'旁白重配',new:'新建任务',upload:'素材上传','import-link':'链接解析',quoteCopy:'文案报价',approveCopy:'确认文案',repairProduct:'重新转移商品',retryPortrait:'重选人物',retryAnalysis:'重新分析',save:'保存分镜',redo:'单段重做',generate:'生成分段',inspect:'重查语音',select:'切换版本或字幕',resumeEnhance:'恢复增强',resume:'恢复查询',deliver:'交给轻剪',claim:'轻剪接单',finish:'轻剪合成',room:'处理场景',bind:'绑定原任务',halt:'停止排队',suggestEdits:'修正分镜',recheckPicture:'复查画面',recheckDirector:'复查衔接'}
 const labels=[...steps,...Object.values(actions),...'口播纠偏 分段下载 增强下载 语音交付核对 语音识别 画面抽检 商品复核 选取人物 场景回退 文案手动放行 分段排队 分镜自动拆段 成片检查 轻剪重新接单'.split(' ')]
 const rules=[
+ [/上传素材(?:超时| HTTP 408)/,'参考素材上传超时'],[/上传素材连接异常/,'参考素材连接异常'],
  [/旁白过长|旁白时间不足/,'旁白时长不足'],[/边界重叠|重配旁白时间/,'对白切点冲突'],[/重配台词|重配语音/,'重配未通过核对'],[/旁白重配|音色创建状态/,'旁白重配异常'],
  [/旁白身份|核对说话人/,'说话人待核对'],[/末尾几乎无停顿|尾字/,'尾音风险'],[/语速|响度/,'语速或响度异常'],
  [/人物裁剪|人物图保存|识别结果解析|未返回有效 JSON/,'人物选帧处理失败'],[/抽检未完成/,'未完成抽检'],[/小数点/,'数字读法差异'],

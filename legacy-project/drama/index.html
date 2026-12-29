@@ -2425,7 +2425,7 @@ function draw(poll=false){
    else if(x.missingVoice&&p.phase==='分段生成')s+=btn('重试语音核对',"send('inspect',"+k+",true)")
    else if(pendingReview)s+=btn(p.sub&&v.rows?.length?'已试听，仍采用本段原声和当前字幕':'已核对，确认本段',"send('select',{index:"+i+",version:"+x.selected+",accept:true})")
  }}
- if(!p.cleaned&&!['等待轻剪','合成中'].includes(p.phase)&&['已完成','失败','待核对'].includes(x.status))s+=btn('按当前编辑重做本段',"send('redo',{index:"+i+",group:edit("+i+")},true)")
+ if(!p.cleaned&&!['等待轻剪','合成中'].includes(p.phase)&&['已完成','失败','待核对'].includes(x.status))s+=btn(x.status==='失败'&&!x.task&&/上传素材(?:超时|连接异常| HTTP 408)/.test(x.issue)?'重试上传并生成本段':'按当前编辑重做本段',"send('redo',{index:"+i+",group:edit("+i+")},true)")
  if(x.status==='查询暂停')s+=(x.retryAt?'<p>稍后自动核对原任务，不会重新提交。</p>':'')+btn('仅恢复查询',"send('resume',"+k+")")
  if(x.status==='待核对')s+=btn('重试语音核对',"send('inspect',"+k+",true)")
  if(x.status==='结果未知')s+=btn('已核实未受理',"if(confirm('仅在供应商后台确认没有受理、没有扣费时继续。不会自动重发。'))send('confirmFailed',{index:"+i+",confirmed:true})")+
