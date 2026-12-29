@@ -12,7 +12,8 @@ import {dramaTransfer} from './transfer.mjs'
 import {expandLines} from './line-order.mjs'
 import {catalog,sceneCandidates,frames,cleanPrompt,still} from './scenes.mjs'
 import {identity,fitSpeech,lipFixes} from './continuity.mjs'
-import {deviation,uniformVoice} from './voice-check.mjs'
+import {voiceRoute,fitWindows,safeCuts} from './voice-route.mjs'
+import {deviation} from './voice-check.mjs'
 import {reviewEdits,signature,suggestEdits} from './consistency.mjs'
 import {track,stepFor} from './timeline.mjs'
 import {arrange} from './strategy.mjs'
@@ -26,7 +27,7 @@ import {enhancer,finishEnhance,checkSource,tracks} from './enhance.mjs'
 import {importShare} from './link.mjs'
 import {matchVoices,revisedVoices} from './voices.mjs'
 import {compareCast,subtitleRows} from './finish.mjs'
-import {inspectSpeech,finalRows,deliveryPreview,deliveryReview,chooseSubtitle} from './captions.mjs'
+import {inspectSpeech,finalRows,deliveryPreview,deliveryReview,speechHold,speechRetry,chooseSubtitle} from './captions.mjs'
 import {statfsSync,readFileSync,writeFileSync,mkdirSync,renameSync,existsSync,createReadStream,statSync,rmSync} from 'node:fs'
 import {randomBytes,createHash} from 'node:crypto'
 import {join} from 'node:path'
@@ -334,10 +335,11 @@ export function createDrama(c){
    let changed=false
    for(const p of db.projects){
      const doneAt=p.timing?.finishedAt||p.delivery?.finishedAt||0
-     if(p.phase!=='已交付'||p.cleaned||!doneAt||now-doneAt<7*86400000)continue
+     if(pending.has(p.id)||p.phase!=='已交付'||p.cleaned||!doneAt||now-doneAt<7*86400000)continue
      for(const x of p.clips||[]){
        if(x.enhance?.source&&!referencedFile(x.enhance.source,p)){rmSync(path(x.enhance.source),{force:true});delete db.files[x.enhance.source]}
        for(const v of x.versions||[]){
+         if(v.pendingDub&&!referencedFile(v.pendingDub,p)){rmSync(path(v.pendingDub),{force:true});delete db.files[v.pendingDub];delete v.pendingDub}
          if(v.id&&!referencedFile(v.id,p)){rmSync(path(v.id),{force:true});delete db.files[v.id]}
        }
      }
@@ -692,6 +694,16 @@ export function createDrama(c){
    if(p.sourceCast)for(const name of speaking(p.plan))check(name==='旁白'||p.descriptionRoles?.includes(name)||p.actors.some(a=>a.name===name&&a.image),'请先从原片补选「'+name+'」人物照')
    if(needsProductCheck(p))check(p.productCheck?.key===copyKey(p,p.plan),'商品文案尚未核对，请重新转移商品文案')
    const refs=indices.map(i=>prepare(p,p.plan.groups[i]))
+   if(p.uniformNarrator&&!p.solo)for(const [j,i] of indices.entries()){
+     const shots=p.plan.groups[i].shots.filter(s=>s.text)
+     if(shots.some(s=>s.speaker==='旁白')&&(p.dubMixed||shots.every(s=>s.speaker==='旁白')))
+       check(refs[j].dubMode,'请为独立旁白绑定原片声音，尚未提交视频')
+   }
+   if(refs.some(r=>r.dubMode)){
+     check(ops.repair&&(c.mock||c.keys?.aliyunApiKey||c.keys?.dashscopeApiKey),'旁白重配缺少阿里云配置，未提交视频')
+     const ref=p.bindings.find(b=>b.name==='旁白')
+     check(c.mock||existsSync(path(ref.voice)),'原片旁白音色已过期，请重新绑定')
+   }
    if(correction)refs[0].prompt+='\n本次修正：'+correction
    indices.forEach((i,j)=>Object.assign(p.clips[i],{status:'排队',retries:0,retryAt:0,lookupAt:0,attempt:uid(),ref:refs[j],task:'',issue:''}))
    if(p.phase==='待审稿'){
@@ -713,6 +725,65 @@ export function createDrama(c){
      v.visualIssue='抽检未完成（'+reason+'），请重查或手动预览'
    }
  }
+ async function dubNarrator(p,g,clip,v,route){
+   const resume=v.pendingDub&&db.files[v.pendingDub]?.owner===p.owner&&existsSync(path(v.pendingDub))
+   const id=resume?v.pendingDub:uid()+'.mp4',segment=p.clips.indexOf(clip)+1,start=Date.now()
+   const note=(result,err)=>flow.record(p,'旁白重配',result,{segment,ms:Date.now()-start,changes:route.windows.length},err)
+   try{
+     reserve()
+     const windows=fitWindows(route,v.seconds)
+     if(!route.pure&&!v.rows?.length)v.rows=await ops.captions(v.id)
+     if(!route.pure&&(!v.rows?.length||!safeCuts(v.rows,windows)))throw Error('人物对白与旁白边界重叠，请调整分镜')
+     if(!resume){
+       v.dubAttempt=true;save()
+       await ops.repair(p,route.ref,v,id,{windows,pure:route.pure},save)
+       db.files[id]={owner:p.owner}
+       v.pendingDub=id;save()
+     }
+     let rows
+     for(let i=0;i<2;i++){
+       try{rows=await ops.captions(id)}catch{}
+       if(rows?.some(r=>r.text?.trim()))break
+       if(!i&&!c.mock)await new Promise(resolve=>setTimeout(resolve,1500))
+     }
+     if(!rows?.length)throw Error('重配语音识别未完成')
+     const fixed={id,seconds:v.seconds,task:v.task,group:structuredClone(g),ref:v.ref,enhanced:v.enhanced,
+       enhanceTask:v.enhanceTask,visualDone:v.visualDone,visualIssue:v.visualIssue,rows,
+       repaired:true,dubbed:route.pure?'pure':'mixed',dubRequired:true,accepted:false}
+     await inspectSpeech(p,g,fixed,ops)
+     const review=deliveryReview(p,fixed)
+     if(review.block)throw Error('重配台词未通过核对')
+     if(!route.pure){
+       for(const w of windows){
+         const text=rows.filter(r=>r.start>=w.start-.12&&r.end<=w.end+.12)
+         if(deliveryReview(p,{group:{shots:[{text:w.text}]},rows:text}).block)throw Error('重配旁白时间与人物对白不符')
+       }
+     }
+     if(route.pure&&ops.tone){
+       try{
+         fixed.tone=await ops.tone(id)
+         const base=await ops.tone(route.ref.voice)
+         fixed.toneDelta=deviation(fixed.tone,base)
+         if(base?.pitch>0&&fixed.tone?.pitch>0)fixed.pitchShift=Math.round(120*Math.log2(fixed.tone.pitch/base.pitch))/10
+       }catch{fixed.toneDelta='unknown'}
+     }
+     fixed.warning=[fixed.visualIssue&&'画面抽检 · '+fixed.visualIssue,fixed.toneDelta==='strong'&&'音色与参考差异较大，请试听'].filter(Boolean).join(' · ')
+     db.files[id]={owner:p.owner}
+     clip.selected=clip.versions.push(fixed)-1
+     delete v.dubIssue;delete v.pendingDub
+     note('完成')
+     if(p.provider==='h3'&&canTransfer(p,fixed))transfer.warm(id)
+     return true
+   }catch(e){
+     if(v.pendingDub!==id||e.message!=='重配语音识别未完成'){
+       rmSync(path(id),{force:true});delete db.files[id];delete v.pendingDub
+     }
+     const reason=['旁白过长，无法自然读完','旁白时间不足','人物对白与旁白边界重叠，请调整分镜','重配语音识别未完成','重配台词未通过核对','重配旁白时间与人物对白不符','音色创建状态待核对','未配置配音'].includes(e.message)?e.message:'旁白重配失败，请核对语音服务'
+     v.dubIssue=reason+(v.pendingDub?'，配音已保存，重试只核对声音':'，保留原版，未自动交付')
+     note('异常',e)
+     return false
+   }
+ }
  async function inspect(p,g,clip,v){
    if(p.visualCheck&&!v.visualDone){
      await checkPicture(p,g,v)
@@ -723,6 +794,12 @@ export function createDrama(c){
    }
    const picture=v.visualIssue?'画面抽检 · '+v.visualIssue:''
    if(g.shots.every(s=>!s.text)){v.rows=[];v.warning=picture;return}
+   const route=v.dubRequired&&!v.dubbed&&p.quality&&!v.dubAttempt?voiceRoute(p,g):null
+   if(route?.pure){
+     v.rows=[]
+     await dubNarrator(p,g,clip,v,route)
+     return
+   }
    // Retry recognition on the downloaded clip, never resubmit the video.
    const recognize=async()=>await ops.captions(v.id)
    let rows
@@ -745,6 +822,10 @@ export function createDrama(c){
      return
    }
    v.rows=rows
+   if(route){
+     await dubNarrator(p,g,clip,v,route)
+     return
+   }
    await inspectSpeech(p,g,v,ops)
    if(!p.quality)return
    const warn=m=>{v.warning=[v.warning,m].filter(Boolean).join(' · ')}
@@ -759,15 +840,12 @@ export function createDrama(c){
      const base=ref?.voice?await ops.tone(ref.voice):null
      const delta=v.toneDelta=deviation(tone,base)
      if(tone?.pitch>0&&base?.pitch>0)v.pitchShift=Math.round(120*Math.log2(tone.pitch/base.pitch))/10
-     const uniform=uniformVoice(p,shots,ref)
-     if(uniform&&delta==='unknown'){warn('声音检测未完成，保留原声');return}
-     if(delta==='unknown'||delta==='ok'){
-       if(!uniform)return
-     }else warn('音高或音色与参考差异较大，请试听')
+     if(delta==='unknown'||delta==='ok')return
+     warn('音高或音色与参考差异较大，请试听')
      const norm=s=>String(s||'').replace(/[\s\p{P}]/gu,'')
      const expLen=norm(shots.map(s=>s.text).join('')).length,gotLen=norm(v.rows.map(r=>r.text).join('')).length
      const majorMismatch=expLen>0&&(gotLen===0||Math.abs(gotLen-expLen)>Math.max(4,Math.ceil(expLen*.2)))
-     if((!uniform&&(delta!=='strong'||!p.repair))||!p.voiceConsent||ref?.mode!=='source'||!ref.voice||!ops.repair||
+     if((delta!=='strong'||!p.repair)||!p.voiceConsent||ref?.mode!=='source'||!ref.voice||!ops.repair||
        v.repairAttempt||v.repaired||shots.some(s=>!s.offscreen&&s.speaker!=='旁白')||majorMismatch)return
      reserve()
      v.repairAttempt=true;save()
@@ -779,7 +857,7 @@ export function createDrama(c){
        if(fixed.warning||fixed.seconds-fixed.rows.at(-1)?.end<.15||deviation(fixed.tone,base)!=='ok')throw Error('未通过复核')
        fixed.toneDelta='ok'
        fixed.pitchShift=Math.round(120*Math.log2(fixed.tone.pitch/base.pitch))/10
-       fixed.warning=[uniform?'':'已生成统一音色候选，请试听后确认。上一版保留原声',picture].filter(Boolean).join(' · ')
+       fixed.warning=['已生成统一音色候选，请试听后确认。上一版保留原声',picture].filter(Boolean).join(' · ')
        db.files[id]={owner:p.owner}
        clip.selected=clip.versions.push(fixed)-1
        if(p.provider==='h3'&&canTransfer(p,fixed))transfer.warm(fixed.id)
@@ -811,7 +889,7 @@ export function createDrama(c){
      }
      if(p.auto&&p.redoUsed&&!p.redoUsed.decided){
        const {i,previous}=p.redoUsed,c=p.clips[i],before=c.versions[previous],after=selected(i)
-       const score=v=>Number(!!v.directorNote)+Number(!!v.visualIssue)+
+       const score=v=>10*Number(!!speechHold(p,v))+Number(!!v.directorNote)+Number(!!v.visualIssue)+
          3*Number((v.warning||'').split(' · ').some(s=>s&&s!==v.directorNote&&!s.startsWith('画面抽检')))
        if(score(after)>score(before)){
          c.selected=previous;c.ref=before.ref;c.task=before.task
@@ -828,6 +906,13 @@ export function createDrama(c){
  }
  function autoDeliver(p){
    if(p.delivery||p.phase!=='分段生成'||!p.clips?.length||!p.clips.every(x=>x.status==='已完成'))return
+   const blocked=p.clips.map((x,i)=>speechHold(p,x.versions[x.selected])?i+1:0).filter(Boolean)
+   if(blocked.length){
+     p.error='第 '+blocked.join('、')+' 段语音待处理，已保留素材，未交付轻剪。请查看对应分段。'
+     delete p.autoCompose
+     for(const segment of blocked)flow.record(p,'语音交付核对','提醒',{segment},speechHold(p,p.clips[segment-1].versions[p.clips[segment-1].selected]))
+     return
+   }
    try{deliver(p)}catch(e){flow.record(p,'交给轻剪','异常',{},e);p.auto=false;p.error=msg(e)}
  }
  function rememberOutput(p){
@@ -841,10 +926,12 @@ export function createDrama(c){
  function deliver(p){
    check(p.clips.length&&p.clips.length===p.plan.groups.length,'分段尚未齐全')
    compareCast(p)
-   const parts=p.clips.map(clip=>{
+   const parts=p.clips.map((clip,i)=>{
      const v=clip.versions[clip.selected]
      check(p.res!=='480p'||v?.enhanced===true,'必须先完成 1080P 增强')
      const review=deliveryReview(p,v)
+     const hold=speechHold(p,v)
+     check(!hold,'第 '+(i+1)+' 段：'+hold)
      check(Array.isArray(v?.rows)&&v.group?.shots,'缺少分段或字幕信息')
      check(existsSync(path(v.id))&&statSync(path(v.id)).size>0,'分段文件不存在或为空，请重做缺失段落')
      if(canTransfer(p,v))transfer.warm(v.id)
@@ -855,7 +942,7 @@ export function createDrama(c){
    const inserts=parts.splice(count).map((part,i)=>({id:part.id,at:p.plan.groups[count+i].at,seconds:p.plan.groups[count+i].seconds}))
    p.delivery={job:uid(),parts,...(inserts.length?{inserts}:{}),bgm:p.bgm==='source'?p.music:p.track,musicMix:mixFor(p),sub:p.sub,state:'等待轻剪'}
    flow.record(p,'交给轻剪','完成',{segments:p.clips.length})
-   delete p.autoCompose;p.phase='等待轻剪'
+   delete p.autoCompose;p.error='';p.phase='等待轻剪'
  }
  async function downloadVideo(url,file,laId,provider){
    if(c.mock)return ops.download(url,file)
@@ -890,7 +977,7 @@ export function createDrama(c){
  function processOne(p,i){return meter.run(p,()=>processClip(p,i))}
  async function processClip(p,i){
    const clip=p.clips[i],g=p.plan.groups[i]
-   const initial=clip.status,started=Date.now()
+   const initial=clip.status,started=Date.now(),visualOnly=g.at!=null||clip.ref?.dubMode==='pure'
    let operation=initial
    const note=(label,result,metrics={},err)=>flow.record(p,label,result,{...metrics,segment:i+1},err)
    async function download(label,file,url,task,provider){
@@ -932,7 +1019,7 @@ export function createDrama(c){
        id=uid()+'.mp4';partial=path(id)
        try{
          await download('增强下载',cloud,result.url)
-         seconds=await finishEnhance(path(job.source),cloud,partial,p.ratio,g.at!=null)
+         seconds=await finishEnhance(path(job.source),cloud,partial,p.ratio,visualOnly)
        }finally{rmSync(cloud,{force:true})}
        meter.usage({eventKey:'drama:enhance:'+job.task,category:'media',subType:'drama_enhance',provider:'volcengine',model:'mediakit-enhance-video',status:'succeeded',durationSeconds:seconds,unit:'second'})
        enhanced=true
@@ -948,13 +1035,13 @@ export function createDrama(c){
        if(p.quality&&p.kind==='video'&&p.res!=='480p'){
          const media=await tracks(partial)
          seconds=media.duration
-         if(g.shots.some(s=>s.text)&&!media.audio){
+         if(!visualOnly&&g.shots.some(s=>s.text)&&!media.audio){
            clip.status='失败';clip.issue='本段有台词但视频没有音轨，请重做本段';rmSync(partial,{force:true});return
          }
        }else seconds=await probe(partial)
        check(seconds>0,'成片不可读取')
        if(p.res==='480p'){
-         try{await checkSource(partial,p.ratio,g.at!=null)}catch(e){
+         try{await checkSource(partial,p.ratio,visualOnly)}catch(e){
            clip.status='失败';clip.issue=msg(e);rmSync(partial,{force:true});return
          }
          clip.enhance={source:id};partial=null;clip.retryAt=0;clip.retries=0
@@ -962,7 +1049,7 @@ export function createDrama(c){
        }
      }
      db.files[id]={owner:p.owner};partial=null;clip.retryAt=0;clip.retries=0;clip.issue=''
-     const v={id,seconds,task:clip.task,group:structuredClone(g),ref:clip.ref}
+     const v={id,seconds,task:clip.task,group:structuredClone(g),ref:clip.ref,dubRequired:!!clip.ref?.dubMode}
      const source=clip.enhance?.source
      if(enhanced){v.enhanced=true;v.enhanceTask=clip.enhance.task;delete clip.enhance}
      clip.selected=clip.versions.push(v)-1;clip.status='核对中';save()
@@ -975,7 +1062,17 @@ export function createDrama(c){
      clip.status='已完成'
      compareCast(p)
      if(p.phase==='分段生成'&&p.clips.every(x=>x.status==='已完成')){
-       if(p.auto&&p.director)await finishReview(p)
+       const retry=speechRetry(p)
+       if(retry){
+         p.redoUsed=retry
+         try{
+           enqueue(p,[retry.i],'上版有加词或漏句。只说本段指定台词，每句一次，不朗读音色样本、摆放说明和前后段。保持自然语速，禁止赶读。')
+           flow.record(p,'口播纠偏','开始',{segment:retry.i+1})
+         }catch(e){
+           flow.record(p,'口播纠偏','异常',{segment:retry.i+1},e)
+           autoDeliver(p)
+         }
+       }else if(p.auto&&p.director)await finishReview(p)
        else autoDeliver(p)
      }
    }catch(e){
@@ -1212,7 +1309,11 @@ export function createDrama(c){
       return json(eligible?await transfer.link(id):{})
     }
     if(op==='file'){const id=url.searchParams.get('id');check(owns(owner,id),'文件不可用');return preview(res,id)}
-    if(op==='list')return json(list.map(p=>({...projectView(p),clips:p.clips?.map(x=>deliveryPreview(p,x)),book:undefined,bill:billFor(p),lipFixes:p.quality&&p.phase==='待审稿'&&p.plan?lipFixes(p.plan):undefined,angleIssues:p.phase==='待审稿'?p.plan?.groups.map(g=>conflict(p,g)):undefined,dramaVoices:undefined,enrolling:undefined,serverNow:Date.now(),currentStep:stepFor(p,stages.get(p.id)),stage:stages.get(p.id),working:pending.has(p.id),delivery:p.delivery?{state:p.delivery.state,result:p.delivery.result}:null})))
+    if(op==='list')return json(list.map(p=>({...projectView(p),clips:p.clips?.map(x=>{
+      const v=x.versions[x.selected]
+      const canDub=!!(!p.cleaned&&v?.group&&!v.dubbed&&voiceRoute({...p,uniformNarrator:true,dubMixed:true},v.group))
+      return {...deliveryPreview(p,x),canDub}
+    }),book:undefined,bill:billFor(p),lipFixes:p.quality&&p.phase==='待审稿'&&p.plan?lipFixes(p.plan):undefined,angleIssues:p.phase==='待审稿'?p.plan?.groups.map(g=>conflict(p,g)):undefined,dramaVoices:undefined,enrolling:undefined,serverNow:Date.now(),currentStep:stepFor(p,stages.get(p.id)),stage:stages.get(p.id),working:pending.has(p.id),delivery:p.delivery?{state:p.delivery.state,result:p.delivery.result}:null})))
     check(req.method==='POST','不支持的请求')
     if(op==='upload'){
       reserve()
@@ -1361,6 +1462,7 @@ export function createDrama(c){
       check(!p.extract||(p.kind==='video'&&b.voiceConsent===true),'提取音色需要参考视频和声音使用授权确认')
       if(p.extract)p.voiceConsent=true
       p.uniformNarrator=!!(p.speechFlow&&p.extract&&p.voiceConsent&&b.uniformNarrator===true)
+      p.dubMixed=p.uniformNarrator&&b.dubMixed===true
       if(b.kind==='video'){check(/\.(mov|mp4)$/.test(b.source),'原片格式异常');p.source=b.source;p.sourceTitle=db.files[b.source].title||''}
       if(b.kind==='text')p.rows=b.text.split(/\n+/).filter(s=>s.trim()).map(text=>({text}))
       if(b.kind==='idea')p.idea=b.text
@@ -1564,7 +1666,8 @@ export function createDrama(c){
       if(photos){p.actors=staged.actors;delete p.reviewHash}
       const priorLines=p.plan.groups.flatMap(g=>g.shots.filter(s=>s.text).map(s=>s.text))
       p.confirmedEdits=b.lines.map(s=>s.trim()).filter((s,i)=>s!==priorLines[i]||p.confirmedEdits?.includes(s))
-      p.redoSeconds=p.director&&b.allowOneRedo===true&&['la','h3'].includes(p.provider)?Math.min(15,Math.max(...draft.groups.map(g=>g.seconds))):0
+      p.allowSpeechRedo=b.allowOneRedo===true&&b.allowSpeechRedo===true
+      p.redoSeconds=(p.director||p.allowSpeechRedo)&&b.allowOneRedo===true&&['la','h3'].includes(p.provider)?Math.min(15,Math.max(...draft.groups.map(g=>g.seconds))):0
       if(draft.groups.length!==p.clips.length)flow.record(p,'分镜自动拆段','完成',{changes:draft.groups.length-p.clips.length,segments:draft.groups.length})
       if(manual)flow.record(p,'文案手动放行','人工操作')
       installDraft(p,draft);p.auto=false
@@ -1648,6 +1751,34 @@ export function createDrama(c){
       const hash=await audit(p,p.plan,{...p,checkProductBeforeSubmit:true},requestHash,b.approval)
       check(!blocked(p)&&indices.every(j=>p.clips[j].status==='待生成'),'分段状态已变化，请刷新')
       p.reviewHash=hash;enqueue(p,indices,undefined,b.confirmNarrator===true&&speaking(p.plan).includes('旁白'))
+    }else if(op==='redub'){
+      check(b.confirmed===true&&!p.cleaned&&p.voiceConsent&&p.extract&&ops.repair,'请先确认旁白重配及声音授权')
+      check(['分段生成','已交付','合成失败'].includes(p.phase)&&p.clips.every(y=>y.status==='已完成'&&!busy.has(y)),'请等当前任务结束后再处理')
+      const todo=[]
+      for(const [index,clip] of p.clips.entries()){
+        if(i!=null&&i!==index)continue
+        const v=clip.versions[clip.selected]
+        const route=voiceRoute({...p,uniformNarrator:true,dubMixed:true},v.group)
+        if(!route||v.dubbed)continue
+        if(v.pendingDub)check(db.files[v.pendingDub]?.owner===p.owner&&existsSync(path(v.pendingDub)),'已保存配音缺失，请核对服务端素材')
+        check(existsSync(path(v.id))&&(c.mock||existsSync(path(route.ref.voice))),'视频或原片音色已过期')
+        todo.push({clip,v,route})
+      }
+      check(todo.length,'没有可重配的原片旁白，请检查音色绑定')
+      rememberOutput(p)
+      queue(p,async()=>{
+        let changed=0
+        for(const {clip,v,route} of todo){
+          stage(p,'旁白重配')
+          if(await dubNarrator(p,v.group,clip,v,route)){
+            changed++
+            p.delivery=null;p.phase='分段生成';p.auto=false;delete p.autoCompose;delete p.directorResult
+          }
+          save()
+        }
+        if(changed)compareCast(p)
+        if(changed<todo.length)p.error='有 '+(todo.length-changed)+' 段旁白未通过重配，请查看对应分段。原版已保留。'
+      })
     }else if(op==='redo'&&x&&['已完成','失败','待核对'].includes(x.status)){
       check(!p.cleaned,'原分段已清理，无法单独重做，本机成片仍可使用')
       check(!uncertain(p)&&!p.clips.some(stoppedHD),'请先核对原任务')
@@ -1698,6 +1829,7 @@ export function createDrama(c){
         if(p.clips.every(c=>c.status==='已完成')){p.phase='分段生成';autoDeliver(p)}
       })
     }else if(op==='select'&&Number.isInteger(b.version)&&x?.versions[b.version]&&['已完成','待核对','失败'].includes(x.status)){
+      if(b.accept)check(!x.versions[b.version].dubRequired||x.versions[b.version].dubbed,'请先完成旁白重配')
       if(b.accept)check(!deliveryReview(p,x.versions[b.version]).silent,'没有识别到人声，不能直接确认')
       const custom=(b.accept||b.subtitleOnly)&&b.texts!=null?subtitleRows(x.versions[b.version].rows,b.texts):null
       if(!b.subtitleOnly&&!b.accept&&x.selected!==b.version)x.userChoice=x.versions[b.version].id
@@ -1707,7 +1839,7 @@ export function createDrama(c){
       if(b.accept||b.subtitleOnly)chooseSubtitle(v,b,custom)
       p.plan.groups[i]=structuredClone(v.group);x.ref=v.ref;x.task=v.task;x.issue=''
       p.plan=validate(p,p.plan,true)
-      x.status=v.rows?'已完成':'待核对';p.phase='分段生成';compareCast(p)
+      x.status=v.rows?'已完成':'待核对';p.phase='分段生成';p.error='';compareCast(p)
     }else if(op==='recheckDirector'&&p.director&&p.phase==='分段生成'&&p.clips.every(c=>c.status==='已完成')){
       p.auto=false
       await finishReview(p)

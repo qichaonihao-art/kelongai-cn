@@ -227,10 +227,32 @@ export function deliveryReview(p,v){
  if(v.autoSpelling&&v.applyEdits&&speechKey(content(finalRows(v,true,null)))===speechKey(expected))return {block:''}
  return {block:'实说与确认文案有差异，请试听'}
 }
+// Only the transcript can unlock voice delivery. Edited subtitles are not audio.
+export function speechHold(p,v){
+ if(!p.quality||p.kind!=='video'||!v?.group?.shots?.some(s=>s.text))return ''
+ if(v.dubRequired&&!v.dubbed)return v.dubIssue||'旁白尚未完成重配，请仅重配旁白'
+ const {block}=deliveryReview(p,v)
+ return block
+}
 export function deliveryPreview(p,clip){
  const v=clip.versions?.[clip.selected]
  if(!v||clip.status!=='已完成')return p.sub?subtitlePreview(clip):clip
  const {block,silent,corrected}=deliveryReview(p,v)
  const shown=p.sub?subtitlePreview(clip):clip
- return {...shown,reviewReason:Array.isArray(v.rows)?'':block,reviewNote:silent?'未识别到人声，请试听成片':block,missingVoice:!!silent,...(corrected?{finalTexts:corrected.map(r=>r.text),matchedSpelling:true}:{})}
+ return {...shown,reviewReason:speechHold(p,v)||(Array.isArray(v.rows)?'':block),reviewNote:silent?'未识别到人声，请试听成片':block,missingVoice:!!silent,...(corrected?{finalTexts:corrected.map(r=>r.text),matchedSpelling:true}:{})}
+}
+
+// This allowance is shared with the director's visual retry, never per clip.
+// A missing ASR result, a pronunciation variant or a failed dub is not a reason
+// to purchase a new video.
+export function speechRetry(p){
+ if(!p.auto||!p.copyRun||!p.allowSpeechRedo||p.redoUsed||!p.redoSeconds||!['la','h3'].includes(p.provider))return
+ for(const [i,c] of p.clips.entries()){
+   const v=c.versions[c.selected]
+   if(!v?.rows?.length||v.accepted||v.repaired||v.dubRequired||v.group.seconds>p.redoSeconds||
+      v.group.shots.some(s=>s.text&&s.speaker==='旁白')||!speechHold(p,v))continue
+   const wanted=speechKey(content(v.group.shots)),got=speechKey(content(v.rows))
+   if(got&&Math.abs(got.length-wanted.length)>Math.max(4,wanted.length*.20))
+     return {i,kind:'speech',previous:c.selected,decided:true}
+ }
 }

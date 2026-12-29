@@ -309,8 +309,8 @@ dialog.ledger{width:min(96vw,1040px);max-height:88dvh;padding:clamp(14px,3vw,28p
 <label id=consentBox><input type=checkbox id=voiceConsent><span id=consentText>我有权在本次视频使用原片人物的形象和声音</span></label>
 <p>审稿时可试听和调整音色。每段最多参考 15 秒音频，成片使用新生成人声。音色匹配不确定时会暂停。</p>
 <label id=repairBox><input type=checkbox id=repair>自动修复明显偏离的单人画外音</label>
-<label id=uniformBox><input type=checkbox id=uniformNarrator>用原片固定音色重配所有纯旁白段（另计费，保留原版）</label>
-<small id=repairNote>仅用已授权的原片音色。阿里云克隆和重配另计费，保留原版供试听。露脸对白只提醒。</small>
+<label id=uniformBox><input type=checkbox id=uniformNarrator>按确认稿重配独立旁白，含人物与旁白交替的镜头（另计费）</label>
+<small id=repairNote>仅用已授权的原片音色。阿里云克隆和重配另计费，保留原版供试听。人物出镜和本人离镜续讲均不当作旁白。</small>
 <div id=roomControls><label for=roomMode>场景来源</label><select id=roomMode onchange="sceneOptions()"><option value=frame>原片直接截图（默认）</option><option value=auto>参考原片重绘空景 · Nano 3</option><option value=manual>手动指定场景</option><option value=free>自由生成场景</option></select><label id=cleanOption><input type=checkbox id=cleanFrames checked> 无干净截图时自动局部修复（Nano 3 约 ¥0.18/张，每处最多 2 张，全项目最多 5 张）</label><p id=roomNote></p></div>
 <div id=sceneField><label for=scene>主场景 <small>选填</small></label><input id=scene type=file accept=".jpg,.jpeg,.png,.webp"></div>
 <label id=artBox><input type=checkbox id=art><span id=artText></span></label>
@@ -1667,6 +1667,7 @@ $('newForm').onsubmit=e=>{e.preventDefault();if(!token)return bind()
  b.soloTalk=b.kind==='video'&&$('soloTalk').checked
  b.voiceConsent=$('voiceConsent').checked
  b.uniformNarrator=b.kind==='video'&&b.voiceConsent&&$('uniformNarrator').checked
+ b.dubMixed=b.uniformNarrator
  b.keepEffects=b.kind==='video'&&value('effectMode')==='keep'
  b.director=b.kind==='video'&&b.visualCheck&&$('director').checked
  b.smartTransfer=b.kind==='video'&&$('smartCopy').checked
@@ -1695,7 +1696,7 @@ $('limit').addEventListener('input',estimate)
 $('provider').addEventListener('change',estimate)
 $('auto').addEventListener('change',estimate)
 estimate()
-const btn=(label,act)=>'<button class="'+(['交付轻剪','另存合成新版','试前两段','确认本段，保持当前字幕','采用字幕建议'].includes(label)?'blue':'')+'" onclick="'+act+'">'+label+'</button>'
+const btn=(label,act)=>'<button class="'+(['交付轻剪','另存合成新版','试前两段','已试听，仍采用本段原声和当前字幕','采用字幕建议'].includes(label)?'blue':'')+'" onclick="'+act+'">'+label+'</button>'
 function bindTask(index){
  const task=prompt('原任务ID')
  if(task?.trim())send('bind',{index,task:task.trim()})
@@ -1739,6 +1740,16 @@ function proofread(index){
   send('select',{index,version,subtitleOnly:true,texts})
  }
  $('proof').showModal()
+}
+function redub(index){
+ if(dirty)return alert('请先保存修改，重配使用已确认的台词。')
+ const n=index==null?p.clips.filter(c=>c.canDub).length:1
+ const clip=p.clips[index]
+ if(clip?.versions[clip.selected]?.pendingDub){
+   if(confirm('复用已保存配音，只重查语音，不重新合成声音。语音识别另计费。'))send('redub',{index,confirmed:true})
+   return
+ }
+ if(confirm('按已确认的台词重配 '+n+' 段独立旁白，复用原片授权音色。人物对白保留，不重新生成视频。克隆、配音和语音核对另计费。保留旧版，核对通过后可另存成片。'))send('redub',{index,confirmed:true})
 }
 function send(op,b={},paid=false){
  if(['generate','redo'].includes(op)&&p.clips.some(x=>['增强暂停','增强失败','增强结果未知'].includes(x.status)))return alert('请先处理暂停或失败的增强任务')
@@ -1970,7 +1981,7 @@ function copyDesk(){
  (p.productCheck?.failed?'<div class=warn>'+esc((p.productCheck.reason||(p.error?.includes('商品文案未通过核对')?p.error:'商品文案尚未通过核对。')).replace('请点「重新转移商品文案」。',''))+'<p>如果下方文案已正确，可保留当前文字，仅跳过商品复核。提交前仍会显示费用。</p><button class=blue onclick="approveCopy(true)">我已核对，按当前文案生成</button></div>':p.smartTransfer&&!p.productCheck&&!p.plan.patches?.length?'<p class=warn>商品转移尚未核实，请确认商品名称与用法。</p>':'')+
  (p.productChanges?.length?'<details><summary>已修正 '+p.productChanges.length+' 处商品文案，查看对照</summary>'+p.productChanges.map(x=>'<p>'+esc(x.before)+' → '+esc(x.after)+'</p>').join('')+'</details>':'')+
  (notes.length?'<p class=warn>'+esc(notes.join(' / '))+'</p>':'')+rows.join('')+
- (p.director&&['la','h3'].includes(p.provider)&&!p.redoUsed?'<label><input type=checkbox id=allowOneRedo>两次画面检查确认同类问题时，允许自动重做一段（最多 15 秒，另计费，保留原版）</label>':'')+
+ (p.kind==='video'&&['la','h3'].includes(p.provider)&&!p.redoUsed?'<label><input type=checkbox id=allowOneRedo>人物口播明显加词或漏句时，允许自动重做一段（最多 15 秒，另计费，保留原版）</label>'+(p.director?'<small>与两次画面检查确认的返工共用一次额度。</small>':''):'')+
  '<button class=blue onclick="approveCopy()">确认文案并生成整片</button>'+(p.sourceCast&&missingPeople().length?'<small>可不选人物照，直接按描述继续生成。</small>':'')+'<p>提交前显示预计费用。未授权不会自动重做收费视频。</p></div>'
 }
 // Both views share the original input nodes, including draft recovery and undo.
@@ -2011,18 +2022,18 @@ function approveCopy(manual=false){
    const repairs=repairScenes?'必要时修复未通过检查的场景，约 ¥0.18/张，全项目最多自动处理 5 张。':''
    const splitNotice=quote.segments>p.plan.groups.length?'为保留全部台词，已从 '+p.plan.groups.length+' 段自动拆为 '+quote.segments+' 段。\n':''
    const price=['la','h3'].includes(p.provider)?cost(quote.seconds,p.provider,p.res):'按所选模型计费。'
-   const allowOneRedo=!!(p.director&&$('allowOneRedo')?.checked)
+   const allowOneRedo=!!$('allowOneRedo')?.checked
    const missing=p.sourceCast?missingPeople():[]
    const picks=missing.map((name,i)=>({name,el:$('quickPortrait'+i)})).filter(x=>x.el&&chosen(x.el))
    if(missing.length>picks.length)body.useDescription=true
    const portrait=body.useDescription?'未选照片的角色按描述继续，不再自动补图。':''
-   const extra=allowOneRedo?'允许额外生成一段，最多 15 秒。'+cost(15,p.provider,p.res)+'可能另计增强、复查费用。':''
-   if(!confirm(voiceNote+splitNotice+(manual?'你已核对「'+p.product+'」的名称和用法。仅本次按当前文字跳过商品复核，不重新改写文案。\n':'')+portrait+extra+materialSummary(p.plan.groups,picks.map(x=>x.name),body.useDescription)+'成片预计 '+quote.duration+' 秒，计费生成 '+quote.seconds+' 秒。'+price+repairs+'\n将发送所需素材给所选服务商。自动修正画面并复核，检查通过后生成并交付轻剪。文字与语音核对另计，语音识别暂时异常最多补查一次。'+(p.visualCheck?'已开启付费画面抽检，失败最多补查一次。':'')+'确认提交？'))throw Error('已取消，文案修改已保留')
+   const extra=allowOneRedo?'口播明显跑稿或已授权的画面复查发现同类问题时，允许额外生成一段，最多 15 秒。'+cost(15,p.provider,p.res)+'可能另计增强、复查费用。':''
+   if(!confirm(voiceNote+(p.uniformNarrator?'独立旁白将按确认稿使用原片授权音色重配，克隆和配音另计费。':'')+splitNotice+(manual?'你已核对「'+p.product+'」的名称和用法。仅本次按当前文字跳过商品复核，不重新改写文案。\n':'')+portrait+extra+materialSummary(p.plan.groups,picks.map(x=>x.name),body.useDescription)+'成片预计 '+quote.duration+' 秒，计费生成 '+quote.seconds+' 秒。'+price+repairs+'\n将发送所需素材给所选服务商。自动修正画面并复核，检查通过后生成并交付轻剪。文字与语音核对另计，语音识别暂时异常最多补查一次。'+(p.visualCheck?'已开启付费画面抽检，失败最多补查一次。':'')+'确认提交？'))throw Error('已取消，文案修改已保留')
    if(picks.length){
      body.portraits=[]
      for(const {name,el} of picks)body.portraits.push({name,image:await upload(el)})
    }
-   return api('approveCopy',{...body,confirmed:true,repairScenes,allowOneRedo,cap:quote.seconds})
+   return api('approveCopy',{...body,confirmed:true,repairScenes,allowOneRedo,allowSpeechRedo:allowOneRedo,cap:quote.seconds})
  })
 }
 function draw(poll=false){
@@ -2056,7 +2067,11 @@ function draw(poll=false){
  const compact=clean&&p.quality&&p.phase==='待审稿'&&!p.working&&p.plan.groups.some(g=>g.shots.some(s=>s.text))
  if(compact)html+=copyDesk()+'<details id=advancedReview ontoggle="switchReview()" '+(p.error&&!p.productCheck?.failed&&!p.portraitIssue&&!/未找到可用的「.*」人物图|旁白身份存疑|请在确认全片文案处选择/.test(p.error)?'open':'')+'><summary>高级设置 · 场景、人物、音色与分镜 / 分段试做</summary>'
  if(p.phase==='已暂停')html+='<p class=warn>后续提交已暂停。已受理的任务继续查询，请核对异常分段后手动继续。</p>'
- if(!p.working&&p.phase==='分段生成'&&p.clips.some(x=>x.status!=='已完成'))html+='<p>全部素材就绪后自动交给轻剪合成，无需再次确认。</p>'
+ if(p.working&&p.stage==='旁白重配')html+='<p>按确认稿重配旁白并核对声音，原版已保留。</p>'
+ const canDub=!p.working&&['分段生成','已交付','合成失败'].includes(p.phase)&&p.clips.every(c=>c.status==='已完成')
+ const nDub=canDub?p.clips.filter(c=>c.canDub).length:0
+ if(nDub)html+='<div class=actions>'+btn('只重配旁白 · '+nDub+' 段','redub()')+'<small>保留画面和人物对白，配音及核对另计费。</small></div>'
+ if(!p.working&&p.phase==='分段生成'&&p.clips.some(x=>x.status!=='已完成'))html+='<p>素材齐全且台词核对通过后，自动交给轻剪合成。</p>'
  if(!p.working&&p.phase==='分段生成'&&p.clips.length&&p.clips.every(x=>x.status==='已完成'&&!needsReview(x)))html+='<div class=actions>'+btn(p.outputs?.length?'另存合成新版':'交付轻剪',"send('deliver')")+'<small>使用现有分段，无需重新生成。</small></div>'
  if(p.phase==='等待轻剪')html+='<p>素材已齐，已自动排队。保持已绑定电脑的轻剪在线即可自动合成。</p>'
  if(p.descriptionRoles?.length&&p.phase!=='待审稿')html+='<p>按人物描述生成 · '+esc(p.descriptionRoles.join('、'))+'，保留角色音色设置。</p>'
@@ -2097,7 +2112,10 @@ function draw(poll=false){
  if(['增强失败','增强结果未知'].includes(x.status)||(x.status==='增强暂停'&&x.enhance?.task))s+=btn('仅重试增强',"resumeHD("+i+",false)")
  if(['待增强','增强中','提交增强中'].includes(x.status))s+='<small>保留生成时的人声，增强完成后自动核对音画。'+(x.retryAt?'正在等待重试。':'')+'</small>'
  if(v){s+=btn((v.enhanced?'预览增强版 V':'预览 V')+(x.selected+1),"play('"+v.id+"',this)")+' '+x.versions.map((_,j)=>p.cleaned||['等待轻剪','合成中'].includes(p.phase)||j===x.selected?'':btn('选 V'+(j+1),"send('select',{index:"+i+",version:"+j+"})")).join('')
- if(v.repaired)s+='<p>统一音色候选 · 可切换上一版对比原声</p>'
+ if(canDub&&x.canDub)s+=btn(v.pendingDub?'只重查已保存配音':'只重配本段旁白','redub('+i+')')
+ if(v.dubIssue)s+='<p class=warn>'+esc(v.dubIssue)+'</p>'
+ if(v.dubbed)s+='<p>已按确认稿重配'+(v.dubbed==='mixed'?'旁白，保留人物对白':'独立旁白')+'，原版可回看。</p>'
+ else if(v.repaired)s+='<p>统一音色候选 · 可切换上一版对比原声</p>'
  if(!p.cleaned&&p.visualCheck&&!v.visualDone&&x.status==='已完成'&&!['等待轻剪','合成中'].includes(p.phase))s+=btn('只重查画面，不重做视频',"send('recheckPicture',{index:"+i+"},true)")
  if(v.visualDone&&v.visualIssue)s+='<p class=warn>请预览本段。若商品被遮挡，可先修复项目场景图，再单独重做本段。</p>'
  if(v.visualDone&&!v.visualIssue)s+='<small>画面抽检未发现明显问题</small>'
@@ -2112,8 +2130,9 @@ function draw(poll=false){
    if(pendingReview)s+='<p class=warn>'+esc(x.reviewReason||note)+'</p>'
    else if(note)s+='<p class=resolved>'+(v.accepted?'已确认 · ':'提示（不影响交付） · ')+esc(note)+'</p>'
    if(!p.sub&&v.rows?.length)s+='<dl class="transcript"><dt>原定台词</dt><dd>'+esc(v.group.shots.map(r=>r.text).join(''))+'</dd><dt>语音识别</dt><dd>'+esc(v.rows.map(r=>r.text).join(''))+'</dd></dl>'
-   if(x.missingVoice&&p.phase==='分段生成')s+=btn('重试语音核对',"send('inspect',"+k+",true)")
-   else if(pendingReview)s+=btn(p.sub&&v.rows?.length?'确认本段，保持当前字幕':'已核对，确认本段',"send('select',{index:"+i+",version:"+x.selected+",accept:true})")
+   if(v.dubRequired&&!v.dubbed)s+='<p>此版需重配旁白后才能交付。</p>'
+   else if(x.missingVoice&&p.phase==='分段生成')s+=btn('重试语音核对',"send('inspect',"+k+",true)")
+   else if(pendingReview)s+=btn(p.sub&&v.rows?.length?'已试听，仍采用本段原声和当前字幕':'已核对，确认本段',"send('select',{index:"+i+",version:"+x.selected+",accept:true})")
  }}
  if(!p.cleaned&&!['等待轻剪','合成中'].includes(p.phase)&&['已完成','失败','待核对'].includes(x.status))s+=btn('按当前编辑重做本段',"send('redo',{index:"+i+",group:edit("+i+")},true)")
  if(x.status==='查询暂停')s+=(x.retryAt?'<p>稍后自动核对原任务，不会重新提交。</p>':'')+btn('仅恢复查询',"send('resume',"+k+")")

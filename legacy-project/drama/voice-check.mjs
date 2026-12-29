@@ -1,10 +1,12 @@
+import {tracks} from './enhance.mjs'
+import {spoken} from './narration.mjs'
 import {execFile} from 'node:child_process'
 import {promisify} from 'node:util'
 import {readFile,writeFile,rm} from 'node:fs/promises'
 import {setTimeout as wait} from 'node:timers/promises'
 import {createAliyunVoiceService,ALIYUN_VOICE_MODEL} from '../aliyun-voice.mjs'
 const exec=promisify(execFile)
-const ff=(...args)=>exec('ffmpeg',['-nostdin','-v','error','-threads','1','-protocol_whitelist','file,pipe',...args],{encoding:'buffer',timeout:90000,maxBuffer:2e6})
+const ff=(...args)=>exec('ffmpeg',['-nostdin','-v','error','-threads','1','-protocol_whitelist','file,pipe',...args],{encoding:'buffer',timeout:90000,maxBuffer:8e6})
 const median=a=>a.sort((x,y)=>x-y)[Math.floor(a.length/2)]
 // Coarse acoustic warning, not speaker identification. Discard quiet/unvoiced frames.
 export function profile(samples){
@@ -71,11 +73,14 @@ export function makeRepair(keys,file,probe,service,record){
      await inflight.get(key)
    }
    const voice=p.dramaVoices[ref.voice]
-   let wav
-   for(let i=0;i<6;i++){
-     try{wav=await service.synthesize({apiKey,model:ALIYUN_VOICE_MODEL,voice,text});break}
-     catch(e){if(!/音色正在准备/.test(e.message)||i===5)throw e;await wait(3000)}
+   const synth=async line=>{
+     for(let i=0;i<6;i++){
+       try{return await service.synthesize({apiKey,model:ALIYUN_VOICE_MODEL,voice,text:line})}
+       catch(e){if(!/音色正在准备/.test(e.message)||i===5)throw e;await wait(3000)}
+     }
    }
+   if(typeof text==='object')return muxNarration(file(v.id),file(target),v.seconds,text,synth,probe)
+   const wav=await synth(text)
    const tmp=file(target)+'.wav'
    try{
      await writeFile(tmp,wav,{flag:'wx',mode:0o600})
@@ -87,4 +92,53 @@ export function makeRepair(keys,file,probe,service,record){
      if(Math.abs(await probe(file(target))-v.seconds)>.12)throw Error('时长有偏差')
    }finally{await rm(tmp,{force:true})}
  }
+}
+
+// Replace only the requested windows. Trim in samples rather than using a
+// frame-level volume envelope, which can bleed the old voice across a cut.
+export async function muxNarration(source,target,duration,{windows,pure},synth,probe){
+ const tmp=[]
+ const rate=48000,at=t=>Math.round(t*rate)*4 // stereo signed 16-bit PCM
+ if(!(duration>0&&duration<=31)||!windows.length)throw Error('旁白时间异常')
+ const decode=async(path,filter,span)=>{
+   const {stdout}=await ff('-i',path,'-vn','-af',filter,'-t',String(span),'-ac','2','-ar',String(rate),'-f','s16le','pipe:1')
+   return stdout
+ }
+ // Build the complete audio track before muxing. A video stream copy can
+ // finish before FFmpeg's multi-input concat filter has drained its audio.
+ const pcm=Buffer.alloc(at(duration))
+ if(!pure){
+   const original=await decode(source,'anull',duration)
+   if(original.length<at(duration-.2))throw Error('人物原声时长不足')
+   original.copy(pcm)
+ }
+ let cursor=0
+ try{
+   for(const [i,w] of windows.entries()){
+     if(!(cursor<=w.start&&w.start<w.end&&w.end<=duration))throw Error('旁白时间异常')
+     const path=target+'.'+i+'.wav'
+     tmp.push(path)
+     const line=spoken(w.text).replace(/(\d)\s*[×xX*]\s*(?=\d)/g,'$1乘以')
+     await writeFile(path,await synth(line),{flag:'wx',mode:0o600})
+     const seconds=await probe(path),span=w.end-w.start
+     const pad=Math.min(.28,span*.08)
+     const speed=Math.max(.94,seconds/(span-pad))
+     if(!(seconds>0&&speed<=1.08))throw Error('旁白过长，无法自然读完')
+     const delay=Math.round(Math.min(.12,(span-seconds/speed)*.36)*1000)
+     const voice=await decode(path,'atempo='+speed,span+.2)
+     const start=at(w.start),end=at(w.end),offset=start+at(delay/1000)
+     if(!voice.length||offset+voice.length>end)throw Error('旁白过长，无法自然读完')
+     pcm.fill(0,start,end)
+     voice.copy(pcm,offset)
+     cursor=w.end
+   }
+   const raw=target+'.pcm'
+   tmp.push(raw)
+   await writeFile(raw,pcm,{flag:'wx',mode:0o600})
+   await ff('-i',source,'-f','s16le','-ar',String(rate),'-ac','2','-i',raw,'-map','0:v:0','-map','1:a:0','-c:v','copy','-c:a','aac','-b:a','192k',target)
+   const out=await tracks(target)
+   if(!out.audio||!Number.isFinite(+out.audio.duration)||Math.abs(out.duration-duration)>.12||
+      Math.abs(+out.audio.duration-out.duration)>.12||Math.abs(Number(out.audio.start_time||0)-Number(out.video.start_time||0))>.1)
+     throw Error('旁白音画时长异常')
+ }finally{await Promise.all(tmp.map(f=>rm(f,{force:true})))}
 }

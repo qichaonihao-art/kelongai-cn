@@ -594,7 +594,7 @@ for(const [provider,noFrame] of [['la',false],['h3',false],['h3',true]])test(noF
  const media=execFileSync('ffmpeg',['-v','error','-f','lavfi','-i','color=blue:s=480x854:d=4:r=24','-f','lavfi','-i','sine=f=360:d=4','-c:a','aac','-c:v','libx264','-threads','1','-f','mp4','-movflags','frag_keyframe+empty_moov','pipe:1'])
  const hd=execFileSync('ffmpeg',['-v','error','-f','lavfi','-i','color=blue:s=1080x1920:d=4:r=24','-c:v','libx264','-threads','1','-f','mp4','-movflags','frag_keyframe+empty_moov','pipe:1'])
  const lines=['三羊开泰摆台','放在书桌上']
- let checks=0,posts=0,judged=0,recognitions=0,framesChecked=0
+ let checks=0,posts=0,judged=0,recognitions=0,framesChecked=0,recovered=false
  const a=setup(t,{
    analyze:async()=>({duration:4,rows:['三羊开泰摆台','放在床头柜上'].map((text,i)=>({text,start:i*2,end:i*2+1.9,speakerId:1}))}),
    checkRoomFrame:async()=>({clean:++framesChecked>1&&!noFrame,reason:'花字遮挡'}),
@@ -610,7 +610,8 @@ for(const [provider,noFrame] of [['la',false],['h3',false],['h3',true]])test(noF
    checkFrames:async()=>{if(!checks++)throw Error('offline');return '商品边缘可能模糊'},
    captions:async id=>{
      if(posts>2){
-       if(noFrame)throw Error('HTTP 503')
+       if(noFrame&&!recovered)throw Error('HTTP 503')
+       if(noFrame)return [{text:lines[1],start:.1,end:3.8}]
        return [{text:'声音有差异',start:.1,end:3.8}]
      }
      if(!recognitions++){
@@ -668,10 +669,28 @@ for(const [provider,noFrame] of [['la',false],['h3',false],['h3',true]])test(noF
  assert.deepEqual(first.outputs.map(o=>o.versions),[[1,1]])
  const redo=await a.call('redo',{id:p.id,rev:first.rev,index:1,group:first.plan.groups[1]})
  assert.ok(redo.ok,JSON.stringify(redo))
+ // A redo with a different transcript or an ASR outage must not silently ship.
+ let held
+ for(let j=0;j<160;j++){
+   held=await a.state()
+   if(held.error)break
+   await a.tick();await new Promise(r=>setTimeout(r,20))
+ }
+ assert.match(held.error,/第 2 段语音待处理/)
+ assert.equal(held.outputs.length,1)
+ assert.ok(held.clips[1].reviewReason)
+ assert.deepEqual(await a.call('claim',{}),{})
+ assert.ok((await a.call('deliver',held)).error)
+ if(noFrame){
+   assert.ok((await a.call('select',{...held,index:1,version:1,accept:true})).error)
+   recovered=true
+   assert.ok((await a.call('inspect',{...held,index:1})).ok)
+ }else{
+   assert.ok((await a.call('select',{...held,index:1,version:1,accept:true})).ok)
+   assert.ok((await a.call('deliver',await a.state())).ok)
+ }
  const next=await wait('等待轻剪')
  assert.equal(posts,3)
- assert.equal(next.outputs.length,1)
- assert.ok(next.clips[1].reviewNote)
  assert.equal(next.clips[1].reviewReason,'')
  assert.ok((await a.call('select',{id:p.id,rev:next.rev,index:1,version:0})).error)
  a.restart()
@@ -1028,4 +1047,64 @@ test('视觉分析失败重启后复用已完成的分离和逐字稿',async t=>
  assert.equal((await a.state()).phase,'待审稿')
  assert.equal(separated,1)
  assert.equal(resumed,1)
+})
+test('纯旁白无需模型人声，混合段保留现场对白，历史重配不再提交视频且保留旧版',async t=>{
+ const {execFileSync}=await import('node:child_process')
+ const media=execFileSync('ffmpeg',['-v','error','-f','lavfi','-i','color=blue:s=240x420:d=4:r=12','-c:v','libx264','-threads','1','-f','mp4','-movflags','frag_keyframe+empty_moov','pipe:1'])
+ let posts=0,repairs=0,attempts=0
+ const a=setup(t,{
+   submit:async(p,g,r)=>{posts++;assert.equal(r.dubMode,'pure');assert.deepEqual(r.audio,[]);return 'remote'},
+   poll:async()=>({url:'video'}),download:async(url,path)=>writeFileSync(path,media),
+   repair:async(p,ref,v,id,track)=>{
+     assert.equal(ref.voice,'b'.repeat(32)+'.wav')
+     repairs++
+     assert.equal(track.windows[0].text,'新年快乐')
+     assert.equal(track.windows[0].start,track.pure?0:1)
+     writeFileSync(join(a.root,'drama-v1',id),media)
+   },
+   captions:async()=>{attempts++;return repairs===1?[{text:'新年快乐',start:.2,end:3}]:
+   [{text:'开场',start:.1,end:.9},{text:'新年快乐',start:1.1,end:2.85},{text:'结束',start:3.1,end:3.9}]}
+ })
+ await a.create('a','h3',{res:'1080p',auto:false})
+ a.restart(p=>{
+   const voice='b'.repeat(32)+'.wav'
+   Object.assign(p,{kind:'video',quality:true,speechFlow:true,uniformNarrator:true,dubMixed:true,voiceConsent:true,extract:true,
+     bindings:[{name:'旁白',mode:'source',voice,length:4}],samples:[{voice}],rows:[{text:'新年快乐'}]})
+   p.plan.groups=p.plan.groups.slice(0,1);p.clips=p.clips.slice(0,1)
+   const g=p.plan.groups[0]
+   Object.assign(g.shots[0],{speaker:'旁白',text:'新年快乐',lines:[0]})
+   p.clips[0].status='排队'
+   p.clips[0].ref={dubMode:'pure',audio:[],images:[],prompt:'无台词'}
+   p.phase='分段生成';p.autoCompose=true
+ })
+ for(let n=0;n<120;n++){
+   const s=await a.state()
+   if(s.phase==='等待轻剪'||s.error||s.clips[0].issue)break
+   await a.tick();await new Promise(r=>setTimeout(r,15))
+ }
+ const ready=await a.state()
+ assert.equal(ready.phase,'等待轻剪',ready.error||ready.clips[0].issue)
+ assert.equal(ready.clips[0].selected,1)
+ assert.equal(ready.clips[0].versions[1].dubbed,'pure')
+ assert.equal(attempts,1)
+ const job=await a.call('claim',{})
+ assert.equal(job.parts[0].rows[0].text,'新年快乐')
+ await a.call('finish',{id:ready.id,job:job.job,lease:job.lease,name:'test.mp4'})
+ a.restart(p=>{
+   const clip=p.clips[0],v=clip.versions[clip.selected]
+   v.group.shots=['开场','新年快乐','结束'].map((text,i)=>({seconds:i===1?2:1,speaker:i===1?'旁白':'甲',text}))
+   delete v.dubbed;delete v.dubRequired
+   v.rows=[{text:'开场',start:.1,end:.9},{text:'多余乱说',start:1.1,end:2.85},{text:'结束',start:3.1,end:3.9}]
+   p.plan.groups[0]=v.group
+ })
+ const current=await a.state()
+ assert.ok(current.clips[0].canDub)
+ assert.ok((await a.call('redub',current)).error)
+ assert.ok((await a.call('redub',{...current,confirmed:true})).ok)
+ const updated=await a.state()
+ assert.equal(updated.clips[0].versions[2]?.dubbed,'mixed',updated.error)
+ assert.equal(updated.outputs.length,1)
+ assert.equal(updated.phase,'分段生成')
+ assert.equal(posts,1);assert.equal(repairs,2)
+ assert.ok((await a.call('redub',{...updated,confirmed:true})).error)
 })
