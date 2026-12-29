@@ -2067,7 +2067,7 @@ function applyLipFix(i,j,button){
  action.dispatchEvent(new Event('input',{bubbles:true}))
  fitReview([action]);button.disabled=true;button.textContent='已改为出镜讲，请核对后保存'
 }
-function edit(i){const g=structuredClone(p.plan.groups[i]);if(g.at!=null)g.at=$('b'+i).valueAsNumber;if(p.rooms)g.room=p.rooms[Number(value('r'+i))].id;if(p.quality&&!p.rooms)g.scene=value('c'+i);g.start=$('o'+i).value;g.end=$('e'+i).value;g.shots.forEach((s,j)=>{s.action=value('a'+i+'-'+j);s.text=value('t'+i+'-'+j);s.speaker=value('s'+i+'-'+j);if(p.quality)s.offscreen=$('f'+i+'-'+j).checked});return g}
+function edit(i){const g=structuredClone(p.plan.groups[i]);const secEl=$('d'+i);if(secEl&&Number.isInteger(secEl.valueAsNumber)&&secEl.valueAsNumber!==g.seconds){const next=secEl.valueAsNumber,old=g.seconds||1;g.seconds=next;if(g.shots.length===1)g.shots[0].seconds=next;else{let left=next;g.shots.forEach((s,j)=>{if(j===g.shots.length-1)s.seconds=Math.round(left*10)/10;else{const cap=Math.max(0.5,left-0.5*(g.shots.length-1-j));s.seconds=Math.min(cap,Math.max(0.5,Math.round(s.seconds*next/old*10)/10));left-=s.seconds}})}}if(g.at!=null)g.at=$('b'+i).valueAsNumber;if(p.rooms)g.room=p.rooms[Number(value('r'+i))].id;if(p.quality&&!p.rooms)g.scene=value('c'+i);g.start=$('o'+i).value;g.end=$('e'+i).value;g.shots.forEach((s,j)=>{s.action=value('a'+i+'-'+j);s.text=value('t'+i+'-'+j);s.speaker=value('s'+i+'-'+j);if(p.quality)s.offscreen=$('f'+i+'-'+j).checked});return g}
 function missingPeople(){
  return roleNames().filter(name=>name!=='旁白'&&!p.actors.some(a=>a.name===name))
 }
@@ -2387,7 +2387,10 @@ function draw(poll=false){
  const x=p.clips[i],v=x.versions[x.selected],k='{index:'+i+'}'
  const pendingReview=needsReview(x)
  const statusStyle=pendingReview||/失败|暂停|核对|未知/.test(x.status)?'check':x.status==='已完成'?'done':''
- let s='<article><h3 class=segmentHead>第 '+(i+1)+' 段<span>'+g.seconds+' 秒</span><em class="'+statusStyle+'">'+(pendingReview?'待确认':esc(x.status))+'</em></h3><div class="grid shot"><label>开场画面'+reviewField('o'+i,'开场画面',g.start)+'</label><label>结束画面'+reviewField('e'+i,'结束画面',g.end)+'</label></div>'
+ const editableSec=!p.cleaned&&!['等待轻剪','合成中','已取消'].includes(p.phase)
+ const secMin=g.at!=null?2:4,secMax=g.at!=null?15:(p.plan.layout?.max??15)
+ const secControl=editableSec?'<input id=d'+i+' type=number min='+secMin+' max='+secMax+' step=1 value='+g.seconds+' aria-label="第'+(i+1)+'段时长（秒）" style="width:54px;display:inline-block;padding:2px 6px;margin:0 4px 0 8px;vertical-align:middle"> 秒':'<span>'+g.seconds+' 秒</span>'
+ let s='<article><h3 class=segmentHead>第 '+(i+1)+' 段'+secControl+'<em class="'+statusStyle+'">'+(pendingReview?'待确认':esc(x.status))+'</em></h3><div class="grid shot"><label>开场画面'+reviewField('o'+i,'开场画面',g.start)+'</label><label>结束画面'+reviewField('e'+i,'结束画面',g.end)+'</label></div>'
  if(p.rooms)s+='<label>对应场景<select onchange="syncRoomParts()" id=r'+i+'>'+p.rooms.map((r,k)=>'<option value="'+k+'" '+(r.id===g.room?'selected':'')+'>'+esc(r.name)+'</option>').join('')+'</select></label>'
  if(p.quality&&!p.rooms)s+='<label>拍摄环境<select id=c'+i+'>'+Object.entries({main:'主场景',bed:'卧室床头柜',desk:'书房书桌',entry:'入户玄关',detail:'商品特写',other:'其他独立环境'}).map(([key,title])=>'<option value="'+key+'" '+(g.scene===key?'selected':'')+'>'+title+'</option>').join('')+'</select></label>'
  if(g.at!=null)s+='<label>辅助画面 · 覆盖 '+g.at+'–'+(g.at+g.seconds)+' 秒，无独立台词。开始时间（秒）<input id=b'+i+' type=number step=0.1 min=0 max="'+(p.plan.duration-g.seconds)+'" value="'+g.at+'"></label>'
