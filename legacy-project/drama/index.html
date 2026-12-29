@@ -535,7 +535,7 @@ dialog :is(.row>*,.charge>*,.flowEntry>*,.jobRow>*,#historyList>div,#jobStats>di
 <div class=dialogTop><label for=facts>商品实情</label><button type=button id=factsHistory>文字历史</button></div><textarea id=facts rows=3 required placeholder="尺寸、材质、用途、图案和不能改动的细节"></textarea>
 <label for=tip>额外调整 <small>选填</small></label><textarea id=tip rows=3 placeholder="保留立意、人物关系和节奏，只调整商品及相关动作"></textarea></section>
 <section><h3><b>03</b>场景与画面</h3>
-<div id=roomControls><label for=roomMode>场景来源</label><select id=roomMode onchange="sceneOptions()"><option value=frame>原片直接截图（默认）</option><option value=auto>参考原片重绘空景 · Nano 3</option><option value=manual>手动指定场景</option><option value=free>自由生成场景</option></select><label id=cleanOption><input type=checkbox id=cleanFrames checked> 无干净截图时自动局部修复（Nano 3 约 ¥0.18/张，每处最多 2 张，全项目最多 5 张）</label><p id=roomNote></p></div>
+<div id=roomControls><label for=roomMode>场景来源</label><select id=roomMode onchange="sceneOptions()"><option value=auto selected>参考原片重绘空景 · Nano 3（推荐，防旧商品串形）</option><option value=frame>原片直接截图（含旧商品易串形）</option><option value=manual>手动指定场景</option><option value=free>自由生成场景</option></select><label id=cleanOption><input type=checkbox id=cleanFrames checked> 无干净截图时自动局部修复（Nano 3 约 ¥0.18/张，每处最多 2 张，全项目最多 5 张）</label><p id=roomNote></p></div>
 <div id=sceneField><label for=scene>主场景 <small>选填</small></label><input id=scene type=file accept=".jpg,.jpeg,.png,.webp"></div>
 <div id=referenceStyle>
 <label for=effectMode>原片装饰效果</label>
@@ -567,9 +567,9 @@ dialog :is(.row>*,.charge>*,.flowEntry>*,.jobRow>*,#historyList>div,#jobStats>di
 <label><input type=checkbox id=sub checked>按实说内容生成字幕，自动校正常见错字，存疑时提醒试听</label>
 </section>
 <section><h3><b>06</b>制作与交付</h3>
-<details><summary>高级检查 · 可选，另计费</summary><label><input type=checkbox id=visualCheck onchange="updateMode()">生成后抽检画面 <small>H3 加查首帧闪图和顶部字幕。每段抽取 6 帧，检查商品局部消失、失焦、遮挡和字幕残留，提示可疑时间和部位，另计视觉模型费用</small></label>
-<small id=visualNote>抽查首、中、尾画面和商品图，提示界面残留、商品或场景异常。不会自动重做。</small>
-<label id=directorOption><input type=checkbox id=director>交付前对照原片检查全片 <small>按段对比人物、商品、字幕残留及镜头衔接，另计视觉核对费。需开启画面抽检。</small></label>
+<details><summary>高级检查 · 默认已开启（另计费）</summary><label><input type=checkbox id=visualCheck checked onchange="updateMode()">生成后抽检画面 <small>H3 加查首帧闪图和顶部字幕。每段抽取 6 帧，检查商品材质/外观变形、局部消失、失焦、遮挡和字幕残留，提示可疑时间和部位，另计视觉模型费用</small></label>
+<small id=visualNote>抽查首、中、尾画面和商品图，发现旧商品串形、材质不符、乱码花字或人物分身时触发方案 B 拦截/自动重做。</small>
+<label id=directorOption><input type=checkbox id=director checked>交付前对照原片检查全片 <small>按段对比人物、商品材质与外观、字幕残留及镜头衔接，另计视觉核对费。需开启画面抽检。</small></label>
 <small>素材齐全后自动交给轻剪。画面、音色和台词差异只作提醒，可看完成片再单独重做。</small></details>
 <label><input type=checkbox id=auto onchange="toggle()">跳过文案确认，检查通过后直接生成（会产生视频费用）</label>
 <div id=budget hidden><small id=estimate></small><label for=limit>全自动上限（含辅助画面，额外最多30%）</label><input type=number id=limit min=4 max=360 value=120></div>
