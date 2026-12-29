@@ -346,6 +346,13 @@ export function createDrama(c){
      }
      p.cleaned=now;changed=true
    }
+   const cacheEntries=Object.entries(db.cache||{})
+   if(cacheEntries.length>30||cacheEntries.some(([,v])=>v?.cachedAt&&now-v.cachedAt>=14*86400000)){
+     const kept=cacheEntries.filter(([,v])=>!v?.cachedAt||now-v.cachedAt<14*86400000)
+       .sort((a,b)=>(b[1]?.cachedAt||0)-(a[1]?.cachedAt||0)).slice(0,30)
+     const keepKeys=new Set(kept.map(([k])=>k))
+     for(const [k] of cacheEntries)if(!keepKeys.has(k)){delete db.cache[k];changed=true}
+   }
    if(changed)save()
  }
  function expirePreviews(){
@@ -399,13 +406,15 @@ export function createDrama(c){
      return hash
    }finally{reviewing.delete(p.id)}
  }
- function queue(p,work){
+ function queue(p,work,{heavy=false}={}){
    check(!pending.has(p.id),'任务处理中')
    p.error='';pending.add(p.id);save()
-   analysis=analysis.then(()=>meter.run(p,work)).then(()=>{
+   const runWork=()=>meter.run(p,work).then(()=>{
      if(p.rooms&&p.plan?.warnings&&!p.roomReview&&p.plan.groups.every(g=>p.rooms.some(r=>r.id===g.room&&(r.skip||r.image&&r.audited===r.image))))
        p.plan.warnings=p.plan.warnings.filter(s=>!s.startsWith('请核对场景库'))
    }).catch(e=>{flow.record(p,stepFor(p,stages.get(p.id)),'异常',{},e);p.error=msg(e);if(p.phase==='分析中')p.phase='分析中断'}).finally(()=>{pending.delete(p.id);stages.delete(p.id);save()}).catch(e=>console.warn('剧情计划存储失败',msg(e)))
+   if(heavy)analysis=analysis.then(runWork)
+   else void runWork()
  }
  function installDraft(p,plan){
    if(p.clips&&p.clips.length!==plan.groups.length){
@@ -514,7 +523,7 @@ export function createDrama(c){
          delete db.cache[key]
          for(const sample of a.samples||[])db.files[sample.voice]={owner:p.owner,sample:true}
          if(a.music)db.files[a.music]={owner:p.owner}
-         db.cache[k]=a;save()
+         db.cache[k]={...a,cachedAt:Date.now()};save()
        }
        if(p.bgm==='source'&&db.cache[k].music&&!db.cache[k].musicProfile&&ops.estimateMusic){
          const profile=await ops.estimateMusic(p.source,db.cache[k].music)
@@ -657,7 +666,7 @@ export function createDrama(c){
        }
        enqueue(p,p.clips.map((_,i)=>i))
      }
-   })
+   },{heavy:true})
  }
  const uncertain=p=>p.clips?.some(x=>['结果未知','查询暂停'].includes(x.status))
  const blocked=p=>uncertain(p)||p.clips?.some(stoppedHD)||p.clips?.some(x=>x.status==='待核对')
@@ -970,12 +979,13 @@ export function createDrama(c){
  // LA orders run remotely. Polling, downloads and local processing retain two workers.
  const laSubmitting=new Set()
  const laLimit=5
+ const holdsSlot=x=>['提交中','生成中'].includes(x.status)||(['查询暂停','结果未知'].includes(x.status)&&(x.retryAt>0||!x.stuckAt||Date.now()-x.stuckAt<1800000))
  function fillLA(){
    if(c.busy?.())return
    const projects=db.projects.filter(p=>isYoukou(p)&&p.clips)
    let slots=laLimit
    for(const p of projects)for(const x of p.clips){
-     if(['提交中','生成中','查询暂停','结果未知'].includes(x.status))slots--
+     if(holdsSlot(x))slots--
    }
    for(const p of projects){
      if(slots<=0)break
@@ -1120,6 +1130,7 @@ export function createDrama(c){
      }
      if(clip.status==='提交中'&&(e.beforeSend||e.rejected)){clip.status='失败';return}
      clip.status=clip.status==='提交中'?'结果未知':clip.status==='核对中'?'待核对':'查询暂停'
+     if(['结果未知','查询暂停'].includes(clip.status))clip.stuckAt=Date.now()
      if(clip.status==='查询暂停'&&clip.task){
        clip.retries=(clip.retries||0)+1
        clip.retryAt=clip.retries<=3?Date.now()+15000*2**(clip.retries-1):0
@@ -1189,7 +1200,7 @@ export function createDrama(c){
        x.lookupAt=Date.now()+60000
        if(recover(p,x)){updated=true;free--}
      }
-     if(['提交中','生成中','查询暂停','结果未知'].includes(x.status))used.set(p.provider,(used.get(p.provider)||0)+1)
+     if(holdsSlot(x))used.set(p.provider,(used.get(p.provider)||0)+1)
    }
    if(updated)save()
    const queries=all.filter(({x})=>x.status==='生成中'||(runningHD(x)&&(!x.retryAt||Date.now()>=x.retryAt))||(x.status==='查询暂停'&&x.task&&x.retryAt&&Date.now()>=x.retryAt))
@@ -1869,7 +1880,7 @@ export function createDrama(c){
       x.status=v.rows?'已完成':'待核对';p.phase='分段生成';p.error='';compareCast(p)
     }else if(op==='recheckDirector'&&p.director&&p.phase==='分段生成'&&p.clips.every(c=>c.status==='已完成')){
       p.auto=false
-      await finishReview(p)
+      void finishReview(p)
     }else if(op==='deliver'&&!['合成中','等待轻剪','已交付'].includes(p.phase)&&p.clips.every(x=>x.status==='已完成'))deliver(p)
     else throw Error('当前状态不允许此操作')
     p.timing??={steps:[],partial:true}
