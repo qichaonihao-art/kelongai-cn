@@ -309,3 +309,42 @@ test('旁白存疑默认保留原分工，确认同人时建议本人续讲，�
  nodes.detail.oninput({target:{id:'copyNarrator'}})
  assert.equal(nodes.advancedReview.dataset.modified,undefined)
 })
+
+test('整片收费确认只响应当前明确提交，取消、Esc 和重复打开不沿用上次批准',async()=>{
+ let onClose
+ const dialog={open:false,returnValue:'submit',showModal(){this.open=true},
+   addEventListener(name,fn,options){assert.equal(name,'close');assert.equal(options.once,true);onClose=fn}}
+ const body={items:[],replaceChildren(){this.items=[]},append(...nodes){this.items.push(...nodes)}}
+ const ctx={$:id=>({productionDialog:dialog,productionSummary:body})[id],document:{createElement:()=>({})}}
+ vm.runInNewContext(section('async function confirmProduction','function draw(poll'),ctx)
+ const sections=[['生成费','¥1.89'],['本次素材','<img src=x>']]
+ const initial=ctx.confirmProduction(sections)
+ assert.equal(dialog.returnValue,'')
+ assert.equal(body.items[3].textContent,'<img src=x>')
+ assert.equal(await ctx.confirmProduction(sections),false)
+ dialog.returnValue='submit';dialog.open=false;onClose()
+ assert.equal(await initial,true)
+ const cancelled=ctx.confirmProduction(sections)
+ assert.equal(dialog.returnValue,'')
+ dialog.open=false;onClose()
+ assert.equal(await cancelled,false)
+})
+test('长任务默认仅列最近四步，展开后自动刷新不收起，切换项目重置',()=>{
+ const fields={},get=id=>fields[id]??={dataset:{},querySelector:()=>null,replaceChildren(){}}
+ const ctx={$:get,performance:{now:()=>100},document:{querySelectorAll:()=>[]},esc:String,setInterval:()=>{}}
+ vm.runInNewContext(section('const received=', 'const costLabels='),ctx)
+ const steps=Array.from({length:9},(_,i)=>({start:1000*i,end:i===8?null:1000*(i+1),label:'环节'+i}))
+ const item={id:'a',created:0,serverNow:10000,phase:'分析中',timing:{steps}}
+ const trail=get('journey')
+ ctx.journey(item)
+ assert.doesNotMatch(trail.innerHTML,/环节4/)
+ assert.match(trail.innerHTML,/环节5/)
+ assert.match(trail.innerHTML,/环节8/)
+ ctx.toggleTrail()
+ ctx.journey({...item,serverNow:12000})
+ assert.match(trail.innerHTML,/环节0/)
+ assert.match(trail.innerHTML,/收起记录/)
+ ctx.journey({...item,id:'b'})
+ assert.doesNotMatch(trail.innerHTML,/环节0/)
+ assert.match(trail.innerHTML,/全部 9 步/)
+})

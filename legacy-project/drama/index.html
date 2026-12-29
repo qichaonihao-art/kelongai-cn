@@ -264,15 +264,250 @@ dialog.ledger{width:min(96vw,1040px);max-height:88dvh;padding:clamp(14px,3vw,28p
 #flowBody .attention{color:#a54511}
 #flowStatus{min-height:24px;margin-top:8px}
 @media(max-width:680px){.flowCards{grid-template-columns:1fr 1fr}.flowColumns{grid-template-columns:1fr}.flowEntry{flex-wrap:wrap}}
+/* Shared visual rhythm across creation, review and delivery */
+body{
+ --line:#cedfee;--rule:#e1ebf5;--muted:#516981;--ink:#112f50;--accent:#145cb8;
+ --primary:linear-gradient(115deg,#1357c3,#1477d6);
+ --surface:0 8px 24px -14px #194e802c,0 2px 4px #23518204;
+ color:var(--ink);background:radial-gradient(ellipse 78% 420px at 86% 0,#d5f1ff,transparent),linear-gradient(#e6f1ff,#f2f7fc 660px);
+ font-size:15px;line-height:1.65;
+}
+body:has(dialog[open]){overflow:hidden}
+main,nav{max-width:1280px}
+header{background:#f9fcfff2;border-color:#d5e5f4;box-shadow:none}
+nav{padding-block:10px;min-height:60px}
+nav button,.headline button{padding:8px 13px;font-size:14px}
+nav>button{background:none;border-color:transparent;box-shadow:none;padding-left:0}
+#device{font-size:13px;font-weight:500}
+.headline{gap:14px;margin:26px 0 22px}
+h1{display:flex;align-items:center;gap:12px;font-size:26px;letter-spacing:.015em}
+.headline small{border-left:1px solid #abc4df;padding-left:12px;font-size:15px;font-weight:500;line-height:1.2}
+.headline .row{min-width:0;gap:8px}
+.headline button{white-space:nowrap}
+#projects{flex:1 1 auto;width:clamp(205px,24vw,320px);min-height:39px;font-size:14px;padding-block:7px;text-overflow:ellipsis}
+button{font-size:14px;line-height:1.55;color:#1b548f;padding:9px 14px;border-radius:10px;box-shadow:0 1px 2px #16477c08}
+button:hover{background-color:#f1f8ff;transform:none;box-shadow:0 2px 7px #145ca412}
+button:active{transform:translateY(1px)}
+button.blue{box-shadow:0 3px 8px #135bb627}
+button.blue:hover{filter:brightness(1.065)}
+:where(button,summary,label,h3,article,section,.row>*,.actions>*,.strategy){overflow-wrap:anywhere}
+input:not([type=file]),select,textarea{font-size:15px;line-height:1.65}
+textarea{padding:11px 13px}
+select{min-height:43px;text-overflow:ellipsis}
+label{font-size:15px;margin:16px 0 7px}
+small,p,pre{line-height:1.7}
+section,#journey,#gallery:not([hidden]),.actions{background:#fff;border:1px solid #dce9f5;box-shadow:var(--surface);border-radius:18px}
+section:before{display:none}
+h3{font-size:19px;line-height:1.5}
+.formStack{display:grid;grid-template-columns:minmax(0,1fr);gap:20px}
+#newForm h3{font-size:18px;gap:11px;margin-bottom:16px;padding-bottom:14px}
+#newForm h3 b{color:#115db6;border:0;background:#e7f3ff;padding:6px 9px;border-radius:9px;font-size:13px}
+#newForm h3+label,#newForm h3+div>label:first-child,#newForm label[for=library],#roomControls,#newForm label[for=provider]{margin-top:0;border:0;padding-top:0}
+#newForm small:not([hidden]):not(:empty):not(#linkState){color:var(--muted)}
+#newForm :is(#lookHint,#roomNote,#resolutionHint,#reuseNote,#musicSettings small,#referenceStyle small):not(:empty){display:block;font-size:14px;margin:6px 0 0}
+#newForm label:has(>input[type=checkbox]){display:grid;grid-template-columns:17px minmax(0,1fr);align-items:start;gap:4px 10px;line-height:1.65}
+#newForm label:has(>input[type=checkbox])>small{grid-column:2;margin:0;font-size:14px}
+#smartBox label+small,#directorOption+small{display:block;margin:4px 0 0 27px}
+#newForm #consentBox{background:#edf6ff;border:1px solid #cae2fc;padding:11px 13px;border-radius:11px;color:#134d8c;font-weight:600}
+#consentBox+p{margin-left:0}
+#linkBox{border-color:#daebfa;background:#f3f9ff}
+#sourceHistory{margin-left:4px}
+#videoSources label[for=src]{margin-top:4px}
+#newForm .dialogTop{margin:14px 0 7px}
+#newForm .dialogTop label{margin:0}
+#newForm .viewGrid{gap:10px}
+.viewBox{border-color:#a7c6e6;color:#215b9a;background:#f6faff;font-size:14px}
+.viewCard label[for=photo] small{color:#994414!important}
+.viewCard button{padding:5px 4px;font-size:13px}
+#newForm .viewCard label small{font-size:12px;margin-left:2px}
+#mode,#reviewHint{padding:12px 15px;border-radius:11px;color:#235580;background:#eff7ff;line-height:1.7}
+#start,#copyDesk>button.blue{font-size:16px;padding:12px 22px;min-height:48px}
+#start{margin-top:8px}
+#notice{top:61px}
+#msg:not(:empty){max-height:24dvh;overflow:auto}
+
+#msg:not(:empty),#reviewPanel:not([hidden]),.warn:not(:empty){border:1px solid #f3d9b6;background:#fff8ed;border-radius:12px;padding:12px 15px;font-size:15px;line-height:1.75;color:#854212;box-shadow:none;overflow-wrap:anywhere}
+#activity:not([hidden]){position:relative;isolation:isolate;overflow:hidden;padding:17px 22px;gap:18px;box-shadow:0 7px 18px -10px #0c459c55}
+#activity:before{content:'';position:absolute;inset:0;z-index:-1;pointer-events:none;background:radial-gradient(ellipse 36% 160% at 65% 0,#ffffff18,transparent)}
+#activity.running:after{content:'';position:absolute;inset:auto 0 0;height:3px;background:linear-gradient(90deg,transparent,#8afaff,transparent);width:34%;animation:glide 3.2s ease-in-out infinite;pointer-events:none}
+@keyframes glide{from{transform:translateX(-110%)}to{transform:translateX(310%)}}
+#activity:not(.running) i{width:12px;height:12px;border:0;box-shadow:0 0 0 5px #fff2}
+.taskLabel strong{font-size:18px;line-height:1.45}
+.taskLabel span{font-size:14px;margin-top:3px;white-space:normal;line-height:1.5}
+#totalTime,#costValue{font-size:20px;line-height:1.4;letter-spacing:.015em}
+#costButton:not([hidden]){border-radius:11px;gap:0;padding:5px 14px}
+.taskCount{min-width:0}
+.taskCount progress{margin-top:6px;border:0;overflow:hidden;border-radius:6px;background:#ffffff40}
+.taskCount progress::-webkit-progress-bar{background:#ffffff20}
+.taskCount progress::-webkit-progress-value{background:#82f2dd;border-radius:6px}
+#journey{padding:15px 18px}
+.trailHead{font-size:13px;color:var(--muted);gap:8px 14px}
+.trailHead span:last-of-type{margin-left:auto}
+.trailHead button{font-size:13px;padding:5px 10px}
+#journey ol{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-top:12px}
+#journey li{min-width:0;padding:10px 12px;overflow-wrap:anywhere;line-height:1.55}
+#journey li.ok{color:#244b60;background:#f3f8fb}
+#journey li.ok b{color:#09735e}
+#journey li.now{background:#135fbf}
+#journey li small{margin-top:4px;font-size:13px}
+#journey li.ok small{color:#4b647a}
+.stageCounts{margin-top:12px;color:#365878;line-height:1.8}
+#gallery:not([hidden]){padding:14px;scroll-snap-type:x proximity}
+#gallery>div{scroll-snap-align:start}
+.mediaTile{background:#f4f9fd;border-color:#deebf7}
+.mediaTile :is(img,video){background:#eaf2fa}
+#gallery .mediaTile :is(img,video){height:110px}
+#detail .castNote{font-size:15px;color:#38546b;line-height:1.85}
+#detail .strategy,.roomCard,#voiceReview,details{background:#f6faff;border-color:#dae8f5;color:#21456c}
+summary{line-height:1.65;font-size:15px}
+details[open]>summary{margin-bottom:12px}
+#detail details p,#factsList p{font-size:15px;line-height:1.8}
+#copyDesk{background:#f5faff;border:1px solid #d7e7f7;padding:clamp(16px,2.2vw,28px);margin:18px 0;border-radius:16px}
+#copyDesk h3,#copyDesk .copyMeta{display:inline-block;margin:0 12px 0 0}
+#copyDesk .copyLine{grid-template-columns:minmax(110px,16%) minmax(0,1fr);border-top:1px solid #dce9f5;padding:14px 0;margin:0;gap:12px}
+#copyDesk .copyLine b{font-size:15px;padding-top:9px}
+#copyDesk .copyLine b small{display:block;font-size:13px;font-weight:400;margin:3px 0 0}
+#copyDesk .copyLine textarea{margin-top:0;font-size:17px;font-weight:400;line-height:1.85;color:#102d4b}
+#copyDesk>button.blue{margin-top:14px;margin-right:10px}
+#copyDesk .strategy small{display:block;margin-top:6px}
+#detail article{border:1px solid #d5e4f2;background:#fbfdff;border-radius:16px;padding:20px;margin:16px 0}
+#detail .segmentHead{gap:10px;font-size:18px}
+#detail .shot textarea{font-weight:400;line-height:1.8}
+#detail .shot textarea.action{font-size:15px}
+#detail .shot textarea.dialogue{font-size:17px}
+#detail .shot>.spoken{padding-top:36px}
+#detail .shot.mismatch{outline-width:1px;outline-offset:5px}
+#detail article>.warn:not(:empty){margin-block:10px}
+#detail .actions{gap:8px;padding:14px;border-radius:13px}
+#detail .actions small{flex-basis:100%}
+#detail .resolved{color:#24577a;background:#ecf6ff;border-radius:10px;padding:10px 12px;font-size:14px}
+#detail .finalCaption{background:#edf8ff;border-color:#c3e1f7}
+#detail .finalCaption p{font-size:17px}
+/* Dialogs share a title bar and a single scrolling surface. */
+dialog[open]{--pad:clamp(18px,2.4vw,28px);max-width:calc(100vw - 28px);max-height:90dvh;overscroll-behavior:contain;overflow:auto;scroll-padding-top:78px;box-shadow:0 20px 80px #082f6433,0 4px 12px #183e7012;border:1px solid #e2eff9;border-radius:21px;color:var(--ink)}
+dialog[open]:is(dialog.ledger,#pair,#replaceRoom,#grabDialog,#viewer,#factsDialog,#historyDialog,#proof){padding:0 var(--pad) var(--pad);background:#fff}
+dialog::backdrop{background:#10294e59;backdrop-filter:blur(6px)}
+dialog .dialogTop{position:sticky;top:0;z-index:2;background:linear-gradient(100deg,#f0f7ff,#f8fcff);min-height:65px;padding:14px var(--pad);margin:0 calc(-1 * var(--pad)) 18px;border-bottom:1px solid #ddeaf6}
+dialog .dialogTop h3{font-size:19px;line-height:1.45;max-height:18dvh;overflow:auto}
+dialog .dialogTop button{font-size:14px;padding:6px 13px}
+dialog .row{gap:9px;margin-top:12px}
+dialog :is(.row>*,.charge>*,.flowEntry>*,.jobRow>*,#historyList>div,#jobStats>div){min-width:0;overflow-wrap:anywhere}
+#viewer{width:min(94vw,960px)}
+#viewer #stageMedia{background:#101f35;border-radius:14px;padding:12px}
+#stageMedia :is(img,video){object-fit:contain;vertical-align:middle;max-height:65dvh}
+#historyDialog{width:min(94vw,960px)}
+#historyList>div{padding:10px;border-radius:14px;border:1px solid #dfebf6;background:#f8fbff}
+#historyList .mediaTile{padding:0 0 6px;gap:6px;border:0;box-shadow:none;background:transparent}
+#historyList small{font-size:13px;line-height:1.55}
+#historyList .blue{font-size:14px}
+#count{margin-right:auto}
+#factsList article{background:#f6faff;border-color:#dfebf6}
+#fixBody p,#proofLines p{line-height:1.8;overflow-wrap:anywhere}
+#proofLines textarea{font-size:16px}
+#proofForm>.blue,#fixApply{margin-top:16px}
+#frameCanvas{border-radius:12px}
+#frameChoices:empty{display:none}
+#jobStats div,.flowCards div{background:#eff7ff;border:1px solid #deedfb;padding:14px;border-radius:13px;line-height:1.6;color:#42617f}
+#jobStats strong,.flowCards b{font-size:clamp(17px,1.8vw,22px);line-height:1.4;color:#103f78;overflow-wrap:anywhere}
+#flowDialog .row{justify-content:flex-start}
+#flowScope{margin-right:auto;flex:0 1 180px}
+.flowEntry span:last-child{max-width:60%}
+#flowBody section{box-shadow:none}
+.jobHead,.jobRow{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr) minmax(0,1fr) minmax(0,1fr) minmax(162px,1.4fr);align-items:center;gap:14px;padding:14px 10px}
+.jobHead{background:#f1f7fd;border-radius:10px;margin-top:16px;font-size:13px;color:#405d7b;padding-block:9px}
+.jobHead span:nth-child(4){text-align:center}
+.jobRow:hover{background:#f7fbff}
+.jobRow [data-act=bill]{background:#eef7ff;border-color:transparent}
+.jobRow strong{font-size:15px}
+.jobRow>div:last-child{display:flex;gap:6px;flex-wrap:wrap}
+.charge{font-size:15px}
+.charge:first-child{background:#ebf5ff;border:0;border-radius:14px;padding:14px 16px;margin:12px 0 6px}
+#billName{overflow-wrap:anywhere}
+@media(max-width:1060px){
+ .headline .row{width:100%}
+ #projects{max-width:none;flex:1;width:0}
+ #journey ol{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:800px){
+ .jobHead{display:none}
+ #jobStats,.jobRow{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #jobStats div:last-child{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between}
+ #jobRows{margin-top:14px}
+ .jobRow{border:1px solid var(--rule);margin-bottom:12px;border-radius:13px;padding:14px;gap:10px}
+ .jobRow>div:nth-child(2){text-align:right}
+ .jobRow>div:last-child button{flex:1}
+ #activity:not([hidden]){gap:10px;padding:14px 16px}
+ #activity .taskLabel{flex:1 1 55%}
+ #elapsedBox{margin-left:auto}
+ #flowScope{min-width:115px}
+}
+@media(max-width:790px){
+ .formStack{gap:15px}
+ #detail .shot>.spoken{padding-top:0}
+ #detail article{padding:14px}
+ #detail .shot textarea.action{min-height:calc(2lh + 22px)}
+ #notice{position:static}
+ .trailHead span:last-of-type{display:none}
+ .trailHead button{margin-left:auto}
+ #newForm .viewGrid{grid-template-columns:repeat(4,minmax(0,1fr))}
+ .headline{margin:18px 0}
+}
+@media(max-width:620px){
+ .headline .row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+ #projects{grid-column:1/-1;grid-row:1;width:100%}
+ .headline button{padding-inline:4px}
+ h1{font-size:23px;gap:9px}
+ h1 svg{width:32px;height:32px}
+ #newForm .viewGrid,#historyList{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #activity:not([hidden]){display:grid;grid-template-columns:auto 1fr auto;gap:10px}
+ #activity i{display:none}
+ #activity .taskLabel{grid-column:1/-1}
+ #elapsedBox{text-align:left;margin:0}
+ #totalTime,#costValue{font-size:17px}
+ #costButton:not([hidden]){justify-self:start;padding:3px 9px}
+ .taskCount progress{width:100%}
+ .taskCount{min-width:64px}
+ #journey{padding:13px}
+ .trailHead span:first-of-type{order:3;flex-basis:100%}
+ #journey ol{grid-template-columns:minmax(0,1fr);gap:6px}
+ #journey li{padding:8px 10px}
+ #journey li small{font-size:12px;margin-top:1px}
+ #copyDesk .copyLine{grid-template-columns:minmax(0,1fr);gap:7px}
+ #copyDesk .copyLine b{display:flex;flex-wrap:wrap;align-items:baseline;gap:10px;padding-top:0}
+ #copyDesk>button.blue{width:100%;margin-inline:0;padding-inline:10px}
+ #detail article{margin-inline:0;padding:12px}
+ #detail .actions button{flex:auto}
+ #detail .finalCaption small{display:block;margin:4px 0}
+ #voiceReview .row{align-items:start;flex-direction:column}
+ #voiceReview .row>*{max-width:100%}
+ dialog[open]{--pad:15px;max-width:calc(100vw - 18px);border-radius:16px}
+ dialog .dialogTop{min-height:56px;margin-bottom:14px;padding-block:11px}
+ dialog .dialogTop h3{font-size:17px}
+ #flowScope{flex-basis:100%}
+ #flowDialog .row button{flex:auto;font-size:13px;padding-inline:6px}
+ #historyList{gap:8px}
+ #historyList>div{padding:7px}
+ #historyList .mediaTile img{height:112px}
+ #count{flex-basis:100%}
+ input:not([type=file]),select,textarea,#detail .shot textarea.action{font-size:16px}
+}
+@media(max-height:560px){dialog .dialogTop{position:static}#notice{position:static}}
+@media(prefers-reduced-motion:reduce){#activity.running:after{display:none}button:active{transform:none}}
+#productionDialog[open]{width:min(94vw,660px);padding:0 var(--pad) var(--pad);background:#fff}
+#productionSummary h4{margin:16px 0 6px;font-size:15px}
+#productionSummary p{white-space:pre-wrap;margin:0;line-height:1.8;color:#324d68}
+#productionSummary p:first-of-type{background:#edf6ff;border-radius:12px;color:#124f94;padding:12px 16px;font-size:16px}
+#productionSummary p:last-child{color:#754015}
+#productionDialog .row{border-top:1px solid var(--rule);padding-top:16px;margin-top:18px}
 </style>
-<header><nav><button onclick="location.href='/'">‹　返回平台</button><div class=row><small id=device></small><button onclick="bind()">绑定轻剪</button></div></nav></header>
-<main><div class=headline><h1>剧情剪辑 <small>（视频转移）</small></h1><div class=row><button onclick="openFlow()">流程监控</button><button onclick="openJobs()">历史任务</button><select id=projects aria-label="切换项目" onchange="switchProject()"><option value="">＋ 新建项目</option></select><button onclick="manualRefresh()">刷新进度</button></div></div>
+<header><nav><button onclick="location.href='/'">‹ 返回平台</button><div class=row><small id=device></small><button onclick="bind()">绑定轻剪</button></div></nav></header>
+<main><div class=headline><h1><svg aria-hidden="true" width="38" height="38" viewBox="0 0 40 40" fill="none"><rect width="40" height="40" rx="12" fill="url(#ice)"/><path d="M9 17h22v10a3 3 0 0 1-3 3H12a3 3 0 0 1-3-3V17ZM9 13l20-4" stroke="white" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/><path d="M18 20v7l6-3.5Z" fill="white"/><defs><linearGradient id="ice" x1="0" y1="40" x2="40" y2="0" gradientUnits="userSpaceOnUse"><stop stop-color="#124CB4"/><stop offset="1" stop-color="#21A3EB"/></linearGradient></defs></svg>剧情剪辑 <small>视频转移</small></h1><div class=row><button onclick="openFlow()">流程监控</button><button onclick="openJobs()">历史任务</button><select id=projects aria-label="切换项目" onchange="switchProject()"><option value="">＋ 新建项目</option></select><button onclick="manualRefresh()">刷新进度</button></div></div>
 <div id=notice><div id=activity role=status hidden><i></i><div class=taskLabel><strong id=activityTitle></strong><span id=activityText></span></div><div id=elapsedBox hidden aria-live=off><span id=timeLabel></span><time id=totalTime></time></div><button id=costButton hidden onclick="showBill(costProject)"><span id=costLabel></span><strong id=costValue></strong></button><div class=taskCount><b id=meterCount></b><progress hidden id=meter></progress></div></div><div id=msg role=alert></div><div id=reviewPanel hidden aria-live=polite></div></div>
 <div id=connection class=warn role=status hidden><span id=connectionText></span> <a id=loginLink href="/" target="_blank" rel="noopener" hidden>打开平台登录</a></div>
-<div id=journey hidden></div>
+<div id=journey hidden aria-label="任务进度"></div>
 <div id=gallery hidden aria-label="当前项目参考素材"></div>
-<form id=newForm><div class=grid>
-<section><h3><b>01</b>参考与商品</h3>
+<form id=newForm><div class=grid><div class=formStack>
+<section><h3><b>01</b>创意与原片</h3>
 <label for=kind>创意来源</label><select id=kind onchange="toggle()"><option value=video>参考视频</option><option value=text>逐字稿 · 每句一行</option><option value=idea>原创想法</option></select>
 <div id=videoSources>
 <div id=linkBox><label for=shareText>分享链接</label>
@@ -280,7 +515,9 @@ dialog.ledger{width:min(96vw,1040px);max-height:88dvh;padding:clamp(14px,3vw,28p
 <div class=row><button type=button id=resolveVideo class=blue onclick="loadShare()">解析视频</button><button type=button id=clearVideo hidden onclick="clearShare()">清除</button><small role=status id=linkState>解析成功后直接作为原片</small></div>
 </div>
 <label for=src>本地视频</label><button type=button id=sourceHistory onclick="historyFor($('src'))">原片历史</button><input id=src type=file accept=".mp4,.mov" aria-label="参考视频"><div id=linkPreview></div></div><textarea hidden id=text rows=5 aria-label="文案内容"></textarea><small id=hint>MP4 或 MOV，最长 3 分钟，最大 180 MB</small>
-<label for=library>商品资料</label><div class=row><select id=library onchange="reuse(this.value)"><option value="">新商品</option></select><select id=category aria-label="商品类型"><option>摆台</option><option>贴画</option><option>挂画</option></select></div>
+</section>
+<section><h3><b>02</b>商品资料</h3>
+<label for=library>选择商品</label><div class=row><select id=library onchange="reuse(this.value)"><option value="">新商品</option></select><select id=category aria-label="商品类型"><option>摆台</option><option>贴画</option><option>挂画</option></select></div>
 <small id=reuseNote role=status></small><label for=product>商品名称</label><input id=product placeholder="例如，锦鲤聚财摆台" required maxlength=100>
 <label>商品参考图 <small>同一件商品，每张 ≤ 15 MB</small></label><div class="viewGrid"><div class="viewCard"><label for="photo">正面 <small>必填</small>
  <input id="photo" type="file" accept=".jpg,.jpeg,.png,.webp" aria-label="商品正面图">
@@ -297,41 +534,47 @@ dialog.ledger{width:min(96vw,1040px);max-height:88dvh;padding:clamp(14px,3vw,28p
  <button type=button onclick="historyFor($('closeup'))">历史</button><button type=button hidden id="closeupZoom" onclick="inspectMedia($('closeup').files[0]||remote(savedViews.closeup),'image',$('closeupThumb').alt)">放大</button><button type="button" hidden id="closeupClear" onclick="clearView('closeup')" aria-label="移除细节图">移除</button></div></div><p id="viewTip" aria-live="polite">只有正面图时，镜头限定在商品正面。</p>
 <div class=dialogTop><label for=facts>商品实情</label><button type=button id=factsHistory>文字历史</button></div><textarea id=facts rows=3 required placeholder="尺寸、材质、用途、图案和不能改动的细节"></textarea>
 <label for=tip>额外调整 <small>选填</small></label><textarea id=tip rows=3 placeholder="保留立意、人物关系和节奏，只调整商品及相关动作"></textarea></section>
-<section><h3><b>02</b>角色与制作</h3>
-<div id=smartBox>
-<label for=lookMode>人物形象</label><select id=lookMode onchange="changeLook()"><option value=source>沿用原片人物 · 自动截图</option><option value=manual>从人物库选择或上传</option><option value=draw>AI 重新设计 · Nano 3 另计费</option></select>
-<small id=lookHint></small>
-<label><input type=checkbox id=smartCopy checked onchange="voiceFields()">自动保留原话，只改商品衔接与介绍</label>
-<small>优先参考同款团队文案。新增切入点分析与人物选帧会产生文字、视觉模型费用。</small></div>
-<div id=manualCast><label for=actors>人物库</label><div class=row><select id=actors><option value="">上传新演员</option></select><button type=button onclick="addActor()">＋ 添加演员</button></div><div id=cast></div></div>
-<label id=soloBox><input type=checkbox id=soloTalk>单人连续口播<small>全片由一人讲述，特写和多人画面沿用主讲人声音。多人对话请勿勾选。</small></label>
-<div id=defaultBox><label for=defaultVoice>默认音色来源</label><select id=defaultVoice onchange="voiceFields()"><option value=source>自动提取原视频角色音色</option><option value=free>模型自由生成</option></select></div>
-<label id=consentBox><input type=checkbox id=voiceConsent><span id=consentText>我有权在本次视频使用原片人物的形象和声音</span></label>
-<p>审稿时可试听和调整音色。每段最多参考 15 秒音频，成片使用新生成人声。音色匹配不确定时会暂停。</p>
-<label id=repairBox><input type=checkbox id=repair>自动修复明显偏离的单人画外音</label>
-<label id=uniformBox><input type=checkbox id=uniformNarrator>按确认稿重配独立旁白，含人物与旁白交替的镜头（另计费）</label>
-<small id=repairNote>仅用已授权的原片音色。阿里云克隆和重配另计费，保留原版供试听。人物出镜和本人离镜续讲均不当作旁白。</small>
+<section><h3><b>03</b>场景与画面</h3>
 <div id=roomControls><label for=roomMode>场景来源</label><select id=roomMode onchange="sceneOptions()"><option value=frame>原片直接截图（默认）</option><option value=auto>参考原片重绘空景 · Nano 3</option><option value=manual>手动指定场景</option><option value=free>自由生成场景</option></select><label id=cleanOption><input type=checkbox id=cleanFrames checked> 无干净截图时自动局部修复（Nano 3 约 ¥0.18/张，每处最多 2 张，全项目最多 5 张）</label><p id=roomNote></p></div>
 <div id=sceneField><label for=scene>主场景 <small>选填</small></label><input id=scene type=file accept=".jpg,.jpeg,.png,.webp"></div>
-<label id=artBox><input type=checkbox id=art><span id=artText></span></label>
-<label for=provider>视频模型与规格</label><div class=specs><select id=provider onchange="resolutionHint(true)"><option value=la selected>万相 3.0 · LA（480P 增强）</option><option value=h3>MiniMax H3 · 普通版</option><option value=relay>第三方万相 3.0</option><option value=wan>官方万相 3.0</option><option value=seed>Seedance 2.5</option></select><select id=ratio aria-label="画面比例"><option>9:16</option><option>16:9</option></select><select id=res aria-label="生成分辨率" onchange="resolutionHint()"><option value=480p selected>480P → 增强至 1080P</option><option value=720p>720P 直出</option><option value=1080p>1080P 直出</option><option value=768p disabled hidden>768P 直出</option></select></div>
-<small id=resolutionHint></small>
 <div id=referenceStyle>
 <label for=effectMode>原片装饰效果</label>
 <select id=effectMode><option value=clean>干净画面 · 去除贴纸和特效</option><option value=keep>保留氛围 · 还原无字贴纸和光效</option></select>
 <small>两种模式都排除原片字幕、标题和水印。保留氛围时按原片时间和位置重新生成装饰，另计视觉分析费，无法分离的带字效果不保留。</small>
 </div>
-<label for=bgm>背景音乐</label><select id=bgm onchange="toggle()"><option value=source>沿用原片配乐</option><option value=none>无配乐</option><option value=custom>自选音乐</option></select><div id=musicSettings><label for=musicLevel>配乐强度</label><select id=musicLevel><option value=match>跟随原片</option><option value=strong>稍强（+3 dB）</option><option value=soft>稍弱（−3 dB）</option></select><small>新版轻剪会平滑调整持续偏轻的配乐，保留自然起伏。缺少原片响度时使用均衡音量。</small></div><input id=music type=file aria-label="自选音乐" accept=".wav,.mp3,.m4a" style="display:none">
+</section>
+</div><div class=formStack>
+<section><h3><b>04</b>人物与声音</h3>
+<div id=smartBox>
+<label for=lookMode>人物形象</label><select id=lookMode onchange="changeLook()"><option value=source>沿用原片人物 · 自动截图</option><option value=manual>从人物库选择或上传</option><option value=draw>AI 重新设计 · Nano 3 另计费</option></select>
+<small id=lookHint></small>
+<label><input type=checkbox id=smartCopy checked onchange="voiceFields()">保留原话，只改商品介绍和衔接</label>
+<small>优先参考团队同款文案。分析商品切入点和人物选帧会产生模型费用。</small></div>
+<div id=manualCast><label for=actors>人物库</label><div class=row><select id=actors><option value="">上传新演员</option></select><button type=button onclick="addActor()">＋ 添加演员</button></div><div id=cast></div></div>
+<label id=soloBox><input type=checkbox id=soloTalk>单人连续口播<small>全片由一人讲述，特写和多人画面沿用主讲人声音。多人对话请勿勾选。</small></label>
+<div id=defaultBox><label for=defaultVoice>默认音色来源</label><select id=defaultVoice onchange="voiceFields()"><option value=source>自动提取原视频角色音色</option><option value=free>模型自由生成</option></select></div>
+<label id=consentBox><input type=checkbox id=voiceConsent><span id=consentText>我有权在本次视频使用原片人物的形象和声音</span></label>
+<p>审稿时可试听和调整音色。每段参考音频合计最多 15 秒。无法匹配音色时会请你确认。</p>
+<label id=repairBox><input type=checkbox id=repair>自动修复明显偏离的单人画外音</label>
+<label id=uniformBox><input type=checkbox id=uniformNarrator>按确认稿重配独立旁白，含人物与旁白交替的镜头（另计费）</label>
+<small id=repairNote>仅用已授权的原片音色。阿里云克隆和重配另计费，保留原版供试听。人物出镜和本人离镜续讲均不当作旁白。</small>
+<label id=artBox><input type=checkbox id=art><span id=artText></span></label>
+</section>
+<section><h3><b>05</b>视频与配乐</h3>
+<label for=provider>视频模型与规格</label><div class=specs><select id=provider onchange="resolutionHint(true)"><option value=la selected>万相 3.0 · LA（480P 增强）</option><option value=h3>MiniMax H3 · 普通版</option><option value=relay>第三方万相 3.0</option><option value=wan>官方万相 3.0</option><option value=seed>Seedance 2.5</option></select><select id=ratio aria-label="画面比例"><option>9:16</option><option>16:9</option></select><select id=res aria-label="生成分辨率" onchange="resolutionHint()"><option value=480p selected>480P → 增强至 1080P</option><option value=720p>720P 直出</option><option value=1080p>1080P 直出</option><option value=768p disabled hidden>768P 直出</option></select></div>
+<small id=resolutionHint></small>
+<label for=bgm>背景音乐</label><select id=bgm onchange="toggle()"><option value=source>沿用原片配乐</option><option value=none>无配乐</option><option value=custom>自选音乐</option></select><div id=musicSettings><label for=musicLevel>配乐强度</label><select id=musicLevel><option value=match>跟随原片</option><option value=strong>稍强（+3 dB）</option><option value=soft>稍弱（−3 dB）</option></select><small>轻剪会平滑调整偏轻的配乐。无法获取原片响度时使用均衡音量。</small></div><input id=music type=file aria-label="自选音乐" accept=".wav,.mp3,.m4a" style="display:none">
 <label><input type=checkbox id=sub checked>按实说内容生成字幕，自动校正常见错字，存疑时提醒试听</label>
+</section>
+<section><h3><b>06</b>制作与交付</h3>
 <details><summary>高级检查 · 可选，另计费</summary><label><input type=checkbox id=visualCheck onchange="updateMode()">生成后抽检画面 <small>H3 加查首帧闪图和顶部字幕。每段抽取 6 帧，检查商品局部消失、失焦、遮挡和字幕残留，提示可疑时间和部位，另计视觉模型费用</small></label>
 <small id=visualNote>抽查首、中、尾画面和商品图，提示界面残留、商品或场景异常。不会自动重做。</small>
 <label id=directorOption><input type=checkbox id=director>交付前对照原片检查全片 <small>按段对比人物、商品、字幕残留及镜头衔接，另计视觉核对费。需开启画面抽检。</small></label>
 <small>素材齐全后自动交给轻剪。画面、音色和台词差异只作提醒，可看完成片再单独重做。</small></details>
-<h3>自动制作</h3>
 <label><input type=checkbox id=auto onchange="toggle()">跳过文案确认，检查通过后直接生成（会产生视频费用）</label>
 <div id=budget hidden><small id=estimate></small><label for=limit>全自动上限（含辅助画面，额外最多30%）</label><input type=number id=limit min=4 max=360 value=120></div>
 <p id=mode>默认只审文案。确认后自动核对画面、生成、检查并交付轻剪。</p>
-<button id=start class=blue>开始分析与转移</button></section></div></form>
+<button id=start class=blue>开始分析与转移</button></section></div></div></form>
 <div id=detail></div></main>
 <dialog id=grabDialog aria-labelledby=grabTitle>
 <div class=dialogTop><h3 id=grabTitle>从原片取图</h3><button onclick="$('grabDialog').close()">取消</button></div>
@@ -340,7 +583,7 @@ dialog.ledger{width:min(96vw,1040px);max-height:88dvh;padding:clamp(14px,3vw,28p
 <p id=frameNote role=status></p><canvas hidden id=frameCanvas></canvas>
 <p id=frameHelp>请检查人脸、旧商品及字幕。应用后，使用这个场景的所有分段都会引用这张图。</p>
 <div class=row><button id=undoBox>撤销打码</button><button class=blue id=useFrame>使用当前截图</button></div></dialog>
-<dialog id=replaceRoom><div class=dialogTop><h3>替换场景图</h3><button onclick="$('replaceRoom').close()">关闭</button></div><input type=file id=roomFile accept=".jpg,.jpeg,.png,.webp"><button class=blue onclick="applyRoom()">应用到该场景</button></dialog>
+<dialog id=replaceRoom aria-labelledby=replaceTitle><div class=dialogTop><h3 id=replaceTitle>替换场景图</h3><button onclick="$('replaceRoom').close()">关闭</button></div><input type=file id=roomFile accept=".jpg,.jpeg,.png,.webp"><button class=blue onclick="applyRoom()">应用到该场景</button></dialog>
 <dialog id=factsDialog aria-labelledby=factsTitle><div class=dialogTop><h3 id=factsTitle>商品实情历史</h3><button type=button onclick="$('factsDialog').close()">关闭</button></div>
 <input id=factsSearch type=search placeholder="搜索商品名称或实情内容" aria-label="搜索商品实情" autofocus>
 <p>只填入文字，保留当前图片和商品名称。已提交的项目可复用，未提交的内容在本浏览器按绑定设备保留最近 50 条。</p><div id=factsList></div></dialog>
@@ -356,7 +599,7 @@ dialog.ledger{width:min(96vw,1040px);max-height:88dvh;padding:clamp(14px,3vw,28p
 <div id=flowBody></div></dialog>
 <dialog id=jobsDialog class=ledger aria-labelledby=jobsTitle><div class=dialogTop><h3 id=jobsTitle>历史任务</h3><button onclick="$('jobsDialog').close()">关闭</button></div>
 <div class=row><input type=search id=jobSearch placeholder="搜索商品名称" aria-label="搜索商品名称" oninput="drawJobs()"><select id=jobDays aria-label="按创建日期筛选" onchange="drawJobs()"><option value=0>全部时间</option><option value=1>今天</option><option value=7>近 7 天</option><option value=30>近 30 天</option></select></div>
-<div id=jobStats></div><small id=jobScope></small><div id=jobRows onclick="jobAction(event)"></div></dialog>
+<div id=jobStats></div><small id=jobScope></small><div class=jobHead aria-hidden=true><span>商品与创建时间</span><span>任务状态</span><span>耗时</span><span>累计费用</span><span>操作</span></div><div id=jobRows onclick="jobAction(event)"></div></dialog>
 <dialog id=billDialog class=ledger aria-labelledby=billTitle><div class=dialogTop><h3 id=billTitle>费用明细</h3><button onclick="$('billDialog').close()">关闭</button></div><small id=billName></small><div id=billBody></div></dialog>
 <dialog id=historyDialog aria-labelledby=historyTitle><div class=dialogTop><h3 id=historyTitle>素材历史</h3><button onclick="$('historyDialog').close()">关闭</button></div>
 <input type=search id=filter aria-label="搜索历史" placeholder="搜索文件名、商品或用途" oninput="historyPage(0)">
@@ -366,7 +609,12 @@ dialog.ledger{width:min(96vw,1040px);max-height:88dvh;padding:clamp(14px,3vw,28p
 <div class=dialogTop><h3 id=proofTitle>试听后校对字幕</h3><button type=button onclick="$('proof').close()">取消</button></div>
 <p>输入框中是当前的最终字幕。保存只改字幕，保留原声和时间。若人声说错，请重做该段。</p>
 <div id=proofLines></div><button class=blue>保存最终字幕</button></form></dialog>
-<dialog id=pair><form id=pairForm><h3>绑定轻剪</h3><p>在轻剪侧栏打开「剧情剪辑」，点击「复制绑定码」，再粘贴到这里。请勿分享绑定码。</p><label for=code>本机绑定码</label><input id=code type=password required autocomplete=off autofocus placeholder="粘贴 32 位绑定码"><p class=warn id=pairError></p><div class=row><button type=button onclick="$('pair').close()">取消</button><button class=blue>确认绑定</button></div></form></dialog>
+<dialog id=productionDialog aria-labelledby=productionTitle>
+<div class=dialogTop><h3 id=productionTitle>确认生成整片</h3><button type=button autofocus onclick="$('productionDialog').close()">取消</button></div>
+<div id=productionSummary></div>
+<div class=row><button type=button onclick="$('productionDialog').close()">返回审稿</button><button type=button class=blue onclick="$('productionDialog').close('submit')">确认并付费生成</button></div>
+</dialog>
+<dialog id=pair aria-labelledby=pairTitle><form id=pairForm><div class=dialogTop><h3 id=pairTitle>绑定轻剪</h3></div><p>在轻剪侧栏打开「剧情剪辑」，点击「复制绑定码」，再粘贴到这里。请勿分享绑定码。</p><label for=code>本机绑定码</label><input id=code type=password required autocomplete=off autofocus placeholder="粘贴 32 位绑定码"><p class=warn id=pairError></p><div class=row><button type=button onclick="$('pair').close()">取消</button><button class=blue>确认绑定</button></div></form></dialog>
 <script>
 
 const $=id=>document.getElementById(id),value=id=>$(id).value.trim(),esc=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
@@ -702,8 +950,11 @@ function needsReview(x){
 }
 function journey(item){
  const box=$('journey')
+ box.trailItem=item
  box.hidden=$('elapsedBox').hidden=!item
- if(!item){box.replaceChildren();delete box.dataset.render;return}
+ if(!item){box.replaceChildren();delete box.dataset.render;delete box.dataset.project;delete box.dataset.expanded;return}
+ const project=String(item.id??item.created)
+ if(box.dataset.project!==project){box.dataset.project=project;delete box.dataset.expanded}
  const t=item.timing,final=item.phase==='已交付',end=t?.finishedAt
  if(!received.has(item))received.set(item,(item.serverNow||Date.now())-performance.now())
  clockOrigin=received.get(item)
@@ -715,9 +966,11 @@ function journey(item){
  }else timer.dataset.startMs=item.created
  const stamp=ms=>new Date(ms).toLocaleTimeString('zh-CN',{hour12:false})
  const date=ms=>new Date(ms).toLocaleString('zh-CN',{hour12:false})
- let html='<div class="trailHead"><strong>任务进度</strong><span>开始 '+date(item.created)+(end!=null?'　交付 '+date(end):'')+'</span><span>含排队、审稿和等待轻剪的时间</span></div><ol>'
  const steps=t?.steps||[]
- for(const step of steps){
+ const expanded=box.dataset.expanded==='yes'
+ const toggle=steps.length>4?'<button type=button aria-controls="stepTrail" aria-expanded="'+expanded+'" onclick="toggleTrail()">'+(expanded?'收起记录':'全部 '+steps.length+' 步')+'</button>':''
+ let html='<div class="trailHead"><strong>任务进度</strong><span>开始 '+date(item.created)+(end!=null?'　交付 '+date(end):'')+'</span><span>含排队、审稿和等待轻剪的时间</span>'+toggle+'</div><ol id=stepTrail>'
+ for(const step of expanded?steps:steps.slice(-4)){
    const open=step.end==null
    const waiting=/^等待|暂停/.test(step.label)
    const unselected=step.unsuccessful||(!open&&item.portraitIssue&&/^从原片(选取人物造型|补选主讲人出镜画面)/.test(step.label))
@@ -735,11 +988,18 @@ function journey(item){
    const ready=checked+clips.filter(x=>['核对中','待核对'].includes(x.status)).length
    const generated=ready+clips.filter(x=>x.status.includes('增强')).length
    const count=n=>n+' / '+clips.length+' 段'
-   html+='<div style="margin-top:8px">已生成 '+count(generated)+(item.res==='480p'?'　已增强 '+count(ready):'')+'　已核对 '+count(checked-pending)+(pending?'　待确认 '+pending+' 段':'')+'</div>'
+   html+='<div class=stageCounts>已生成 '+count(generated)+(item.res==='480p'?'　已增强 '+count(ready):'')+'　已核对 '+count(checked-pending)+(pending?'　待确认 '+pending+' 段':'')+'</div>'
  }
  if(!t||t.partial)html+='<small>旧项目仅显示已记录的进度，更新前的分步耗时未记录。</small>'
  if(box.dataset.render!==html){box.innerHTML=html;box.dataset.render=html}
  tickClock()
+}
+function toggleTrail(){
+ const box=$('journey')
+ if(!box.trailItem)return
+ box.dataset.expanded=box.dataset.expanded==='yes'?'no':'yes'
+ journey(box.trailItem)
+ box.querySelector('button')?.focus({preventScroll:true})
 }
 const costLabels={drama_guide:'商品切入点分析',drama_portrait:'人物选帧',drama:'视频生成',drama_product:'商品识别',drama_analyze:'原片分析',drama_visual_check:'画面抽检',drama_plan:'分镜编排',drama_review:'分镜审核',drama_captions:'字幕纠错',drama_separate:'人声分离',drama_enhance:'画质增强',asr:'语音识别',tts:'声音修复'}
 const yuan=n=>Number.isFinite(n)?'¥'+n.toFixed(n>0&&n<.01?4:2):'暂无记录'
@@ -1973,9 +2233,9 @@ function copyDesk(){
  const people=new Map()
  for(const g of p.plan.groups)for(const s of g.shots)if(s.text&&s.speaker!=='旁白')people.set(s.speaker,(people.get(s.speaker)||0)+1)
  const dialogue=people.size>1?'<div class=strategy><strong>多人对白</strong>　'+Array.from(people,([name,n])=>esc(name)+' · '+n+' 镜').join('　')+'<small>按原片顺序核对问答。离镜续讲仍用本人声音，独立旁白另列。</small></div>':''
- const rows=p.plan.groups.flatMap((g,i)=>g.shots.flatMap((s,j)=>s.text?['<div class="copyLine shot"><b>'+esc(s.speaker)+'<small>第 '+(i+1)+' 段</small></b><div data-copy="t'+i+'-'+j+'"></div></div>']:[]))
+ const rows=p.plan.groups.flatMap((g,i)=>g.shots.flatMap((s,j)=>s.text?['<div class="copyLine shot"><b>'+esc(s.speaker)+'<small>第 '+(i+1)+' 段 · 镜头 '+(j+1)+'</small></b><div data-copy="t'+i+'-'+j+'"></div></div>']:[]))
  const notes=currentWarnings().filter(x=>/商品寓意|原话|衔接句|漏词|丁未羊年/.test(x))
- return '<div id=copyDesk><h3>确认全片文案</h3><p>'+esc(p.provider.toUpperCase())+' · '+esc(p.res)+' · '+p.plan.duration+' 秒　改完台词直接确认。画面、口型和时长会随文案核对，检查通过后自动交付轻剪。</p>'+
+ return '<div id=copyDesk><h3>确认全片文案</h3><p class=copyMeta>'+esc(p.provider.toUpperCase())+' · '+esc(p.res)+' · '+p.plan.duration+' 秒</p><p>只需核对台词。确认后自动校对画面、口型与时长，完成后交给轻剪。</p>'+
  dialogue+(p.kind==='video'?'<p>目标商品　<strong>'+esc(p.product)+'</strong>　<button onclick="repairProduct()">重新转移商品文案</button></p>':'')+
  (p.sourceCast&&missingPeople().length?'<div class=strategy><strong>主讲人形象 · 可选</strong><p>'+esc(p.portraitIssue||'暂无固定人物图')+'。不选照片也能继续，系统沿用人物描述和已选音色，跨段长相可能变化。</p>'+
    missingPeople().map((name,i)=>'<div><label for=quickPortrait'+i+'>'+esc(name)+'</label> <button onclick="openPortrait('+i+')">从原片手动截图</button><input type=file id=quickPortrait'+i+' accept=".jpg,.jpeg,.png,.webp"></div>').join('')+
@@ -1983,7 +2243,7 @@ function copyDesk(){
  copyNarrator()+
  (p.productCheck?.failed?'<div class=warn>'+esc((p.productCheck.reason||(p.error?.includes('商品文案未通过核对')?p.error:'商品文案尚未通过核对。')).replace('请点「重新转移商品文案」。',''))+'<p>如果下方文案已正确，可保留当前文字，仅跳过商品复核。提交前仍会显示费用。</p><button class=blue onclick="approveCopy(true)">我已核对，按当前文案生成</button></div>':p.smartTransfer&&!p.productCheck&&!p.plan.patches?.length?'<p class=warn>商品转移尚未核实，请确认商品名称与用法。</p>':'')+
  (p.productChanges?.length?'<details><summary>已修正 '+p.productChanges.length+' 处商品文案，查看对照</summary>'+p.productChanges.map(x=>'<p>'+esc(x.before)+' → '+esc(x.after)+'</p>').join('')+'</details>':'')+
- (notes.length?'<p class=warn>'+esc(notes.join(' / '))+'</p>':'')+rows.join('')+
+ (notes.length?'<p class=warn>'+esc([...new Set(notes)].join('\n'))+'</p>':'')+rows.join('')+
  (p.kind==='video'&&['la','h3'].includes(p.provider)&&!p.redoUsed?'<label><input type=checkbox id=allowOneRedo>人物口播明显加词或漏句时，允许自动重做一段（最多 15 秒，另计费，保留原版）</label>'+(p.director?'<small>与两次画面检查确认的返工共用一次额度。</small>':''):'')+
  '<button class=blue onclick="approveCopy()">确认文案并生成整片</button>'+(p.sourceCast&&missingPeople().length?'<small>可不选人物照，直接按描述继续生成。</small>':'')+'<p>提交前显示预计费用。未授权不会自动重做收费视频。</p></div>'
 }
@@ -2031,13 +2291,36 @@ function approveCopy(manual=false){
    if(missing.length>picks.length)body.useDescription=true
    const portrait=body.useDescription?'未选照片的角色按描述继续，不再自动补图。':''
    const extra=allowOneRedo?'口播明显跑稿或已授权的画面复查发现同类问题时，允许额外生成一段，最多 15 秒。'+cost(15,p.provider,p.res)+'可能另计增强、复查费用。':''
-   if(!confirm(voiceNote+(p.uniformNarrator?'独立旁白将按确认稿使用原片授权音色重配，克隆和配音另计费。':'')+splitNotice+(manual?'你已核对「'+p.product+'」的名称和用法。仅本次按当前文字跳过商品复核，不重新改写文案。\n':'')+portrait+extra+materialSummary(p.plan.groups,picks.map(x=>x.name),body.useDescription)+'成片预计 '+quote.duration+' 秒，计费生成 '+quote.seconds+' 秒。'+price+repairs+'\n将发送所需素材给所选服务商。自动修正画面并复核，检查通过后生成并交付轻剪。文字与语音核对另计，语音识别暂时异常最多补查一次。'+(p.visualCheck?'已开启付费画面抽检，失败最多补查一次。':'')+'确认提交？'))throw Error('已取消，文案修改已保留')
+   const accepted=await confirmProduction([
+     ['视频生成费','成片预计 '+quote.duration+' 秒，计费生成 '+quote.seconds+' 秒。\n'+price],
+     ['本次素材',materialSummary(p.plan.groups,picks.map(x=>x.name),body.useDescription)],
+     ['生成安排',[voiceNote,splitNotice,manual?'你已核对「'+p.product+'」的名称和用法。仅本次按当前文字跳过商品复核，不重新改写文案。':'',portrait,'将发送所需素材给所选服务商。自动修正画面并复核，检查通过后生成并交付轻剪。'].filter(Boolean).map(t=>t.trim()).join('\n')],
+     ['其他费用',[extra,repairs,p.uniformNarrator?'独立旁白将按确认稿使用原片授权音色重配，克隆和配音另计费。':'',p.visualCheck?'已开启付费画面抽检，失败最多补查一次。':'','文字与语音核对另计，语音识别暂时异常最多补查一次。'].filter(Boolean).join('\n')]
+   ])
+   if(!accepted)throw Error('已取消，文案修改已保留')
    if(picks.length){
      body.portraits=[]
      for(const {name,el} of picks)body.portraits.push({name,image:await upload(el)})
    }
    return api('approveCopy',{...body,confirmed:true,repairScenes,allowOneRedo,allowSpeechRedo:allowOneRedo,cap:quote.seconds})
  })
+}
+async function confirmProduction(sections){
+ const dialog=$('productionDialog')
+ if(!dialog?.showModal)return confirm(sections.map(([name,text])=>name+'\n'+text).join('\n\n')+'\n确认提交？')
+ if(dialog.open)return false
+ const body=$('productionSummary')
+ body.replaceChildren()
+ for(const [name,text] of sections){
+   const title=document.createElement('h4'),content=document.createElement('p')
+   title.textContent=name;content.textContent=text.trim()
+   body.append(title,content)
+ }
+ // Esc and Cancel must never inherit a previous approval.
+ dialog.returnValue=''
+ dialog.showModal()
+ dialog.scrollTop=0
+ return new Promise(resolve=>dialog.addEventListener('close',()=>resolve(dialog.returnValue==='submit'),{once:true}))
 }
 function draw(poll=false){
  resetSuggestions()
@@ -2058,7 +2341,7 @@ function draw(poll=false){
  }
  if(p.kind==='video'&&p.plan){
    const styles=[...new Set((p.effects||[]).map(e=>e.style))]
-   html+='<p>原片装饰 · '+esc(p.keepEffects?(p.effectError||styles.join('、')||'未发现可保留的无字装饰'):'干净画面')+'　原片字幕不沿用</p>'
+   html+='<p>原片装饰 · '+esc(p.keepEffects?(p.effectError||styles.join('、')||'未发现可保留的无字装饰'):'干净画面')+'　不保留原片字幕</p>'
    if(p.lessons)html+='<p>已参考同款已交付项目的 '+p.lessons.lines.length+' 句人工修订和 '+p.lessons.actions.length+' 条镜头选择</p>'
    if(p.directorResult)html+='<p>'+esc(p.directorResult)+'</p>'
    if(p.director&&!p.working&&p.phase==='分段生成'&&p.clips?.every(c=>c.status==='已完成'))html+=btn('重新对照全片（另计视觉费）',"if(confirm('只重新检查，不生成视频。继续吗？'))send('recheckDirector')")
@@ -2083,7 +2366,7 @@ function draw(poll=false){
 
 
  if(p.clips.some(x=>x.status==='结果未知'))html+='<p class=warn>请先查供应商记录，系统不会自动重发</p>'
- html+='<p>'+({h3:'MiniMax H3 · 普通版 · 最多 5 段并发',la:'万相 3.0 · LA · 最多 5 段并发',relay:'第三方万相 3.0',wan:'官方万相 3.0',seed:'Seedance 2.5'}[p.provider])+' · '+p.ratio+' · '+(p.res==='480p'?'480P 生成 → 1080P 增强':p.res+' 直出')+' · '+p.plan.duration+' 秒　'+p.plan.groups.length+' 段</p><p class=warn>'+esc(currentWarnings().join(' / '))+'</p><p class=castNote>'+esc(p.cast)+'</p>'
+ html+='<p>'+({h3:'MiniMax H3 · 普通版 · 最多 5 段并发',la:'万相 3.0 · LA · 最多 5 段并发',relay:'第三方万相 3.0',wan:'官方万相 3.0',seed:'Seedance 2.5'}[p.provider])+' · '+p.ratio+' · '+(p.res==='480p'?'480P 生成 → 1080P 增强':p.res+' 直出')+' · '+p.plan.duration+' 秒　'+p.plan.groups.length+' 段</p><p class=warn>'+esc([...new Set(currentWarnings())].join('\n'))+'</p><p class=castNote>'+esc(p.cast)+'</p>'
  if(p.plan.layout){
   const l=p.plan.layout,extra=p.plan.groups.length-l.mainCount
   html+='<div class="strategy"><b>自动判断 · '+esc(l.label)+'</b><p>'+esc(l.reason)+'</p><strong>预计成片 '+p.plan.duration+' 秒　·　计费生成 '+p.plan.billable+' 秒</strong><p>主线 '+l.mainCount+' 段，辅助画面 '+extra+' 段。'+(extra?'辅助画面只覆盖画面，保留主线人声与字幕。请用已更新的 Mac 轻剪合成。':'')+'</p></div>'
