@@ -45,15 +45,23 @@ export function context(p,g){
  ].filter(Boolean)
 }
 const length=s=>Array.from(String(s).replace(/[\s\p{P}]/gu,'')).length
+function shotPace(p,s){
+ if(p.kind!=='video'||!s.lines?.length)return 4.35
+ const first=p.rows[s.lines[0]],last=p.rows[s.lines.at(-1)]
+ const span=Number.isFinite(first?.start)&&Number.isFinite(last?.end)&&last.end>first.start?last.end-first.start:0
+ const orig=length(s.lines.map(i=>p.rows[i]?.text||'').join(''))
+ return span>=1.5&&orig>=6?Math.min(6.8,Math.max(4.35,orig/span)):4.35
+}
 export function fitSpeech(p,draft){
  joinDetails(p,draft)
  const texts=p.rows.map(x=>x.text)
  for(const x of draft.patches||[])if(texts[x.line])texts[x.line]=texts[x.line].replace(x.from,()=>x.to)
  let offset=0
  for(const g of draft.groups){
-   const needs=g.shots.map(s=>length(s.lines?.map(i=>texts[i]).join('')||s.text||'')/4.35)
+   const needs=g.shots.map(s=>length(s.lines?.map(i=>texts[i]).join('')||s.text||'')/shotPace(p,s))
    const extra=needs.map((n,i)=>n?Math.max(0,n+(i===needs.length-1 ? 0.4 : 0)-g.shots[i].seconds):0)
-   const wanted=g.seconds+Math.ceil(extra.reduce((a,b)=>a+b,0))
+   const extraSum=extra.reduce((a,b)=>a+b,0)
+   const wanted=g.seconds+(extraSum>=0.5?Math.ceil(extraSum):0)
    const max=Math.min(15,p.segmentMax||15)
    const size=(p.allowedSeconds||Array.from({length:15},(_,i)=>i+1)).find(n=>n>=wanted&&n<=max)
    if(size>g.seconds){
@@ -65,6 +73,29 @@ export function fitSpeech(p,draft){
        s.seconds+=add;left-=add
      }
      g.seconds=size
+   }else if(p.kind==='video'&&!draft.inserts?.length&&!g.shots.some(s=>!(s.lines?.length||s.text)&&s.seconds>=2)){
+     const hasTiming=g.shots.some(s=>s.lines?.length&&Number.isFinite(p.rows[s.lines[0]]?.start)&&Number.isFinite(p.rows[s.lines.at(-1)]?.end))
+     const totalNeed=needs.reduce((a,b)=>a+b,0)
+     if(hasTiming&&totalNeed>0){
+       const ideal=Math.max(4,Math.min(max,Math.ceil(totalNeed+0.6)))
+       const trimmed=(p.allowedSeconds||Array.from({length:15},(_,i)=>i+1)).find(n=>n>=ideal&&n<=max)
+       if(trimmed&&g.seconds>=trimmed+2){
+         const old=g.seconds
+         g.seconds=trimmed
+         if(g.shots.length===1)g.shots[0].seconds=trimmed
+         else{
+           let left=trimmed
+           g.shots.forEach((s,j)=>{
+             if(j===g.shots.length-1)s.seconds=Math.round(left*10)/10
+             else{
+               const cap=Math.max(0.5,left-0.5*(g.shots.length-1-j))
+               s.seconds=Math.min(cap,Math.max(0.5,Math.round(s.seconds*trimmed/old*10)/10))
+               left-=s.seconds
+             }
+           })
+         }
+       }
+     }
    }
    offset+=g.seconds
  }
