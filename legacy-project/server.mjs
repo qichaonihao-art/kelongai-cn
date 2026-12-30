@@ -24,7 +24,7 @@ import { replacementProductFromPrompt, validateReplacementPrompt, replacementStr
 import { buildOssSignedDownloadUrl, buildOssSignedInlineUrl, createBandwidthThrottle, deleteOssObject, hashOssObject, headOssObject, parseByteRange, resolveOssMediaConfig, resolveOssPsdConfig, uploadFileToOss } from './oss-psd-transfer.mjs';
 import { createServer } from 'node:http';
 import { execFile, spawn } from 'node:child_process';
-import { createReadStream, createWriteStream, existsSync, readFileSync } from 'node:fs';
+import { createReadStream, createWriteStream, existsSync, readFileSync, statSync } from 'node:fs';
 import { copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, statfs, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
@@ -208,6 +208,7 @@ const VIDEO_LIBRARY_MIME_BY_EXTENSION = new Map([
 ]);
 const videoLibraryThumbnailJobs = [];
 const videoLibraryThumbnailPromises = new Map();
+const videoLibraryThumbnailCooldown = new Set();
 const videoLibraryPreviewPromises = new Map();
 let activeVideoLibraryThumbnailJobs = 0;
 let videoEnhancementWorkerTimer = null;
@@ -3052,7 +3053,11 @@ function getVideoLibraryDownloadName(row) {
 
 function getVideoLibraryThumbnailName(row) {
   const sha256 = readValue(row?.sha256).replace(/[^a-f0-9]/gi, '').toLowerCase();
-  return `${sha256 || `video-${Number(row?.id || 0)}`}.jpg`;
+  // faststart remux changes sha256, but stored_name retains the original content hash.
+  const original = /^([a-f0-9]{64})\.[a-z0-9]+$/i.exec(row?.stored_name || '')?.[1]?.toLowerCase();
+  if (original && original !== sha256 && sha256 && !hasVideoLibraryCover(path.join(VIDEO_LIBRARY_DIR, `${original}.jpg`))
+      && hasVideoLibraryCover(path.join(VIDEO_LIBRARY_DIR, `${sha256}.jpg`))) return `${sha256}.jpg`;
+  return `${original || sha256 || `video-${Number(row?.id || 0)}`}.jpg`;
 }
 
 function getVideoLibraryPreviewName(row) {
@@ -4343,30 +4348,52 @@ function enqueueVideoLibraryThumbnailJob(task) {
   });
 }
 
+function hasVideoLibraryCover(file) {
+  return statSync(file, { throwIfNoEntry: false })?.size > 0;
+}
+
 async function ensureVideoLibraryThumbnail(row) {
   await ensureVideoLibraryDir();
   const thumbnailPath = path.join(VIDEO_LIBRARY_DIR, getVideoLibraryThumbnailName(row));
-  if (existsSync(thumbnailPath)) return thumbnailPath;
+  if (hasVideoLibraryCover(thumbnailPath)) return thumbnailPath;
   if (videoLibraryThumbnailPromises.has(thumbnailPath)) {
     return videoLibraryThumbnailPromises.get(thumbnailPath);
   }
 
   const promise = enqueueVideoLibraryThumbnailJob(async () => {
-    if (existsSync(thumbnailPath)) return thumbnailPath;
+    if (hasVideoLibraryCover(thumbnailPath)) return thumbnailPath;
     const videoPath = path.join(VIDEO_LIBRARY_DIR, row.stored_name);
-    await stat(videoPath);
-    await execFileAsync('ffmpeg', [
-      '-y',
-      '-i', videoPath,
-      '-vf', `thumbnail=30,scale=${VIDEO_LIBRARY_THUMBNAIL_MAX_WIDTH}:-2:force_original_aspect_ratio=decrease`,
-      '-frames:v', '1',
-      '-q:v', '4',
-      thumbnailPath,
-    ], {
-      timeout: 30 * 1000,
-      killSignal: 'SIGKILL',
-    });
-    return thumbnailPath;
+    const previewPath = path.join(VIDEO_LIBRARY_DIR, getVideoLibraryPreviewName(row));
+    const local = [videoPath, previewPath].find(file => existsSync(file));
+    const key = row.oss_preview_key || row.oss_object_key;
+    const config = !local && key && resolveOssMediaConfig();
+    if (!local && !config) throw new Error('无可用封面来源');
+    // Read only the frames needed by ffmpeg, without restoring a full video to disk.
+    const input = local || buildOssSignedInlineUrl({ ...config, publicOrigin: config.internalOrigin }, key,
+      { ttlSeconds: 900, quantizeSeconds: 1 });
+    const temp = `${thumbnailPath}.${randomUUID()}.jpg`;
+    try {
+      await execFileAsync('ffmpeg', [
+        '-y', '-loglevel', 'error',
+        ...(local ? [] : ['-protocol_whitelist', 'https,http,tcp,tls', '-rw_timeout', '8000000']),
+        '-i', input,
+        '-vf', `thumbnail=30,scale=${VIDEO_LIBRARY_THUMBNAIL_MAX_WIDTH}:-2:force_original_aspect_ratio=decrease`,
+        '-frames:v', '1', '-q:v', '4', temp,
+      ], { timeout: 30_000, killSignal: 'SIGKILL' });
+      if (!hasVideoLibraryCover(temp)) throw new Error('封面为空');
+      await rename(temp, thumbnailPath);
+      videoLibraryThumbnailCooldown.delete(thumbnailPath);
+      return thumbnailPath;
+    } catch (error) {
+      if (local) throw error;
+      // Never log the signed URL embedded in an ffmpeg error.
+      videoLibraryThumbnailCooldown.add(thumbnailPath);
+      const timer = setTimeout(() => videoLibraryThumbnailCooldown.delete(thumbnailPath), 60_000);
+      timer.unref();
+      throw new Error('OSS 视频封面生成失败');
+    } finally {
+      await unlink(temp).catch(() => {});
+    }
   }).finally(() => {
     videoLibraryThumbnailPromises.delete(thumbnailPath);
   });
@@ -5009,7 +5036,7 @@ async function offloadVideoLibraryOriginalToOss(itemId) {
   const isBrowserNativeVideo = ['.mp4', '.m4v', '.webm'].includes(sourceExtension);
   const previewName = getVideoLibraryPreviewName(row);
   const previewPath = path.join(VIDEO_LIBRARY_DIR, previewName);
-  if (!existsSync(path.join(VIDEO_LIBRARY_DIR, getVideoLibraryThumbnailName(row))) && existsSync(sourcePath)) {
+  if (!hasVideoLibraryCover(path.join(VIDEO_LIBRARY_DIR, getVideoLibraryThumbnailName(row))) && existsSync(sourcePath)) {
     await ensureVideoLibraryThumbnail(row).catch(() => {});
   }
   if (hasActiveVideoEnhancementTask(row.id)) return { offloaded: false, reason: 'enhancement_active' };
@@ -5382,9 +5409,17 @@ async function handleVideoLibraryThumbnail(req, res, id) {
       return;
     }
     const thumbnailPath = path.join(VIDEO_LIBRARY_DIR, getVideoLibraryThumbnailName(row));
-    if (!existsSync(thumbnailPath)) {
-      await stat(path.join(VIDEO_LIBRARY_DIR, row.stored_name));
-      void ensureVideoLibraryThumbnail(row).catch(() => {});
+    if (!hasVideoLibraryCover(thumbnailPath)) {
+      if (!existsSync(path.join(VIDEO_LIBRARY_DIR, row.stored_name))
+          && !existsSync(path.join(VIDEO_LIBRARY_DIR, getVideoLibraryPreviewName(row)))
+          && !((row.oss_preview_key || row.oss_object_key) && resolveOssMediaConfig())) {
+        return sendJson(res, 404, { error: '视频封面暂不可用' });
+      }
+      if (!videoLibraryThumbnailCooldown.has(thumbnailPath)) {
+        void ensureVideoLibraryThumbnail(row).catch(() => {
+          console.warn('[video library] thumbnail_rebuild_failed', { id: row.id });
+        });
+      }
       res.writeHead(503, { 'Retry-After': '5', 'Cache-Control': 'no-store' });
       res.end();
       return;
@@ -26689,6 +26724,7 @@ export {
   handleRenameVideoLibraryFolder,
   handleVideoLibraryFile,
   handleVideoLibraryThumbnail,
+  offloadVideoLibraryOriginalToOss,
   handleUploadVideoLibrary,
   handleSaveSeedanceVideoToLibrary,
   handlePersonReplacement,
