@@ -335,8 +335,8 @@ export function createDrama(c){
  function cleanupDelivered(now=Date.now()){
    let changed=false
    for(const p of db.projects){
-     const doneAt=p.timing?.finishedAt||p.delivery?.finishedAt||0
-     if(pending.has(p.id)||p.phase!=='已交付'||p.cleaned||!doneAt||now-doneAt<7*86400000)continue
+     const doneAt=p.timing?.finishedAt||p.delivery?.finishedAt||p.cancelledAt||0
+     if(pending.has(p.id)||!['已交付','已取消'].includes(p.phase)||p.cleaned||!doneAt||now-doneAt<7*86400000)continue
      for(const x of p.clips||[]){
        if(x.enhance?.source&&!referencedFile(x.enhance.source,p)){rmSync(path(x.enhance.source),{force:true});delete db.files[x.enhance.source]}
        for(const v of x.versions||[]){
@@ -959,7 +959,7 @@ export function createDrama(c){
      check(Array.isArray(v?.rows)&&v.group?.shots,'缺少分段或字幕信息')
      check(existsSync(path(v.id))&&statSync(path(v.id)).size>0,'分段文件不存在或为空，请重做缺失段落')
      if(canTransfer(p,v))transfer.warm(v.id)
-     const rows=review.corrected||finalRows(v)
+     const rows=(review.corrected||finalRows(v)).filter(r=>String(r.text||'').trim())
      return {id:v.id,rows,edits:[],seconds:v.seconds}
    })
    const count=p.plan.layout?.mainCount??parts.length
@@ -979,19 +979,19 @@ export function createDrama(c){
  // LA orders run remotely. Polling, downloads and local processing retain two workers.
  const laSubmitting=new Set()
  const laLimit=5
- const holdsSlot=x=>['提交中','生成中'].includes(x.status)||(['查询暂停','结果未知'].includes(x.status)&&(x.retryAt>0||!x.stuckAt||Date.now()-x.stuckAt<1800000))
+ const holdsSlot=(x,p)=>['提交中','生成中'].includes(x.status)||(p?.phase!=='已取消'&&['查询暂停','结果未知'].includes(x.status)&&(x.retryAt>0||!x.stuckAt||Date.now()-x.stuckAt<1800000))
  function fillLA(){
    if(c.busy?.())return
    const projects=db.projects.filter(p=>isYoukou(p)&&p.clips)
    let slots=laLimit
    for(const p of projects)for(const x of p.clips){
-     if(holdsSlot(x))slots--
+     if(holdsSlot(x,p))slots--
    }
    for(const p of projects){
      if(slots<=0)break
-     if(pending.has(p.id)||p.phase==='已暂停'||uncertain(p))continue
+     if(pending.has(p.id)||['已暂停','已取消'].includes(p.phase)||uncertain(p))continue
      for(const [i,x] of p.clips.entries()){
-       if(slots<=0||p.phase==='已暂停')break
+       if(slots<=0||['已暂停','已取消'].includes(p.phase))break
        if(x.status!=='排队'||busy.has(x))continue
        slots--
        laSubmitting.add(x)
@@ -1125,7 +1125,7 @@ export function createDrama(c){
        return
      }
      if(clip.status==='提交中'&&(e.apimartCapacity||e.laCancelled)){
-       clip.status=p.phase==='已暂停'?(clip.versions.length?'失败':'待生成'):'排队'
+       clip.status=['已暂停','已取消'].includes(p.phase)?(clip.versions.length?'失败':'待生成'):'排队'
        return
      }
      if(clip.status==='提交中'&&(e.beforeSend||e.rejected)){clip.status='失败';return}
@@ -1200,7 +1200,7 @@ export function createDrama(c){
        x.lookupAt=Date.now()+60000
        if(recover(p,x)){updated=true;free--}
      }
-     if(holdsSlot(x))used.set(p.provider,(used.get(p.provider)||0)+1)
+     if(holdsSlot(x,p))used.set(p.provider,(used.get(p.provider)||0)+1)
    }
    if(updated)save()
    const queries=all.filter(({x})=>x.status==='生成中'||(runningHD(x)&&(!x.retryAt||Date.now()>=x.retryAt))||(x.status==='查询暂停'&&x.task&&x.retryAt&&Date.now()>=x.retryAt))
@@ -1221,7 +1221,7 @@ export function createDrama(c){
    for(const {x,p,i} of all){
      if(free<=0||workersFull()||c.busy?.())break
      if(isYoukou(p))continue
-     if(x.status!=='排队'||pending.has(p.id)||p.phase==='已暂停'||uncertain(p))continue
+     if(x.status!=='排队'||pending.has(p.id)||['已暂停','已取消'].includes(p.phase)||uncertain(p))continue
      const count=used.get(p.provider)||0
      if(count>=2)continue
      used.set(p.provider,count+1);free--
@@ -1623,6 +1623,13 @@ export function createDrama(c){
       delete p.reviewHash;p.auto=false
     }else if(op==='halt'&&p.clips?.some(x=>x.status==='排队')){
       hold(p)
+    }else if(op==='cancel'&&!['已交付','已取消','合成中'].includes(p.phase)){
+      p.auto=false;delete p.autoCompose;p.delivery=null;leases.delete(p.id);p.error=''
+      for(const x of p.clips||[]){
+        if(x.status==='排队'){x.status=x.versions.length?'失败':'待生成';x.issue='任务已取消'}
+      }
+      p.phase='已取消';p.cancelledAt=Date.now()
+      flow.record(p,'取消任务','完成')
     }else if(op==='retryAnalysis'&&p.phase==='分析中断')launch(p)
     else if(op==='undoSpeaker'&&p.speakerUndo){
       check(p.clips.every(c=>c.status==='待生成'&&!c.versions.length),'已提交生成，无法撤销')

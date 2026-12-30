@@ -29,6 +29,15 @@ test('只压缩有余量的未标时间单镜，不改变文案或插镜',()=>{
  saved.inserts=[{at:2}]
  fitSpeech(p,saved)
  assert.deepEqual(saved.groups.map(g=>g.seconds),[10,10])
+ // Fast speaker (57 chars in 10s): must not inflate 10s -> 14s, and should trim 14s -> 11s
+ const fastText='穿金戴银都不如在家放一个金山弥勒摆件家中放弥勒是古人的智慧明年就是红羊年了你把它放家里放一段时间你就得后悔后悔没早点摆'
+ const fastP={kind:'video',duration:10,rows:[{text:fastText,start:0,end:10}],allowedSeconds:[4,5,6,7,8,9,10,11,12,13,14,15]}
+ const fast10={groups:[{seconds:10,shots:[{seconds:10,lines:[0],action:'约5秒切特写'}]}]}
+ fitSpeech(fastP,fast10)
+ assert.equal(fast10.groups[0].seconds,10)
+ const fast14={groups:[{seconds:14,shots:[{seconds:14,lines:[0],action:'约5秒切特写'}]}]}
+ fitSpeech(fastP,fast14)
+ assert.equal(fast14.groups[0].seconds,11)
 })
 test('仅明确授权的纯旁白可固定重配，离镜本人、混讲、缺原声均不触发',()=>{
  const p={uniformNarrator:true,extract:true,voiceConsent:true},ref={name:'旁白',mode:'source',voice:'sample.wav'}

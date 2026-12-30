@@ -535,7 +535,7 @@ dialog :is(.row>*,.charge>*,.flowEntry>*,.jobRow>*,#historyList>div,#jobStats>di
 <div class=dialogTop><label for=facts>商品实情</label><button type=button id=factsHistory>文字历史</button></div><textarea id=facts rows=3 required placeholder="尺寸、材质、用途、图案和不能改动的细节"></textarea>
 <label for=tip>额外调整 <small>选填</small></label><textarea id=tip rows=3 placeholder="保留立意、人物关系和节奏，只调整商品及相关动作"></textarea></section>
 <section><h3><b>03</b>场景与画面</h3>
-<div id=roomControls><label for=roomMode>场景来源</label><select id=roomMode onchange="sceneOptions()"><option value=frame>原片直接截图（默认）</option><option value=auto>参考原片重绘空景 · Nano 3</option><option value=manual>手动指定场景</option><option value=free>自由生成场景</option></select><label id=cleanOption><input type=checkbox id=cleanFrames checked> 无干净截图时自动局部修复（Nano 3 约 ¥0.18/张，每处最多 2 张，全项目最多 5 张）</label><p id=roomNote></p></div>
+<div id=roomControls><label for=roomMode>场景来源</label><select id=roomMode onchange="sceneOptions()"><option value=auto selected>参考原片重绘空景 · Nano 3（推荐，防旧商品串形）</option><option value=frame>原片直接截图（含旧商品易串形）</option><option value=manual>手动指定场景</option><option value=free>自由生成场景</option></select><label id=cleanOption><input type=checkbox id=cleanFrames checked> 无干净截图时自动局部修复（Nano 3 约 ¥0.18/张，每处最多 2 张，全项目最多 5 张）</label><p id=roomNote></p></div>
 <div id=sceneField><label for=scene>主场景 <small>选填</small></label><input id=scene type=file accept=".jpg,.jpeg,.png,.webp"></div>
 <div id=referenceStyle>
 <label for=effectMode>原片装饰效果</label>
@@ -567,9 +567,9 @@ dialog :is(.row>*,.charge>*,.flowEntry>*,.jobRow>*,#historyList>div,#jobStats>di
 <label><input type=checkbox id=sub checked>按实说内容生成字幕，自动校正常见错字，存疑时提醒试听</label>
 </section>
 <section><h3><b>06</b>制作与交付</h3>
-<details><summary>高级检查 · 可选，另计费</summary><label><input type=checkbox id=visualCheck onchange="updateMode()">生成后抽检画面 <small>H3 加查首帧闪图和顶部字幕。每段抽取 6 帧，检查商品局部消失、失焦、遮挡和字幕残留，提示可疑时间和部位，另计视觉模型费用</small></label>
-<small id=visualNote>抽查首、中、尾画面和商品图，提示界面残留、商品或场景异常。不会自动重做。</small>
-<label id=directorOption><input type=checkbox id=director>交付前对照原片检查全片 <small>按段对比人物、商品、字幕残留及镜头衔接，另计视觉核对费。需开启画面抽检。</small></label>
+<details><summary>高级检查 · 默认已开启（另计费）</summary><label><input type=checkbox id=visualCheck checked onchange="updateMode()">生成后抽检画面 <small>H3 加查首帧闪图和顶部字幕。每段抽取 6 帧，检查商品材质/外观变形、局部消失、失焦、遮挡和字幕残留，提示可疑时间和部位，另计视觉模型费用</small></label>
+<small id=visualNote>抽查首、中、尾画面和商品图，发现旧商品串形、材质不符、乱码花字或人物分身时触发方案 B 拦截/自动重做。</small>
+<label id=directorOption><input type=checkbox id=director checked>交付前对照原片检查全片 <small>按段对比人物、商品材质与外观、字幕残留及镜头衔接，另计视觉核对费。需开启画面抽检。</small></label>
 <small>素材齐全后自动交给轻剪。画面、音色和台词差异只作提醒，可看完成片再单独重做。</small></details>
 <label><input type=checkbox id=auto onchange="toggle()">跳过文案确认，检查通过后直接生成（会产生视频费用）</label>
 <div id=budget hidden><small id=estimate></small><label for=limit>全自动上限（含辅助画面，额外最多30%）</label><input type=number id=limit min=4 max=360 value=120></div>
@@ -607,7 +607,7 @@ dialog :is(.row>*,.charge>*,.flowEntry>*,.jobRow>*,#historyList>div,#jobStats>di
 <dialog id=viewer aria-labelledby=stageTitle><div class=dialogTop><h3 id=stageTitle></h3><button onclick="$('viewer').close()">关闭</button></div><div id=stageMedia></div></dialog>
 <dialog id=proof aria-labelledby=proofTitle><form id=proofForm>
 <div class=dialogTop><h3 id=proofTitle>试听后校对字幕</h3><button type=button onclick="$('proof').close()">取消</button></div>
-<p>输入框中是当前的最终字幕。保存只改字幕，保留原声和时间。若人声说错，请重做该段。</p>
+<p>输入框中是当前的最终字幕。保存只改字幕，保留原声和时间；某行若为噪音误识可留空删除。若人声说错，请重做该段。</p>
 <div id=proofLines></div><button class=blue>保存最终字幕</button></form></dialog>
 <dialog id=productionDialog aria-labelledby=productionTitle>
 <div class=dialogTop><h3 id=productionTitle>确认生成整片</h3><button type=button autofocus onclick="$('productionDialog').close()">取消</button></div>
@@ -1204,6 +1204,7 @@ function statusFor(item){
  }else if(item.working||item.phase==='分析中')info='处理中，进度会自动更新'
  else if(item.phase==='等待轻剪')info=item.plan?.billable>item.plan?.duration?'请打开支持辅助画面的 Mac 轻剪':'请保持本机轻剪在线'
  else if(item.phase==='合成中')info='轻剪正在合成成片'
+ else if(item.phase==='已取消'){tone='review';text='已取消';info='任务已取消，可新建项目重新开始'}
  else if(item.phase==='已交付'){tone='complete';info='可在轻剪查看成片'}
  else if(clips.some(needsReview)){
    const pending=clips.map((x,i)=>needsReview(x)?i+1:null).filter(Boolean)
@@ -1991,11 +1992,12 @@ function proofread(index){
  const clip=p.clips[index],version=clip.selected,v=clip.versions[version]
  $('proofTitle').textContent='第 '+(index+1)+' 段 · 校对字幕'
  $('proofLines').innerHTML='<p>原定台词　'+esc(v.group.shots.map(s=>s.text).join(''))+'</p>'+v.rows.map((r,j)=>
-  '<label>'+Number(r.start).toFixed(1)+' 秒 · 语音识别　'+esc(r.text)+'<textarea required rows=2 maxlength="'+(r.text.length+20)+'">'+esc(clip.finalTexts?.[j]??r.text)+'</textarea></label>').join('')
+  '<label>'+Number(r.start).toFixed(1)+' 秒 · 语音识别　'+esc(r.text)+'<textarea rows=2 placeholder="留空则删除本条误识别字幕" maxlength="'+(r.text.length+20)+'">'+esc(clip.finalTexts?.[j]??r.text)+'</textarea></label>').join('')
  $('proofForm').onsubmit=e=>{
   e.preventDefault()
   const texts=Array.from($('proofLines').querySelectorAll('textarea'),x=>x.value.trim())
-  if(texts.some(t=>!t||/[{}<>\\\r\n]/.test(t)))return alert('每行请输入一条完整的纯文字字幕')
+  if(!texts.some(Boolean))return alert('至少保留一行有效字幕')
+  if(texts.some(t=>/[{}<>\\\r\n]/.test(t)))return alert('字幕中不能包含换行或特殊符号')
   $('proof').close()
   send('select',{index,version,subtitleOnly:true,texts})
  }
@@ -2065,7 +2067,7 @@ function applyLipFix(i,j,button){
  action.dispatchEvent(new Event('input',{bubbles:true}))
  fitReview([action]);button.disabled=true;button.textContent='已改为出镜讲，请核对后保存'
 }
-function edit(i){const g=structuredClone(p.plan.groups[i]);if(g.at!=null)g.at=$('b'+i).valueAsNumber;if(p.rooms)g.room=p.rooms[Number(value('r'+i))].id;if(p.quality&&!p.rooms)g.scene=value('c'+i);g.start=$('o'+i).value;g.end=$('e'+i).value;g.shots.forEach((s,j)=>{s.action=value('a'+i+'-'+j);s.text=value('t'+i+'-'+j);s.speaker=value('s'+i+'-'+j);if(p.quality)s.offscreen=$('f'+i+'-'+j).checked});return g}
+function edit(i){const g=structuredClone(p.plan.groups[i]);const secEl=$('d'+i);if(secEl&&Number.isInteger(secEl.valueAsNumber)&&secEl.valueAsNumber!==g.seconds){const next=secEl.valueAsNumber,old=g.seconds||1;g.seconds=next;if(g.shots.length===1)g.shots[0].seconds=next;else{let left=next;g.shots.forEach((s,j)=>{if(j===g.shots.length-1)s.seconds=Math.round(left*10)/10;else{const cap=Math.max(0.5,left-0.5*(g.shots.length-1-j));s.seconds=Math.min(cap,Math.max(0.5,Math.round(s.seconds*next/old*10)/10));left-=s.seconds}})}}if(g.at!=null)g.at=$('b'+i).valueAsNumber;if(p.rooms)g.room=p.rooms[Number(value('r'+i))].id;if(p.quality&&!p.rooms)g.scene=value('c'+i);g.start=$('o'+i).value;g.end=$('e'+i).value;g.shots.forEach((s,j)=>{s.action=value('a'+i+'-'+j);s.text=value('t'+i+'-'+j);s.speaker=value('s'+i+'-'+j);if(p.quality)s.offscreen=$('f'+i+'-'+j).checked});return g}
 function missingPeople(){
  return roleNames().filter(name=>name!=='旁白'&&!p.actors.some(a=>a.name===name))
 }
@@ -2333,7 +2335,9 @@ function draw(poll=false){
  gallery(p);statusFor(p);if(!p){release($('detail'));return}
  $('linkPreview').querySelector('video')?.pause()
  const clean=p.clips?.every(x=>x.status==='待生成')
- let html='<section><h3>'+esc(p.product)+'<time>'+new Date(p.created).toLocaleString()+'</time></h3><p>'+esc(p.tip)+'</p><div class=warn>'+esc(p.phase==='待审稿'&&(p.productCheck?.failed&&p.error?.includes('商品文案未通过核对')||p.portraitIssue&&p.error?.includes(p.portraitIssue))?'':p.error?.includes('旁白身份存疑')?'若是两个人说话，保留独立旁白并确认文案即可。':p.error)+'</div>'
+ const canCancel=!p.working&&!['已交付','已取消','合成中'].includes(p.phase)
+ let html='<section><div class=row style="justify-content:space-between;align-items:baseline;margin-bottom:8px"><h3 style="margin:0">'+esc(p.product)+'<time>'+new Date(p.created).toLocaleString()+'</time></h3>'+(canCancel?btn('取消任务',"if(confirm('确定取消当前任务吗？未提交的分段不会再生成，已有费用记录保留在历史任务中。'))send('cancel')"):'')+'</div><p>'+esc(p.tip)+'</p><div class=warn>'+esc(p.phase==='待审稿'&&(p.productCheck?.failed&&p.error?.includes('商品文案未通过核对')||p.portraitIssue&&p.error?.includes(p.portraitIssue))?'':p.error?.includes('旁白身份存疑')?'若是两个人说话，保留独立旁白并确认文案即可。':p.error)+'</div>'
+ if(p.phase==='已取消')html+='<p>当前任务已取消。可点右上角「＋ 新建项目」重新开始，或在「历史任务」中一键复用资料。</p>'
  if(p.outputs?.length){
    html+='<div class="strategy"><b>成片记录 · '+p.outputs.length+' 版</b><p>在轻剪「打开成片目录」按文件名查找。单段重做完成后自动另存新版，旧版保留。</p>'+
      p.outputs.map((o,i)=>'<p style="overflow-wrap:anywhere"><strong>第 '+(i+1)+' 版</strong>　'+esc(cnDate(o.finishedAt))+'　'+esc(o.name)+'<br><small>'+esc(o.versions.map((v,j)=>'第 '+(j+1)+' 段 V'+v).join('　'))+'</small></p>').reverse().join('')+
@@ -2383,7 +2387,10 @@ function draw(poll=false){
  const x=p.clips[i],v=x.versions[x.selected],k='{index:'+i+'}'
  const pendingReview=needsReview(x)
  const statusStyle=pendingReview||/失败|暂停|核对|未知/.test(x.status)?'check':x.status==='已完成'?'done':''
- let s='<article><h3 class=segmentHead>第 '+(i+1)+' 段<span>'+g.seconds+' 秒</span><em class="'+statusStyle+'">'+(pendingReview?'待确认':esc(x.status))+'</em></h3><div class="grid shot"><label>开场画面'+reviewField('o'+i,'开场画面',g.start)+'</label><label>结束画面'+reviewField('e'+i,'结束画面',g.end)+'</label></div>'
+ const editableSec=!p.cleaned&&!['等待轻剪','合成中','已取消'].includes(p.phase)
+ const secMin=g.at!=null?2:4,secMax=g.at!=null?15:(p.plan.layout?.max??15)
+ const secControl=editableSec?'<input id=d'+i+' type=number min='+secMin+' max='+secMax+' step=1 value='+g.seconds+' aria-label="第'+(i+1)+'段时长（秒）" style="width:54px;display:inline-block;padding:2px 6px;margin:0 4px 0 8px;vertical-align:middle"> 秒':'<span>'+g.seconds+' 秒</span>'
+ let s='<article><h3 class=segmentHead>第 '+(i+1)+' 段'+secControl+'<em class="'+statusStyle+'">'+(pendingReview?'待确认':esc(x.status))+'</em></h3><div class="grid shot"><label>开场画面'+reviewField('o'+i,'开场画面',g.start)+'</label><label>结束画面'+reviewField('e'+i,'结束画面',g.end)+'</label></div>'
  if(p.rooms)s+='<label>对应场景<select onchange="syncRoomParts()" id=r'+i+'>'+p.rooms.map((r,k)=>'<option value="'+k+'" '+(r.id===g.room?'selected':'')+'>'+esc(r.name)+'</option>').join('')+'</select></label>'
  if(p.quality&&!p.rooms)s+='<label>拍摄环境<select id=c'+i+'>'+Object.entries({main:'主场景',bed:'卧室床头柜',desk:'书房书桌',entry:'入户玄关',detail:'商品特写',other:'其他独立环境'}).map(([key,title])=>'<option value="'+key+'" '+(g.scene===key?'selected':'')+'>'+title+'</option>').join('')+'</select></label>'
  if(g.at!=null)s+='<label>辅助画面 · 覆盖 '+g.at+'–'+(g.at+g.seconds)+' 秒，无独立台词。开始时间（秒）<input id=b'+i+' type=number step=0.1 min=0 max="'+(p.plan.duration-g.seconds)+'" value="'+g.at+'"></label>'
@@ -2431,7 +2438,7 @@ function draw(poll=false){
  if(x.status==='结果未知')s+=btn('已核实未受理',"if(confirm('仅在供应商后台确认没有受理、没有扣费时继续。不会自动重发。'))send('confirmFailed',{index:"+i+",confirmed:true})")+
  btn('绑定已确认的供应商任务',"bindTask("+i+")")
  return s+'</article>'}).join('')
- html+='<div class=actions>'+(p.clips.some(x=>x.status==='排队')?btn('停止后续排队',"send('halt')"):'')+(p.clips.some(x=>x.status==='待生成')?btn(p.bindings?.length?'核对并保存音色与分镜':'核对并保存修改','save()'):'')+(clean?btn('试前两段',"send('generate',{trial:true},true)"):'')+(p.clips.some(x=>x.status==='待生成')?btn('生成全部待处理段',"send('generate',{},true)"):'')+(p.clips.every(x=>x.status==='已完成')&&!['合成中','等待轻剪','已交付','分段生成'].includes(p.phase)?btn(p.outputs?.length?'另存合成新版':'交付轻剪',"send('deliver')"):'')+'</div><p>生成使用已保存稿。生成后修改请选单段重做。'+esc(p.delivery?.result)+'</p>'
+ html+='<div class=actions>'+(p.phase==='已取消'?'':(p.clips.some(x=>x.status==='排队')?btn('停止后续排队',"send('halt')"):'')+(p.clips.some(x=>x.status==='待生成')?btn(p.bindings?.length?'核对并保存音色与分镜':'核对并保存修改','save()'):'')+(clean?btn('试前两段',"send('generate',{trial:true},true)"):'')+(p.clips.some(x=>x.status==='待生成')?btn('生成全部待处理段',"send('generate',{},true)"):'')+(p.clips.every(x=>x.status==='已完成')&&!['合成中','等待轻剪','已交付','分段生成'].includes(p.phase)?btn(p.outputs?.length?'另存合成新版':'交付轻剪',"send('deliver')"):'')+(canCancel?btn('取消任务',"if(confirm('确定取消当前任务吗？未提交的分段不会再生成，已有费用记录保留在历史任务中。'))send('cancel')"):'') )+'</div><p>生成使用已保存稿。生成后修改请选单段重做。'+esc(p.delivery?.result)+'</p>'
  if(compact)html+='</details>'
  }
  release($('detail'));$('detail').innerHTML=html+'</section>';switchReview();fitAllShots();$('detail').querySelectorAll('input[type=file]').forEach(makeSlot);p.rooms?.forEach((r,i)=>{if((r.image||r.pendingImage)&&$('roomPic'+i))display($('roomPic'+i),remote(r.image||r.pendingImage),'image',r.name)});if(open&&$('originalScript'))$('originalScript').open=true

@@ -255,7 +255,8 @@ export function speechRetry(p){
    if(!v?.rows?.length||v.accepted||v.repaired||v.dubRequired||v.group.seconds>p.redoSeconds||
       v.group.shots.some(s=>s.text&&s.speaker==='旁白')||!speechHold(p,v))continue
    const wanted=speechKey(content(v.group.shots)),got=speechKey(content(v.rows))
-   if(got&&Math.abs(got.length-wanted.length)>Math.max(4,wanted.length*.20))
+   const leadingNoise=wanted.length>=4&&got.length>=wanted.length+4&&got.indexOf(wanted.slice(0,4))>=4
+   if(got&&(leadingNoise||Math.abs(got.length-wanted.length)>Math.max(4,wanted.length*.20)))
      return {i,kind:'speech',previous:c.selected}
  }
 }

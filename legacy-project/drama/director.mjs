@@ -66,7 +66,7 @@ export function severeVisualIssue(v){
  const text=[v.visualIssue,v.directorNote].filter(Boolean).join(' · ')
  if(!text)return ''
  if(/内嵌文字|花字|乱码|双字幕|动态大字|裁切标题|烧录字幕/.test(text))return '画面出现异常文字或花字：'+text.slice(0,80)
- if(/商品.{0,8}(变形|消失|残影|融合|半透明|错|变|失焦|涂抹)|图案.{0,8}(改变|消失|变形)|凭空.*(底座|支架)|悬空|旧商品/.test(text))return '商品外观存在硬伤：'+text.slice(0,80)
+ if(/商品.{0,8}(变形|消失|残影|融合|半透明|错|变|失焦|涂抹)|材质.{0,8}(不符|错|变|水晶|玻璃|透明)|图案.{0,8}(改变|消失|变形)|凭空.*(底座|支架)|悬空|旧商品/.test(text))return '商品外观或材质存在硬伤：'+text.slice(0,80)
  if(/分身|换人|换装|重复出现|裁切额头|头部.*裁切|眼睛.*裁切/.test(text))return '人物形象或构图存在硬伤：'+text.slice(0,80)
  return ''
 }
