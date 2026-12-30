@@ -1,4 +1,4 @@
-import { loadSession, saveSession } from '../lib/taskRecovery';
+import { loadPersistent, savePersistent } from '../lib/taskRecovery';
 import { createCopyId } from '../lib/copyBatch';
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -166,6 +166,7 @@ async function readApiError(response: Response, fallback: string): Promise<strin
 }
 
 const VOICE_KEY = 'voice-work-v1';
+const VOICE_TTL_MS = 24 * 60 * 60 * 1000;
 type VoiceAttempt = { id:string; speakerLabel:string; textSnapshot:string; startedAt:number };
 interface VoiceWork {
   source: UploadedSource; startSeconds:number; endSeconds:number; scene: SeparationScene;
@@ -173,6 +174,7 @@ interface VoiceWork {
   text:string; result:GeneratedResult|null; separationId?:string;
   output?:VoiceAttempt; expires:number;
   restoreBgm?:boolean; bgmLevel?:BgmLevel;
+  autoGenerateAfterSeparate?:boolean;
 }
 
 export default function VoiceTransferPage({
@@ -185,7 +187,7 @@ export default function VoiceTransferPage({
 }: VoiceTransferPageProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const mediaPreviewRef = useRef<HTMLMediaElement | null>(null);
-  const [saved] = useState(()=>loadSession<VoiceWork>(VOICE_KEY));
+  const [saved] = useState(()=>loadPersistent<VoiceWork>(VOICE_KEY));
   const [expires,setExpires] = useState(saved?.expires || 0);
   const [separationId,setSeparationId] = useState(saved?.separationId);
   const [output,setOutput] = useState(saved?.output);
@@ -209,7 +211,7 @@ export default function VoiceTransferPage({
   const [vocal, setVocal] = useState<SeparatedVocal | null>(saved?.vocal ?? null);
   const [selectedSpeakerVocalId, setSelectedSpeakerVocalId] = useState(saved?.selectedSpeakerVocalId ?? '');
   const [confirmedSpeakerVocalId, setConfirmedSpeakerVocalId] = useState(saved?.confirmedSpeakerVocalId ?? '');
-  const [pendingGenerateAfterConfirm, setPendingGenerateAfterConfirm] = useState(false);
+  const [pendingGenerateAfterConfirm, setPendingGenerateAfterConfirm] = useState(saved?.autoGenerateAfterSeparate ?? false);
 
   const [text, setText] = useState(saved?.text ?? '');
   const [restoreBgm, setRestoreBgm] = useState(saved?.restoreBgm ?? false);
@@ -224,9 +226,11 @@ export default function VoiceTransferPage({
   const [notice, setNotice] = useState('');
 
   useEffect(()=>{
-    saveSession(VOICE_KEY,source ? {source,startSeconds,endSeconds,scene,vocal,selectedSpeakerVocalId,
-      confirmedSpeakerVocalId,text,result,separationId,output,expires,restoreBgm,bgmLevel} : null,expires-Date.now());
-  },[source,startSeconds,endSeconds,scene,vocal,selectedSpeakerVocalId,confirmedSpeakerVocalId,text,result,separationId,output,expires,restoreBgm,bgmLevel]);
+    const ttl = Math.max(60_000, (expires || Date.now() + VOICE_TTL_MS) - Date.now());
+    savePersistent(VOICE_KEY, source ? {source,startSeconds,endSeconds,scene,vocal,selectedSpeakerVocalId,
+      confirmedSpeakerVocalId,text,result,separationId,output,expires: expires || Date.now() + VOICE_TTL_MS,
+      restoreBgm,bgmLevel,autoGenerateAfterSeparate:pendingGenerateAfterConfirm} : null, ttl);
+  },[source,startSeconds,endSeconds,scene,vocal,selectedSpeakerVocalId,confirmedSpeakerVocalId,text,result,separationId,output,expires,restoreBgm,bgmLevel,pendingGenerateAfterConfirm]);
 
   useEffect(() => {
     if (!onlineLoading) return;
@@ -247,11 +251,33 @@ export default function VoiceTransferPage({
     return () => window.clearInterval(timer);
   }, [isPipelineRunning]);
 
-  // Refresh only reads prior results. Explicit removal and expiry own media cleanup.
+  // Refresh or reopening tab restores prior task progress automatically until manually reset.
   useEffect(()=>{
     const controller = new AbortController();
-    if (saved?.separationId) void runSeparateVocal(saved.separationId,controller.signal);
-    else if (saved?.output) void checkOutput(saved.output,controller.signal);
+    if (saved?.separationId) {
+      void (async () => {
+        const extracted = await runSeparateVocal(saved.separationId, controller.signal);
+        if (controller.signal.aborted || !extracted) return;
+        if (saved.autoGenerateAfterSeparate && saved.text?.trim()) {
+          if (extracted.requiresSpeakerSelection) {
+            setPendingGenerateAfterConfirm(true);
+            setNotice(`检测到 ${extracted.speakers.length} 种音色！请先在左侧试听并确认音色后生成 MP3。`);
+          } else {
+            setPendingGenerateAfterConfirm(false);
+            const singleSpeaker = extracted.speakers[0];
+            await runSynthesizeWithVocal(
+              singleSpeaker?.vocalId || extracted.vocalId,
+              singleSpeaker?.label || '音色 1',
+              saved.text.trim(),
+              undefined,
+              extracted.musicId
+            );
+          }
+        }
+      })();
+    } else if (saved?.output) {
+      void checkOutput(saved.output, controller.signal);
+    }
     return ()=>controller.abort();
   },[]);
 
@@ -305,7 +331,7 @@ export default function VoiceTransferPage({
 
   function activateSource(nextSource: UploadedSource, prevSource?: UploadedSource | null, prevVocal?: SeparatedVocal | null) {
     cleanupRemote(prevSource, prevVocal);
-    setExpires(Date.now()+30*60_000);
+    setExpires(Date.now()+VOICE_TTL_MS);
     setOutput(undefined); setSeparationId(undefined);
     setSource(nextSource);
     setStartSeconds(nextSource.defaultStartSeconds);
@@ -814,13 +840,14 @@ export default function VoiceTransferPage({
     if (separationId && !window.confirm('上一次分离结果待核对，继续可能重复计费。确定重新处理？')) return;
     let activeVocal = vocalMatchesCurrentSelection ? vocal : null;
     if (!activeVocal) {
+      setPendingGenerateAfterConfirm(true);
       activeVocal = await runSeparateVocal();
-      if (!activeVocal) return;
+      if (!activeVocal) { setPendingGenerateAfterConfirm(false); return; }
       if (activeVocal.requiresSpeakerSelection) {
-        setPendingGenerateAfterConfirm(true);
         setNotice(`检测到 ${activeVocal.speakers.length} 种音色！请先在左侧试听「音色 1 / 音色 2」，点击确认后再生成 MP3。`);
         return;
       }
+      setPendingGenerateAfterConfirm(false);
     }
 
     if (activeVocal.requiresSpeakerSelection) {

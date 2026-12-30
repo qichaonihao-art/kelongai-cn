@@ -19,6 +19,33 @@ export function saveSession(key: string, data: unknown, ttl: number) {
   }
 }
 
+// Persistent across browser refresh, page switch, and tab close until manually cleared or expired.
+export function loadPersistent<T>(key: string): T | null {
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw) {
+      const value = JSON.parse(raw);
+      if (value?.expires > Date.now()) return value.data;
+      localStorage.removeItem(key);
+    }
+  } catch { /* Private mode or a malformed old snapshot. */ }
+  return loadSession<T>(key);
+}
+
+export function savePersistent(key: string, data: unknown, ttl: number) {
+  try {
+    if (data == null) {
+      localStorage.removeItem(key);
+      try { sessionStorage.removeItem(key); } catch {}
+    } else {
+      localStorage.setItem(key, JSON.stringify({expires: Date.now()+ttl, data}));
+    }
+    return true;
+  } catch {
+    return saveSession(key, data, ttl);
+  }
+}
+
 export class UnconfirmedJob extends Error {}
 
 // Only retry status reads. Never reissue a paid POST when its reply is missing.

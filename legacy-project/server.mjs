@@ -153,7 +153,8 @@ const copyTransferMediaNames = new Set();
 function isCopyTransferMediaFile(fileName) {
   const name = path.basename(String(fileName || ''));
   if (!name) return false;
-  return copyTransferMediaNames.has(name) || name.endsWith('_copy_transfer.mp3') || name.endsWith('_copy_package.tar.gz');
+  return copyTransferMediaNames.has(name) || name.endsWith('_copy_transfer.mp3') || name.endsWith('_copy_package.tar.gz')
+    || /_vt_(?:source|vocal\.wav|music\.wav|tts\.wav|output\.mp3)$/.test(name);
 }
 function markCopyTransferMedia(fileName) {
   const name = path.basename(String(fileName || ''));
@@ -24724,10 +24725,10 @@ const voiceTransferService = createVoiceTransferService({
     durationSeconds: Number(durationSeconds) || 0, unit: 'second',
     meta: { module: 'voice_transfer' },
   }),
-  scheduleCleanup: scheduleClipMediaCleanup,
+  scheduleCleanup: scheduleCopyTransferCleanup,
   registerMimeType: (storedFileName, mimeType) => {
     clipSourceMimeTypes.set(storedFileName, mimeType);
-    setTimeout(() => clipSourceMimeTypes.delete(storedFileName), CLIP_MEDIA_TTL_MS + 2000).unref?.();
+    setTimeout(() => clipSourceMimeTypes.delete(storedFileName), COPY_TRANSFER_TTL_MS + 2000).unref?.();
   },
   unregisterMimeType: (storedFileName) => {
     clipSourceMimeTypes.delete(storedFileName);
@@ -25082,7 +25083,7 @@ function enqueueVoiceSeparation(body, req) {
   const activeId = activeVoiceSeparations.get(key);
   if (activeId && voiceSeparationJobs.has(activeId)) return { jobId: activeId, status: 'running' };
   const job = { id, fingerprint, deviceId: readPaintingDeviceId(req, body), status: 'running', stage: '准备音频', percent: 5, createdAt: Date.now(), finishedAt: 0 };
-  requireCheckpoint(checkpoints.put('voice-job',id,job,job.createdAt+2*3600000));
+  requireCheckpoint(checkpoints.put('voice-job',id,job,job.createdAt+COPY_TRANSFER_TTL_MS));
   usageInsights.jobQueued(id, req, 'voice_transfer', '人声分离');
   usageInsights.jobRunning(id);
   voiceSeparationJobs.set(id, job);
@@ -25115,7 +25116,7 @@ function enqueueVoiceSeparation(body, req) {
   }).finally(() => {
     job.finishedAt = Date.now();
     const {diagnostic, ...snapshot} = job;
-    checkpoints.put('voice-job',id,snapshot,job.createdAt+2*3600000);
+    checkpoints.put('voice-job',id,snapshot,job.createdAt+COPY_TRANSFER_TTL_MS);
     usageInsights.jobFinished(id, job.status === 'completed' ? 'succeeded' : 'failed', job.result, job.diagnostic);
     activeVoiceSeparations.delete(key);
     modelLearning.foreground(-1);
@@ -25336,7 +25337,7 @@ async function handleVoiceTransferRoute(req, res, url) {
       }
       const job = {status:'running',fingerprint};
       if (tracked) {
-        requireCheckpoint(checkpoints.put('voice-output',id,job,Date.now()+MEDIA_TTL_MS));
+        requireCheckpoint(checkpoints.put('voice-output',id,job,Date.now()+COPY_TRANSFER_TTL_MS));
         voiceOutputJobs.set(id,job);
       }
       try {
@@ -25351,8 +25352,8 @@ async function handleVoiceTransferRoute(req, res, url) {
         throw error;
       } finally {
         if (tracked) {
-          if (checkpoints.put('voice-output',id,job,Date.now()+MEDIA_TTL_MS)) voiceOutputJobs.delete(id);
-          else setTimeout(()=>voiceOutputJobs.delete(id),MEDIA_TTL_MS).unref();
+          if (checkpoints.put('voice-output',id,job,Date.now()+COPY_TRANSFER_TTL_MS)) voiceOutputJobs.delete(id);
+          else setTimeout(()=>voiceOutputJobs.delete(id),COPY_TRANSFER_TTL_MS).unref();
         }
       }
       return;
