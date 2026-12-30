@@ -85,3 +85,12 @@ test('无推荐帧时两轮候选错开，跳过转场、其他人和离镜段',
  p.plan.groups[0].shots[0].offscreen=true
  assert.deepEqual(portraitChoices(p,'甲'),[])
 })
+test('纯旁白原片中的出镜人物也可按原片秒数自动提取人物造型',async()=>{
+ const {portraitChoices}=await import('./transfer-guide.mjs')
+ const p={duration:40,rows:[{start:0,end:10}],cuts:[5],
+  guide:{people:[{name:'藏青中山装大叔',look:'中年男子穿藏青中山装',times:[1.2,5.05,8.4]}]},
+  plan:{groups:[{shots:[{speaker:'旁白',lines:[0],text:'家里摆一个弥勒摆件'}]}]}}
+ const choices=portraitChoices(p,'藏青中山装大叔')
+ assert.equal(choices.length,1)
+ assert.deepEqual(choices[0].times,[1.2,8.4])
+})

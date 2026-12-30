@@ -437,7 +437,10 @@ export function createDrama(c){
    p.plan.warnings=p.plan.warnings.filter(x=>!/^商品转移未完成|^请核对标记的衔接句|^未可靠定位商品/.test(x))
  }
  async function fillPortraits(p,retry){
-   const names=speaking(p.plan).filter(n=>n!=='旁白')
+   const spokenNames=speaking(p.plan).filter(n=>n!=='旁白')
+   const visualText=(p.plan?.groups||[]).flatMap(g=>[g.start,...g.shots.map(s=>s.action),g.end]).join(' ')
+   const visualNames=(p.guide?.people||[]).filter(x=>x?.name&&x.name!=='旁白'&&Array.isArray(x.times)&&x.times.length&&!spokenNames.includes(x.name)&&(!spokenNames.length||visualText.includes(x.name))).map(x=>x.name)
+   const names=[...spokenNames,...visualNames]
    const missing=names.filter(n=>!p.actors.some(a=>a.name===n&&a.image))
    if(p.portraitIssue)p.plan.warnings=p.plan.warnings.filter(x=>x!==p.portraitIssue)
    delete p.portraitIssue
@@ -449,7 +452,7 @@ export function createDrama(c){
    stage(p,retry?'从原片补选主讲人出镜画面':'从原片选取人物造型')
    const problems=[]
    for(const name of missing){
-     if(p.actors.length>=3){problems.push('演员已达三人上限');break}
+     if(p.actors.length>=6){problems.push('演员已达六人上限');break}
      const choices=portraitChoices(p,name,retry)
      const hash=db.files[p.source]?.hash
      let image

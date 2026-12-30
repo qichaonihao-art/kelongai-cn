@@ -148,7 +148,7 @@ export function prepare(p,g,{draftOnly=false}={}){
     (a.name&&visualText.includes(a.name))||
     (a.name?.endsWith('主讲人')&&visualText.includes('主讲人'))||
     (p.provider==='wan'&&g.shots.some(s=>s.speaker===a.name))
-  const activeActors=p.actors.filter(actorInShot)
+  const activeActors=p.actors.filter(actorInShot).slice(0,3)
   const pureProduct=p.quality&&!activeActors.length&&g.shots.every(s=>!s.text||s.speaker==='旁白'||s.offscreen)&&
     !/人物|女子|男子|女士|男士|老人|奶奶|婆婆|爷爷|手拿|手持|捧着|托着|扶着/.test(visualText)
   const pureCloseup=pureProduct&&/特写|微距|近景展示|局部细节|扫光/.test(visualText)&&!/全景|中景|远景|推门|走入/.test(visualText)
