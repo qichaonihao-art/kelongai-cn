@@ -29,6 +29,7 @@ const num=v=>Number.isFinite(v)?v:null
 const stamp=v=>Math.max(0,num(v)||0)
 const normalized=s=>typeof s==='string'?s.replace(/[\s\p{P}]/gu,''):''
 const count=s=>[...normalized(s)].length
+const sanitizePrompt=s=>typeof s==='string'&&s.trim()?s.replace(/https?:\/\/\S+/gi,'[url]').replace(/\bsk-[A-Za-z0-9_-]{6,}\b/g,'[redacted]').slice(0,4000):null
 const step=s=>pick(String(s||'').split(' · ')[0].replace(/^准备场景图 .*/,'准备场景图'),labels)
 export function classify(error){
  const message=['TimeoutError','AbortError'].includes(error?.name)?'服务超时':String(error?.message||error||'')
@@ -142,6 +143,7 @@ function snapshot(p,index,events,now){
      pitchShiftSemitones:num(v?.pitchShift),toneDelta:pick(v?.toneDelta,['ok','suspect','strong','unknown']),
      subtitleMode:!p.sub?'关闭':!v?'待生成':v.customRows?'手动校对':v.applyEdits?'已纠错':expected&&!recognized?'估算时间':'随识别',
      retries:stamp(c.retries),enhanced:!!v?.enhanced,visualChecked:!!v?.visualDone,voiceRows:v?.rows?.length??null,
+     ...(sanitizePrompt(v?.ref?.prompt||c.ref?.prompt)?{prompt:sanitizePrompt(v?.ref?.prompt||c.ref?.prompt),refs:{images:(v?.ref||c.ref)?.images?.length||0,audio:(v?.ref||c.ref)?.audio?.length||0}}:{}),
      ...(c.issue?{issue:classify(c.issue)}:{}),warnings:[...new Set([v?.visualIssue,v?.warning,v?.directorNote].filter(Boolean).flatMap(x=>String(x).split(' · ').filter(y=>y!=='画面抽检')).map(x=>classify(x).reason))]}
  })
  const last=timeline.at(-1)

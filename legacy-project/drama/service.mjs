@@ -801,7 +801,7 @@ export function createDrama(c){
    delete v.dialogue
    if(p.visualCheck&&!v.visualDone){
      await checkPicture(p,g,v)
-     if(p.copyRun&&!v.visualDone&&!/HTTP · 4(?!29)|无法转换/.test(v.visualIssue)){
+     if(p.copyRun&&!v.visualDone&&!/HTTP · 4(?!29)|无法转换|超时/.test(v.visualIssue)){
        if(!c.mock)await new Promise(resolve=>setTimeout(resolve,1500))
        await checkPicture(p,g,v)
      }
@@ -961,7 +961,8 @@ export function createDrama(c){
      check(existsSync(path(v.id))&&statSync(path(v.id)).size>0,'分段文件不存在或为空，请重做缺失段落')
      if(canTransfer(p,v))transfer.warm(v.id)
      const rows=(review.corrected||finalRows(v)).filter(r=>String(r.text||'').trim())
-     return {id:v.id,rows,edits:[],seconds:v.seconds}
+     const silent=!!(v.group?.shots?.length&&v.group.shots.every(s=>!s.text))
+     return {id:v.id,rows,edits:[],seconds:v.seconds,...(silent?{mute:true}:{})}
    })
    const count=p.plan.layout?.mainCount??parts.length
    const inserts=parts.splice(count).map((part,i)=>({id:part.id,at:p.plan.groups[count+i].at,seconds:p.plan.groups[count+i].seconds}))

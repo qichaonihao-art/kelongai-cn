@@ -134,3 +134,14 @@ test('诊断区分尺寸等价、原声差异和尾音风险，隐藏台词',t=>
  assert.equal(c.narratorOnly,true)
  assert.deepEqual(c.warnings,['尾音风险','音色异常'])
 })
+test('诊断包导出分段提示词与参考计数，并脱敏链接和密钥',t=>{
+ const root=setup(t),m=monitor(root),p=project()
+ p.clips=[{status:'已完成',selected:0,versions:[{seconds:6,rows:[],group:p.plan.groups[0],ref:{images:['a','b'],audio:['v1'],prompt:'平拍固定，参考 https://oss.invalid/a.jpg 与 '+secret+' 展示摆台'}}]}]
+ const data=m.report(owner,[p],7)
+ const clip=data.tasks[0].clips[0]
+ assert.match(clip.prompt,/平拍固定/)
+ assert.match(clip.prompt,/\[url\]/)
+ assert.match(clip.prompt,/\[redacted\]/)
+ assert.ok(!clip.prompt.includes(secret)&&!clip.prompt.includes('oss.invalid'))
+ assert.deepEqual(clip.refs,{images:2,audio:1})
+})
