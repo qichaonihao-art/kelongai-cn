@@ -736,9 +736,10 @@ export default function VoiceTransferPage({
           restoreBgm,
           bgmLevel,
           musicId: targetMusicId || vocal?.musicId || undefined,
+          async: true,
         }),
       });
-      if (response.status >= 500) { await checkOutput(attempt); return; }
+      if (response.status === 202 || response.status >= 500) { await checkOutput(attempt); return; }
       if (!response.ok) {
         setOutput(undefined);
         throw new Error(await readApiError(response, '音色克隆或 MP3 生成失败，请稍后重试'));

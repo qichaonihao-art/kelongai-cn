@@ -7,6 +7,7 @@ import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { retainMediaFiles, removeMediaWhenUnused } from './media-lifetime.mjs';
 import { ALIYUN_VOICE_PLUS_MODEL } from './aliyun-voice.mjs';
+import { wrapFfmpegExec } from './ffmpeg-gate.mjs';
 
 export const VOICE_TRANSFER_MAX_SOURCE_BYTES = 500 * 1024 * 1024;
 export const VOICE_TRANSFER_MIN_DURATION_SECONDS = 1;
@@ -230,6 +231,7 @@ export function createVoiceTransferService({
   onSeparationUsage = null,
   sleepImpl = sleep,
 }) {
+  exec = wrapFfmpegExec(exec);
   // Temporary separation results are independent of the permanent voice archive.
   const separationCache = new Map();
   const tempVoiceCache = new Map();

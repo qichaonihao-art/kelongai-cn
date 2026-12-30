@@ -1987,7 +1987,7 @@ async function ensureTempOssObject({ cacheKey, filePath, objectKey, contentType 
   return task;
 }
 
-const TEMP_MEDIA_OSS_MIN_BYTES = 3 * 1024 * 1024;
+const TEMP_MEDIA_OSS_MIN_BYTES = 1024 * 1024;
 
 async function handlePublicMediaRequest(req, res, requestedFileName) {
   const safeFileName = sanitizeStoredFileName(requestedFileName);
@@ -2018,13 +2018,14 @@ async function handlePublicMediaRequest(req, res, requestedFileName) {
     const reqUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
     const isBrowser = /Mozilla|Chrome|Safari|Edge|Firefox/i.test(String(req.headers['user-agent'] || ''));
     const asDownload = reqUrl.searchParams.get('download') === '1';
+    const isTarGz = safeFileName.toLowerCase().endsWith('.tar.gz');
     if (
       req.method === 'GET'
       && isBrowser
       && reqUrl.searchParams.get('direct') !== '1'
       && String(req.headers['sec-fetch-mode'] || '').toLowerCase() !== 'cors'
-      && info.size >= TEMP_MEDIA_OSS_MIN_BYTES
-      && (ext === '.mp4' || contentType === 'video/mp4')
+      && (isTarGz || info.size >= TEMP_MEDIA_OSS_MIN_BYTES)
+      && (isTarGz || ext === '.mp4' || ext === '.mp3' || contentType === 'video/mp4' || contentType === 'audio/mpeg')
       && !safeFileName.includes('_align')
     ) {
       const ossConfig = resolveOssPsdConfig();
@@ -2302,9 +2303,9 @@ function parseJsonString(value, fallback = null) {
 
 // --- Collection Module Database ---
 
-const VOLC_ASR_MAX_CONCURRENT = Math.max(1, Math.min(8, Number(process.env.VOLC_ASR_MAX_CONCURRENT) || 2));
+const VOLC_ASR_MAX_CONCURRENT = Math.max(1, Math.min(8, Number(process.env.VOLC_ASR_MAX_CONCURRENT) || 4));
 const VOLC_ASR_START_GAP_MS = Math.max(0, Math.min(5000, Number(process.env.VOLC_ASR_START_GAP_MS) || 600));
-const ALIYUN_ASR_MAX_CONCURRENT = Math.max(1, Math.min(8, Number(process.env.ALIYUN_ASR_MAX_CONCURRENT) || 3));
+const ALIYUN_ASR_MAX_CONCURRENT = Math.max(1, Math.min(8, Number(process.env.ALIYUN_ASR_MAX_CONCURRENT) || 5));
 const ALIYUN_ASR_START_GAP_MS = Math.max(0, Math.min(5000, Number(process.env.ALIYUN_ASR_START_GAP_MS) || 400));
 const SUBTITLE_CORRECT_MEDIUM_TIMEOUT_MS = Math.max(15000, Math.min(120000, Number(process.env.SUBTITLE_CORRECT_MEDIUM_TIMEOUT_MS) || 65000));
 const SUBTITLE_CORRECT_LOW_TIMEOUT_MS = Math.max(15000, Math.min(120000, Number(process.env.SUBTITLE_CORRECT_LOW_TIMEOUT_MS) || 40000));
@@ -7630,7 +7631,7 @@ const NANO_ARTWORK_OVERLAY_DIR = path.join(RUNTIME_STATE_DIR, 'image-artwork-ove
 const nanoArtworkPsdJobs = new Map();
 let nanoArtworkPsdQueue = Promise.resolve();
 const PSD_TTL = 60 * 60 * 1000;
-const PSD_DOWNLOAD_MAX_KBPS = Math.max(0, Number(process.env.PSD_DOWNLOAD_MAX_KBPS ?? 512));
+const PSD_DOWNLOAD_MAX_KBPS = Math.max(0, Number(process.env.PSD_DOWNLOAD_MAX_KBPS ?? 0));
 for (const [key, rawValue, expires] of checkpoints.entries('psd')) {
   if (!/^\d+$/.test(key)) continue;
   let dirName = rawValue;
@@ -25128,7 +25129,7 @@ const copyTransferTemplateStore = createCopyTransferTemplateStore({ runtimeState
 const scheduleCopyRender = createRenderQueue();
 const copyTransferAnalysisQueue = [];
 let activeCopyTransferAnalyses = 0;
-const MAX_COPY_TRANSFER_ANALYSES = 4;
+const MAX_COPY_TRANSFER_ANALYSES = Math.max(1, Math.min(10, Number(process.env.MAX_COPY_TRANSFER_ANALYSES) || 6));
 
 function drainCopyTransferAnalyses() {
   while (activeCopyTransferAnalyses < MAX_COPY_TRANSFER_ANALYSES && copyTransferAnalysisQueue.length) {
@@ -25326,36 +25327,48 @@ async function handleVoiceTransferRoute(req, res, url) {
     }
     if (req.method === 'POST' && url.pathname === '/api/voice-transfer/synthesize') {
       const body = await readRequestBody(req);
+      const asyncMode = body?.async === true;
       const id = String(body?.operationId || '');
       const tracked = /^[a-f0-9]{32}$/.test(id);
+      const effectiveId = tracked ? id : (asyncMode ? randomBytes(16).toString('hex') : '');
       const fingerprint = createHash('sha256').update(JSON.stringify(body)).digest('hex');
-      const prior = tracked && (voiceOutputJobs.get(id) || readSavedJob(checkpoints,'voice-output',id));
+      const prior = effectiveId && (voiceOutputJobs.get(effectiveId) || readSavedJob(checkpoints,'voice-output',effectiveId));
       if (prior) {
         if (prior.fingerprint !== fingerprint) return sendJson(res,409,{error:'该操作编号已使用'});
-        return prior.status === 'completed' ? sendJson(res,200,prior.result) :
-          sendJson(res,409,{error:prior.error || '正在生成，请查询原任务'});
+        if (prior.status === 'completed') return sendJson(res,200,prior.result);
+        if (asyncMode && prior.status === 'running') return sendJson(res,202,{jobId:effectiveId,status:'running'});
+        return sendJson(res,409,{error:prior.error || '正在生成，请查询原任务'});
       }
       const job = {status:'running',fingerprint};
-      if (tracked) {
-        requireCheckpoint(checkpoints.put('voice-output',id,job,Date.now()+COPY_TRANSFER_TTL_MS));
-        voiceOutputJobs.set(id,job);
+      if (effectiveId) {
+        requireCheckpoint(checkpoints.put('voice-output',effectiveId,job,Date.now()+COPY_TRANSFER_TTL_MS));
+        voiceOutputJobs.set(effectiveId,job);
       }
-      try {
-        const result = await voiceTransferService.synthesizeMp3(body, req);
-        job.status = 'completed';
-        job.result = result;
-        modelLearning.capture({ source: 'voice-transfer', text: body.text });
-        captureCreativeOpening({ text: body.text, sourceModule: 'voice_transfer' });
-        sendJson(res, 200, result);
-      } catch (error) {
-        if (!job.result) { job.status = 'failed'; job.error = error.message; }
-        throw error;
-      } finally {
-        if (tracked) {
-          if (checkpoints.put('voice-output',id,job,Date.now()+COPY_TRANSFER_TTL_MS)) voiceOutputJobs.delete(id);
-          else setTimeout(()=>voiceOutputJobs.delete(id),COPY_TRANSFER_TTL_MS).unref();
+      const runSynth = async () => {
+        try {
+          const result = await voiceTransferService.synthesizeMp3(body, req);
+          job.status = 'completed';
+          job.result = result;
+          modelLearning.capture({ source: 'voice-transfer', text: body.text });
+          captureCreativeOpening({ text: body.text, sourceModule: 'voice_transfer' });
+          return result;
+        } catch (error) {
+          if (!job.result) { job.status = 'failed'; job.error = error.message; }
+          throw error;
+        } finally {
+          if (effectiveId) {
+            if (checkpoints.put('voice-output',effectiveId,job,Date.now()+COPY_TRANSFER_TTL_MS)) voiceOutputJobs.delete(effectiveId);
+            else setTimeout(()=>voiceOutputJobs.delete(effectiveId),COPY_TRANSFER_TTL_MS).unref();
+          }
         }
+      };
+      if (asyncMode) {
+        void runSynth().catch(() => {});
+        sendJson(res, 202, { jobId: effectiveId, status: 'running' });
+        return;
       }
+      const result = await runSynth();
+      sendJson(res, 200, result);
       return;
     }
     if (req.method === 'POST' && url.pathname === '/api/voice-transfer/remix') {

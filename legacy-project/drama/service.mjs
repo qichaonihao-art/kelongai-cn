@@ -978,7 +978,7 @@ export function createDrama(c){
  const busy=new Set()
  // LA orders run remotely. Polling, downloads and local processing retain two workers.
  const laSubmitting=new Set()
- const laLimit=5
+ const laLimit=Math.max(1,Math.min(10,Number(c.laLimit||process.env.DRAMA_CONCURRENCY)||5))
  const holdsSlot=(x,p)=>['提交中','生成中'].includes(x.status)||(p?.phase!=='已取消'&&['查询暂停','结果未知'].includes(x.status)&&(x.retryAt>0||!x.stuckAt||Date.now()-x.stuckAt<1800000))
  function fillLA(){
    if(c.busy?.())return
