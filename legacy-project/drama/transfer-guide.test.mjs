@@ -94,3 +94,13 @@ test('纯旁白原片中的出镜人物也可按原片秒数自动提取人物�
  assert.equal(choices.length,1)
  assert.deepEqual(choices[0].times,[1.2,8.4])
 })
+test('人物选框兼容小数坐标、轻微越界和字符串编号，不误报解析失败',async t=>{
+ const root=mkdtempSync(join(tmpdir(),'box-'))
+ t.after(()=>rmSync(root,{recursive:true,force:true}))
+ const path=id=>join(root,id)
+ execFileSync('ffmpeg',['-v','error','-f','lavfi','-i','testsrc2=s=320x480:d=2','-c:v','libx264',path('source.mp4')])
+ const id1=await portrait({source:'source.mp4'},{name:'主讲人',times:[.2]},path,async()=>({clean:true,index:'0',box:[0.1,0.1,0.9,0.8]}))
+ assert.ok(statSync(path(id1)).size>100)
+ const id2=await portrait({source:'source.mp4'},{name:'主讲人',times:[.2]},path,async()=>({clean:true,index:0,box:[-10,50,1010,750]}))
+ assert.ok(statSync(path(id2)).size>100)
+})

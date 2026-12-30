@@ -159,7 +159,14 @@ export function providers(c,root,file,publish){
    return readGuide(p,JSON.parse(raw))
  },
  async portrait(p,person){
-   return portrait(p,person,file,async parts=>JSON.parse(await chat(ark,keys.arkApiKey,vision,parts,person.legacy?{}:{thinking:{type:'disabled'},max_tokens:256},person.compact?60000:45000,trackText('drama_portrait','volcengine',vision))))
+   return portrait(p,person,file,async parts=>{
+     const raw=await chat(ark,keys.arkApiKey,vision,parts,person.legacy?{}:{thinking:{type:'disabled'},max_tokens:256,response_format:{type:'json_object'}},person.compact?60000:45000,trackText('drama_portrait','volcengine',vision))
+     try{return JSON.parse(raw)}catch{
+       const m=raw.match(/\{[\s\S]*\}/)
+       if(m)return JSON.parse(m[0])
+       throw SyntaxError('无效 JSON')
+     }
+   })
  },
  async plan(p,onPlan){
    p.learning??=learn({target:{name:p.product,category:p.category,theme:p.facts,scenes:p.tip}},{dramaTransfer:!!p.smartTransfer})

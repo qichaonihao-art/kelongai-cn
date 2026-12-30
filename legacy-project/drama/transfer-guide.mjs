@@ -105,13 +105,16 @@ export async function portrait(p,person,file,judge){
    const result=await judge(parts)
    if(result?.clean===false)return null
    step='识别结果解析'
-   const box=result?.box
-   if(result?.clean!==true||!Number.isInteger(result.index)||!usable[result.index]||!Array.isArray(box)||box.length!==4||!box.every(n=>Number.isFinite(n)&&n>=0&&n<=1000))throw Error('返回格式异常')
-   const [l,t,r,b]=box
-   if(r-l<180||b-t<160)return null
+   const rawBox=Array.isArray(result?.box)?result.box:Array.isArray(result?.bbox)?result.bbox:Array.isArray(result?.box_2d)?result.box_2d:null
+   const idx=Number.isInteger(Number(result?.index))?Number(result.index):(usable.length===1?0:-1)
+   if(result?.clean!==true||!usable[idx]||!rawBox||rawBox.length!==4||!rawBox.every(n=>Number.isFinite(Number(n))))throw Error('返回格式异常')
+   let [l,t,r,b]=rawBox.map(Number)
+   if(Math.max(l,t,r,b)<=1.05&&Math.min(l,t,r,b)>=0){l*=1000;t*=1000;r*=1000;b*=1000}
+   l=Math.max(0,Math.min(1000,l));t=Math.max(0,Math.min(1000,t));r=Math.max(0,Math.min(1000,r));b=Math.max(0,Math.min(1000,b))
+   if(r-l<120||b-t<120)return null
    step='人物裁剪'
    const crop='crop=iw*'+(r-l)/1000+':ih*'+(b-t)/1000+':iw*'+l/1000+':ih*'+t/1000
-   const {stdout}=await exec('ffmpeg',['-nostdin','-v','error','-threads','1','-i',file(usable[result.index]),'-vf',crop,'-frames:v','1','-q:v','2','-f','image2pipe','-c:v','mjpeg','pipe:1'],{encoding:'buffer',timeout:20000,maxBuffer:5e6})
+   const {stdout}=await exec('ffmpeg',['-nostdin','-v','error','-threads','1','-i',file(usable[idx]),'-vf',crop,'-frames:v','1','-q:v','2','-f','image2pipe','-c:v','mjpeg','pipe:1'],{encoding:'buffer',timeout:20000,maxBuffer:5e6})
    if(stdout.length<100)throw Error('空图片')
    step='人物图保存'
    const id=randomBytes(16).toString('hex')+'.jpg'
