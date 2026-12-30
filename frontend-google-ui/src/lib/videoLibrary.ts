@@ -218,13 +218,17 @@ export async function getVideoLibrary(filters?: { folder?: string; query?: strin
 }
 
 export async function uploadVideoLibraryVideo(file: File, folderName: string) {
-  const formData = new FormData();
-  formData.append('file', file, file.name);
-  formData.append('folderName', folderName);
-  const response = await fetch('/api/video-library/videos', {
+  const params = new URLSearchParams({
+    folderName,
+    fileName: file.name,
+  });
+  const response = await fetch(`/api/video-library/videos?${params.toString()}`, {
     method: 'POST',
     credentials: 'include',
-    body: formData,
+    headers: {
+      'Content-Type': file.type || 'application/octet-stream',
+    },
+    body: file,
   });
   const json = await readJson(response);
   if (!response.ok) throw new Error(errorMessage(json, '上传视频失败'));

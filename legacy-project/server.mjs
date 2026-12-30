@@ -3709,19 +3709,8 @@ async function downloadEnhancedVideo(row, outputUrl) {
 }
 
 async function streamEnhancedVideoToFile(response, filePath) {
-  if (Number(response.headers.get('content-length') || 0) > VIDEO_LIBRARY_MAX_FILE_BYTES) {
-    await response.body?.cancel().catch(() => {});
-    throw new Error('增强视频超过100MB，无法保存到素材库');
-  }
   if (!response.body) throw new Error('增强视频没有可读取的文件内容');
-  let bytes = 0;
-  const guard = new Transform({
-    transform(chunk, _encoding, callback) {
-      bytes += chunk.length;
-      callback(bytes > VIDEO_LIBRARY_MAX_FILE_BYTES ? new Error('增强视频超过100MB，无法保存到素材库') : null, chunk);
-    },
-  });
-  await pipeline(Readable.fromWeb(response.body), guard, createWriteStream(filePath, { flags: 'wx' }));
+  await pipeline(Readable.fromWeb(response.body), createWriteStream(filePath, { flags: 'wx' }));
 }
 
 async function pollVideoEnhancement(row) {
@@ -4473,10 +4462,6 @@ async function ensureVideoLibraryPreview(rowOrItem) {
 }
 
 async function readVideoLibraryUploadBody(req) {
-  const contentLength = Number(req.headers['content-length'] || 0);
-  if (contentLength && contentLength > VIDEO_LIBRARY_MAX_FILE_BYTES + 256 * 1024) {
-    throw new Error('视频文件不能超过 100MB');
-  }
   const request = new Request('http://localhost/video-library-upload', {
     method: req.method || 'POST',
     headers: req.headers,
@@ -4612,10 +4597,10 @@ async function handleGetVideoLibrarySummary(req, res) {
 }
 
 async function streamVideoLibrarySourceToTempFile(readableStream, {
-  maxBytes = VIDEO_LIBRARY_MAX_FILE_BYTES,
+  maxBytes = 0,
   emptyError = '生成视频文件为空',
   invalidMp4Error = '生成结果不是有效的 MP4 文件，请刷新任务后重试',
-  sizeLimitError = '生成视频超过 100MB，暂时不能保存到视频素材库',
+  sizeLimitError = '生成视频超过大小限制，暂时不能保存到视频素材库',
 } = {}) {
   await ensureVideoLibraryDir();
   const temporaryPath = path.join(VIDEO_LIBRARY_DIR, `.importing-${Date.now()}-${randomBytes(8).toString('hex')}.mp4`);
@@ -4627,7 +4612,7 @@ async function streamVideoLibrarySourceToTempFile(readableStream, {
     transform(chunk, _encoding, callback) {
       const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
       totalBytes += buf.length;
-      if (totalBytes > maxBytes) {
+      if (maxBytes > 0 && totalBytes > maxBytes) {
         callback(new Error(sizeLimitError));
         return;
       }
@@ -4663,10 +4648,10 @@ async function streamVideoLibrarySourceToTempFile(readableStream, {
 }
 
 async function streamRemoteVideoToTempFile(response, options = {}) {
-  const maxBytes = options.maxBytes ?? VIDEO_LIBRARY_MAX_FILE_BYTES;
-  const sizeLimitError = options.sizeLimitError || '生成视频超过 100MB，暂时不能保存到视频素材库';
+  const maxBytes = Number(options.maxBytes) > 0 ? Number(options.maxBytes) : 0;
+  const sizeLimitError = options.sizeLimitError || '生成视频超过大小限制，暂时不能保存到视频素材库';
   const declaredSize = Number(response.headers.get('content-length') || 0);
-  if (declaredSize > maxBytes) {
+  if (maxBytes > 0 && declaredSize > maxBytes) {
     await response.body?.cancel().catch(() => {});
     throw new Error(sizeLimitError);
   }
@@ -4792,26 +4777,80 @@ async function handleSaveSeedanceVideoToLibrary(req, res) {
 
 async function handleUploadVideoLibrary(req, res) {
   let filePath = '';
+  let tempPath = '';
   try {
-    const { folderName, file } = await readVideoLibraryUploadBody(req);
-    if (!file || file.size <= 0) {
-      sendJson(res, 400, { error: '请选择要上传的视频文件' });
-      return;
-    }
-    if (file.size > VIDEO_LIBRARY_MAX_FILE_BYTES) {
-      sendJson(res, 413, { error: '视频文件不能超过 100MB' });
-      return;
-    }
-    const mimeType = normalizeVideoLibraryMimeType(file.name, file.type);
-    if (!mimeType) {
-      sendJson(res, 400, { error: '只支持上传视频文件' });
-      return;
+    const contentTypeHeader = String(req.headers['content-type'] || '').toLowerCase();
+    let folderName = '';
+    let originalFileName = '';
+    let mimeType = '';
+    let sha256 = '';
+    let fileSize = 0;
+
+    await ensureVideoLibraryDir();
+    if (contentTypeHeader.includes('multipart/form-data')) {
+      const parsed = await readVideoLibraryUploadBody(req);
+      const file = parsed.file;
+      if (!file || file.size <= 0) {
+        sendJson(res, 400, { error: '请选择要上传的视频文件' });
+        return;
+      }
+      folderName = parsed.folderName;
+      originalFileName = file.name;
+      mimeType = normalizeVideoLibraryMimeType(file.name, file.type);
+      if (!mimeType) {
+        sendJson(res, 400, { error: '只支持上传视频文件' });
+        return;
+      }
+      const extension = getVideoLibraryExtension(originalFileName, mimeType);
+      tempPath = path.join(VIDEO_LIBRARY_DIR, `.uploading-${Date.now()}-${randomBytes(8).toString('hex')}${extension}`);
+      const hash = createHash('sha256');
+      const hasher = new Transform({
+        transform(chunk, _encoding, callback) {
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          fileSize += buf.length;
+          hash.update(buf);
+          callback(null, buf);
+        },
+      });
+      await pipeline(Readable.fromWeb(file.stream()), hasher, createWriteStream(tempPath, { flags: 'wx' }));
+      sha256 = hash.digest('hex');
+    } else {
+      const reqUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+      folderName = sanitizeVideoLibraryFolder(reqUrl.searchParams.get('folderName') || '');
+      originalFileName = readValue(reqUrl.searchParams.get('fileName')) || 'video.mp4';
+      const rawMime = contentTypeHeader.split(';')[0].trim();
+      mimeType = normalizeVideoLibraryMimeType(originalFileName, rawMime);
+      if (!mimeType) {
+        sendJson(res, 400, { error: '只支持上传视频文件' });
+        return;
+      }
+      const extension = getVideoLibraryExtension(originalFileName, mimeType);
+      tempPath = path.join(VIDEO_LIBRARY_DIR, `.uploading-${Date.now()}-${randomBytes(8).toString('hex')}${extension}`);
+      const hash = createHash('sha256');
+      const hasher = new Transform({
+        transform(chunk, _encoding, callback) {
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          fileSize += buf.length;
+          hash.update(buf);
+          callback(null, buf);
+        },
+      });
+      await pipeline(req, hasher, createWriteStream(tempPath, { flags: 'wx' }));
+      if (fileSize <= 0) {
+        await unlink(tempPath).catch(() => {});
+        tempPath = '';
+        sendJson(res, 400, { error: '请选择要上传的视频文件' });
+        return;
+      }
+      sha256 = hash.digest('hex');
     }
 
-    const buffer = Buffer.from(await file.arrayBuffer());
-    const sha256 = createHash('sha256').update(buffer).digest('hex');
     const existing = dbFindVideoLibraryByHash(sha256);
     if (existing) {
+      if (tempPath) {
+        await unlink(tempPath).catch(() => {});
+        tempPath = '';
+      }
       const enhancementResult = await queueVideoEnhancementForLibraryItem(existing, { enabled: true, req });
       sendJson(res, 200, {
         ok: true, duplicate: true, item: enhancementResult.item || existing,
@@ -4820,17 +4859,17 @@ async function handleUploadVideoLibrary(req, res) {
       return;
     }
 
-    await ensureVideoLibraryDir();
-    const extension = getVideoLibraryExtension(file.name, mimeType);
+    const extension = getVideoLibraryExtension(originalFileName, mimeType);
     const storedName = `${sha256}${extension}`;
     filePath = path.join(VIDEO_LIBRARY_DIR, storedName);
-    await writeFile(filePath, buffer);
+    await rename(tempPath, filePath);
+    tempPath = '';
     const item = dbInsertVideoLibraryItem({
       folderName,
-      originalName: sanitizeVideoLibraryFileName(file.name),
+      originalName: sanitizeVideoLibraryFileName(originalFileName),
       storedName,
       mimeType,
-      fileSize: buffer.length,
+      fileSize,
       sha256,
       note: formatVideoLibrarySourceNote({ source: 'local' }),
     });
@@ -4847,6 +4886,7 @@ async function handleUploadVideoLibrary(req, res) {
       ok: true, duplicate: false, item: enhancementResult.item || item, enhancement: enhancementResult,
     });
   } catch (error) {
+    if (tempPath) await unlink(tempPath).catch(() => {});
     if (filePath) await unlink(filePath).catch(() => {});
     sendJson(res, 500, { error: error.message || '视频上传失败' });
   }
