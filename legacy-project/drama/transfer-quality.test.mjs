@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {inspectSpeech,deliveryReview} from './captions.mjs'
 import {fitSpeech} from './continuity.mjs'
 import {uniformVoice} from './voice-check.mjs'
+import {prepare,validate} from './plan.mjs'
 test('尺寸同义口播保留原时间和文案，颠倒长宽、单位数值或小数点仍提示',async()=>{
  const p={kind:'video',quality:true,sub:true}
  for(const [expected,text,ok] of [
@@ -46,4 +47,29 @@ test('仅明确授权的纯旁白可固定重配，离镜本人、混讲、缺�
  for(const key of Object.keys(p))assert.equal(uniformVoice({...p,[key]:false},[narrator],ref),false)
  for(const shots of [[host],[host,narrator],[]])assert.equal(uniformVoice(p,shots,ref),false)
  assert.equal(uniformVoice(p,[narrator],{...ref,voice:''}),false)
+})
+
+test('按镜按需传人物图，纯商品特写不硬塞房间全景图，我手中这款空镜给提醒',()=>{
+ const p={
+   kind:'video',provider:'h3',quality:true,speechFlow:true,roomMode:'auto',
+   product:'金山弥勒摆件',productImage:'prod.jpg',facts:'20厘米乘以25厘米，木质',
+   rows:[{text:'穿金戴银都不如放摆件',start:0,end:4},{text:'我手中这款20×25公分',start:4,end:8}],
+   actors:[{name:'左侧老年男性主讲人',image:'oldman.jpg',frameRef:true}],
+   bindings:[{name:'左侧老年男性主讲人',mode:'source',voice:'v1.wav',length:4},{name:'旁白',mode:'source',voice:'v2.wav',length:4}],
+   samples:[{voice:'v1.wav'},{voice:'v2.wav'}],
+   rooms:[{id:'A',name:'会客室',description:'中式圆桌暖光',image:'roomA.jpg',audited:'roomA.jpg'},{id:'B',name:'茶几',description:'客厅木茶几',image:'roomB.jpg',audited:'roomB.jpg'}]
+ }
+ const plan=validate(p,{groups:[
+   {room:'A',seconds:5,start:'左侧老年男性主讲人扶摆件',end:'摆件放稳',shots:[{seconds:5,speaker:'左侧老年男性主讲人',lines:[0],action:'中景介绍，约2秒切特写再切回'}]},
+   {room:'B',seconds:5,start:'茶几上的摆件特写',end:'光线扫过',shots:[{seconds:5,speaker:'旁白',lines:[1],action:'商品正面大特写微距扫光展示细节'}]}
+ ]})
+ assert.ok(plan.warnings.some(w=>w.includes('我手中这款')))
+ const seg1=prepare(p,plan.groups[0])
+ assert.ok(seg1.images.includes('oldman.jpg'))
+ assert.ok(seg1.images.includes('roomA.jpg'))
+ assert.match(seg1.prompt,/切商品特写时说话人不停顿/)
+ const seg2=prepare(p,plan.groups[1])
+ assert.equal(seg2.images.includes('oldman.jpg'),false)
+ assert.equal(seg2.images.includes('roomB.jpg'),false)
+ assert.match(seg2.prompt,/纯商品大特写镜头/)
 })

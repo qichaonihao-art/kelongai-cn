@@ -1322,7 +1322,7 @@ function sceneOptions(){
  $('roomControls').hidden=!video
  $('sceneField').hidden=video&&mode==='free'
  $('cleanOption').hidden=mode!=='frame'
- $('roomNote').textContent=mode==='frame'?'每处尽量比较 8–12 帧，优先选环境完整的干净原帧。字幕必须去除，无字装饰按你的选择处理。修复后仍有遮挡时可换帧再试一次。场景图检查按视觉模型计费，请确认有权使用原片。':mode==='auto'?'每处提取 1–3 帧，Nano 3 最多生成 5 张无人场景图。\n1K 约 0.18 元/张，以实际扣费为准。可上传主场景替换第一处。请确保有权使用原片。':mode==='manual'?'请指定主场景，其余地点可在审稿时上传，不自动生成场景图。':'Nano 3 按分镜设计环境，最多自动生成 5 张，另计费。'
+ $('roomNote').textContent=mode==='frame'?'每处尽量比较 8–12 帧，优先选环境完整的干净原帧。字幕必须去除，无字装饰按你的选择处理。修复后仍有遮挡时可换帧再试一次。场景图检查按视觉模型计费，请确认有权使用原片。':mode==='auto'?'每处提取 1–3 帧，Nano 3 最多生成 8 张无人场景图。\n1K 约 0.18 元/张，以实际扣费为准。可上传主场景替换第一处。请确保有权使用原片。':mode==='manual'?'请指定主场景，其余地点可在审稿时上传，不自动生成场景图。':'Nano 3 按分镜设计环境，最多自动生成 8 张，另计费。'
  $('artText').textContent=video?'补齐空人物库（Nano 3 最多 3 张，另计费）':'补齐空人物库和场景图（Nano 3 最多 4 张，另计费）'
 }
 let replaceIndex

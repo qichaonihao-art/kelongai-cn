@@ -301,7 +301,7 @@ export function createDrama(c){
          continue
        }
      }
-     if(p.roomMode!=='frame'&&jobs.length>=5){r.error='超过自动生成上限，请单独确认或上传';continue}
+     if(p.roomMode!=='frame'&&jobs.length>=8){r.error='超过自动生成上限，请单独确认或上传';continue}
      jobs.push(r)
    }
    const total=jobs.length
