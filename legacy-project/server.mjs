@@ -25357,6 +25357,12 @@ async function handleVoiceTransferRoute(req, res, url) {
       }
       return;
     }
+    if (req.method === 'POST' && url.pathname === '/api/voice-transfer/remix') {
+      const body = await readRequestBody(req);
+      const result = await voiceTransferService.remixMp3(body);
+      sendJson(res, 200, result);
+      return;
+    }
     if (req.method === 'POST' && url.pathname === '/api/voice-transfer/cleanup') {
       const body = await readRequestBody(req);
       const result = await voiceTransferService.cleanup(body);

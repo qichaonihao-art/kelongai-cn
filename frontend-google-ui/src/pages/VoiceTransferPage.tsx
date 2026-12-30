@@ -76,7 +76,12 @@ interface SeparatedVocal {
   requiresSpeakerSelection: boolean;
   cached: boolean;
   elapsedMs?: number;
+  musicId?: string;
+  musicUrl?: string;
+  musicDurationSeconds?: number;
 }
+
+type BgmLevel = 'soft' | 'standard' | 'strong';
 
 interface GeneratedResult {
   audioUrl: string;
@@ -87,6 +92,11 @@ interface GeneratedResult {
   speakerLabel: string;
   textSnapshot: string;
   elapsedMs?: number;
+  ttsId?: string;
+  musicId?: string;
+  bgmApplied?: boolean;
+  bgmLevel?: BgmLevel;
+  bgmSkippedReason?: string;
 }
 
 type SourceInputMode = 'link' | 'upload';
@@ -162,6 +172,7 @@ interface VoiceWork {
   vocal:SeparatedVocal|null; selectedSpeakerVocalId:string; confirmedSpeakerVocalId:string;
   text:string; result:GeneratedResult|null; separationId?:string;
   output?:VoiceAttempt; expires:number;
+  restoreBgm?:boolean; bgmLevel?:BgmLevel;
 }
 
 export default function VoiceTransferPage({
@@ -201,6 +212,9 @@ export default function VoiceTransferPage({
   const [pendingGenerateAfterConfirm, setPendingGenerateAfterConfirm] = useState(false);
 
   const [text, setText] = useState(saved?.text ?? '');
+  const [restoreBgm, setRestoreBgm] = useState(saved?.restoreBgm ?? false);
+  const [bgmLevel, setBgmLevel] = useState<BgmLevel>(saved?.bgmLevel ?? 'standard');
+  const [remixing, setRemixing] = useState(false);
   const [stage, setStage] = useState<PipelineStage>('idle');
   const [stageStartedAt, setStageStartedAt] = useState(Date.now());
   const [stageNow, setStageNow] = useState(Date.now());
@@ -211,8 +225,8 @@ export default function VoiceTransferPage({
 
   useEffect(()=>{
     saveSession(VOICE_KEY,source ? {source,startSeconds,endSeconds,scene,vocal,selectedSpeakerVocalId,
-      confirmedSpeakerVocalId,text,result,separationId,output,expires} : null,expires-Date.now());
-  },[source,startSeconds,endSeconds,scene,vocal,selectedSpeakerVocalId,confirmedSpeakerVocalId,text,result,separationId,output,expires]);
+      confirmedSpeakerVocalId,text,result,separationId,output,expires,restoreBgm,bgmLevel} : null,expires-Date.now());
+  },[source,startSeconds,endSeconds,scene,vocal,selectedSpeakerVocalId,confirmedSpeakerVocalId,text,result,separationId,output,expires,restoreBgm,bgmLevel]);
 
   useEffect(() => {
     if (!onlineLoading) return;
@@ -615,6 +629,9 @@ export default function VoiceTransferPage({
         requiresSpeakerSelection,
         cached: Boolean(data.cached),
         elapsedMs: Math.max(0, Date.now() - separateStartedAt),
+        musicId: data.musicId ? String(data.musicId) : undefined,
+        musicUrl: data.musicUrl ? String(data.musicUrl) : undefined,
+        musicDurationSeconds: Number(data.musicDurationSeconds || 0),
       };
       setVocal(extracted);
       setSelectedSpeakerVocalId(speakers[0].vocalId);
@@ -640,7 +657,13 @@ export default function VoiceTransferPage({
       speakerLabel,
       textSnapshot: trimmedText,
       elapsedMs: Math.max(0, Date.now() - startedAt),
+      ttsId: data.ttsId ? String(data.ttsId) : undefined,
+      musicId: data.musicId ? String(data.musicId) : undefined,
+      bgmApplied: Boolean(data.bgmApplied),
+      bgmLevel: (data.bgmLevel === 'soft' || data.bgmLevel === 'strong' ? data.bgmLevel : 'standard') as BgmLevel,
+      bgmSkippedReason: data.bgmSkippedReason ? String(data.bgmSkippedReason) : '',
     });
+    if (data.bgmSkippedReason) setNotice(String(data.bgmSkippedReason));
   }
 
   async function checkOutput(attempt:VoiceAttempt, signal?:AbortSignal) {
@@ -665,7 +688,7 @@ export default function VoiceTransferPage({
     } finally { if (!signal?.aborted) setStage('idle'); }
   }
 
-  async function runSynthesizeWithVocal(targetVocalId: string, speakerLabel: string, trimmedText: string, overallStartedAt?: number) {
+  async function runSynthesizeWithVocal(targetVocalId: string, speakerLabel: string, trimmedText: string, overallStartedAt?: number, targetMusicId?: string) {
     if (output && !window.confirm('上次合成结果未确认，继续可能重复计费。确定重新合成？')) return;
     setError('');
     setNotice('');
@@ -684,6 +707,9 @@ export default function VoiceTransferPage({
         body: JSON.stringify({
           operationId:attempt.id, vocalId: targetVocalId,
           text: trimmedText,
+          restoreBgm,
+          bgmLevel,
+          musicId: targetMusicId || vocal?.musicId || undefined,
         }),
       });
       if (response.status >= 500) { await checkOutput(attempt); return; }
@@ -698,6 +724,50 @@ export default function VoiceTransferPage({
       else setError(caught instanceof Error ? caught.message : '音色克隆或 MP3 生成失败');
     } finally {
       setStage('idle');
+    }
+  }
+
+  async function handleRemixBgm(nextRestoreBgm: boolean, nextLevel: BgmLevel) {
+    if (!result?.ttsId || remixing || isBusy) return;
+    setError('');
+    setNotice('');
+    setRestoreBgm(nextRestoreBgm);
+    setBgmLevel(nextLevel);
+    setRemixing(true);
+    const startedAt = Date.now();
+    try {
+      const response = await fetch('/api/voice-transfer/remix', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({
+          ttsId: result.ttsId,
+          musicId: result.musicId || vocal?.musicId || undefined,
+          restoreBgm: nextRestoreBgm,
+          bgmLevel: nextLevel,
+        }),
+      });
+      if (!response.ok) {
+        throw new Error(await readApiError(response, '重新混音失败，请重新生成 MP3'));
+      }
+      const data = await response.json();
+      setResult((prev) => prev ? {
+        ...prev,
+        audioUrl: String(data.audioUrl),
+        fileName: String(data.fileName || prev.fileName),
+        size: Number(data.size || 0),
+        durationSeconds: Number(data.durationSeconds || 0),
+        elapsedMs: Math.max(0, Date.now() - startedAt),
+        bgmApplied: Boolean(data.bgmApplied),
+        bgmLevel: (data.bgmLevel === 'soft' || data.bgmLevel === 'strong' ? data.bgmLevel : 'standard') as BgmLevel,
+        bgmSkippedReason: data.bgmSkippedReason ? String(data.bgmSkippedReason) : '',
+      } : prev);
+      if (data.bgmSkippedReason) setNotice(String(data.bgmSkippedReason));
+      else setNotice(data.bgmApplied ? '已免费重新混入原文件 BGM（未重新调用配音）。' : '已切换为纯人声输出（未重新调用配音）。');
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : '重新混音失败');
+    } finally {
+      setRemixing(false);
     }
   }
 
@@ -760,7 +830,7 @@ export default function VoiceTransferPage({
         setNotice(`检测到 ${activeVocal.speakers.length} 种音色，请先在左侧试听并点击「确认使用」后再生成 MP3。`);
         return;
       }
-      await runSynthesizeWithVocal(targetSpeaker.vocalId, targetSpeaker.label, trimmedText, taskStartedAt);
+      await runSynthesizeWithVocal(targetSpeaker.vocalId, targetSpeaker.label, trimmedText, taskStartedAt, activeVocal.musicId);
       return;
     }
 
@@ -769,7 +839,8 @@ export default function VoiceTransferPage({
       singleSpeaker?.vocalId || activeVocal.vocalId,
       singleSpeaker?.label || '音色 1',
       trimmedText,
-      taskStartedAt
+      taskStartedAt,
+      activeVocal.musicId
     );
   }
 
@@ -1471,6 +1542,51 @@ export default function VoiceTransferPage({
                 </span>
               </div>
 
+              <div className="mt-3 rounded-xl border border-slate-200/80 bg-slate-50/70 px-3.5 py-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-800">
+                    <input
+                      type="checkbox"
+                      checked={restoreBgm}
+                      disabled={isBusy || remixing}
+                      onChange={(event) => setRestoreBgm(event.target.checked)}
+                      className="size-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500/40"
+                    />
+                    <span>还原原文件 BGM</span>
+                  </label>
+                  {restoreBgm && (
+                    <div className="flex items-center gap-1">
+                      <span className="mr-1 text-[11px] text-slate-500">BGM 音量</span>
+                      {([
+                        ['soft', '柔和'],
+                        ['standard', '标准'],
+                        ['strong', '偏强'],
+                      ] as const).map(([level, label]) => (
+                        <button
+                          key={level}
+                          type="button"
+                          disabled={isBusy || remixing}
+                          onClick={() => setBgmLevel(level)}
+                          className={cn(
+                            'cursor-pointer rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50',
+                            bgmLevel === level
+                              ? 'bg-indigo-600 text-white shadow-xs'
+                              : 'bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-100'
+                          )}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+                <p className="mt-1.5 text-[11px] leading-relaxed text-slate-500">
+                  {restoreBgm
+                    ? '将当前分离出的原配乐按新文案时长自动裁剪或无缝循环铺底，统一响度并平滑淡出（零额外分离费用）。'
+                    : '默认关闭，保持纯人声 MP3 输出；勾选后自动混入原文件背景音乐。'}
+                </p>
+              </div>
+
               {needsSpeakerConfirmation && stage === 'idle' && (
                 <div className="mt-4 flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50/80 px-3.5 py-2.5 text-xs font-medium text-amber-900">
                   <Users className="size-4 shrink-0 text-amber-600" />
@@ -1573,6 +1689,16 @@ export default function VoiceTransferPage({
                           已复用音色
                         </span>
                       )}
+                      <span className={cn(
+                        'rounded-md px-2 py-0.5 text-[11px] font-medium',
+                        result.bgmApplied
+                          ? 'bg-violet-100/80 text-violet-700'
+                          : 'bg-slate-100 text-slate-600'
+                      )}>
+                        {result.bgmApplied
+                          ? `含原 BGM · ${{ soft: '柔和', standard: '标准', strong: '偏强' }[result.bgmLevel || 'standard']}`
+                          : '纯人声'}
+                      </span>
                       {result.elapsedMs !== undefined && (
                         <span className="rounded-md bg-white px-2 py-0.5 text-[11px] font-medium text-indigo-700 ring-1 ring-indigo-200/70 tabular-nums">
                           完成耗时 {formatElapsedDuration(result.elapsedMs)}
@@ -1586,6 +1712,57 @@ export default function VoiceTransferPage({
                   </div>
 
                   <audio controls src={result.audioUrl} className="mt-3 h-9 w-full" />
+
+                  {result.bgmSkippedReason && (
+                    <p className="mt-2 text-[11px] font-medium text-amber-700">
+                      提示：{result.bgmSkippedReason}
+                    </p>
+                  )}
+
+                  {result.ttsId && (result.musicId || vocal?.musicId) && (
+                    <div className="mt-2.5 flex flex-wrap items-center gap-1.5 rounded-lg bg-white/80 px-2.5 py-2 ring-1 ring-emerald-200/70">
+                      <span className="mr-1 text-[11px] font-medium text-slate-600">免费切换混音（不重扣配音费）：</span>
+                      <button
+                        type="button"
+                        disabled={remixing || isBusy}
+                        onClick={() => void handleRemixBgm(false, bgmLevel)}
+                        className={cn(
+                          'cursor-pointer rounded-md px-2 py-0.5 text-[11px] font-semibold transition-colors disabled:opacity-50',
+                          !result.bgmApplied
+                            ? 'bg-slate-800 text-white'
+                            : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                        )}
+                      >
+                        纯人声
+                      </button>
+                      {([
+                        ['soft', 'BGM 柔和'],
+                        ['standard', 'BGM 标准'],
+                        ['strong', 'BGM 偏强'],
+                      ] as const).map(([level, label]) => (
+                        <button
+                          key={level}
+                          type="button"
+                          disabled={remixing || isBusy}
+                          onClick={() => void handleRemixBgm(true, level)}
+                          className={cn(
+                            'cursor-pointer rounded-md px-2 py-0.5 text-[11px] font-semibold transition-colors disabled:opacity-50',
+                            result.bgmApplied && (result.bgmLevel || 'standard') === level
+                              ? 'bg-indigo-600 text-white'
+                              : 'bg-indigo-50 text-indigo-700 hover:bg-indigo-100'
+                          )}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                      {remixing && (
+                        <span className="inline-flex items-center gap-1 text-[11px] text-indigo-600">
+                          <LoaderCircle className="size-3 animate-spin" />
+                          混音中…
+                        </span>
+                      )}
+                    </div>
+                  )}
 
                   <div className="mt-3 flex items-center justify-between gap-3">
                     <span className="truncate text-xs text-slate-500">{result.fileName}</span>
