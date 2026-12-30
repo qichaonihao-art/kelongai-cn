@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -9,6 +9,7 @@ process.env.KELONG_SKIP_LISTEN = '1';
 process.env.RUNTIME_STATE_DIR = path.join(root, 'state');
 process.env.VIDEO_LIBRARY_DIR = path.join(root, 'videos');
 process.env.MEDIAKIT_API_KEY = 'test-key';
+delete process.env.MEDIAKIT_ENHANCEMENT_DOWNLOAD_CONCURRENCY;
 await mkdir(process.env.RUNTIME_STATE_DIR, { recursive: true });
 await mkdir(process.env.VIDEO_LIBRARY_DIR, { recursive: true });
 const originalFetch = globalThis.fetch;
@@ -72,11 +73,12 @@ try {
   assert.equal(submitted,20,'轮询位置释放不能让云端未完成任务超过20');
   finishFirstBatch=true;
   db.exec('UPDATE video_enhancement_tasks SET next_poll_at=0');
-  await until(() => downloadRequests===20 && submitted===40);
+  await until(() => downloadRequests===4 && submitted===40);
   for(let i=0;i<5;i++) await tick();
   assert.equal(submitted,40,'前20个等待下载时，第二批云端只能再启动20个');
-  assert.equal(count('downloading'),20,'20个下载可以同时等待网络数据，而非2个');
-  console.log('通过：云端20路＋下载20路，下载阻塞时云端及时补位、不超配额');
+  assert.equal(count('downloading'),20,'20个结果应进入待下载或下载中状态');
+  assert.equal(downloadRequests,4,'实际下载最多4路，其余结果等待');
+  console.log('通过：云端20路＋下载4路，下载阻塞时云端及时补位、不超配额');
   finishAll=true;
   for(const controller of controllers) {controller.enqueue(bytes);controller.close();}
   await until(() => {
@@ -103,8 +105,17 @@ try {
     VALUES (?,'restore-token','normalizing','test-task-restore','https://test.invalid/output/restore')`).run(recoveredId);
   await until(()=>count('completed')===46);
   assert.equal(submitted,45);
-  await assert.rejects(streamEnhancedVideoToFile(new Response('x',{headers:{'content-length':String(101*1024*1024)}}),path.join(root,'oversize')),/超过100MB/);
-  console.log('通过：保存阶段恢复、下载体积限制');
+  // eff8c23 removed the 100 MiB library cap. Stream a real larger payload without allocating it all.
+  const chunk = new Uint8Array(1024 * 1024);
+  let left = 101;
+  const large = new Response(new ReadableStream({ pull(controller) {
+    if (left-- > 0) controller.enqueue(chunk);
+    else controller.close();
+  }}), { headers: { 'content-length': String(101 * chunk.length) } });
+  const dest = path.join(root, 'large');
+  await streamEnhancedVideoToFile(large, dest);
+  assert.equal((await stat(dest)).size, 101 * chunk.length);
+  console.log('通过：保存阶段恢复、超过100 MiB视频流式保存');
   await new Promise(resolve=>setTimeout(resolve,250));
 } finally {
   globalThis.fetch=originalFetch;

@@ -6,6 +6,12 @@ const leases = new Map();
 const cleanups = new Map();
 const keyFor = file => file ? path.resolve(file) : '';
 
+// A timer also protects idle, resumable tasks until their retention deadline.
+export function isMediaProtected(file) {
+  const key = keyFor(file);
+  return leases.has(key) || cleanups.has(key);
+}
+
 export function retainMediaFiles(files) {
   const keys = [...new Set(files.filter(Boolean).map(keyFor))];
   for (const key of keys) leases.set(key, (leases.get(key) || 0) + 1);

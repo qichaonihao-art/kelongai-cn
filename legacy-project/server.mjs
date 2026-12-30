@@ -12,7 +12,7 @@ import { createVideoSubmissions, fingerprintSubmission } from './video-submissio
 import { createTaskCheckpoints, readSavedJob, DAY } from './task-checkpoints.mjs';
 import { applyCopyEdits, createCopyTransferService } from './copy-transfer.mjs';
 import { detectResidualFactConflicts, extractProductDiffs, mergeCopyEdits } from './copy-fact-check.mjs';
-import { scheduleProtectedCleanup } from './media-lifetime.mjs';
+import { isMediaProtected, scheduleProtectedCleanup } from './media-lifetime.mjs';
 import { inspectCopyEditResponse } from './copy-edit-response.mjs';
 import { createUsageInsights } from './usage-insights.mjs';
 import { bindCandidate, textHash } from './learning-evidence.mjs';
@@ -25,6 +25,7 @@ import { createUsageStatsService, estimateTokensFromText } from './usage-stats.m
 import { replacementProductFromPrompt, validateReplacementPrompt, replacementStructureRule } from './product-replacement.mjs';
 import { buildOssSignedDownloadUrl, buildOssSignedInlineUrl, createBandwidthThrottle, deleteOssObject, hashOssObject, headOssObject, parseByteRange, resolveOssMediaConfig, resolveOssPsdConfig, uploadFileToOss } from './oss-psd-transfer.mjs';
 import { createServer } from 'node:http';
+import { createUploadBudget } from './upload-budget.mjs';
 import { execFile, spawn } from 'node:child_process';
 import { createReadStream, createWriteStream, existsSync, readFileSync, statSync } from 'node:fs';
 import { copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, statfs, unlink, writeFile } from 'node:fs/promises';
@@ -196,9 +197,9 @@ const VIDEO_LIBRARY_ACCEL_REDIRECT_PREFIX = String(process.env.VIDEO_LIBRARY_ACC
 const MEDIAKIT_API_BASE_URL = String(process.env.MEDIAKIT_API_BASE_URL || 'https://mediakit.cn-beijing.volces.com').trim().replace(/\/+$/g, '');
 const MEDIAKIT_ENHANCEMENT_POLL_INTERVAL_MS = 10 * 1000;
 const MEDIAKIT_ENHANCEMENT_MAX_ATTEMPTS = 5;
-// 按当前配置使用20路云端任务和20路下载；仅尺寸不标准的视频进入独立转码队列。
+// 默认使用20路云端任务和4路下载；仅尺寸不标准的视频进入独立转码队列。
 const MEDIAKIT_ENHANCEMENT_CLOUD_CONCURRENCY = Math.max(1, Math.min(20, Number(process.env.MEDIAKIT_ENHANCEMENT_CLOUD_CONCURRENCY) || 20));
-const MEDIAKIT_ENHANCEMENT_DOWNLOAD_CONCURRENCY = Math.max(1, Math.min(20, Number(process.env.MEDIAKIT_ENHANCEMENT_DOWNLOAD_CONCURRENCY) || 20));
+const MEDIAKIT_ENHANCEMENT_DOWNLOAD_CONCURRENCY = Math.max(1, Math.min(20, Number(process.env.MEDIAKIT_ENHANCEMENT_DOWNLOAD_CONCURRENCY) || 4));
 const MEDIAKIT_ENHANCEMENT_FINALIZE_CONCURRENCY = Math.max(1, Math.min(4, Number(process.env.MEDIAKIT_ENHANCEMENT_FINALIZE_CONCURRENCY) || 2));
 // 生成平台的“480P”常因编码宏块对齐输出为 496×864 等尺寸；512 可覆盖该档位且不会误收 540P/720P。
 const VIDEO_ENHANCEMENT_480P_MAX_SHORT_EDGE = 512;
@@ -563,6 +564,9 @@ async function deleteUploadTempFile(filePath, { requestId = '', cleanupReason = 
       return false;
     }
 
+    // Recheck after stat: a queued task may have acquired this file during the scan.
+    if (isMediaProtected(normalizedPath)) return false;
+    if (requestId === 'low_disk_guard' && !canPruneUpload(normalizedPath, info.mtimeMs)) return false;
     await unlink(normalizedPath);
     console.log('[runtime uploads] cleanup_deleted', {
       requestId,
@@ -691,6 +695,12 @@ const LOW_DISK_GUARD_TARGET_FREE_BYTES = 8 * 1024 * 1024 * 1024;
 const LOW_DISK_GUARD_MIN_AGE_MS = 6 * 60 * 60 * 1000;
 let lowDiskCleanupRunning = false;
 
+function canPruneUpload(file, mtimeMs, now = Date.now()) {
+  if (isMediaProtected(file)) return false;
+  const ageLimit = isCopyTransferMediaFile(file) ? COPY_TRANSFER_TTL_MS : LOW_DISK_GUARD_MIN_AGE_MS;
+  return now - mtimeMs > ageLimit;
+}
+
 async function pruneUploadTempDirIfDiskLow(trigger = 'periodic') {
   if (lowDiskCleanupRunning) return;
   lowDiskCleanupRunning = true;
@@ -709,7 +719,7 @@ async function pruneUploadTempDirIfDiskLow(trigger = 'periodic') {
       try {
         const info = await stat(filePath);
         if (!info.isFile()) continue;
-        if (now - info.mtimeMs > LOW_DISK_GUARD_MIN_AGE_MS) {
+        if (canPruneUpload(filePath, info.mtimeMs, now)) {
           candidates.push({ filePath, mtimeMs: info.mtimeMs, size: info.size });
         }
       } catch { /* ignore vanished file */ }
@@ -4515,13 +4525,7 @@ async function ensureVideoLibraryPreview(rowOrItem) {
 }
 
 async function readVideoLibraryUploadBody(req) {
-  const request = new Request('http://localhost/video-library-upload', {
-    method: req.method || 'POST',
-    headers: req.headers,
-    body: req,
-    duplex: 'half'
-  });
-  const formData = await request.formData();
+  const formData = await uploads.parse(req);
   const file = formData.get('file');
   return {
     folderName: sanitizeVideoLibraryFolder(formData.get('folderName')),
@@ -14553,19 +14557,7 @@ function getOrnamentReplacementAnalysisMedia(body) {
 }
 
 async function readMultipartFormBody(req) {
-  const contentLength = Number(req.headers['content-length'] || 0);
-  if (contentLength && contentLength > MAX_MULTIMODAL_UPLOAD_BYTES) {
-    throw new Error('上传文件过大');
-  }
-
-  const request = new Request('http://localhost/upload', {
-    method: req.method || 'POST',
-    headers: req.headers,
-    body: req,
-    duplex: 'half'
-  });
-
-  const formData = await request.formData();
+  const formData = await uploads.parse(req, MAX_MULTIMODAL_UPLOAD_BYTES);
   const file = formData.get('file');
   const upperWoodFile = formData.get('upperWoodFile');
   const lowerWoodFile = formData.get('lowerWoodFile');
@@ -14616,19 +14608,7 @@ async function readMultipartFormBody(req) {
 }
 
 async function readSeedanceTaskFormBody(req) {
-  const contentLength = Number(req.headers['content-length'] || 0);
-  if (contentLength && contentLength > MAX_MULTIMODAL_UPLOAD_BYTES) {
-    throw new Error('上传文件过大');
-  }
-
-  const request = new Request('http://localhost/upload', {
-    method: req.method || 'POST',
-    headers: req.headers,
-    body: req,
-    duplex: 'half'
-  });
-
-  const formData = await request.formData();
+  const formData = await uploads.parse(req, MAX_MULTIMODAL_UPLOAD_BYTES);
 
   return {
     prompt: readValue(formData.get('prompt')),
@@ -14678,19 +14658,7 @@ async function normalizeUploadedAudioInput(file) {
 }
 
 async function readSiliconFlowVoiceUploadFormBody(req) {
-  const contentLength = Number(req.headers['content-length'] || 0);
-  if (contentLength && contentLength > 40 * 1024 * 1024) {
-    throw new Error('上传文件过大');
-  }
-
-  const request = new Request('http://localhost/upload', {
-    method: req.method || 'POST',
-    headers: req.headers,
-    body: req,
-    duplex: 'half'
-  });
-
-  const formData = await request.formData();
+  const formData = await uploads.parse(req, 40 * 1024 * 1024);
   const file = formData.get('file');
 
   return {
@@ -22886,10 +22854,12 @@ async function handleSeedanceCreateTask(req, res) {
       : await readRequestBody(req);
     if (!id) return await submitManualVideo(req, body, respond);
     const fingerprint = await fingerprintSubmission(body);
-    const receipt = videoSubmissions.start(id, fingerprint, finish => submitManualVideo(req, body, finish));
+    const receipt = videoSubmissions.start(id, fingerprint,
+      finish => submitManualVideo(req, body, finish), pending => uploads.hold(req, pending));
     respond(receipt.code, receipt.data);
   } catch (error) {
-    respond(Number(error?.statusCode) || 400, {error:'无法读取或登记提交，请检查上传素材和服务状态'});
+    const status = Number(error?.statusCode) || 400;
+    respond(status, { error: [413, 429].includes(status) ? error.message : '无法读取或登记提交，请检查上传素材和服务状态' });
   }
 }
 
@@ -25489,7 +25459,12 @@ async function handlePersonReplacement(req, res, url) {
 }
 
 let dramaInstance;
-const server = createServer(async (req, res) => {
+const uploads = createUploadBudget();
+const server = createServer((req, res) => isMultipartFormRequest(req)
+  ? uploads.run(req, () => routeRequest(req, res))
+  : routeRequest(req, res));
+
+async function routeRequest(req, res) {
   const url = new URL(req.url, `http://${req.headers.host}`);
   setCorsHeaders(req, res);
 
@@ -26728,7 +26703,7 @@ function buildBackgroundTasksSummary(deviceId, batchDeviceId = deviceId) {
   }
 
   await serveStatic(req, res, url.pathname);
-});
+}
 
 // 测试友好：KELONG_SKIP_LISTEN=1 时只初始化不监听端口，便于脚本 import 复用真实逻辑做无费测试。
 if (process.env.KELONG_SKIP_LISTEN !== '1') {
@@ -26785,6 +26760,7 @@ if (process.env.KELONG_SKIP_LISTEN !== '1') {
 
 // 供无费测试脚本复用真实逻辑（不调用真实 Seedance / 豆包）。
 export {
+  canPruneUpload,
   handleAliyunVoiceCreate,
   handleAliyunTts,
   handleResolveLocalEditorShotVoice,

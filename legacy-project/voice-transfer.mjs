@@ -1,7 +1,7 @@
 import { deploymentWait } from './speech-coordination.mjs';
 import { createHash, randomBytes } from 'node:crypto';
 import { createReadStream, createWriteStream, existsSync } from 'node:fs';
-import { open, readFile, stat, unlink } from 'node:fs/promises';
+import { open, readFile, rename, stat, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -22,6 +22,34 @@ const VOICE_DEPLOY_MAX_ATTEMPTS = 15;
 const TEMP_VOICE_CACHE_TTL_MS = 2 * 60 * 60 * 1000;
 const SEPARATION_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const MAX_DOWNLOAD_BYTES = 50 * 1024 * 1024;
+
+export async function streamSeparatedAudio(body, destPath, maxBytes = MAX_DOWNLOAD_BYTES) {
+  if (!body) throw fail('下载到的人声文件为空', 502);
+  // A failed retry must never replace an existing valid track with a partial file.
+  const temp = destPath + '.' + randomBytes(8).toString('hex') + '.part';
+  let total = 0;
+  const guard = new Transform({
+    transform(chunk, _, done) {
+      total += chunk.length;
+      if (total > maxBytes) return done(fail('分离后的人声文件过大', 502));
+      done(null, chunk);
+    },
+  });
+  try {
+    await pipeline(body, guard, createWriteStream(temp, { flags: 'wx' }));
+    if (!total) throw fail('下载到的人声文件为空', 502);
+    await rename(temp, destPath);
+  } catch (error) {
+    await unlink(temp).catch(() => {});
+    throw error;
+  }
+}
+
+export async function fingerprintVocal(filePath) {
+  const hash = createHash('sha256');
+  for await (const chunk of createReadStream(filePath)) hash.update(chunk);
+  return hash.digest('hex');
+}
 
 function fail(message, statusCode = 400) {
   return Object.assign(new Error(message), { statusCode });
@@ -494,21 +522,7 @@ export function createVoiceTransferService({
     if (!response.ok) {
       throw fail(`下载分离后的人声文件失败（HTTP ${response.status}）`, 502);
     }
-    const chunks = [];
-    let total = 0;
-    for await (const chunk of response.body) {
-      total += chunk.length;
-      if (total > MAX_DOWNLOAD_BYTES) {
-        throw fail('分离后的人声文件过大', 502);
-      }
-      chunks.push(Buffer.from(chunk));
-    }
-    const buf = Buffer.concat(chunks);
-    if (!buf.length) throw fail('下载到的人声文件为空', 502);
-    await pipeline(
-      (async function* () { yield buf; })(),
-      createWriteStream(destPath)
-    );
+    await streamSeparatedAudio(response.body, destPath);
   }
 
   async function postProcessVocal(rawVocalPath, cleanVocalPath) {
@@ -834,8 +848,7 @@ export function createVoiceTransferService({
           throw fail('截取区间内未检测到清晰人声，请调整时间段后重试', 400);
         }
 
-        const cleanBuf = await readFile(cleanVocalPath);
-        const vocalFingerprint = createHash('sha256').update(cleanBuf).digest('hex');
+        const vocalFingerprint = await fingerprintVocal(cleanVocalPath);
         scheduleCleanup?.(cleanVocalPath);
 
         // Detect multiple speakers on the clean vocal track so users can audition & pick one before cloning.
@@ -985,7 +998,7 @@ export function createVoiceTransferService({
       }
 
       await ensureTools();
-      let enrollBuffer = await readFile(vocalPath);
+      let enrollBuffer;
       const vocalDuration = await probeAudioDuration(vocalPath).catch(() => 0);
       if (vocalDuration > 22) {
         const trimPath = path.join(uploadTempDir, `${randomBytes(8).toString('hex')}_vt_enroll.wav`);
@@ -1008,6 +1021,11 @@ export function createVoiceTransferService({
         } finally {
           await unlink(trimPath).catch(() => {});
         }
+      } else {
+        if ((await stat(vocalPath)).size > 10 * 1024 * 1024) {
+          throw fail('纯人声样本大小不符合阿里云要求（需大于 0 且不超过 10MB）', 400);
+        }
+        enrollBuffer = await readFile(vocalPath);
       }
       if (!enrollBuffer.length || enrollBuffer.length > 10 * 1024 * 1024) {
         throw fail('纯人声样本大小不符合阿里云要求（需大于 0 且不超过 10MB）', 400);

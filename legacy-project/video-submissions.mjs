@@ -33,7 +33,7 @@ export function createVideoSubmissions(store) {
     const {code, data} = lookup(id) || {code:404, data:{error:'未找到提交记录'}};
     return {code, data};
   }
-  function start(id, fingerprint, run) {
+  function start(id, fingerprint, run, onPending) {
     const prior = lookup(id);
     if (prior) return prior.fingerprint === fingerprint ? read(id)
       : {code:409, data:{error:'提交编号已用于其他内容'}};
@@ -62,7 +62,8 @@ export function createVideoSubmissions(store) {
       if (store.put(scope,id,job,Date.now()+DAY)) active.delete(id);
       else setTimeout(() => active.delete(id), DAY).unref();
     }
-    Promise.resolve().then(() => run(finish)).catch(() => finish(500)).finally(() => finish(500));
+    const pending = Promise.resolve().then(() => run(finish)).catch(() => finish(500)).finally(() => finish(500));
+    onPending?.(pending);
     return {code:202, data:job.data};
   }
   return {read, start};
