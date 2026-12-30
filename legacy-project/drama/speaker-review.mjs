@@ -37,6 +37,15 @@ export function mergeRoles(p,plan,request){
  if(p.kind!=='video'||!p.clips.every(x=>x.status==='待生成'&&!x.versions.length))throw Error('只能在首次生成前合并说话人')
  const names=speaking(p.plan)
  const {target,from,single}=request
+ if(target==='旁白'&&single===true){
+   const removed=names.filter(n=>n!=='旁白')
+   for(const g of plan.groups)for(const s of g.shots){
+     if(!s.text)continue
+     delete s.offscreen
+     s.speaker='旁白'
+   }
+   return {removed,solo:undefined,narratorOnly:true}
+ }
  if(!names.includes(target)||target==='旁白'||(single!==true&&(!names.includes(from)||from===target)))throw Error('请选择有效的主讲人和待合并角色')
  const removed=names.filter(n=>n!==target&&(single===true||n===from))
  if(!removed.length&&single!==true)throw Error('没有可合并的角色')
@@ -50,5 +59,6 @@ export function mergeRoles(p,plan,request){
  return {removed,solo:single===true||speaking(plan).length===1?target:undefined}
 }
 export function enforceSolo(p,plan){
+ if(p.narratorOnly&&speaking(plan).some(name=>name!=='旁白'))throw Error('已锁定全片纯旁白，所有台词说话人需为“旁白”')
  if(p.solo&&speaking(plan).some(name=>name!==p.solo))throw Error('单人连续口播已锁定为'+p.solo+'，离镜时请勾选本人离镜继续讲')
 }

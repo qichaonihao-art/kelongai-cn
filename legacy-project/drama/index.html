@@ -551,7 +551,7 @@ dialog :is(.row>*,.charge>*,.flowEntry>*,.jobRow>*,#historyList>div,#jobStats>di
 <label><input type=checkbox id=smartCopy checked onchange="voiceFields()">保留原话，只改商品介绍和衔接</label>
 <small>优先参考团队同款文案。分析商品切入点和人物选帧会产生模型费用。</small></div>
 <div id=manualCast><label for=actors>人物库</label><div class=row><select id=actors><option value="">上传新演员</option></select><button type=button onclick="addActor()">＋ 添加演员</button></div><div id=cast></div></div>
-<label id=soloBox><input type=checkbox id=soloTalk>单人连续口播<small>全片由一人讲述，特写和多人画面沿用主讲人声音。多人对话请勿勾选。</small></label>
+<div id=soloBox><label for=speechMode>讲述方式</label><select id=speechMode><option value=auto selected>自动识别（默认，适合多人对话或混合剧情）</option><option value=solo>单人连续口播（开场露脸讲，后续同一人配不同镜头）</option><option value=narrator>全片纯旁白（画内人物全程闭口，走旁白重配）</option></select><small>不确定保持自动识别；原片全程画外解说、画面无人开口时直接选「全片纯旁白」。</small></div>
 <div id=defaultBox><label for=defaultVoice>默认音色来源</label><select id=defaultVoice onchange="voiceFields()"><option value=source>自动提取原视频角色音色</option><option value=free>模型自由生成</option></select></div>
 <label id=consentBox><input type=checkbox id=voiceConsent checked><span id=consentText>我有权在本次视频中使用原片人物的形象和声音</span></label>
 <p>审稿时可试听和调整音色。每段参考音频合计最多 15 秒。无法匹配音色时会请你确认。</p>
@@ -1164,7 +1164,7 @@ function jobAction(event){
  $('text').value=x.kind==='text'?x.rows.map(r=>r.text).join('\n'):x.idea||''
  $('effectMode').value=x.keepEffects?'keep':'clean'
  $('director').checked=$('visualCheck').checked=$('repair').checked=$('uniformNarrator').checked=true
- $('auto').checked=false;$('soloTalk').checked=!!x.solo
+ $('auto').checked=false;$('speechMode').value=x.narratorOnly?'narrator':x.solo?'solo':'auto'
  for(const k of ['sub','art'])$(k).checked=!!x[k]
  if(x.source){
    linked=x.source;$('clearVideo').hidden=false;$('resolveVideo').disabled=true
@@ -1821,8 +1821,11 @@ function voiceFields(){
  else if($('art').dataset?.video==='1')$('art').checked=false
  if($('art').dataset)$('art').dataset.video=video?'1':'0'
  $('lookHint').textContent=source?'从原片自动选取清晰人物照，跨段固定使用。选图失败时可手动截图，或按人物描述继续，跨段长相可能变化。':value('lookMode')==='draw'?'按分镜重新设计，最多 3 张，另计费。':'手动指定外形，音色可单独设置。'
- $('soloBox').hidden=!video||cards.length>1
- if($('soloBox').hidden)$('soloTalk').checked=false
+ $('soloBox').hidden=!video
+ const soloOpt=$('speechMode')?.querySelector?.('option[value=solo]')
+ if(soloOpt)soloOpt.disabled=cards.length>1
+ if(cards.length>1&&value('speechMode')==='solo')$('speechMode').value='auto'
+ if(!video&&$('speechMode'))$('speechMode').value='auto'
  $('defaultBox').hidden=!video||!!cards.length
  let extract=!cards.length&&value('defaultVoice')==='source'
  for(const card of cards){
@@ -1928,7 +1931,8 @@ $('newForm').onsubmit=e=>{e.preventDefault();if(!token)return bind()
  b.scene=b.roomMode==='free'?'':await upload($('scene'))
  if(b.bgm==='custom')b.track=await upload($('music'))
  b.defaultVoice=b.kind==='video'?value('defaultVoice'):'free'
- b.soloTalk=b.kind==='video'&&$('soloTalk').checked
+ b.soloTalk=b.kind==='video'&&value('speechMode')==='solo'
+ b.narratorOnly=b.kind==='video'&&value('speechMode')==='narrator'
  b.voiceConsent=$('voiceConsent').checked
  b.uniformNarrator=b.kind==='video'&&b.voiceConsent&&$('uniformNarrator').checked
  b.dubMixed=b.uniformNarrator
@@ -2157,9 +2161,10 @@ function roleControls(){
  if(p.kind!=='video')return ''
  const names=roleNames(),targets=names.filter(n=>n!=='旁白')
  const editable=p.clips.every(c=>c.status==='待生成'&&!c.versions.length)
- if(!targets.length||!editable&&!p.solo)return ''
+ if(!targets.length&&!p.narratorOnly||!editable&&!p.solo&&!p.narratorOnly)return ''
  const undo=editable&&p.speakerUndo?btn('撤销上次合并',"send('undoSpeaker')"):''
- if(p.solo)return '<div class=strategy><strong>单人连续口播 · '+esc(p.solo)+'</strong><p>全片只由该角色讲述。下方试听音频是备选样本，不会轮流使用。</p>'+undo+'</div>'
+ if(p.narratorOnly)return '<div class=strategy><strong>全片纯旁白</strong><p>全片所有台词均按独立旁白重配，画内人物全程闭口微笑。</p>'+undo+'</div>'
+ if(p.solo)return '<div class=strategy><strong>单人连续口播 · '+esc(p.solo)+'</strong><p>全片只由该角色讲述。下方试听音频是备选样本，不会轮流使用。</p>'+(editable?btn('改用全片纯旁白',"mergeVoice('narrator')"):'')+undo+'</div>'
  const review=p.speakerReview
  let message=names.includes('旁白')?'分镜中有独立旁白。若是本人离镜继续讲，请合并到主讲人。':'多人对话请保留各自角色。'
  if(review?.kind==='same')message='复核提示：旁白可能是'+esc(review.name)+'本人在继续讲，请试听后决定。'
@@ -2171,9 +2176,14 @@ function roleControls(){
  let actions=simple?btn('将旁白合并到'+esc(suggested),'mergeVoice(true)'):target+
    (names.length>1?'<label>待合并角色<select id=roleFrom>'+opts(names,names.includes('旁白')?'旁白':names[1])+'</select></label>'+btn('仅合并所选角色','mergeVoice(false)'):'')+
    btn('全片使用单人连续口播','mergeVoice(true)')
+ actions+=btn('全片改为纯旁白',"mergeVoice('narrator')")
  return '<div class=strategy><strong>说话人核对 · '+names.length+' 个角色</strong><p>'+message+'</p>'+actions+undo+'<small>合并会保存当前分镜并核对台词，可能产生文字审核费用。不会提交视频。</small></div>'
 }
 function mergeVoice(single){
+ if(single==='narrator'){
+   if(!confirm('全片所有台词改为「旁白」，画内人物全程闭口并走旁白重配。保存并核对分镜？'))return
+   return save({target:'旁白',from:null,single:true})
+ }
  const names=roleNames(),target=$('roleTarget')?names[Number(value('roleTarget'))]:names.find(n=>n!=='旁白')
  const from=single?null:names[Number(value('roleFrom'))]
  if(!target||from===target)return alert('请选择两个不同的角色')

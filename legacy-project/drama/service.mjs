@@ -508,7 +508,7 @@ export function createDrama(c){
    p.phase='分析中'
    queue(p,async()=>{
      if(p.source){
-       const k=sha(p.owner+(db.files[p.source].hash||p.source)+(p.roomMode?'rooms-v1':'')+(p.extract?'voice-v1':'v1'))
+       const k=sha(p.owner+(db.files[p.source].hash||p.source)+(p.roomMode?'rooms-v1':'')+(p.extract?'voice-v2':'v2'))
        stage(p,db.cache[k]?'复用原片分析':'解析原片、识别台词与镜头')
        if(!db.cache[k]){
          // Same device, source hash, extraction consent and analysis mode as the full cache.
@@ -555,6 +555,11 @@ export function createDrama(c){
      function acceptDraft(draft){
        try{
          draft=expandLines(p,protectDraft(p,draft))
+         if(p.narratorOnly)for(const g of draft.groups)for(const s of g.shots){
+           if(!s.lines?.length)continue
+           delete s.offscreen
+           s.speaker='旁白'
+         }
          if(p.solo)for(const g of draft.groups)for(const s of g.shots){
            if(!s.lines?.length)continue
            if(s.speaker==='旁白')s.offscreen=true
@@ -1483,6 +1488,10 @@ export function createDrama(c){
         p.autoDescription=p.sourceCast&&b.auto===true&&b.useDescription===true
         if(p.sourceCast)check(b.portraitConsent===true,'请确认原片人物形象可用于本次生成')
       }
+      if(p.speechFlow&&b.narratorOnly===true){
+        check(b.soloTalk!==true,'单人连续口播和全片纯旁白不能同时开启')
+        p.narratorOnly=true
+      }
       if(p.speechFlow&&b.soloTalk===true){
         check(actors.length<=1&&actors[0]?.name!=='旁白','单人连续口播请只指定一位主讲人')
         p.solo=actors[0]?.name||'主讲人'
@@ -1504,7 +1513,7 @@ export function createDrama(c){
       }
       check(!p.extract||(p.kind==='video'&&b.voiceConsent===true),'提取音色需要参考视频和声音使用授权确认')
       if(p.extract)p.voiceConsent=true
-      p.uniformNarrator=!!(p.speechFlow&&p.extract&&p.voiceConsent&&b.uniformNarrator===true)
+      p.uniformNarrator=!!(p.speechFlow&&p.extract&&p.voiceConsent&&(b.uniformNarrator===true||p.narratorOnly===true))
       p.dubMixed=p.uniformNarrator&&b.dubMixed===true
       if(b.kind==='video'){check(/\.(mov|mp4)$/.test(b.source),'原片格式异常');p.source=b.source;p.sourceTitle=db.files[b.source].title||''}
       if(b.kind==='text')p.rows=b.text.split(/\n+/).filter(s=>s.trim()).map(text=>({text}))
@@ -1646,7 +1655,7 @@ export function createDrama(c){
         s.speaker=old.speaker;s.offscreen=old.offscreen
       }
       p.plan=validate(p,plan,true)
-      p.bindings=prev.bindings;p.solo=prev.solo;p.speakerReview=prev.review
+      p.bindings=prev.bindings;p.solo=prev.solo;p.narratorOnly=prev.narratorOnly;p.speakerReview=prev.review
       delete p.speakerUndo;delete p.reviewHash;p.auto=false
     }
     else if(op==='save'&&p.plan){
@@ -1654,7 +1663,13 @@ export function createDrama(c){
       const merge=b.merge?mergeRoles(p,b.plan,b.merge):null
       const staged=withPhotos(p,b.photos,owns)
       const draft=validate(staged,b.plan,true)
-      const scope=merge?{...staged,bindings:p.bindings?.filter(x=>!merge.removed.includes(x.name)),solo:merge.solo}:staged
+      let mergedBindings=p.bindings?.filter(x=>!merge?.removed.includes(x.name))
+      if(merge?.narratorOnly){
+        const existing=p.bindings?.find(x=>x.name==='旁白')||p.bindings?.find(x=>x.mode==='source'&&x.voice)||p.bindings?.[0]
+        const firstSample=p.samples?.[0]
+        mergedBindings=[existing?{...existing,name:'旁白'}:firstSample?{name:'旁白',mode:'source',voice:firstSample.voice,length:firstSample.length}:{name:'旁白',mode:'free',length:0}]
+      }
+      const scope=merge?{...staged,bindings:mergedBindings,solo:merge.solo,narratorOnly:!!merge.narratorOnly,uniformNarrator:merge.narratorOnly?!!(p.extract&&p.voiceConsent):p.uniformNarrator}:staged
       if(merge)check(!scope.bindings?.length||b.bindings,'请确认保留的角色音色')
       check(draft.groups.length===p.clips.length,'分组数量变化')
       check(p.clips.every((x,i)=>x.status==='待生成'||JSON.stringify(draft.groups[i])===JSON.stringify(p.plan.groups[i])),'已生成段有改动，请选择该段重做，或先刷新')
@@ -1674,8 +1689,10 @@ export function createDrama(c){
       }
       const hash=await audit(p,draft,scope,requestHash,b.approval)
       if(merge){
-        p.speakerUndo={speakers:p.plan.groups.map(g=>g.shots.map(({speaker,offscreen})=>({speaker,offscreen}))),bindings:p.bindings,solo:p.solo,review:p.speakerReview}
-        p.solo=merge.solo;p.bindings=scope.bindings;delete p.speakerReview;p.auto=false
+        p.speakerUndo={speakers:p.plan.groups.map(g=>g.shots.map(({speaker,offscreen})=>({speaker,offscreen}))),bindings:p.bindings,solo:p.solo,narratorOnly:p.narratorOnly,review:p.speakerReview}
+        p.solo=merge.solo;p.narratorOnly=!!merge.narratorOnly
+        if(merge.narratorOnly&&p.extract&&p.voiceConsent)p.uniformNarrator=true
+        p.bindings=scope.bindings;delete p.speakerReview;p.auto=false
       }
       if(b.photos){
         p.views=staged.views;p.actors=staged.actors;p.auto=false
