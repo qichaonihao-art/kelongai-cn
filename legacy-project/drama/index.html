@@ -553,10 +553,10 @@ dialog :is(.row>*,.charge>*,.flowEntry>*,.jobRow>*,#historyList>div,#jobStats>di
 <div id=manualCast><label for=actors>人物库</label><div class=row><select id=actors><option value="">上传新演员</option></select><button type=button onclick="addActor()">＋ 添加演员</button></div><div id=cast></div></div>
 <label id=soloBox><input type=checkbox id=soloTalk>单人连续口播<small>全片由一人讲述，特写和多人画面沿用主讲人声音。多人对话请勿勾选。</small></label>
 <div id=defaultBox><label for=defaultVoice>默认音色来源</label><select id=defaultVoice onchange="voiceFields()"><option value=source>自动提取原视频角色音色</option><option value=free>模型自由生成</option></select></div>
-<label id=consentBox><input type=checkbox id=voiceConsent><span id=consentText>我有权在本次视频使用原片人物的形象和声音</span></label>
+<label id=consentBox><input type=checkbox id=voiceConsent checked><span id=consentText>我有权在本次视频中使用原片人物的形象和声音</span></label>
 <p>审稿时可试听和调整音色。每段参考音频合计最多 15 秒。无法匹配音色时会请你确认。</p>
-<label id=repairBox><input type=checkbox id=repair>自动修复明显偏离的单人画外音</label>
-<label id=uniformBox><input type=checkbox id=uniformNarrator>按确认稿重配独立旁白，含人物与旁白交替的镜头（另计费）</label>
+<label id=repairBox><input type=checkbox id=repair checked>自动修复明显偏离的单人画外音</label>
+<label id=uniformBox><input type=checkbox id=uniformNarrator checked>按确认稿重配独立旁白，含人物与旁白交替的镜头（另计费）</label>
 <small id=repairNote>仅用已授权的原片音色。阿里云克隆和重配另计费，保留原版供试听。人物出镜和本人离镜续讲均不当作旁白。</small>
 <label id=artBox><input type=checkbox id=art><span id=artText></span></label>
 </section>
@@ -1163,7 +1163,7 @@ function jobAction(event){
  for(const k of ['kind','provider','ratio','res','bgm','musicLevel','roomMode','defaultVoice'])if(x[k])$(k).value=x[k]
  $('text').value=x.kind==='text'?x.rows.map(r=>r.text).join('\n'):x.idea||''
  $('effectMode').value=x.keepEffects?'keep':'clean'
- $('director').checked=$('visualCheck').checked=$('repair').checked=$('uniformNarrator').checked=false
+ $('director').checked=$('visualCheck').checked=$('repair').checked=$('uniformNarrator').checked=true
  $('auto').checked=false;$('soloTalk').checked=!!x.solo
  for(const k of ['sub','art'])$(k).checked=!!x[k]
  if(x.source){
@@ -1835,17 +1835,20 @@ function voiceFields(){
    extract ||= mode.value==='source'
  }
  const rights=source?(extract?'形象和声音':'形象'):(extract?'声音':'')
- if($('consentText').textContent!=='我有权在本次视频中使用原片人物的'+rights)$('voiceConsent').checked=false
  $('consentText').textContent='我有权在本次视频中使用原片人物的'+rights
  $('voiceConsent').required=video&&!!rights
  $('uniformBox').hidden=$('repairBox').hidden=$('repairNote').hidden=!video||!extract
+ if(video&&extract&&$('uniformNarrator').dataset?.touched!=='1')$('uniformNarrator').checked=true
  if(!video||!extract)$('uniformNarrator').checked=false
  $('consentBox').hidden=!$('voiceConsent').required
+ if(video&&rights&&$('voiceConsent').dataset?.touched!=='1')$('voiceConsent').checked=true
  if(!video||!rights)$('voiceConsent').checked=false
 }
+$('uniformNarrator').addEventListener('change',e=>{e.target.dataset.touched='1'})
+$('voiceConsent').addEventListener('change',e=>{e.target.dataset.touched='1'})
 let linked='',loadingLink=false
 function resetLink(){
- linked='';$('voiceConsent').checked=false
+ linked=''
  release($('linkPreview'))
  $('linkState').className=''
  $('linkState').textContent='每次一条，解析后直接用作原片'
