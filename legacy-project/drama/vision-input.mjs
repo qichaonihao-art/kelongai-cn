@@ -1,6 +1,7 @@
+import { createMediaProcessExecutor } from '../media-process-queue.mjs';
 import {execFile} from 'node:child_process'
 import {promisify} from 'node:util'
-const exec=promisify(execFile)
+const exec=createMediaProcessExecutor(promisify(execFile))
 
 // Bounded, in-memory copies for vision only. Do not replace assets used for generation.
 export async function visionImage(path,label,preview=false){

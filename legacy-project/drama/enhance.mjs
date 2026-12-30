@@ -1,8 +1,9 @@
+import { createMediaProcessExecutor } from '../media-process-queue.mjs';
 import {createReadStream,statSync} from 'node:fs'
 import {promisify} from 'node:util'
 import {execFile} from 'node:child_process'
 import {check} from './plan.mjs'
-const exec=promisify(execFile)
+const exec=createMediaProcessExecutor(promisify(execFile))
 const first=(...values)=>values.find(v=>typeof v==='string'&&v.trim())?.trim()
 function outputUrl(data){
  const queue=[data.result,data.output,data.data,data]

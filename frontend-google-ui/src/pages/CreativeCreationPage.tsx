@@ -2,7 +2,7 @@ import { createVideoDraftStore } from '../lib/videoTaskDraft';
 import { imageIntentRules, intentGroups, toggleImageChoice, type ImageChoice } from '../lib/imageVideoIntent';
 import { noteUsageAction } from '../lib/usageTelemetry';
 import type { CreativeTaskDestination } from '../lib/taskCapsuleNavigation';
-import { startReverseActivity } from '../lib/creativeTaskActivity';
+import { observeVideoActivity, startReverseActivity } from '../lib/creativeTaskActivity';
 import { ORNAMENT_MARKER, ORNAMENT_STRUCTURE_VERSION, ornamentVideoReferenceGuide } from '../../../legacy-project/ornament-creative.mjs';
 import { resolvePaintingVideoLibraryFolder, type VideoLibraryFolderChoiceSource } from '@/src/lib/paintingVideoLibraryFolder';
 import PersonReplacementPanel from '@/src/components/PersonReplacementPanel';
@@ -55,6 +55,7 @@ import { cn } from "@/src/lib/utils";
 import {
   createMediaPreviewUrl,
   createSeedanceTask,
+  waitVideoReceipt,
   getCreativeConfigStatus,
   getKelongDeviceId,
   querySeedanceTask,
@@ -1005,7 +1006,7 @@ function getSeedanceStatusLabel(status?: string, hasVideo?: boolean) {
   if (['failed', 'error'].includes(normalized)) return '生成失败';
   if (['cancelled', 'canceled'].includes(normalized)) return '已取消';
   if (normalized === 'expired') return '已过期';
-  if (normalized === 'creation_interrupted') return '任务创建中断';
+  if (normalized === 'creation_interrupted') return '提交待核实';
   if (normalized === 'creating') return '正在创建任务';
   return status || '等待查询';
 }
@@ -1371,7 +1372,8 @@ function loadSeedanceHistory() {
         taskMode: item.taskMode === 'video-edit-painting'
           ? 'video-edit-painting' as SeedanceTaskMode
           : 'generate' as SeedanceTaskMode,
-        status: item.status === 'creating' ? 'creation_interrupted' : item.status,
+        status: item.status === 'creating' && (!item.taskId.startsWith('submit_') || now - Date.parse(item.savedAt) > 86_400_000)
+          ? 'creation_interrupted' : item.status,
       }))
       .slice(0, MAX_SEEDANCE_HISTORY_ITEMS);
     if (filtered.length < parsed.length || normalized.some((item) => item.status === 'creation_interrupted')) {
@@ -2450,14 +2452,36 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
   }, []);
 
   useEffect(() => {
+    const recovery = new AbortController();
     let cancelled = false;
     const timer = window.setTimeout(() => {
       const history = loadSeedanceHistory();
       seedanceHistoryHydratedRef.current = true;
       if (!cancelled) setSeedanceHistory(history);
+      for (const item of history) {
+        if (Date.now() - Date.parse(item.savedAt) > 86_400_000 || !/^submit_[a-f0-9]{32}$/.test(item.taskId) || !['creating','creation_interrupted'].includes(item.status || '')) continue;
+        void waitVideoReceipt(item.taskId.slice(7), recovery.signal).then(async response => {
+          const data = await response.json();
+          if (cancelled) return;
+          if (!response.ok || !data.taskId) {
+            setSeedanceHistory(prev => prev.map(row => row.taskId === item.taskId
+              ? {...row, status: data.uncertain ? 'creation_interrupted' : 'failed', errorMessage: data.error} : row));
+            return;
+          }
+          const restored = {...item, id:data.taskId, taskId:data.taskId, status:'queued', errorMessage:undefined};
+          setSeedanceHistory(prev => prev.map(row => row.taskId === item.taskId ? restored : row));
+          const task = seedanceHistoryItemToTask(restored);
+          observeVideoActivity(task, true);
+          setSeedanceTask(prev => !prev || prev.taskId === item.taskId ? task : prev);
+        }).catch(() => {
+          if (!cancelled) setSeedanceHistory(prev => prev.map(row => row.taskId === item.taskId
+            ? {...row, status:'creation_interrupted', errorMessage:'请核对提交记录，避免重复计费'} : row));
+        });
+      }
     }, 0);
 
     return () => {
+      recovery.abort();
       cancelled = true;
       window.clearTimeout(timer);
     };
@@ -3662,6 +3686,9 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
       ? buildVideoEditPaintingPrompt(videoEditTarget, videoEditAdjustments)
       : (overrides?.prompt ?? seedancePrompt.trim());
     if (!prompt || isSeedanceLoading) return;
+    if (seedanceHistory.some(item => item.prompt === prompt && item.taskId.startsWith('submit_')
+      && Date.now() - Date.parse(item.savedAt) < 86_400_000 && ['creating','creation_interrupted'].includes(item.status || ''))
+      && !window.confirm('相同文案还有未确认的提交，继续可能重复计费。确定另建任务？')) return;
 
     // “生成完整提示词后再手动点击 C 区生成”也要保留挂画方向来源；提示词不一致时不误标其他模块。
     const matchedPaintingSource = paintingSeedanceSourceRef.current?.prompt.trim() === prompt.trim()
@@ -3784,7 +3811,8 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
 
     if (!isVideoEdit) saveVideoDraft(prompt, references, { duration, model: generationModel, resolution: generationResolution });
 
-    const pendingTaskId = createMessageId('seedance_creating');
+    const submissionId = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
+    const pendingTaskId = 'submit_' + submissionId;
     const pendingCreatedAt = Math.floor(Date.now() / 1000);
     const pendingHistoryItem = createSeedanceHistoryItem(
       {
@@ -3824,6 +3852,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
 
     try {
       const task = await createSeedanceTask({
+        submissionId,
         productType: matchedPaintingSource?.productType,
         model: generationModel,
         taskMode: isVideoEdit ? 'video_edit' : 'generate',
@@ -3880,9 +3909,11 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
         generationResolution
       );
     } catch (error) {
-      setSeedanceError(error instanceof Error ? error.message : 'Seedance 创建任务失败');
+      const message = error instanceof Error ? error.message : 'Seedance 创建任务失败';
+      const rejected = error instanceof Error && 'submissionRejected' in error && error.submissionRejected;
+      setSeedanceError(message);
       setSeedanceHistory((previous) => previous.map((item) => item.taskId === pendingTaskId
-        ? { ...item, status: 'creation_interrupted', savedAt: new Date().toISOString() }
+        ? { ...item, status: rejected ? 'failed' : 'creation_interrupted', errorMessage: message, savedAt: new Date().toISOString() }
         : item));
     } finally {
       setIsSeedanceLoading(false);

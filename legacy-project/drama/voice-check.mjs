@@ -1,3 +1,4 @@
+import { createMediaProcessExecutor } from '../media-process-queue.mjs';
 import {tracks} from './enhance.mjs'
 import {spoken} from './narration.mjs'
 import {execFile} from 'node:child_process'
@@ -5,7 +6,7 @@ import {promisify} from 'node:util'
 import {readFile,writeFile,rm} from 'node:fs/promises'
 import {setTimeout as wait} from 'node:timers/promises'
 import {createAliyunVoiceService,ALIYUN_VOICE_MODEL} from '../aliyun-voice.mjs'
-const exec=promisify(execFile)
+const exec=createMediaProcessExecutor(promisify(execFile))
 const ff=(...args)=>exec('ffmpeg',['-nostdin','-v','error','-threads','1','-protocol_whitelist','file,pipe',...args],{encoding:'buffer',timeout:90000,maxBuffer:8e6})
 const median=a=>a.sort((x,y)=>x-y)[Math.floor(a.length/2)]
 // Coarse acoustic warning, not speaker identification. Discard quiet/unvoiced frames.

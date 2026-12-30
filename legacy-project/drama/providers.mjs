@@ -1,3 +1,4 @@
+import { createMediaProcessExecutor } from '../media-process-queue.mjs';
 import {decorations,effectQuery,safeEffects,readReport,sourceRange} from './director.mjs'
 import {guidePrompt,readGuide,learningInfo,portrait} from './transfer-guide.mjs'
 import {musicProfile} from './music.mjs'
@@ -20,7 +21,7 @@ import {ensemble} from './dialogue.mjs'
 import {normalizeCopySentences} from '../copy-transfer.mjs'
 import {check,instructions,productRefs} from './plan.mjs'
 import {frameAuditPrompt,rankPrompt,rankFrames} from './scenes.mjs'
-const exec=promisify(execFile)
+const exec=createMediaProcessExecutor(promisify(execFile))
 const ark='https://ark.cn-beijing.volces.com/api/v3'
 async function api(url,key,body,headers={},timeout=300000,stage){
   check(key,'缺少模型密钥')

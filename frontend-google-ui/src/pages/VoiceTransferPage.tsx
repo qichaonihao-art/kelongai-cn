@@ -190,6 +190,7 @@ export default function VoiceTransferPage({
   const [saved] = useState(()=>loadPersistent<VoiceWork>(VOICE_KEY));
   const [expires,setExpires] = useState(saved?.expires || 0);
   const [separationId,setSeparationId] = useState(saved?.separationId);
+  const [synthesisPhase, setSynthesisPhase] = useState('正在准备音色');
   const [output,setOutput] = useState(saved?.output);
   const workflowIdRef = useRef<string>(crypto.randomUUID());
 
@@ -698,10 +699,21 @@ export default function VoiceTransferPage({
       for (let i=0;i<300;i++) {
         await new Promise(resolve=>setTimeout(resolve,2000));
         if (signal?.aborted) return;
-        const response = await fetch('/api/voice-transfer/output-job/'+encodeURIComponent(attempt.id),{credentials:'include',signal,cache:'no-store'});
-        if (!response.ok) throw new Error('暂时无法核实合成结果，请刷新核对，避免重复计费。');
-        const job = await response.json();
+        let job;
+        try {
+          const response = await fetch('/api/voice-transfer/output-job/'+encodeURIComponent(attempt.id),{
+            credentials:'include', signal:AbortSignal.timeout(10000), cache:'no-store',
+          });
+          if (response.status === 429 || response.status >= 500 || (response.status === 404 && i < 4)) continue;
+          if (!response.ok) break;
+          job = await response.json();
+        } catch {
+          if (signal?.aborted) return;
+          setSynthesisPhase('正在重新查询合成进度');
+          continue;
+        }
         if (signal?.aborted) return;
+        if (job.phase) setSynthesisPhase(job.phase);
         if (job.status==='completed') { finishOutput(job.result,attempt); return; }
         if (job.status==='failed') {
           if (job.errorCode !== 'JOB_INTERRUPTED') setOutput(undefined);
@@ -720,6 +732,7 @@ export default function VoiceTransferPage({
     setNotice('');
     setStage('synthesizing');
     const startedAt = overallStartedAt ?? Date.now();
+    setSynthesisPhase('正在准备音色');
     const attempt = {id:createCopyId().replaceAll('-',''),speakerLabel,textSnapshot:trimmedText,startedAt};
     setOutput(attempt);
     try {
@@ -944,7 +957,7 @@ export default function VoiceTransferPage({
                   : stage === 'separating'
                     ? '正在提取音色'
                     : stage === 'synthesizing'
-                      ? '正在生成 MP3'
+                      ? synthesisPhase
                       : result
                         ? 'MP3 已就绪'
                         : source
@@ -1695,7 +1708,7 @@ export default function VoiceTransferPage({
                 {stage === 'separating'
                   ? '正在分离 BGM 并检测音色…'
                   : stage === 'synthesizing'
-                    ? '正在克隆音色并生成 MP3…'
+                    ? synthesisPhase + '…'
                     : needsSpeakerConfirmation
                       ? '请先在左侧试听并确认音色'
                       : vocalMatchesCurrentSelection && confirmedSpeaker
@@ -1795,7 +1808,7 @@ export default function VoiceTransferPage({
                   <div className="mt-3 flex items-center justify-between gap-3">
                     <span className="truncate text-xs text-slate-500">{result.fileName}</span>
                     <a
-                      href={result.audioUrl}
+                      href={`${result.audioUrl}?download=1&filename=${encodeURIComponent(result.fileName)}`}
                       download={result.fileName}
                       className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 text-xs font-semibold text-white transition-colors hover:bg-emerald-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40"
                     >

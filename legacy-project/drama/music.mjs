@@ -1,6 +1,7 @@
+import { createMediaProcessExecutor } from '../media-process-queue.mjs';
 import {execFile} from 'node:child_process'
 import {promisify} from 'node:util'
-const run=promisify(execFile)
+const run=createMediaProcessExecutor(promisify(execFile))
 
 // Measure both stems with the same stereo layout used by the editor.
 async function integrated(file){

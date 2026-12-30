@@ -1,3 +1,4 @@
+import { createMediaProcessExecutor } from './media-process-queue.mjs';
 import { execFile } from 'node:child_process';
 import { createReadStream, createWriteStream } from 'node:fs';
 import { open, readFile, stat, unlink, writeFile } from 'node:fs/promises';
@@ -9,7 +10,7 @@ import { promisify } from 'node:util';
 import { createDeflate } from 'node:zlib';
 import { isMainThread, parentPort, workerData } from 'node:worker_threads';
 
-const exec = promisify(execFile);
+const exec = createMediaProcessExecutor(promisify(execFile));
 const MAX_PIXELS = 8192 * 8192;
 const CHANNELS = [0, 1, 2, -1];
 

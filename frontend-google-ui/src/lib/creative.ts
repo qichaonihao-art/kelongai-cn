@@ -839,7 +839,26 @@ export async function sendCreativeMessage(options: {
   }
 }
 
+// A lost response is recovered by GET only. Never replay a paid creation request.
+export async function waitVideoReceipt(id: string, signal?: AbortSignal): Promise<Response> {
+  for (let i = 0; i < 100; i++) {
+    signal?.throwIfAborted();
+    await new Promise(resolve => setTimeout(resolve, i < 4 ? 1000 : 3000));
+    signal?.throwIfAborted();
+    try {
+      const response = await fetch('/api/seedance/submissions/' + id, {
+        credentials: 'include', cache: 'no-store', signal: AbortSignal.timeout(12000),
+      });
+      if (response.status === 202 || response.status >= 500 || (response.status === 404 && i < 5)) continue;
+      if (response.status === 404) break;
+      return response;
+    } catch { /* Temporary network failure: only retry the status query. */ }
+  }
+  throw new Error('暂未查到提交结果，请刷新核对原任务，避免重复计费。');
+}
+
 export async function createSeedanceTask(options: {
+  submissionId?: string;
   productType?: PaintingProductType;
   model: 'doubao-seedance-2-0-260128' | 'doubao-seedance-2-0-fast-260128' | 'doubao-seedance-2-0-mini-260615' | 'doubao-seedance-2-5-260628' | 'doubao-seedance-2-6-flash-261215' | 'MiniMax-H3' | 'wan3.0-video' | 'apimart-wan3.0-video';
   taskMode?: 'generate' | 'video_edit';
@@ -900,16 +919,23 @@ export async function createSeedanceTask(options: {
   }
 
   let response: Response;
+  const id = options.submissionId;
   try {
     response = await fetch('/api/seedance/tasks', {
       method: 'POST',
       credentials: 'include',
-      ...(headers ? { headers } : {}),
+      headers: id ? { ...headers, 'X-Video-Submission-Id': id } : headers,
       body,
     });
   } catch {
-    recordVideoSubmissionIssue('unconfirmed', '连接中断，模型是否受理待核实');
-    throw new Error('视频提交连接中断，无法确认模型是否已受理。请先核对任务记录，避免重复提交。');
+    if (!id) {
+      recordVideoSubmissionIssue('unconfirmed', '连接中断，模型是否受理待核实');
+      throw new Error('视频提交连接中断，无法确认模型是否已受理。请先核对任务记录，避免重复提交。');
+    }
+    response = await waitVideoReceipt(id);
+  }
+  if (id && (response.status === 202 || response.status === 504 || response.status === 502)) {
+    response = await waitVideoReceipt(id);
   }
 
   const json = await response.json().catch(() => null);
@@ -926,12 +952,13 @@ export async function createSeedanceTask(options: {
     } else if (response.status === 504) {
       message = `${json?.error ? `${message} ` : '视频提交返回 504，服务端未返回可核实的原因。'}模型可能已受理；请先核对任务记录，避免重复提交。`;
     }
-    if (response.status === 504) {
-      recordVideoSubmissionIssue('unconfirmed', '提交超时，模型是否受理待核实');
+    const uncertain = Boolean(json?.uncertain || response.status === 504 || !json);
+    if (uncertain) {
+      recordVideoSubmissionIssue('unconfirmed', '模型是否受理待核实，请勿重复提交');
     } else {
       recordVideoSubmissionIssue('failed', message.slice(0, 240));
     }
-    throw new Error(message);
+    throw Object.assign(new Error(message), { submissionRejected: !uncertain });
   }
 
   const taskId = String(json?.taskId || json?.id || '');

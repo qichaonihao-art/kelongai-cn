@@ -1,10 +1,11 @@
+import { createMediaProcessExecutor } from '../media-process-queue.mjs';
 import {setTimeout as wait} from 'node:timers/promises'
 import {readFile} from 'node:fs/promises'
 import {execFile} from 'node:child_process'
 import {promisify} from 'node:util'
 import {check} from './plan.mjs'
 
-const exec=promisify(execFile)
+const exec=createMediaProcessExecutor(promisify(execFile))
 const root='https://api.youkou.cc/v1'
 export const isYoukou=p=>p.provider==='la'||p.provider==='h3'
 const mime={jpg:'image/jpeg',png:'image/png',webp:'image/webp',mp3:'audio/mpeg',wav:'audio/wav'}

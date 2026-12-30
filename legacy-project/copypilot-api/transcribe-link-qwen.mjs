@@ -1,3 +1,4 @@
+import { createMediaProcessExecutor } from '../media-process-queue.mjs';
 import { extractByUrl, json } from './_tikhub.js';
 import { execFile } from 'node:child_process';
 import { mkdtemp, readFile, rename, rm } from 'node:fs/promises';
@@ -5,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 
-const execFileAsync = promisify(execFile);
+const execFileAsync = createMediaProcessExecutor(promisify(execFile));
 
 const QWEN_ASR_MODEL = 'qwen3-asr-flash';
 const QWEN_ASR_URL = 'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions';

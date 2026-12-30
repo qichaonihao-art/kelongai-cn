@@ -1,3 +1,4 @@
+import { createMediaProcessExecutor } from '../media-process-queue.mjs';
 import {lessons,retryChoice,remedies,safeEffects,severeVisualIssue} from './director.mjs'
 import {checkTransfer,verifyTransfer,copyKey,needsProductCheck,manualProductKey} from './product-check.mjs'
 import {approvedCopy,alignPictures} from './copy-review.mjs'
@@ -20,7 +21,7 @@ import {track,stepFor} from './timeline.mjs'
 import {arrange} from './strategy.mjs'
 import {execFile} from 'node:child_process'
 import {promisify} from 'node:util'
-const runPoster=promisify(execFile)
+const runPoster=createMediaProcessExecutor(promisify(execFile))
 const cleanName=v=>String(v||'').replace(/[\/\\\x00-\x1f]/g,' ').trim().slice(0,160)
 import {monitor} from './monitor.mjs'
 import {laTask,isYoukou} from './youkou.mjs'

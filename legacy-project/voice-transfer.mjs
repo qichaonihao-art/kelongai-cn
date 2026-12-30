@@ -7,7 +7,6 @@ import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { retainMediaFiles, removeMediaWhenUnused } from './media-lifetime.mjs';
 import { ALIYUN_VOICE_PLUS_MODEL } from './aliyun-voice.mjs';
-import { wrapFfmpegExec } from './ffmpeg-gate.mjs';
 
 export const VOICE_TRANSFER_MAX_SOURCE_BYTES = 500 * 1024 * 1024;
 export const VOICE_TRANSFER_MIN_DURATION_SECONDS = 1;
@@ -231,10 +230,10 @@ export function createVoiceTransferService({
   onSeparationUsage = null,
   sleepImpl = sleep,
 }) {
-  exec = wrapFfmpegExec(exec);
   // Temporary separation results are independent of the permanent voice archive.
   const separationCache = new Map();
   const tempVoiceCache = new Map();
+  const creatingVoices = new Map();
 
   function getSourcePath(sourceId) {
     const id = normalizeVoiceTransferId(sourceId);
@@ -1022,26 +1021,36 @@ export function createVoiceTransferService({
       if (cachedVoice && cachedVoice.expiresAt > Date.now() && cachedVoice.voiceId) {
         reusedVoice = true;
       } else {
-        const audioData = `data:audio/wav;base64,${enrollBuffer.toString('base64')}`;
-        const created = await aliyunVoiceService.create({
-          apiKey,
-          preferredName: `vt${vocalFingerprint.slice(0, 8)}`,
-          audioData,
-          req,
-          targetModel: voiceModel,
-        });
-        const voiceId = String(created?.output?.voice_id || created?.output?.voice || '').trim();
-        if (!voiceId) {
-          throw fail('阿里云音色克隆成功但未返回音色 ID', 502);
+        let pending = creatingVoices.get(voiceCacheKey);
+        reusedVoice = Boolean(pending);
+        if (!pending) {
+          pending = (async () => {
+            const audioData = `data:audio/wav;base64,${enrollBuffer.toString('base64')}`;
+            const created = await aliyunVoiceService.create({
+              apiKey,
+              preferredName: `vt${vocalFingerprint.slice(0, 8)}`,
+              audioData,
+              req,
+              targetModel: voiceModel,
+            });
+            const voiceId = String(created?.output?.voice_id || created?.output?.voice || '').trim();
+            if (!voiceId) {
+              throw fail('阿里云音色克隆成功但未返回音色 ID', 502);
+            }
+            const entry = {
+              voiceId,
+              engineModel: created.engineModel || voiceModel,
+              expiresAt: Date.now() + TEMP_VOICE_CACHE_TTL_MS,
+            };
+            tempVoiceCache.set(voiceCacheKey, entry);
+            return entry;
+          })().finally(() => creatingVoices.delete(voiceCacheKey));
+          creatingVoices.set(voiceCacheKey, pending);
         }
-        cachedVoice = {
-          voiceId,
-          engineModel: created.engineModel || voiceModel,
-          expiresAt: Date.now() + TEMP_VOICE_CACHE_TTL_MS,
-        };
-        tempVoiceCache.set(voiceCacheKey, cachedVoice);
+        cachedVoice = await pending;
       }
 
+      body.onSynthesisProgress?.('正在合成人声');
       // Deployment polling and transient failures have independent finite budgets.
       let wavBuffer = null;
       let deployPolls = 0;
@@ -1105,6 +1114,7 @@ export function createVoiceTransferService({
         );
         scheduleCleanup?.(ttsWavPath);
 
+        body.onSynthesisProgress?.(restoreBgm && musicPath ? '正在混合背景音乐' : '正在导出 MP3');
         const mixResult = await renderVoiceTransferMp3({
           ttsWavPath,
           outputMp3Path,

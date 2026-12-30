@@ -3,7 +3,6 @@ import { detectResidualFactConflicts } from './copy-fact-check.mjs';
 import { retainMediaFiles } from './media-lifetime.mjs';
 import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { wrapFfmpegExec } from './ffmpeg-gate.mjs';
 import { link, mkdir, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 
@@ -263,7 +262,6 @@ export function normalizeCopySentences(raw, duration) {
 }
 
 export function createCopyTransferService({ uploadTempDir, checkpoints, voiceService, exec, editText, probeDuration, scheduleCleanup, onSubmittedCopy = () => {} }) {
-  exec = wrapFfmpegExec(exec);
   const plans = new Map();
   const outputs = new Map();
   const rendering = new Set();

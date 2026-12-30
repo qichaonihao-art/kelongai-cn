@@ -1,9 +1,10 @@
+import { createMediaProcessExecutor } from '../media-process-queue.mjs';
 import {randomBytes} from 'node:crypto'
 import {execFile} from 'node:child_process'
 import {promisify} from 'node:util'
 import {rm} from 'node:fs/promises'
 import {check} from './plan.mjs'
-const exec=promisify(execFile)
+const exec=createMediaProcessExecutor(promisify(execFile))
 
 // Keep clean takes first. Only salvage isolated fragments if full lines are scarce.
 export function cleanTakes(rows){

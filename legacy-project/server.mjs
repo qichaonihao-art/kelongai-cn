@@ -7,6 +7,8 @@ import { createClipSceneDetectionService, getClipEndBeforeDetectedCut } from './
 import { ALIYUN_VOICE_MODEL, ALIYUN_VOICE_RECLONE_MESSAGE, LEGACY_ALIYUN_VOICE_MODEL, canReuseAliyunShotVoice, createAliyunVoiceService } from './aliyun-voice.mjs';
 import { createPersonReplacementService } from './person-replacement.mjs';
 import { createVoiceTransferService } from './voice-transfer.mjs';
+import { createReferenceCache } from './reference-cache.mjs';
+import { createVideoSubmissions, fingerprintSubmission } from './video-submissions.mjs';
 import { createTaskCheckpoints, readSavedJob, DAY } from './task-checkpoints.mjs';
 import { applyCopyEdits, createCopyTransferService } from './copy-transfer.mjs';
 import { detectResidualFactConflicts, extractProductDiffs, mergeCopyEdits } from './copy-fact-check.mjs';
@@ -173,6 +175,7 @@ function openCheckpoints() {
   }
 }
 const checkpoints = openCheckpoints();
+const videoSubmissions = createVideoSubmissions(checkpoints);
 function requireCheckpoint(ok) {
   if (!ok) throw Object.assign(new Error('暂时无法保存任务进度，尚未发起生成，请检查服务存储'),{statusCode:503});
 }
@@ -1988,6 +1991,26 @@ async function ensureTempOssObject({ cacheKey, filePath, objectKey, contentType 
 }
 
 const TEMP_MEDIA_OSS_MIN_BYTES = 1024 * 1024;
+const TEMP_AUDIO_OSS_MIN_BYTES = 3 * 1024 * 1024;
+
+function stageTempMedia(config, name, info, contentType) {
+  return ensureTempOssObject({
+    cacheKey: `temp-media:${name}:${info.size}:${Math.floor(info.mtimeMs)}`,
+    filePath: path.join(UPLOAD_TEMP_DIR, name),
+    objectKey: `${config.prefix}/exports/${name}`,
+    contentType, logTag: 'temp-media',
+  });
+}
+
+async function warmAudioExport(filePath) {
+  const config = resolveOssPsdConfig();
+  if (!config?.useInternal) return;
+  const info = await stat(filePath);
+  const name = path.basename(filePath);
+  const archive = name.endsWith('.tar.gz');
+  if (!archive && info.size < TEMP_AUDIO_OSS_MIN_BYTES) return;
+  await stageTempMedia(config, name, info, archive ? 'application/gzip' : 'audio/mpeg');
+}
 
 async function handlePublicMediaRequest(req, res, requestedFileName) {
   const safeFileName = sanitizeStoredFileName(requestedFileName);
@@ -2018,29 +2041,28 @@ async function handlePublicMediaRequest(req, res, requestedFileName) {
     const reqUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
     const isBrowser = /Mozilla|Chrome|Safari|Edge|Firefox/i.test(String(req.headers['user-agent'] || ''));
     const asDownload = reqUrl.searchParams.get('download') === '1';
+    const requestedName = (reqUrl.searchParams.get('filename') || '').replace(/[^a-zA-Z0-9_.\-\u4e00-\u9fff]/g, '_').slice(0, 128);
+    const downloadName = requestedName && requestedName.endsWith(ext) ? requestedName : safeFileName;
     const isTarGz = safeFileName.toLowerCase().endsWith('.tar.gz');
     if (
       req.method === 'GET'
       && isBrowser
       && reqUrl.searchParams.get('direct') !== '1'
       && String(req.headers['sec-fetch-mode'] || '').toLowerCase() !== 'cors'
-      && (isTarGz || info.size >= TEMP_MEDIA_OSS_MIN_BYTES)
+      && (isTarGz || info.size >= (ext === '.mp3' || contentType === 'audio/mpeg' ? TEMP_AUDIO_OSS_MIN_BYTES : TEMP_MEDIA_OSS_MIN_BYTES))
       && (isTarGz || ext === '.mp4' || ext === '.mp3' || contentType === 'video/mp4' || contentType === 'audio/mpeg')
       && !safeFileName.includes('_align')
     ) {
       const ossConfig = resolveOssPsdConfig();
       if (ossConfig) {
-        const cacheKey = `temp-media:${safeFileName}:${info.size}:${Math.floor(info.mtimeMs)}`;
-        const objectKey = await ensureTempOssObject({
-          cacheKey,
-          filePath,
-          objectKey: `${ossConfig.prefix}/exports/${safeFileName}`,
-          contentType,
-          logTag: 'temp-media',
-        });
+        // Do not block a first play on a slow upload. Later reads share the same upload.
+        const objectKey = await Promise.race([
+          stageTempMedia(ossConfig, safeFileName, info, contentType),
+          new Promise(resolve => setTimeout(resolve, 800, null)),
+        ]);
         if (objectKey) {
           const signedUrl = asDownload
-            ? buildOssSignedDownloadUrl(ossConfig, objectKey, { filename: safeFileName })
+            ? buildOssSignedDownloadUrl(ossConfig, objectKey, { filename: downloadName, fallbackFilename: safeFileName })
             : buildOssSignedInlineUrl(ossConfig, objectKey, { ttlSeconds: 3600, quantizeSeconds: 1800 });
           res.writeHead(302, { Location: signedUrl, 'Cache-Control': 'private, no-store' });
           res.end();
@@ -2052,7 +2074,9 @@ async function handlePublicMediaRequest(req, res, requestedFileName) {
     const baseHeaders = {
       'Content-Type': contentType,
       'Cache-Control': `public, max-age=${Math.max(1, Math.floor(maxAgeMs / 1000))}`,
-      'Content-Disposition': `inline; filename="${safeFileName}"`,
+      'Content-Disposition': asDownload
+        ? `attachment; filename="${safeFileName}"; filename*=UTF-8''${encodeURIComponent(downloadName)}`
+        : `inline; filename="${safeFileName}"`,
       'Accept-Ranges': 'bytes',
     };
     const match = rangeHeader.match(/^bytes=(\d*)-(\d*)$/);
@@ -20450,6 +20474,8 @@ function getPaintingBatchReferenceSpecs(task, batchRun) {
   return specs;
 }
 
+const prepareBatchImage = createReferenceCache();
+
 async function submitSeedanceTaskForBatchTask(task, batchRun, onSubmitting = () => true, onPromptCorrected = () => {}) {
   const requestId = randomBytes(6).toString('hex');
   const model = batchRun.model || PAINTING_BATCH_MODEL;
@@ -20496,11 +20522,13 @@ async function submitSeedanceTaskForBatchTask(task, batchRun, onSubmitting = () 
   }
   const content = [{ type: 'text', text: `${referenceGuide}${promptForSubmission}` }];
   for (const spec of referenceSpecs) {
-    const imageFile = await buildPaintingImageFileForSeedance(spec.imagePath, spec.baseName, spec.mimeType);
-    const compressedFile = await compressMediaForArk(imageFile, 'image');
-    const normalized = isApimartWan ? null : await normalizeUploadedMediaInput(compressedFile, 'image');
-    const publicImage = isApimartWan ? await apimartWanRuntime.uploadImage(compressedFile) : null;
-    content.push({ type: 'image_url', image_url: { url: isApimartWan ? publicImage : normalized.imageUrl }, role: 'reference_image' });
+    const prepared = await prepareBatchImage(spec, isApimartWan ? 'file' : 'inline', async () => {
+      const file = await buildPaintingImageFileForSeedance(spec.imagePath, spec.baseName, spec.mimeType);
+      const compressed = await compressMediaForArk(file, 'image');
+      return isApimartWan ? compressed : (await normalizeUploadedMediaInput(compressed, 'image')).imageUrl;
+    });
+    const url = isApimartWan ? await apimartWanRuntime.uploadImage(prepared) : prepared;
+    content.push({ type: 'image_url', image_url: { url }, role: 'reference_image' });
   }
 
   const isSeedance25 = model === 'doubao-seedance-2-5-260628';
@@ -22849,15 +22877,28 @@ async function handleSeedanceGetTask(req, res, taskId) {
 }
 
 async function handleSeedanceCreateTask(req, res) {
-  const requestId = randomBytes(6).toString('hex');
-  const startedAt = Date.now();
-  let stage = 'read_body';
-
+  const id = req.headers['x-video-submission-id'];
+  const respond = (code, data) => sendJson(res, code, data);
+  if (id && !/^[a-f0-9]{32}$/.test(id)) return respond(400, {error:'视频提交编号无效'});
   try {
     const body = isMultipartFormRequest(req)
       ? await readSeedanceTaskFormBody(req)
       : await readRequestBody(req);
-    stage = 'prepare_media';
+    if (!id) return await submitManualVideo(req, body, respond);
+    const fingerprint = await fingerprintSubmission(body);
+    const receipt = videoSubmissions.start(id, fingerprint, finish => submitManualVideo(req, body, finish));
+    respond(receipt.code, receipt.data);
+  } catch (error) {
+    respond(Number(error?.statusCode) || 400, {error:'无法读取或登记提交，请检查上传素材和服务状态'});
+  }
+}
+
+async function submitManualVideo(req, body, respond) {
+  const requestId = randomBytes(6).toString('hex');
+  const startedAt = Date.now();
+  let stage = 'prepare_media';
+
+  try {
     const model = readValue(body?.model) || 'doubao-seedance-2-0-260128';
     const taskMode = readValue(body?.taskMode) || 'generate';
     const isSeedance26Flash = model === SEEDANCE_2_6_FLASH_MODEL;
@@ -22873,7 +22914,7 @@ async function handleSeedanceCreateTask(req, res) {
     const manualDirection = Number(body?.directionNumber) || 0;
     const replacementType = replacementProductFromPrompt(body?.prompt);
     const replacementIssues = validateReplacementPrompt(body?.prompt, replacementType);
-    if (replacementIssues.length) { sendJson(res, 400, { error: `元素替换已拦截：${replacementIssues.join('；')}` }); return; }
+    if (replacementIssues.length) { respond(400, { error: `元素替换已拦截：${replacementIssues.join('；')}` }); return; }
 
     const declaredType = readValue(body?.productType);
     const rawPrompt = String(body?.prompt || '');
@@ -22884,13 +22925,13 @@ async function handleSeedanceCreateTask(req, res) {
     ].filter(Boolean);
     if (declaredType) assertMaterialProductType(declaredType);
     if (new Set(promptTypes).size > 1 || (declaredType && promptTypes.some(type => type !== declaredType))) {
-      sendJson(res, 400, { error: '提示词物理规则与产品类型冲突，已阻止付费提交' });
+      respond(400, { error: '提示词物理规则与产品类型冲突，已阻止付费提交' });
       return;
     }
 
     const ornamentProfile = ornamentProfileFromPrompt(rawPrompt.trim()) || (isOrnamentProduct(body) ? normalizeOrnamentProfile() : null);
     if (ornamentProfile && readValue(body?.productType) && readValue(body.productType) !== 'ornament') {
-      sendJson(res, 400, { error: '摆件提示词与提交产品类型不一致' });
+      respond(400, { error: '摆件提示词与提交产品类型不一致' });
       return;
     }
     const stickerProfile = stickerProfileFromPrompt(body?.prompt) || (isStickerProduct(body) ? normalizeStickerProfile() : null);
@@ -22959,22 +23000,22 @@ async function handleSeedanceCreateTask(req, res) {
     });
 
     if (!resolvedApiKey) {
-      sendJson(res, 500, { error: `服务端未配置 ${isApimartWan ? 'GPT_IMAGE_API_KEY' : isMiniMaxH3 ? 'MINIMAX_API_KEY' : isWan3 ? 'DASHSCOPE_API_KEY' : 'SEEDANCE_API_KEY'}` });
+      respond(500, { error: `服务端未配置 ${isApimartWan ? 'GPT_IMAGE_API_KEY' : isMiniMaxH3 ? 'MINIMAX_API_KEY' : isWan3 ? 'DASHSCOPE_API_KEY' : 'SEEDANCE_API_KEY'}` });
       return;
     }
 
     if (!prompt) {
-      sendJson(res, 400, { error: '缺少视频生成提示词 prompt' });
+      respond(400, { error: '缺少视频生成提示词 prompt' });
       return;
     }
 
     if (!['doubao-seedance-2-0-260128', 'doubao-seedance-2-0-fast-260128', 'doubao-seedance-2-0-mini-260615', 'doubao-seedance-2-5-260628', SEEDANCE_2_6_FLASH_MODEL, MINIMAX_H3_MODEL, WAN3_VIDEO_MODEL, APIMART_WAN_MODEL].includes(model)) {
-      sendJson(res, 400, { error: '不支持的视频生成模型' });
+      respond(400, { error: '不支持的视频生成模型' });
       return;
     }
 
     if (!['generate', 'video_edit'].includes(taskMode)) {
-      sendJson(res, 400, { error: '不支持的 Seedance 任务类型' });
+      respond(400, { error: '不支持的 Seedance 任务类型' });
       return;
     }
 
@@ -22986,35 +23027,35 @@ async function handleSeedanceCreateTask(req, res) {
         ? ['480p', '720p']
         : ['480p', '720p', '1080p', '4k'];
     if (!supportedResolutions.includes(resolution)) {
-      sendJson(res, 400, {
+      respond(400, {
         error: `${modelLabel} 不支持 ${resolution} 分辨率，可选：${supportedResolutions.join('、')}`
       });
       return;
     }
 
     if (isVideoEditTask && !isSeedance25) {
-      sendJson(res, 400, { error: '视频直接换画仅支持 Seedance 2.5' });
+      respond(400, { error: '视频直接换画仅支持 Seedance 2.5' });
       return;
     }
 
     if (isMiniMaxH3 && prompt.length > 7000) {
-      sendJson(res, 400, { error: 'MiniMax H3 的提示词最多支持 7000 个字符，请适当精简后重试。' });
+      respond(400, { error: 'MiniMax H3 的提示词最多支持 7000 个字符，请适当精简后重试。' });
       return;
     }
 
     if (!['16:9', '4:3', '1:1', '3:4', '9:16', '21:9', 'adaptive'].includes(ratio)) {
-      sendJson(res, 400, { error: 'ratio 取值不合法' });
+      respond(400, { error: 'ratio 取值不合法' });
       return;
     }
 
     const maxDuration = isSeedance25 || isWan3 ? 30 : 15;
     const minDuration = isWan3 ? 2 : 4;
     if (isVideoEditTask && (ratio !== 'adaptive' || duration !== -1)) {
-      sendJson(res, 400, { error: 'Seedance 2.5 视频编辑必须使用智能比例并跟随原视频时长' });
+      respond(400, { error: 'Seedance 2.5 视频编辑必须使用智能比例并跟随原视频时长' });
       return;
     }
     if (!isVideoEditTask && (!Number.isInteger(duration) || duration < minDuration || duration > maxDuration)) {
-      sendJson(res, 400, { error: `${modelLabel} 的 duration 需为 ${minDuration} 到 ${maxDuration} 秒之间的整数` });
+      respond(400, { error: `${modelLabel} 的 duration 需为 ${minDuration} 到 ${maxDuration} 秒之间的整数` });
       return;
     }
 
@@ -23022,7 +23063,7 @@ async function handleSeedanceCreateTask(req, res) {
     const maxVideoCount = isMiniMaxH3 ? 0 : isWan3 ? 5 : isSeedance25 ? 10 : 3;
     const maxAudioCount = isMiniMaxH3 ? 0 : isWan3 ? 5 : isSeedance25 ? 10 : 3;
     if (uploadedFiles.length > (isMiniMaxH3 ? 5 : isWan3 ? 10 : isSeedance25 ? 50 : 13)) {
-      sendJson(res, 400, { error: `${modelLabel} 最多支持 ${maxImageCount} 张图片、${maxVideoCount} 个视频、${maxAudioCount} 段音频，请减少上传数量。` });
+      respond(400, { error: `${modelLabel} 最多支持 ${maxImageCount} 张图片、${maxVideoCount} 个视频、${maxAudioCount} 段音频，请减少上传数量。` });
       return;
     }
 
@@ -23044,7 +23085,7 @@ async function handleSeedanceCreateTask(req, res) {
       if (mimeType.startsWith('image/')) {
         imageCount += 1;
         if (imageCount > maxImageCount) {
-          sendJson(res, 400, { error: `${modelLabel} 最多支持 ${maxImageCount} 张参考图片。` });
+          respond(400, { error: `${modelLabel} 最多支持 ${maxImageCount} 张参考图片。` });
           return;
         }
         const compressedFile = await compressMediaForArk(file, 'image');
@@ -23062,26 +23103,26 @@ async function handleSeedanceCreateTask(req, res) {
 
       if (mimeType.startsWith('video/')) {
         if (isMiniMaxH3) {
-          sendJson(res, 400, { error: 'H3试验版当前只接入参考图片，不接入参考视频；请移除视频素材后重试。' });
+          respond(400, { error: 'H3试验版当前只接入参考图片，不接入参考视频；请移除视频素材后重试。' });
           return;
         }
         if (isVideoEditTask && !['video/mp4', 'video/quicktime'].includes(mimeType) && !/\.(mp4|mov)$/i.test(readValue(file.name))) {
-          sendJson(res, 400, { error: 'Seedance 2.5 视频编辑仅支持 MP4 或 MOV 原视频。' });
+          respond(400, { error: 'Seedance 2.5 视频编辑仅支持 MP4 或 MOV 原视频。' });
           return;
         }
         videoCount += 1;
         if (videoCount > maxVideoCount) {
-          sendJson(res, 400, { error: `${modelLabel} 最多支持 ${maxVideoCount} 个参考视频。` });
+          respond(400, { error: `${modelLabel} 最多支持 ${maxVideoCount} 个参考视频。` });
           return;
         }
         if (file.size > 50 * 1024 * 1024) {
-          sendJson(res, 400, { error: 'Seedance 参考视频单个文件不能超过 50MB。' });
+          respond(400, { error: 'Seedance 参考视频单个文件不能超过 50MB。' });
           return;
         }
         // Seedance API requires video references to be public web URLs, not base64 data URLs
         const mediaResult = await createPublicMediaUrl({ file, req });
         if (!mediaResult.ok) {
-          sendJson(res, 400, { error: mediaResult.error || '视频参考上传失败，请检查 PUBLIC_BASE_URL 配置。' });
+          respond(400, { error: mediaResult.error || '视频参考上传失败，请检查 PUBLIC_BASE_URL 配置。' });
           return;
         }
         if (isApimartWan) {
@@ -23103,22 +23144,22 @@ async function handleSeedanceCreateTask(req, res) {
 
       if (mimeType.startsWith('audio/')) {
         if (isMiniMaxH3) {
-          sendJson(res, 400, { error: 'H3试验版当前只接入参考图片，不接入参考音频；请移除音频素材后重试。' });
+          respond(400, { error: 'H3试验版当前只接入参考图片，不接入参考音频；请移除音频素材后重试。' });
           return;
         }
         audioCount += 1;
         if (audioCount > maxAudioCount) {
-          sendJson(res, 400, { error: `${modelLabel} 最多支持 ${maxAudioCount} 段参考音频。` });
+          respond(400, { error: `${modelLabel} 最多支持 ${maxAudioCount} 段参考音频。` });
           return;
         }
         if (file.size > 15 * 1024 * 1024) {
-          sendJson(res, 400, { error: 'Seedance 参考音频单个文件不能超过 15MB。' });
+          respond(400, { error: 'Seedance 参考音频单个文件不能超过 15MB。' });
           return;
         }
         const normalized = isWan3 ? null : await normalizeUploadedAudioInput(file);
         const mediaResult = isWan3 ? await createPublicMediaUrl({ file, req }) : null;
         if (isWan3 && !mediaResult?.ok) {
-          sendJson(res, 400, { error: mediaResult?.error || '音频参考上传失败，请检查 PUBLIC_BASE_URL 配置。' });
+          respond(400, { error: mediaResult?.error || '音频参考上传失败，请检查 PUBLIC_BASE_URL 配置。' });
           return;
         }
         if (isApimartWan) {
@@ -23138,17 +23179,17 @@ async function handleSeedanceCreateTask(req, res) {
         continue;
       }
 
-      sendJson(res, 400, { error: `不支持的参考素材格式：${file.name || mimeType || '未知文件'}` });
+      respond(400, { error: `不支持的参考素材格式：${file.name || mimeType || '未知文件'}` });
       return;
     }
 
     if (audioCount > 0 && imageCount === 0 && videoCount === 0) {
-      sendJson(res, 400, { error: 'Seedance 不支持单独输入音频，请至少再上传 1 张图片或 1 个视频。' });
+      respond(400, { error: 'Seedance 不支持单独输入音频，请至少再上传 1 张图片或 1 个视频。' });
       return;
     }
 
     if (isVideoEditTask && (videoCount !== 1 || imageCount !== 1 || audioCount !== 0)) {
-      sendJson(res, 400, { error: '视频直接换画需要且只能上传 1 个原视频和 1 张目标挂画图片' });
+      respond(400, { error: '视频直接换画需要且只能上传 1 个原视频和 1 张目标挂画图片' });
       return;
     }
 
@@ -23168,7 +23209,7 @@ async function handleSeedanceCreateTask(req, res) {
       for (const url of referenceVideoUrls) {
         if (!/^https?:\/\//i.test(url)) {
           console.error('[seedance create task] reference_video URL is NOT a valid web URL', { requestId, url });
-          sendJson(res, 400, { error: `视频参考地址不是有效的公网 URL：${url}` });
+          respond(400, { error: `视频参考地址不是有效的公网 URL：${url}` });
           return;
         }
 
@@ -23267,7 +23308,7 @@ async function handleSeedanceCreateTask(req, res) {
       });
       const rawError = json?.error?.message || json?.message || json?.code || '';
       const diagnostic = diagnoseCreativeFailure({ source: 'video', stage, upstreamStatus: upstreamRes.status, pressure: sampleHostPressure(), requestId });
-      sendJson(res, upstreamRes.ok ? 502 : upstreamRes.status, {
+      respond(upstreamRes.ok ? 502 : upstreamRes.status, {
         error: translateUpstreamError(rawError, `${modelLabel} 创建任务失败（状态码 ${upstreamRes.status}）`),
         upstream: json || responseText,
         diagnostic,
@@ -23278,26 +23319,31 @@ async function handleSeedanceCreateTask(req, res) {
     const upstreamTaskId = readValue(json?.data?.[0]?.task_id, json?.id, json?.data?.id, json?.task_id, json?.taskId, json?.output?.task_id);
     const taskId = isApimartWan && upstreamTaskId ? encodeApimartWanTaskId(upstreamTaskId) : isMiniMaxH3 && upstreamTaskId ? encodeMiniMaxH3TaskId(upstreamTaskId) : isWan3 && upstreamTaskId ? encodeWan3TaskId(upstreamTaskId) : upstreamTaskId;
     if (!taskId) throw new Error('上游响应未返回任务编号，请核对平台记录后再提交');
-    rememberVideoTaskUsageMeta(taskId, {
-      model,
-      resolution: String(resolution || '').toLowerCase(),
-      duration: Number(duration) || 5,
-      subType: taskMode || 'generate',
-    });
-    console.log('[seedance create task] request complete', {
-      requestId,
-      taskId,
-      elapsedMs: Date.now() - startedAt
-    });
+    try {
+      rememberVideoTaskUsageMeta(taskId, {
+        model,
+        resolution: String(resolution || '').toLowerCase(),
+        duration: Number(duration) || 5,
+        subType: taskMode || 'generate',
+      });
+      console.log('[seedance create task] request complete', {
+        requestId,
+        taskId,
+        elapsedMs: Date.now() - startedAt
+      });
 
-    // 手动 / 换一轮（remix）提交成功后，标记该方向已被使用（“仅生成未使用方向”的服务端持久化依据）。
-    const manualImageHash = String(body?.imageHash || '');
-    const manualVariationRound = Number(body?.variationRound) || 0;
-    if (manualImageHash && manualDirection && taskId) {
-      dbMarkPaintingDirectionUsed(manualImageHash, manualVariationRound, manualDirection, ornamentProfile ? 'ornament' : stickerProfile ? 'sticker' : 'hanging', body?.creativeSessionId);
+      // 手动 / 换一轮（remix）提交成功后，标记该方向已被使用（“仅生成未使用方向”的服务端持久化依据）。
+      const manualImageHash = String(body?.imageHash || '');
+      const manualVariationRound = Number(body?.variationRound) || 0;
+      if (manualImageHash && manualDirection && taskId) {
+        dbMarkPaintingDirectionUsed(manualImageHash, manualVariationRound, manualDirection, ornamentProfile ? 'ornament' : stickerProfile ? 'sticker' : 'hanging', body?.creativeSessionId);
+      }
+
+    } catch (error) {
+      // Never lose a paid task ID because ancillary usage bookkeeping failed.
+      console.warn('[seedance create task] metadata_failed', { requestId, taskId, code:error?.code });
     }
-
-    sendJson(res, 200, {
+    respond(200, {
       ok: true,
       taskId,
       provider: isApimartWan ? 'apimart-wan3' : isMiniMaxH3 ? 'minimax-h3' : isWan3 ? 'wan3' : 'seedance',
@@ -23317,9 +23363,10 @@ async function handleSeedanceCreateTask(req, res) {
     const diagnostic = !isBodyParseError && (timedOut || networkError)
       ? diagnoseCreativeFailure({ source: 'video', stage, timeout: timedOut, networkError, pressure: sampleHostPressure(), requestId })
       : null;
-    sendJson(res, isBodyParseError ? 400 : Number(error?.statusCode) || 500, {
+    respond(isBodyParseError ? 400 : Number(error?.statusCode) || 500, {
       error: isBodyParseError || error?.statusCode === 400 ? error.message : translateUpstreamError(error?.message, '视频生成任务创建失败，请稍后重试。'),
       diagnostic,
+      beforeSubmit: stage === 'prepare_media',
       debug: { originalMessage: error?.message || '' }
     });
   }
@@ -24737,8 +24784,11 @@ const voiceTransferService = createVoiceTransferService({
   sanitizeFileName,
 });
 
-function scheduleCopyTransferCleanup(filePath) {
+function scheduleCopyTransferCleanup(filePath, warm = true) {
   const name = path.basename(filePath);
+  if (warm && /_copy_package\.tar\.gz$|_(?:vt_output|copy_transfer)\.mp3$/.test(name)) {
+    void warmAudioExport(filePath).catch(() => {});
+  }
   markCopyTransferMedia(name);
   checkpoints.put('copy-media',name,true,Date.now()+COPY_TRANSFER_TTL_MS);
   scheduleProtectedCleanup(filePath, COPY_TRANSFER_TTL_MS);
@@ -24770,7 +24820,7 @@ const copyVoiceService = createVoiceTransferService({
     durationSeconds: Number(durationSeconds) || 0, unit: 'second',
     meta: { module: 'copy_transfer' },
   }),
-  scheduleCleanup: scheduleCopyTransferCleanup,
+  scheduleCleanup: file => scheduleCopyTransferCleanup(file, false),
   separatePollTimeoutMs: 8 * 60 * 1000,
   voiceDeployTimeoutMs: 300_000,
   deploymentContext: speech.current,
@@ -25322,7 +25372,7 @@ async function handleVoiceTransferRoute(req, res, url) {
     if (req.method === 'GET' && url.pathname.startsWith('/api/voice-transfer/output-job/')) {
       const id = url.pathname.split('/').pop();
       const job = voiceOutputJobs.get(id) || readSavedJob(checkpoints,'voice-output',id);
-      sendJson(res,job ? 200 : 404, job ? {status:job.status,result:job.result,error:job.error,errorCode:job.errorCode} : {error:'未找到合成任务'});
+      sendJson(res,job ? 200 : 404, job ? {status:job.status,phase:job.phase,result:job.result,error:job.error,errorCode:job.errorCode} : {error:'未找到合成任务'});
       return;
     }
     if (req.method === 'POST' && url.pathname === '/api/voice-transfer/synthesize') {
@@ -25346,7 +25396,10 @@ async function handleVoiceTransferRoute(req, res, url) {
       }
       const runSynth = async () => {
         try {
-          const result = await voiceTransferService.synthesizeMp3(body, req);
+          job.phase = '正在准备音色';
+          const result = await voiceTransferService.synthesizeMp3({
+            ...body, onSynthesisProgress: phase => { job.phase = phase; },
+          }, req);
           job.status = 'completed';
           job.result = result;
           modelLearning.capture({ source: 'voice-transfer', text: body.text });
@@ -26374,6 +26427,12 @@ function buildBackgroundTasksSummary(deviceId, batchDeviceId = deviceId) {
     return;
   }
 
+  if (req.method === 'GET' && /^\/api\/seedance\/submissions\/[a-f0-9]{32}$/.test(url.pathname)) {
+    const receipt = videoSubmissions.read(url.pathname.split('/').pop());
+    res.setHeader('Cache-Control', 'private, no-store');
+    return sendJson(res, receipt.code, receipt.data);
+  }
+
   if (req.method === 'POST' && url.pathname === '/api/seedance/tasks') {
     await handleSeedanceCreateTask(req, res);
     return;
@@ -26775,6 +26834,7 @@ export {
   handleGetPaintingUsedDirections,
   handleDeletePaintingBatchRun,
   handleSeedanceCreateTask,
+  handlePublicMediaRequest,
   handleSeedanceGetTask,
   submitSeedanceTaskForBatchTask,
   processBatchTask,

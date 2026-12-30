@@ -1,32 +1,30 @@
-// Shared concurrency gate for local FFmpeg processes on 2-vCPU / 2-GiB servers.
-// Limits simultaneous FFmpeg workers so bursts under 100 Mbps never exhaust CPU or OOM Node.
-const MAX_FFMPEG_CONCURRENT = Math.max(1, Math.min(4, Number(process.env.FFMPEG_MAX_CONCURRENT) || 2));
-let activeFfmpeg = 0;
-const ffmpegQueue = [];
-
-function runWithFfmpegGate(fn) {
-  return new Promise((resolve, reject) => {
-    const start = () => {
-      activeFfmpeg += 1;
-      Promise.resolve().then(fn).then(resolve, reject).finally(() => {
-        activeFfmpeg -= 1;
-        const next = ffmpegQueue.shift();
-        if (next) next();
-      });
-    };
-    if (activeFfmpeg < MAX_FFMPEG_CONCURRENT) start();
-    else ffmpegQueue.push(start);
-  });
+// FIFO across services. Never let a stream of short jobs starve a waiting encode.
+const queue = [];
+let active = 0;
+let exclusive = false;
+function drain() {
+  const limit = Math.max(1, Math.min(2, Math.floor(Number(process.env.FFMPEG_MAX_CONCURRENT) || 2)));
+  while (queue.length && !exclusive && active < limit) {
+    if (active && !queue[0].light) return;
+    const job = queue.shift();
+    active++;
+    exclusive = !job.light;
+    Promise.resolve().then(job.run).then(job.resolve, job.reject).finally(() => {
+      active--;
+      exclusive = false;
+      drain();
+    });
+  }
 }
 
-export function wrapFfmpegExec(execImpl) {
-  if (typeof execImpl !== 'function') return execImpl;
-  return function gatedExec(cmd, args, options) {
-    if (cmd !== 'ffmpeg' || !Array.isArray(args)) {
-      return execImpl(cmd, args, options);
-    }
-    const hasThreads = args.includes('-threads');
-    const safeArgs = hasThreads ? args : ['-threads', '1', ...args];
-    return runWithFfmpegGate(() => execImpl(cmd, safeArgs, options));
-  };
+export function scheduleMedia(args, run) {
+  // Only local audio-to-audio work may overlap. Unknown formats remain exclusive.
+  const audio = /\.(?:wav|mp3|flac|aac|m4a|ogg|opus)$/i;
+  const inputs = args.flatMap((arg, i) => arg === '-i' ? [args[i+1]] : []);
+  const light = inputs.length > 0 && inputs.every(file => audio.test(file))
+    && (audio.test(args.at(-1)) || (args.includes('-vn') && args.includes('null')));
+  return new Promise((resolve, reject) => {
+    queue.push({ light, run, resolve, reject });
+    drain();
+  });
 }

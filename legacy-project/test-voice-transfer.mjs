@@ -534,3 +534,32 @@ test('synthesizeMp3 retries transient Aliyun stalled timeout error automatically
     await rm(tempDir, { recursive: true, force: true });
   }
 });
+
+test('parallel texts reuse one voice enrollment and synthesize independently', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(),'voice-parallel-'));
+  t.after(() => rm(dir,{recursive:true,force:true}));
+  const vocalId = 'abcdef0123456789abcdef01';
+  await writeFile(path.join(dir, vocalId + '_vt_vocal.wav'),makeFakeWavBuffer(128));
+  let enrollments = 0, speech = 0;
+  const service = createVoiceTransferService({
+    uploadTempDir:dir,
+    exec:async (cmd,args) => {
+      if (cmd === 'ffmpeg') await writeFile(args.at(-1),'ID3-test');
+      return {stdout:JSON.stringify({format:{duration:'2.5'}}),stderr:''};
+    },
+    getConfig:()=>({aliyunApiKey:'test'}),
+    aliyunVoiceService:{
+      async create() {
+        enrollments++;
+        await new Promise(resolve => setTimeout(resolve,30));
+        return {output:{voice_id:'same-voice'},engineModel:ALIYUN_VOICE_MODEL};
+      },
+      async synthesize(){ speech++; return makeFakeWavBuffer(256); },
+    },
+    ensureTools: async()=>{}, scheduleCleanup:()=>{},
+  });
+  const results = await Promise.all(['文案一','文案二'].map(text => service.synthesizeMp3({vocalId,text},{})));
+  assert.equal(enrollments,1);
+  assert.equal(speech,2);
+  assert.notEqual(results[0].audioUrl, results[1].audioUrl);
+});

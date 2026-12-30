@@ -1,8 +1,9 @@
+import { createMediaProcessExecutor } from '../media-process-queue.mjs';
 import {execFile} from 'node:child_process'
 import {promisify} from 'node:util'
 import {randomBytes} from 'node:crypto'
 import {rm,writeFile} from 'node:fs/promises'
-const exec=promisify(execFile)
+const exec=createMediaProcessExecutor(promisify(execFile))
 export const fidelity='以原片为母版，优先商品实拍和真实使用方式。逐镜保留原有钩子、利益点、人物关系、台词、表情、停顿、动作顺序、构图、机位、运镜、切点和情绪。仅替换旧商品、其属性与必要的动作、量词、衔接词，保留未涉及商品的原句，禁止擅自扩写、增加卖点或改编结局。商品冲突时改成新商品真实动作，如铺布改成放稳摆台。明确的用户调整优先。'
 export function roomPrompt(p){
  if(!p.roomMode)return ''

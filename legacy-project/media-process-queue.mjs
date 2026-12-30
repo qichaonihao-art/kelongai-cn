@@ -1,22 +1,26 @@
-// One shared execution lane for local media work, including startup recovery.
-// Process timeouts start after admission, so waiting does not consume them.
+import { scheduleMedia } from './ffmpeg-gate.mjs';
+
+// Start process timeouts only after admission. Preserve explicit codec and filter options.
 export function createMediaProcessExecutor(exec) {
-  let tail = Promise.resolve();
   return function execute(file, args = [], options) {
-    if (file !== 'ffmpeg') return exec(file, args, options);
-    const run = () => {
+    if (file !== 'ffmpeg' && file !== process.env.DRAMA_FFMPEG) return exec(file, args, options);
+    return scheduleMedia(args, () => {
       if (!args.includes('-i')) return exec(file, args, options);
-      const bounded = ['-filter_threads', '1', '-filter_complex_threads', '1'];
+      const bounded = [];
+      for (const flag of ['-filter_threads', '-filter_complex_threads']) {
+        if (!args.includes(flag)) bounded.push(flag, '1');
+      }
+      let threads = false;
       for (const arg of args) {
-        if (arg === '-i') bounded.push('-threads', '1');
+        if (arg === '-threads') threads = true;
+        if (arg === '-i') {
+          if (!threads) bounded.push('-threads', '1');
+          threads = false;
+        }
         bounded.push(arg);
       }
-      // Keep all resolution, codec, quality, audio and frame-rate arguments.
-      bounded.splice(bounded.length - 1, 0, '-threads', '1');
+      if (!threads) bounded.splice(bounded.length - 1, 0, '-threads', '1');
       return exec(file, bounded, options);
-    };
-    const result = tail.then(run);
-    tail = result.catch(() => {});
-    return result;
+    });
   };
 }

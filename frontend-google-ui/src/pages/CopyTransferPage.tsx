@@ -2498,7 +2498,7 @@ function CopyTransferWorkspace({ store, onBack, onNavigate, onSwitchToVideo, onS
               {archive && (
                 <a
                   className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 text-xs font-semibold text-white transition-colors hover:bg-emerald-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40"
-                  href={archive.archiveUrl}
+                  href={`${archive.archiveUrl}?download=1&filename=${encodeURIComponent(archive.fileName)}`}
                   download={archive.fileName}
                 >
                   <Download className="size-3.5" />
@@ -2706,7 +2706,7 @@ function CopyTransferWorkspace({ store, onBack, onNavigate, onSwitchToVideo, onS
                         {row.result && (
                           <a
                             className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-emerald-600 px-3 text-xs font-medium text-white transition-colors hover:bg-emerald-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40"
-                            href={row.result.audioUrl}
+                            href={`${row.result.audioUrl}?download=1&filename=${encodeURIComponent(row.result.fileName)}`}
                             download={row.result.fileName}
                           >
                             <Download className="size-3.5" />
