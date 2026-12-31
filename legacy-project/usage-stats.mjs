@@ -136,6 +136,7 @@ export function buildErrorDiagnostic(message, details = {}) {
     'code', 'attempt', 'finishReason', 'outputChars', 'requestId', 'validationReason',
     'deployPolls', 'transientRetries', 'upstreamStatus', 'operationId', 'resourceHost',
     'effort', 'elapsedMs', 'stage', 'upstreamCode', 'abortedBy', 'fallbackCode', 'fallbackDetail', 'waitMs',
+    'lineCount', 'inputChars',
   ]) {
     if (typeof details?.[key] === 'number' && Number.isFinite(details[key])) out[key] = details[key];
     else if (typeof details?.[key] === 'string') out[key] = sanitizeErrorMessage(details[key]).slice(0, 180);

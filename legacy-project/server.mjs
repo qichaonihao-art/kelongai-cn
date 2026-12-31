@@ -3435,13 +3435,14 @@ function dbUpdateVideoEnhancementTask(id, updates = {}) {
       durationSeconds: Number(updated.sourceDurationSeconds || updated.durationSeconds || 10) || 10,
       unit: 'second',
     });
-    if (!isOk) {
+    const finalErrorMsg = String(updates.errorMessage || updated.errorMessage || '').trim();
+    if (!isOk && finalErrorMsg !== '原视频已被删除') {
       usageStatsService.recordError({
         module: 'video_enhance',
         provider: 'volcengine',
         model: 'mediakit-enhance-video',
         stage: 'enhance_video',
-        message: updates.errorMessage || updated.errorMessage || '480P 画质增强失败',
+        message: finalErrorMsg || '480P 画质增强失败',
       });
     }
   }
@@ -12601,7 +12602,12 @@ async function handleLocalEditorSubtitleCorrection(req, res) {
   let droppedReasons = [];
   let status = 502;
   let activeEffort = effort;
-  const diagnostic = { effort, stage: 'ark_request' };
+  const diagnostic = {
+    effort,
+    stage: 'ark_request',
+    lineCount: input.lines.length,
+    inputChars: JSON.stringify(input).length,
+  };
   const recordUsageChunk = (chunk) => {
     if (!chunk) return;
     hasUsage = true;
