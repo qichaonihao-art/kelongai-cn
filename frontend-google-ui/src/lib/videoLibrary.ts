@@ -469,6 +469,18 @@ export async function createVideoLibraryCategory(name: string, keywords?: string
   return json?.category as VideoLibraryCategory;
 }
 
+export async function renameVideoLibraryCategory(id: string, name: string, keywords?: string | string[]): Promise<VideoLibraryCategory> {
+  const response = await fetch(`/api/video-library/categories/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name, ...(keywords !== undefined ? { keywords } : {}) }),
+  });
+  const json = await readJson(response);
+  if (!response.ok) throw new Error(errorMessage(json, '重命名款式类别失败'));
+  return json?.category as VideoLibraryCategory;
+}
+
 export async function deleteVideoLibraryCategory(id: string): Promise<void> {
   const response = await fetch(`/api/video-library/categories/${encodeURIComponent(id)}`, {
     method: 'DELETE',

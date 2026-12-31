@@ -1346,7 +1346,7 @@ function resolutionHint(switched=false){
    return
  }
  if(seed&&value('res')==='1080p')$('res').value='480p'
- $('resolutionHint').textContent=value('res')==='480p'?'每段先生成 480P，再用 MediaKit 增强至 1080P。增强另计费，通过校验后才会交付轻剪。':'按所选分辨率直接生成，不进行画质增强。'
+ $('resolutionHint').textContent=value('res')==='1080p'?'1080P 直出，不经过画质增强；最终交付自动存入素材库「剧情 / 剧情视频」。':'生成阶段直出快速核对，最终交付时统一增强至 1080P（不浪费废片增强费）并自动存入素材库「剧情 / 剧情视频」。'
 }
 function sceneOptions(){
  const video=value('kind')==='video',mode=value('roomMode')
@@ -2480,10 +2480,11 @@ function draw(poll=false){
  if(nDub)html+='<div class=actions>'+btn('只重配旁白 · '+nDub+' 段','redub()')+'<small>保留画面和人物对白，配音及核对另计费。</small></div>'
  if(!p.working&&p.phase==='分段生成'&&p.clips.some(x=>x.status!=='已完成'))html+='<p>素材齐全且台词核对通过后，自动交给轻剪合成。</p>'
  html+=actionSummaryCard(clean,canDub)
- if(p.phase==='等待轻剪')html+='<p>素材已齐，已自动排队。保持已绑定电脑的轻剪在线即可自动合成。</p>'
+ if(p.phase==='合成增强中')html+='<div class="todoCard"><h4><span>正在将定稿整片统一增强至 1080P，完成后自动交付轻剪并存入素材库「剧情 / 剧情视频」…</span></h4></div>'
+ if(p.phase==='等待轻剪')html+='<p>素材已齐，已自动排队。保持已绑定电脑的轻剪在线即可自动合成。'+(p.libraryItemId?'（已自动存入视频素材库「剧情 / 剧情视频」）':'')+'</p>'
  if(p.descriptionRoles?.length&&p.phase!=='待审稿')html+='<p>按人物描述生成 · '+esc(p.descriptionRoles.join('、'))+'，保留角色音色设置。</p>'
  if(p.phase==='合成中')html+='<p>轻剪正在本机下载并合成视频。</p>'
- if(p.phase==='已交付')html+='<p>已保存至本机。在轻剪的「剧情剪辑」中点击「打开成片目录」。</p>'
+ if(p.phase==='已交付')html+='<p>已保存至本机。在轻剪的「剧情剪辑」中点击「打开成片目录」。'+(p.libraryItemId?' 已同步存入视频素材库「剧情 / 剧情视频」。':'')+'</p>'
 
 
  if(p.clips.some(x=>x.status==='结果未知'))html+='<p class=warn>请先查供应商记录，系统不会自动重发</p>'

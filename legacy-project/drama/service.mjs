@@ -26,7 +26,7 @@ const runPoster=createMediaProcessExecutor(promisify(execFile))
 const cleanName=v=>String(v||'').replace(/[\/\\\x00-\x1f]/g,' ').trim().slice(0,160)
 import {monitor} from './monitor.mjs'
 import {laTask,isYoukou} from './youkou.mjs'
-import {enhancer,finishEnhance,checkSource,tracks} from './enhance.mjs'
+import {enhancer,finishEnhance,checkSource,tracks,concatDramaParts,mixDramaBgm} from './enhance.mjs'
 import {importShare} from './link.mjs'
 import {matchVoices,revisedVoices} from './voices.mjs'
 import {compareCast,subtitleRows} from './finish.mjs'
@@ -90,7 +90,7 @@ export function createDrama(c){
  const pins=new Map()
  const path=id=>{check(asset.test(id),'无效文件');return join(root,id)}
  // Only completed output versions qualify, never raw uploads or pre-enhancement sources.
- const canTransfer=(p,v)=>v.enhanced===true||(p.provider==='h3'&&['768p','1080p'].includes(p.res))
+ const canTransfer=(p,v)=>v.enhanced===true||p.postEnhance===true||(p.provider==='h3'&&['768p','1080p'].includes(p.res))
  const transfer=dramaTransfer({db,path,save,disabled:c.mock})
  function publish(id){
    check(c.base?.startsWith('https://'),'缺少 PUBLIC_BASE_URL')
@@ -1095,12 +1095,41 @@ export function createDrama(c){
      job:d.job,name:d.result,finishedAt:d.finishedAt,versions:p.clips.map(c=>c.selected+1)
    })
  }
+ async function archiveDramaToLibrary(p,videoFile,durationSeconds,width,height){
+   if(typeof c.saveToLibrary!=='function'||!existsSync(videoFile))return null
+   const bgmFile=p.bgm==='source'&&p.music?path(p.music):p.bgm==='custom'&&p.track?path(p.track):''
+   let uploadFile=videoFile,tmpBgm=''
+   try{
+     if(bgmFile&&existsSync(bgmFile)){
+       tmpBgm=path(uid()+'.mp4')
+       const bgmVol=p.musicLevel==='strong'?0.22:p.musicLevel==='soft'?0.11:0.16
+       await mixDramaBgm(videoFile,bgmFile,tmpBgm,bgmVol)
+       uploadFile=tmpBgm
+     }
+     const now=new Date()
+     const stamp=`${now.getMonth()+1}月${now.getDate()}日_${String(now.getHours()).padStart(2,'0')}-${String(now.getMinutes()).padStart(2,'0')}`
+     const item=await c.saveToLibrary({
+       filePath:uploadFile,
+       originalName:`${p.product||'剧情成片'}_${stamp}_1080P.mp4`,
+       note:`剧情剪辑 · ${String(p.provider||'').toUpperCase()} · ${p.res==='1080p'?'1080P直出':'1080P增强'}`,
+       width,height,durationSeconds,
+       folderName:'剧情视频',
+     })
+     if(item?.id){p.libraryItemId=item.id;save()}
+     return item
+   }catch(e){
+     console.warn('剧情成片自动存入素材库失败',msg(e))
+     return null
+   }finally{
+     if(tmpBgm)try{rmSync(tmpBgm,{force:true})}catch{}
+   }
+ }
  function deliver(p){
    check(p.clips.length&&p.clips.length===p.plan.groups.length,'分段尚未齐全')
    compareCast(p)
    const parts=p.clips.map((clip,i)=>{
      const v=clip.versions[clip.selected]
-     check(p.res!=='480p'||v?.enhanced===true,'必须先完成 1080P 增强')
+     if(!p.postEnhance)check(p.res!=='480p'||v?.enhanced===true,'必须先完成 1080P 增强')
      const review=deliveryReview(p,v)
      const hold=speechHold(p,v)
      check(!hold,'第 '+(i+1)+' 段：'+hold)
@@ -1113,9 +1142,61 @@ export function createDrama(c){
    })
    const count=p.plan.layout?.mainCount??parts.length
    const inserts=parts.splice(count).map((part,i)=>({id:part.id,at:p.plan.groups[count+i].at,seconds:p.plan.groups[count+i].seconds}))
-   p.delivery={job:uid(),parts,...(inserts.length?{inserts}:{}),bgm:p.bgm==='source'?p.music:p.track,musicMix:mixFor(p),sub:p.sub,state:'等待轻剪'}
+   const bgm=p.bgm==='source'?p.music:p.track
+   const needsFullEnhance=p.postEnhance&&p.res!=='1080p'&&!inserts.length&&!c.mock&&Boolean(c.keys?.mediakitApiKey)
+   if(needsFullEnhance){
+     p.phase='合成增强中';p.error='';delete p.autoCompose;save()
+     queue(p,async()=>{
+       const concatId=uid()+'.mp4',concatPath=path(concatId)
+       const cloudPath=path(uid()+'.mp4')
+       const enhancedId=uid()+'.mp4',enhancedPath=path(enhancedId)
+       try{
+         reserve()
+         stage(p,'拼接整片')
+         const merged=await concatDramaParts(parts.map(pt=>({file:path(pt.id),mute:!!pt.mute,seconds:pt.seconds,rows:pt.rows})),concatPath,p.ratio)
+         stage(p,'整片增强 1080P')
+         const uri=await hd.uploadSource(concatPath)
+         const task=await hd.submitEnhance(uri)
+         check(task,'整片增强未返回任务编号')
+         const deadline=Date.now()+15*60*1000
+         let resultUrl=''
+         while(Date.now()<deadline){
+           await new Promise(resolve=>setTimeout(resolve,5000))
+           const polled=await hd.pollEnhance(task)
+           if(polled.failed)throw Error(polled.message||'整片增强失败')
+           if(polled.url){resultUrl=polled.url;break}
+         }
+         check(resultUrl,'整片增强超时，请稍后重试交付')
+         await downloadVideo(resultUrl,cloudPath)
+         const enhancedSeconds=await finishEnhance(concatPath,cloudPath,enhancedPath,p.ratio,false)
+         meter.usage({eventKey:'drama:enhance:'+task,category:'media',subType:'drama_enhance',provider:'volcengine',model:'mediakit-enhance-video',status:'succeeded',durationSeconds:enhancedSeconds,unit:'second'})
+         db.files[enhancedId]={owner:p.owner}
+         if(canTransfer(p,{enhanced:true}))transfer.warm(enhancedId)
+         const [outW,outH]=p.ratio==='9:16'?[1080,1920]:[1920,1080]
+         p.delivery={job:uid(),parts:[{id:enhancedId,rows:merged.rows,edits:[],seconds:enhancedSeconds}],bgm,musicMix:mixFor(p),sub:p.sub,state:'等待轻剪'}
+         flow.record(p,'交给轻剪','完成',{segments:1,enhanced:true})
+         p.error='';p.phase='等待轻剪';save()
+         void archiveDramaToLibrary(p,enhancedPath,enhancedSeconds,outW,outH)
+       }catch(e){
+         rmSync(enhancedPath,{force:true});delete db.files[enhancedId]
+         p.phase='分段生成';p.error='整片增强失败：'+msg(e)
+         throw e
+       }finally{
+         rmSync(concatPath,{force:true});rmSync(cloudPath,{force:true})
+       }
+     })
+     return
+   }
+   p.delivery={job:uid(),parts,...(inserts.length?{inserts}:{}),bgm,musicMix:mixFor(p),sub:p.sub,state:'等待轻剪'}
    flow.record(p,'交给轻剪','完成',{segments:p.clips.length})
    delete p.autoCompose;p.error='';p.phase='等待轻剪'
+   if(p.postEnhance&&typeof c.saveToLibrary==='function'&&!c.mock&&!inserts.length){
+     const archivePath=path(uid()+'.mp4')
+     void concatDramaParts(parts.map(pt=>({file:path(pt.id),mute:!!pt.mute,seconds:pt.seconds,rows:pt.rows})),archivePath,p.ratio)
+       .then(merged=>archiveDramaToLibrary(p,archivePath,merged.duration,merged.width,merged.height))
+       .catch(e=>console.warn('剧情1080P成片自动入库失败',msg(e)))
+       .finally(()=>{try{rmSync(archivePath,{force:true})}catch{}})
+   }
  }
  async function downloadVideo(url,file,laId,provider){
    if(c.mock)return ops.download(url,file)
@@ -1231,7 +1312,7 @@ export function createDrama(c){
        meter.usage({eventKey:'drama:video:'+p.provider+':'+clip.task,category:'video',subType:'drama',provider:p.provider,model:vModel,status:'succeeded',durationSeconds:g.seconds,resolution:p.res,unit:'second'})
        reserve();id=uid()+'.mp4';partial=path(id)
        await download('分段下载',partial,result.url,isYoukou(p)?clip.task:null,p.provider)
-       if(p.quality&&p.kind==='video'&&p.res!=='480p'){
+       if(p.quality&&p.kind==='video'&&(p.res!=='480p'||p.postEnhance)){
          const media=await tracks(partial)
          seconds=media.duration
          if(!visualOnly&&g.shots.some(s=>s.text)&&!media.audio){
@@ -1239,7 +1320,7 @@ export function createDrama(c){
          }
        }else seconds=await probe(partial)
        check(seconds>0,'成片不可读取')
-       if(p.res==='480p'){
+       if(p.res==='480p'&&!p.postEnhance){
          try{await checkSource(partial,p.ratio,visualOnly)}catch(e){
            clip.status='失败';clip.issue=msg(e);rmSync(partial,{force:true});return
          }
@@ -1323,6 +1404,7 @@ export function createDrama(c){
  for(const p of db.projects){
    rememberOutput(p)
    if(p.phase==='分析中'){p.phase='分析中断';track(p)}
+   if(p.phase==='合成增强中'){p.phase='分段生成';p.error='上次整片增强因服务重启中断，请重新点击交付轻剪'}
    for(const x of p.clips||[]){
      if(x.status==='提交增强中')x.status='增强结果未知'
      if(x.status==='提交中')x.status='结果未知'
@@ -1635,7 +1717,7 @@ export function createDrama(c){
         if(b.provider==='h3'&&voice)check(length>=2,'H3 参考音频每段至少 2 秒')
         actors.push({name:a.name,image:a.image,voiceMode,voice,length})
       }
-      const p={book:{items:[]},visualCheck:b.quality===true&&b.visualCheck===true,quality:b.quality===true,repair:b.quality===true&&b.repair===true,owner,id:uid(),actors,views,rev:0,rows:[],created:Date.now(),timing:{steps:[]}}
+      const p={book:{items:[]},visualCheck:b.quality===true&&b.visualCheck===true,quality:b.quality===true,repair:b.quality===true&&b.repair===true,postEnhance:c.postEnhance===true,owner,id:uid(),actors,views,rev:0,rows:[],created:Date.now(),timing:{steps:[]}}
       for(const key of ['product','category','productImage','facts','tip','kind','scene','bgm','provider','ratio','res'])p[key]=String(b[key]||'')
       if(p.kind==='video'&&p.quality&&['frame','auto','manual','free'].includes(b.roomMode)){
         p.roomMode=b.roomMode;p.cleanFrames=b.roomMode==='frame'&&b.cleanFrames===true;p.retryFrame=p.cleanFrames&&b.retryFrame===true

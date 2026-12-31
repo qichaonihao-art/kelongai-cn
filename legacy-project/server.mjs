@@ -2662,6 +2662,20 @@ function getCollectionDb() {
     if (renamedCreativeVideos > 0) {
       console.log(`[db] 已简化 ${renamedCreativeVideos} 条历史创意视频素材名称`);
     }
+    try {
+      const oldDramaCat = collectionDb.prepare('SELECT id FROM video_library_categories WHERE name = ?').get('剧情视频');
+      const dramaCat = collectionDb.prepare('SELECT id FROM video_library_categories WHERE name = ?').get('剧情');
+      if (oldDramaCat && !dramaCat) {
+        collectionDb.prepare('UPDATE video_library_categories SET name = ?, keywords_json = ? WHERE id = ?')
+          .run('剧情', JSON.stringify(['剧情', '剧情视频']), oldDramaCat.id);
+      } else if (!dramaCat) {
+        collectionDb.prepare('INSERT OR IGNORE INTO video_library_categories (name, keywords_json) VALUES (?, ?)')
+          .run('剧情', JSON.stringify(['剧情', '剧情视频']));
+      }
+      collectionDb.prepare('INSERT OR IGNORE INTO video_library_folders (folder_name) VALUES (?)').run('剧情视频');
+    } catch (dramaCatErr) {
+      console.warn('[db] drama library category migration skipped:', dramaCatErr?.message || '');
+    }
     ensurePaintingBatchIdempotencyConstraints();
   }
   return collectionDb;
@@ -3305,6 +3319,53 @@ function dbCreateVideoLibraryCategory(name, rawKeywords) {
   ).run(cleanedName, JSON.stringify(keywords));
   return {
     id: `db-${Number(info.lastInsertRowid)}`,
+    name: cleanedName,
+    keywords,
+    builtIn: false,
+  };
+}
+
+function dbRenameVideoLibraryCategory(rawId, nextName, rawKeywords) {
+  const idMatch = String(rawId || '').match(/^(?:db-)?(\d+)$/);
+  if (!idMatch) {
+    const error = new Error('类别编号不合法');
+    error.statusCode = 400;
+    throw error;
+  }
+  const numericId = Number(idMatch[1]);
+  const existing = getCollectionDb().prepare('SELECT id, name, keywords_json FROM video_library_categories WHERE id = ?').get(numericId);
+  if (!existing) {
+    const error = new Error('类别不存在或已被其他设备删除');
+    error.statusCode = 404;
+    throw error;
+  }
+  const cleanedName = String(nextName || '').trim().slice(0, 30);
+  if (!cleanedName) {
+    const error = new Error('请输入新的类别名称');
+    error.statusCode = 400;
+    throw error;
+  }
+  if (BUILTIN_VIDEO_LIBRARY_CATEGORY_NAMES.has(cleanedName)) {
+    const error = new Error(`“${cleanedName}”是系统内置类别，请换一个名称`);
+    error.statusCode = 409;
+    throw error;
+  }
+  const conflict = getCollectionDb().prepare('SELECT id FROM video_library_categories WHERE name = ? AND id != ?').get(cleanedName, numericId);
+  if (conflict) {
+    const error = new Error(`类别“${cleanedName}”已存在`);
+    error.statusCode = 409;
+    throw error;
+  }
+  let prevKeywords = [];
+  try {
+    const parsed = JSON.parse(existing.keywords_json || '[]');
+    if (Array.isArray(parsed)) prevKeywords = parsed.filter((k) => k !== existing.name);
+  } catch {}
+  const keywords = normalizeVideoLibraryCategoryKeywords(cleanedName, rawKeywords !== undefined ? rawKeywords : prevKeywords);
+  getCollectionDb().prepare('UPDATE video_library_categories SET name = ?, keywords_json = ? WHERE id = ?')
+    .run(cleanedName, JSON.stringify(keywords), numericId);
+  return {
+    id: `db-${numericId}`,
     name: cleanedName,
     keywords,
     builtIn: false,
@@ -4640,6 +4701,18 @@ async function handleCreateVideoLibraryCategory(req, res) {
   }
 }
 
+async function handleRenameVideoLibraryCategory(req, res, rawId) {
+  try {
+    const body = await readRequestBody(req);
+    const category = dbRenameVideoLibraryCategory(decodeURIComponent(rawId).trim(), readValue(body?.name), body?.keywords);
+    sendJson(res, 200, { ok: true, category });
+  } catch (error) {
+    sendJson(res, error instanceof URIError ? 400 : (error.statusCode || 500), {
+      error: error instanceof URIError ? '类别编号不合法' : (error.message || '重命名款式类别失败'),
+    });
+  }
+}
+
 async function handleDeleteVideoLibraryCategory(req, res, rawId) {
   try {
     const deleted = dbDeleteVideoLibraryCategory(decodeURIComponent(rawId).trim());
@@ -4649,6 +4722,44 @@ async function handleDeleteVideoLibraryCategory(req, res, rawId) {
       error: error instanceof URIError ? '类别编号不合法' : (error.message || '删除款式类别失败'),
     });
   }
+}
+
+async function saveDramaVideoToLibrary({ filePath, originalName, note = '', width = 0, height = 0, durationSeconds = 0, folderName = '剧情视频' }) {
+  if (!filePath || !existsSync(filePath)) throw new Error('待入库成片文件不存在');
+  await mkdir(VIDEO_LIBRARY_DIR, { recursive: true });
+  const normalizedFolder = normalizeVideoLibraryFolderName(folderName || '剧情视频');
+  dbEnsureVideoLibraryFolder(normalizedFolder);
+  const hash = createHash('sha256');
+  await new Promise((resolve, reject) => {
+    const stream = createReadStream(filePath);
+    stream.on('data', (chunk) => hash.update(chunk));
+    stream.on('end', resolve);
+    stream.on('error', reject);
+  });
+  const sha256 = hash.digest('hex');
+  const existing = dbFindVideoLibraryByHash(sha256);
+  if (existing) return existing;
+  const info = await stat(filePath);
+  const storedName = `${Date.now()}-${randomBytes(6).toString('hex')}.mp4`;
+  const targetPath = path.join(VIDEO_LIBRARY_DIR, storedName);
+  await copyFile(filePath, targetPath);
+  const safeOriginal = String(originalName || `剧情成片_${Date.now()}.mp4`).replace(/[\\/:*?"<>|]+/g, '_').slice(0, 120);
+  const item = dbInsertVideoLibraryItem({
+    folderName: normalizedFolder,
+    originalName: safeOriginal.endsWith('.mp4') ? safeOriginal : `${safeOriginal}.mp4`,
+    storedName,
+    mimeType: 'video/mp4',
+    fileSize: info.size,
+    sha256,
+    note: String(note || '').slice(0, 240),
+    width: Number(width || 0),
+    height: Number(height || 0),
+    fps: 0,
+    durationSeconds: Number(durationSeconds || 0),
+    variant: 'enhanced_1080p',
+  });
+  void ensureVideoLibraryThumbnail({ id: item.id, stored_name: storedName, sha256 }).catch(() => {});
+  return item;
 }
 
 async function handleGetVideoLibrarySummary(req, res) {
@@ -25560,6 +25671,8 @@ async function routeRequest(req, res) {
         learn:(profile,options)=>modelLearning.creativeContext(profile,options),
         usage:entry=>usageStatsService.recordUsage(entry),
         busy:()=>videoReversals>0 || editorRecognitions>0,
+        postEnhance:true,
+        saveToLibrary:saveDramaVideoToLibrary,
       })).catch(err=>{ dramaInstance = null; throw err; });
       return await (await dramaInstance).handle(req,res,url);
     } catch { return sendJson(res,503,{error:'剧情模块初始化失败'}); }
@@ -26638,6 +26751,11 @@ function buildBackgroundTasksSummary(deviceId, batchDeviceId = deviceId) {
 
   if (req.method === 'POST' && url.pathname === '/api/video-library/categories') {
     await handleCreateVideoLibraryCategory(req, res);
+    return;
+  }
+
+  if (req.method === 'PATCH' && url.pathname.startsWith('/api/video-library/categories/')) {
+    await handleRenameVideoLibraryCategory(req, res, url.pathname.slice('/api/video-library/categories/'.length));
     return;
   }
 

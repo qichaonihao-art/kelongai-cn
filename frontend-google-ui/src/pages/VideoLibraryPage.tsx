@@ -8,6 +8,7 @@ import './video-library.css';
 import {
   createVideoLibraryCategory,
   deleteVideoLibraryCategory,
+  renameVideoLibraryCategory,
   deleteVideoLibrarySelection,
   createVideoLibraryFolder,
   deleteVideoLibraryFolder,
@@ -232,6 +233,7 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
   const [categoryError, setCategoryError] = useState('');
   const [isSavingCategory, setIsSavingCategory] = useState(false);
   const [deletingCategoryId, setDeletingCategoryId] = useState<string | null>(null);
+  const [renamingCategoryId, setRenamingCategoryId] = useState<string | null>(null);
 
   function applyUnreadSummary(summary: Awaited<ReturnType<typeof getVideoLibrarySummary>>) {
     const unread = calculateVideoLibraryUnread(summary);
@@ -596,6 +598,26 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
       if (mountedRef.current) setCategoryError(addError instanceof Error ? addError.message : '新增类别失败');
     } finally {
       if (mountedRef.current) setIsSavingCategory(false);
+    }
+  }
+
+  async function handleRenameCategory(category: VideoLibraryCategory) {
+    if (category.builtIn || renamingCategoryId || deletingCategoryId) return;
+    const raw = window.prompt(`重命名类别「${category.name}」：`, category.name);
+    if (raw === null) return;
+    const nextName = raw.trim().slice(0, 30);
+    if (!nextName || nextName === category.name) return;
+    setRenamingCategoryId(category.id);
+    setCategoryError('');
+    try {
+      const updated = await renameVideoLibraryCategory(category.id, nextName);
+      if (!mountedRef.current) return;
+      setCustomCategories((previous) => previous.map((item) => (item.id === category.id ? updated : item)));
+      setNotice(`已将类别「${category.name}」改名为「${updated.name}」，所有设备都会同步`);
+    } catch (renameError) {
+      if (mountedRef.current) setCategoryError(renameError instanceof Error ? renameError.message : '重命名类别失败');
+    } finally {
+      if (mountedRef.current) setRenamingCategoryId(null);
     }
   }
 
@@ -1858,15 +1880,26 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
                       <p className="mt-1 truncate text-[11px] font-medium text-slate-400">关键词：{category.keywords.join('、')}</p>
                     </div>
                     {!category.builtIn && (
-                      <button
-                        type="button"
-                        disabled={deletingCategoryId !== null}
-                        onClick={() => void handleDeleteCategory(category)}
-                        className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-red-50 hover:text-red-500 disabled:opacity-50"
-                        title={`删除类别“${category.name}”`}
-                      >
-                        {deletingCategoryId === category.id ? <Loader2 className="size-3.5 animate-spin" /> : <Trash2 className="size-3.5" />}
-                      </button>
+                      <div className="flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={renamingCategoryId !== null || deletingCategoryId !== null}
+                          onClick={() => void handleRenameCategory(category)}
+                          className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-sky-50 hover:text-sky-600 disabled:opacity-50"
+                          title={`重命名类别“${category.name}”`}
+                        >
+                          {renamingCategoryId === category.id ? <Loader2 className="size-3.5 animate-spin" /> : <Pencil className="size-3.5" />}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={deletingCategoryId !== null || renamingCategoryId !== null}
+                          onClick={() => void handleDeleteCategory(category)}
+                          className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-red-50 hover:text-red-500 disabled:opacity-50"
+                          title={`删除类别“${category.name}”`}
+                        >
+                          {deletingCategoryId === category.id ? <Loader2 className="size-3.5 animate-spin" /> : <Trash2 className="size-3.5" />}
+                        </button>
+                      </div>
                     )}
                   </div>
                 ))}

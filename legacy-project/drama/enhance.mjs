@@ -108,3 +108,59 @@ export async function finishEnhance(source,cloud,target,ratio,visualOnly=false){
  check(out.video.width===w&&out.video.height===h&&(visualOnly||out.audio&&Math.abs(out.duration-Number(out.audio.duration))<=.2&&Math.abs(Number(out.video.start_time||0)-Number(out.audio.start_time||0))<=.1),'增强成片音画校验未通过')
  return out.duration
 }
+
+// Concatenate approved subtitle-free segments into one clean full video for single-pass
+// 1080P enhancement and/or Video Library archiving, shifting subtitle timestamps cleanly.
+export async function concatDramaParts(parts,target,ratio='9:16'){
+ check(Array.isArray(parts)&&parts.length>0,'缺少待拼接的分段')
+ const firstInfo=await tracks(parts[0].file)
+ const portrait=ratio==='9:16'
+ const targetW=firstInfo.video.width>0?firstInfo.video.width:(portrait?720:1280)
+ const targetH=firstInfo.video.height>0?firstInfo.video.height:(portrait?1280:720)
+ const w=targetW%2?targetW-1:targetW,h=targetH%2?targetH-1:targetH
+ const args=['-nostdin','-v','error','-y','-filter_threads','1']
+ const filters=[],concatInputs=[],mergedRows=[]
+ let offset=0
+ for(let i=0;i<parts.length;i++){
+   const part=parts[i]
+   const info=i===0?firstInfo:await tracks(part.file)
+   args.push('-protocol_whitelist','file,pipe','-threads','1','-i',part.file)
+   filters.push(`[${i}:v]scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h},setsar=1,fps=30,format=yuv420p,setpts=PTS-STARTPTS[v${i}]`)
+   if(part.mute||!info.audio){
+     filters.push(`anullsrc=r=48000:cl=stereo:d=${info.duration.toFixed(3)}[a${i}]`)
+   }else{
+     filters.push(`[${i}:a]aresample=48000,aformat=channel_layouts=stereo,asetpts=PTS-STARTPTS[a${i}]`)
+   }
+   concatInputs.push(`[v${i}][a${i}]`)
+   for(const row of part.rows||[]){
+     const start=Math.round((offset+(Number(row.start)||0))*1000)/1000
+     const end=Math.round((offset+(Number(row.end)||0))*1000)/1000
+     const shifted={...row,start,end}
+     if(Array.isArray(row.words)){
+       shifted.words=row.words.map(wd=>({...wd,start:Math.round((offset+(Number(wd.start)||0))*1000)/1000,end:Math.round((offset+(Number(wd.end)||0))*1000)/1000}))
+     }
+     mergedRows.push(shifted)
+   }
+   offset+=info.duration
+ }
+ filters.push(`${concatInputs.join('')}concat=n=${parts.length}:v=1:a=1[vout][aout]`)
+ args.push('-filter_complex',filters.join(';'),'-map','[vout]','-map','[aout]','-c:v','libx264','-preset','veryfast','-crf','18','-pix_fmt','yuv420p','-c:a','aac','-b:a','192k','-movflags','+faststart',target)
+ await exec('ffmpeg',args,{timeout:600000,killSignal:'SIGKILL'})
+ const out=await tracks(target)
+ return {duration:out.duration,width:out.video.width,height:out.video.height,rows:mergedRows}
+}
+
+// Mix optional background music gently into an archived library copy without re-encoding video.
+export async function mixDramaBgm(videoPath,bgmPath,targetPath,bgmVolume=0.16){
+ const info=await tracks(videoPath)
+ const fadeStart=Math.max(0,info.duration-1.5)
+ const graph=`[1:a]aresample=48000,aformat=channel_layouts=stereo,aloop=loop=-1:size=2000000000,atrim=duration=${info.duration.toFixed(3)},afade=t=out:st=${fadeStart.toFixed(3)}:d=1.5,volume=${bgmVolume}[bgm];`+
+   `[0:a]aresample=48000,aformat=channel_layouts=stereo[v];`+
+   `[v][bgm]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95[out]`
+ await exec('ffmpeg',['-nostdin','-v','error','-y','-filter_threads','1',
+   '-protocol_whitelist','file,pipe','-i',videoPath,
+   '-protocol_whitelist','file,pipe','-i',bgmPath,
+   '-filter_complex',graph,'-map','0:v:0','-map','[out]',
+   '-c:v','copy','-c:a','aac','-b:a','192k','-movflags','+faststart',targetPath],{timeout:300000,killSignal:'SIGKILL'})
+ return tracks(targetPath)
+}
