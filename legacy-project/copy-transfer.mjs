@@ -1,3 +1,4 @@
+import { ALIYUN_COPY_VOICE_MODEL } from './aliyun-voice.mjs';
 import { digest, exportEvidence } from './learning-evidence.mjs';
 import { detectResidualFactConflicts } from './copy-fact-check.mjs';
 import { retainMediaFiles } from './media-lifetime.mjs';
@@ -61,6 +62,17 @@ export function estimateCopySpeechRate(sentence, speakerSentences = []) {
     rate *= Math.min(1.12, revisedChars / origChars);
   }
   return Math.round(Math.min(1.02, Math.max(0.82, rate)) * 100) / 100;
+}
+
+// Only request native timing within the model's recommended 0.5–2x reading window.
+// Outliers keep the original speed estimation and final alignment safeguards.
+export function copySpeechTiming(model, text, slot, estimatedRate) {
+  const naturalSeconds = countSpokenChars(text) / 4.3;
+  if (model === ALIYUN_COPY_VOICE_MODEL && Number.isFinite(slot) && slot > 0.1 && slot <= 60
+      && slot >= naturalSeconds * 0.5 && slot <= naturalSeconds * 2) {
+    return { duration: Math.round(slot * 1000) / 1000 };
+  }
+  return { rate: estimatedRate };
 }
 
 export function parseMeanVolumeDb(output) {
@@ -415,6 +427,7 @@ export function createCopyTransferService({ uploadTempDir, checkpoints, voiceSer
       const slot = sentence.end - sentence.start;
       const speakerSentences = plan.sentences.filter((item) => item.speakerId === sentence.speakerId);
       const speechRate = estimateCopySpeechRate(sentence, speakerSentences);
+      const timing = copySpeechTiming(voiceService.voiceModel, sentence.revised, slot, speechRate);
       const speech = buildCopySpeech(sentence.revised, slot, sentence.pauses);
       const onVoicePreparing = (_count, phase) => {
         const label = { background: '音色后台准备中，其他任务继续', queued: '音色已就绪，等待合成', resumed: '音色配音' }[phase] || '音色准备中';
@@ -422,18 +435,18 @@ export function createCopyTransferService({ uploadTempDir, checkpoints, voiceSer
       };
       // Scope reuse to one immutable plan, speaker, sentence window and exact synthesis inputs.
       const key = digest(['copy-speech-v1',planId,sentenceIndex,speaker.vocalId,voiceService.voiceModel,
-        sentence.start,sentence.end,sentence.revised,speechRate,speech]);
+        sentence.start,sentence.end,sentence.revised,timing.duration ? timing : speechRate,speech]);
       const cached = await reusableAudio(key);
       let audioPath, length;
       if (cached) {
         ({audioPath,length} = cached);
         reusedCount++;
       } else {
-        const generated = await voiceService.synthesizeMp3({ vocalId: speaker.vocalId, rate: speechRate, ...speech, onVoicePreparing }, req);
+        const generated = await voiceService.synthesizeMp3({ vocalId: speaker.vocalId, ...timing, ...speech, onVoicePreparing }, req);
         const rawAudioPath = path.join(uploadTempDir, path.basename(new URL(generated.audioUrl, 'http://localhost').pathname));
         audioPath = await trimSpeechSilence(rawAudioPath);
         length = await probeDuration(audioPath);
-        const rescueRate = computeRescueSpeechRate(speechRate, length, slot, { hadSsml: speech.enableSsml });
+        const rescueRate = computeRescueSpeechRate(timing.rate ?? 1, length, slot, { hadSsml: speech.enableSsml });
         if (rescueRate !== null) {
           const rescued = await voiceService.synthesizeMp3({ vocalId: speaker.vocalId, rate: rescueRate, text: sentence.revised, enableSsml: false, onVoicePreparing }, req);
           const rawRescuedPath = path.join(uploadTempDir, path.basename(new URL(rescued.audioUrl, 'http://localhost').pathname));

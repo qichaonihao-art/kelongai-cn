@@ -6,7 +6,7 @@ import path from 'node:path';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { retainMediaFiles, removeMediaWhenUnused } from './media-lifetime.mjs';
-import { ALIYUN_VOICE_PLUS_MODEL } from './aliyun-voice.mjs';
+import { ALIYUN_COPY_VOICE_MODEL, ALIYUN_VOICE_PLUS_MODEL } from './aliyun-voice.mjs';
 
 export const VOICE_TRANSFER_MAX_SOURCE_BYTES = 500 * 1024 * 1024;
 export const VOICE_TRANSFER_MIN_DURATION_SECONDS = 1;
@@ -1323,6 +1323,7 @@ export function createVoiceTransferService({
               audioData,
               req,
               targetModel: voiceModel,
+              ...(voiceModel === ALIYUN_COPY_VOICE_MODEL && { forCopyTransfer: true }),
             });
             const voiceId = String(created?.output?.voice_id || created?.output?.voice || '').trim();
             if (!voiceId) {
@@ -1363,6 +1364,7 @@ export function createVoiceTransferService({
             wavBuffer = await aliyunVoiceService.synthesize({
               apiKey, model: cachedVoice.engineModel, voice: cachedVoice.voiceId,
               text, enableSsml: body?.enableSsml === true, rate: body?.rate,
+              ...(voiceModel === ALIYUN_COPY_VOICE_MODEL && { forCopyTransfer: true, duration: body.duration }),
               ...(wait && { beforeSpeech: wait.beforeSpeech, queryTimeout: wait.queryTimeout }),
             });
             if (!wavBuffer) throw fail('阿里云返回空音频，请重试', 502);

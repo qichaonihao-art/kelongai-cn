@@ -4,7 +4,7 @@ import { APIMART_WAN_MODEL, isWanVideoModel, encodeApimartWanTaskId, isApimartWa
 import { createMediaProcessExecutor } from './media-process-queue.mjs';
 import { diagnoseCreativeFailure, sampleHostPressure } from './request-failure-diagnostics.mjs';
 import { createClipSceneDetectionService, getClipEndBeforeDetectedCut } from './clip-scene-detection.mjs';
-import { ALIYUN_VOICE_MODEL, ALIYUN_VOICE_RECLONE_MESSAGE, LEGACY_ALIYUN_VOICE_MODEL, canReuseAliyunShotVoice, createAliyunVoiceService } from './aliyun-voice.mjs';
+import { ALIYUN_COPY_VOICE_MODEL, ALIYUN_VOICE_PLUS_MODEL, ALIYUN_VOICE_MODEL, ALIYUN_VOICE_RECLONE_MESSAGE, LEGACY_ALIYUN_VOICE_MODEL, canReuseAliyunShotVoice, createAliyunVoiceService } from './aliyun-voice.mjs';
 import { createPersonReplacementService } from './person-replacement.mjs';
 import { createVoiceTransferService } from './voice-transfer.mjs';
 import { createReferenceCache } from './reference-cache.mjs';
@@ -15744,7 +15744,7 @@ const aliyunVoiceService = {
         status: 'succeeded',
         quantity: 1,
         unit: 'count',
-        meta: { targetModel: result?.engineModel || args?.targetModel || ALIYUN_VOICE_MODEL },
+        meta: { ...(args?.forCopyTransfer && { module: 'copy_transfer' }), targetModel: result?.engineModel || args?.targetModel || ALIYUN_VOICE_MODEL },
       });
       return result;
     } catch (err) {
@@ -15756,6 +15756,7 @@ const aliyunVoiceService = {
         status: 'failed',
         quantity: 1,
         unit: 'count',
+        ...(args?.forCopyTransfer && { meta: { module: 'copy_transfer', targetModel: args.targetModel } }),
       });
       throw err;
     }
@@ -15774,9 +15775,10 @@ const aliyunVoiceService = {
           status: 'failed',
           quantity: cleanChars,
           unit: 'char',
+          ...(args?.forCopyTransfer && { meta: { module: 'copy_transfer' } }),
         });
         usageStatsService.recordError({
-          module: 'voice_clone',
+          module: args?.forCopyTransfer ? 'copy_transfer' : 'voice_clone',
           provider: 'aliyun',
           model: String(args?.model || ALIYUN_VOICE_MODEL),
           stage: 'tts_synthesize',
@@ -24828,13 +24830,16 @@ function scheduleCopyTransferCleanup(filePath, warm = true) {
 }
 
 const copyVoiceService = createVoiceTransferService({
+  // Roll back only copy transfer without touching archived voices or other workflows.
+  voiceModel: process.env.COPY_TRANSFER_TTS_MODEL === ALIYUN_VOICE_PLUS_MODEL
+    ? ALIYUN_VOICE_PLUS_MODEL : ALIYUN_COPY_VOICE_MODEL,
   checkpoints,
   uploadTempDir: UPLOAD_TEMP_DIR,
   exec: execFileAsync,
   getConfig: () => ({
     mediaKey: readValue(SERVER_CONFIG.mediakitApiKey),
     mediaBase: MEDIAKIT_API_BASE_URL,
-    aliyunApiKey: readValue(SERVER_CONFIG.aliyunApiKey),
+    aliyunApiKey: readValue(SERVER_CONFIG.aliyunApiKey) || readValue(SERVER_CONFIG.dashscopeApiKey),
   }),
   aliyunVoiceService,
   diarizeVocal: ({ audioUrl }) => transcribeAudioWithVolcWordTimestamps({
@@ -25278,7 +25283,7 @@ function enqueueCopyTransferJob(task, { analysis = false, request, body } = {}) 
       usageStatsService.recordError({
         module: 'copy_transfer',
         provider: job.stage.includes('阿里云') ? 'aliyun' : 'volcengine',
-        model: job.stage.includes('阿里云') ? 'qwen-audio-3.1-tts-plus' : (job.stage.includes('豆包') || job.stage.includes('文案')) ? DEFAULT_DOUBAO_LITE_MODEL : 'mediakit-separate-voice',
+        model: job.stage.includes('阿里云') ? copyVoiceService.voiceModel : (job.stage.includes('豆包') || job.stage.includes('文案')) ? DEFAULT_DOUBAO_LITE_MODEL : 'mediakit-separate-voice',
         stage: job.stage,
         httpStatus: Number(error?.statusCode) || 0,
         message: job.error,

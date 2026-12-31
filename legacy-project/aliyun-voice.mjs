@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto';
 // Enrollment voices are bound to their target model. Never relabel archived voices.
 export const ALIYUN_VOICE_MODEL = 'qwen-audio-3.1-tts-flash';
 export const ALIYUN_VOICE_PLUS_MODEL = 'qwen-audio-3.1-tts-plus';
+export const ALIYUN_COPY_VOICE_MODEL = 'qwen-audio-4-tts';
 export const ALLOWED_ALIYUN_VOICE_MODELS = new Set([ALIYUN_VOICE_MODEL, ALIYUN_VOICE_PLUS_MODEL]);
 export const LEGACY_ALIYUN_VOICE_MODEL = 'qwen3-tts-vc-realtime-2026-01-15';
 export const ALIYUN_VOICE_RECLONE_MESSAGE = '这个阿里云音色使用的旧模型已下线，请上传原音频，用新版重新克隆。原音色档案会保留。';
@@ -100,9 +101,9 @@ export function createAliyunVoiceService({ apiBase, fetchImpl = (...args) => fet
   }
 
   return {
-    async create({ apiKey, preferredName, audioData, req, targetModel = ALIYUN_VOICE_MODEL }) {
+    async create({ apiKey, preferredName, audioData, req, targetModel = ALIYUN_VOICE_MODEL, forCopyTransfer = false }) {
       const resolvedModel = String(targetModel || ALIYUN_VOICE_MODEL).trim();
-      if (!ALLOWED_ALIYUN_VOICE_MODELS.has(resolvedModel)) {
+      if (forCopyTransfer ? resolvedModel !== ALIYUN_COPY_VOICE_MODEL : !ALLOWED_ALIYUN_VOICE_MODELS.has(resolvedModel)) {
         throw fail('不支持的阿里云声音克隆模型，请使用当前支持的版本。', 400);
       }
       const sample = parseAliyunVoiceSample(audioData);
@@ -133,11 +134,11 @@ export function createAliyunVoiceService({ apiBase, fetchImpl = (...args) => fet
       return { ...json, output: { ...json.output, voice: voiceId }, engineModel: resolvedModel };
     },
 
-    async synthesize({ apiKey, model, voice, text, enableSsml = false, rate, beforeSpeech, queryTimeout }) {
+    async synthesize({ apiKey, model, voice, text, enableSsml = false, rate, beforeSpeech, queryTimeout, forCopyTransfer = false, duration }) {
       if (/^qwen3-tts-vc-realtime(?:-|$)/.test(String(model || '')) || /^qwen3-tts-vc-realtime(?:-|$)/.test(String(voice || ''))) {
         throw fail(ALIYUN_VOICE_RECLONE_MESSAGE, 410);
       }
-      if (!ALLOWED_ALIYUN_VOICE_MODELS.has(model)) throw fail('该阿里云音色的模型与当前版本不一致，请使用新版重新克隆后再生成。', 400);
+      if (forCopyTransfer ? model !== ALIYUN_COPY_VOICE_MODEL : !ALLOWED_ALIYUN_VOICE_MODELS.has(model)) throw fail('该阿里云音色的模型与当前版本不一致，请使用新版重新克隆后再生成。', 400);
       if (!String(voice || '').trim() || !String(text || '').trim()) throw fail('请选择音色并填写配音文字。', 400);
 
       const details = await enrollmentRequest('query', () => requestJson('/services/audio/tts/customization', apiKey, {
@@ -148,7 +149,9 @@ export function createAliyunVoiceService({ apiBase, fetchImpl = (...args) => fet
       if (details.output?.status !== 'OK') throw fail('这个音色当前不可用，请在百炼后台检查音色状态或重新克隆。', 409);
 
       await beforeSpeech?.();
-      const parsedRate = Number(rate);
+      // A non-unit rate would stretch or shrink the duration a second time.
+      const timed = forCopyTransfer && Number.isFinite(duration) && duration > 0 && duration <= 60;
+      const parsedRate = timed ? NaN : Number(rate);
       const speechRate = Number.isFinite(parsedRate) && parsedRate > 0
         ? Math.round(Math.min(2.0, Math.max(0.5, parsedRate)) * 100) / 100
         : undefined;
@@ -159,6 +162,8 @@ export function createAliyunVoiceService({ apiBase, fetchImpl = (...args) => fet
           voice,
           format: 'wav',
           sample_rate: 24000,
+          ...(forCopyTransfer ? { speech_mode: 'similarity' } : {}),
+          ...(timed ? { duration } : {}),
           ...(enableSsml ? { enable_ssml: true } : {}),
           ...(speechRate !== undefined ? { rate: speechRate } : {}),
         },

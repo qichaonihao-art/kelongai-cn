@@ -96,7 +96,7 @@ export function resolveUsageModule(row) {
   if (cat === 'audio') {
     if (sub === 'voice_clone') return { module: 'voice_clone', moduleLabel: '声音克隆' };
     if (sub === 'tts') {
-      if (model === 'qwen-audio-3.1-tts-flash') return { module: 'copy_transfer', moduleLabel: '文案转移' };
+      if (model === 'qwen-audio-4-tts' || model === 'qwen-audio-3.1-tts-flash') return { module: 'copy_transfer', moduleLabel: '文案转移' };
       if (model === 'qwen-audio-3.1-tts-plus') return { module: 'voice_transfer', moduleLabel: '音色转移 / 声音克隆' };
       return { module: 'voice_clone', moduleLabel: '声音克隆' };
     }
@@ -228,6 +228,7 @@ export const DEFAULT_PRICING_CATALOG = [
   { key: 'image:doubao-seedream-5-5:2K', category: 'image', provider: '火山引擎', label: '豆包 Seedream 5.5 (2K)', unitLabel: '元/张', defaultPrice: 0.25 },
 
   // 声音与语音（TTS 元/万字符 或 元/百万tok，ASR 元/小时）
+  { key: 'audio:qwen-audio-4-tts:per_10k_chars', category: 'audio', provider: '阿里云千问', label: '千问语音 4 文案转移配音', unitLabel: '元/万字符', defaultPrice: 1.4 },
   { key: 'audio:qwen-audio-3.1-tts-plus:per_10k_chars', category: 'audio', provider: '阿里云千问', label: '千问语音 3.1 Plus 配音', unitLabel: '元/万字', defaultPrice: 1.4 },
   { key: 'audio:qwen-audio-3.1-tts-flash:input_1m', category: 'audio', provider: '阿里云千问', label: '千问语音 3.1 Flash 输入', unitLabel: '元/百万tok', defaultPrice: 1.5 },
   { key: 'audio:qwen-audio-3.1-tts-flash:output_1m', category: 'audio', provider: '阿里云千问', label: '千问语音 3.1 Flash 输出', unitLabel: '元/百万tok', defaultPrice: 12.0 },
@@ -286,6 +287,7 @@ export function getModelDisplayName(model) {
     'qwen3.8-max': '千问 Qwen3.8-Max',
     'deepseek-v4-pro': 'DeepSeek V4 Pro',
     'deepseek-flash': 'DeepSeek Flash',
+    'qwen-audio-4-tts': '千问语音 4',
     'qwen-audio-3.1-tts-plus': '千问语音 3.1 Plus',
     'qwen-audio-3.1-tts-flash': '千问语音 3.1 Flash',
     'voice-enrollment': '阿里云声音克隆',
