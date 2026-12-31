@@ -12,6 +12,7 @@ export const VOICE_TRANSFER_MAX_SOURCE_BYTES = 500 * 1024 * 1024;
 export const VOICE_TRANSFER_MIN_DURATION_SECONDS = 1;
 export const VOICE_TRANSFER_MAX_DURATION_SECONDS = 30;
 export const VOICE_TRANSFER_DEFAULT_DURATION_SECONDS = 15;
+export const VOICE_TRANSFER_MAX_FULL_BGM_DURATION_SECONDS = 300;
 export const VOICE_TRANSFER_MAX_TEXT_LENGTH = 2000;
 export const VOICE_TRANSFER_VALID_SCENES = new Set(['Narrate', 'Audio', 'Drama', 'Music', 'Game']);
 
@@ -21,7 +22,7 @@ const VOICE_DEPLOY_POLL_INTERVAL_MS = 2000;
 const VOICE_DEPLOY_MAX_ATTEMPTS = 15;
 const TEMP_VOICE_CACHE_TTL_MS = 2 * 60 * 60 * 1000;
 const SEPARATION_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
-const MAX_DOWNLOAD_BYTES = 50 * 1024 * 1024;
+const MAX_DOWNLOAD_BYTES = 120 * 1024 * 1024;
 
 export async function streamSeparatedAudio(body, destPath, maxBytes = MAX_DOWNLOAD_BYTES) {
   if (!body) throw fail('下载到的人声文件为空', 502);
@@ -260,6 +261,8 @@ export function createVoiceTransferService({
 }) {
   // Temporary separation results are independent of the permanent voice archive.
   const separationCache = new Map();
+  const fullBgmCache = new Map();
+  const extractingFullBgm = new Map();
   const tempVoiceCache = new Map();
   const creatingVoices = new Map();
 
@@ -294,12 +297,46 @@ export function createVoiceTransferService({
     return id ? path.join(uploadTempDir, `${id}_vt_tts.wav`) : '';
   }
 
+  function getCachedFullBgm(sourceId, scene) {
+    const id = normalizeVoiceTransferId(sourceId);
+    if (!id) return null;
+    const key = `${id}:${normalizeVoiceTransferScene(scene)}`;
+    const entry = fullBgmCache.get(key) || checkpoints?.get('full-bgm', key);
+    if (!entry || entry.expiresAt <= Date.now()) {
+      fullBgmCache.delete(key);
+      return null;
+    }
+    if (entry.hasMusic) {
+      const musicPath = getMusicPath(entry.musicId);
+      if (!musicPath || !existsSync(musicPath)) {
+        fullBgmCache.delete(key);
+        return null;
+      }
+    }
+    fullBgmCache.set(key, entry);
+    return entry;
+  }
+
+  function putCachedFullBgm(sourceId, scene, entry) {
+    const id = normalizeVoiceTransferId(sourceId);
+    if (!id || !entry) return;
+    const key = `${id}:${normalizeVoiceTransferScene(scene)}`;
+    fullBgmCache.set(key, entry);
+    checkpoints?.put('full-bgm', key, entry, entry.expiresAt);
+  }
+
   function pruneCaches() {
     const now = Date.now();
     for (const [key, entry] of separationCache.entries()) {
       const speakersValid = !Array.isArray(entry?.speakers) || entry.speakers.every((sp) => existsSync(getVocalPath(sp.vocalId)));
       if (!entry || entry.expiresAt <= now || !existsSync(entry.vocalPath) || !speakersValid) {
         separationCache.delete(key);
+      }
+    }
+    for (const [key, entry] of fullBgmCache.entries()) {
+      const musicValid = !entry?.hasMusic || existsSync(getMusicPath(entry.musicId));
+      if (!entry || entry.expiresAt <= now || !musicValid) {
+        fullBgmCache.delete(key);
       }
     }
     for (const [key, entry] of tempVoiceCache.entries()) {
@@ -525,10 +562,14 @@ export function createVoiceTransferService({
     await streamSeparatedAudio(response.body, destPath);
   }
 
-  async function postProcessVocal(rawVocalPath, cleanVocalPath) {
-    // Trim leading silence & cap long pauses to <= 1.2s, normalize loudness, export 24kHz mono WAV for Aliyun cloning.
-    const trimmedFilter = 'silenceremove=start_periods=1:start_duration=0.1:start_threshold=-45dB:stop_periods=-1:stop_duration=1.2:stop_threshold=-45dB,loudnorm=I=-16:TP=-1.5:LRA=11';
-    const fallbackFilter = 'loudnorm=I=-16:TP=-1.5:LRA=11';
+  async function postProcessVocal(rawVocalPath, cleanVocalPath, trimRange = null) {
+    // Trim to requested range (when separated from full source), remove leading silence & cap long pauses to <= 1.2s,
+    // normalize loudness, export 24kHz mono WAV for Aliyun cloning.
+    const trimPrefix = trimRange
+      ? `atrim=start=${trimRange.start}:end=${trimRange.end},asetpts=PTS-STARTPTS,`
+      : '';
+    const trimmedFilter = `${trimPrefix}silenceremove=start_periods=1:start_duration=0.1:start_threshold=-45dB:stop_periods=-1:stop_duration=1.2:stop_threshold=-45dB,loudnorm=I=-16:TP=-1.5:LRA=11`;
+    const fallbackFilter = `${trimPrefix}loudnorm=I=-16:TP=-1.5:LRA=11`;
 
     await exec('ffmpeg', [
       '-y', '-i', rawVocalPath,
@@ -551,7 +592,135 @@ export function createVoiceTransferService({
     return trimmedDuration;
   }
 
-  async function renderVoiceTransferMp3({ ttsWavPath, outputMp3Path, musicPath = '', restoreBgm = false, bgmLevel = 'standard' }) {
+  async function extractFullSourceBgm({ sourceId, sourcePath, scene, onProgress = () => {} }) {
+    const normalizedSourceId = normalizeVoiceTransferId(sourceId);
+    const normalizedScene = normalizeVoiceTransferScene(scene);
+    const cached = getCachedFullBgm(normalizedSourceId, normalizedScene);
+    if (cached) return cached;
+
+    const inflightKey = `${normalizedSourceId}:${normalizedScene}`;
+    let pending = extractingFullBgm.get(inflightKey);
+    if (!pending) {
+      pending = (async () => {
+        const config = getConfig();
+        const mediaKey = String(config?.mediaKey || '').trim();
+        const mediaBase = String(config?.mediaBase || 'https://mediakit.cn-beijing.volces.com').trim().replace(/\/+$/g, '');
+        if (!mediaKey) {
+          throw fail('服务端未配置 MEDIAKIT_API_KEY，暂时无法提取原视频完整 BGM', 400);
+        }
+        await ensureTools();
+        const metadata = await probeMedia(sourcePath);
+        const bgmEnd = Math.round(Math.min(metadata.durationSeconds, VOICE_TRANSFER_MAX_FULL_BGM_DURATION_SECONDS) * 1000) / 1000;
+        const fullMusicId = randomBytes(12).toString('hex');
+        const fullSlicePath = path.join(uploadTempDir, `${fullMusicId}_vt_full_slice.mp3`);
+        const fullMusicPath = getMusicPath(fullMusicId);
+        try {
+          onProgress('正在提取原视频完整 BGM', 20);
+          await exec('ffmpeg', [
+            '-y', '-i', sourcePath,
+            '-map', '0:a:0', '-vn',
+            '-af', `atrim=start=0:end=${bgmEnd},asetpts=N/SR/TB`,
+            '-ac', '2', '-ar', '44100', '-c:a', 'libmp3lame', '-b:a', '192k',
+            fullSlicePath,
+          ], { timeout: 3 * 60 * 1000, killSignal: 'SIGKILL', maxBuffer: 4 * 1024 * 1024 });
+
+          onProgress('正在分离原视频完整 BGM', 45);
+          const { musicUrl } = await separateVoiceWithMediaKit(
+            fullSlicePath,
+            normalizedScene,
+            mediaKey,
+            mediaBase,
+            () => onProgress('分离服务请求波动，自动重试一次', 50, { retry: true })
+          );
+          try { onSeparationUsage?.({ durationSeconds: bgmEnd, scene: normalizedScene, forCopyTransfer: false, forFullBgm: true }); } catch {}
+
+          let entry;
+          if (musicUrl) {
+            onProgress('正在下载完整 BGM', 80);
+            await downloadFile(musicUrl, fullMusicPath);
+            scheduleCleanup?.(fullMusicPath);
+            const musicDurationSeconds = await probeAudioDuration(fullMusicPath).catch(() => 0);
+            entry = {
+              musicId: fullMusicId,
+              musicPath: fullMusicPath,
+              durationSeconds: musicDurationSeconds,
+              sourceDuration: metadata.durationSeconds,
+              hasMusic: true,
+              expiresAt: Date.now() + SEPARATION_CACHE_TTL_MS,
+            };
+          } else {
+            entry = {
+              musicId: '',
+              musicPath: '',
+              durationSeconds: 0,
+              sourceDuration: metadata.durationSeconds,
+              hasMusic: false,
+              expiresAt: Date.now() + SEPARATION_CACHE_TTL_MS,
+            };
+          }
+          putCachedFullBgm(normalizedSourceId, normalizedScene, entry);
+          return entry;
+        } catch (error) {
+          await unlink(fullMusicPath).catch(() => {});
+          throw error;
+        } finally {
+          await unlink(fullSlicePath).catch(() => {});
+        }
+      })().finally(() => extractingFullBgm.delete(inflightKey));
+      extractingFullBgm.set(inflightKey, pending);
+    }
+    return pending;
+  }
+
+  async function resolveBgmForMix({ restoreBgm, sourceId, scene, musicId, onProgress = () => {} }) {
+    const fallbackMusicId = normalizeVoiceTransferId(musicId);
+    if (!restoreBgm) {
+      return {
+        musicId: fallbackMusicId,
+        musicPath: '',
+        musicIsFullSource: false,
+        noMusicInSource: false,
+      };
+    }
+
+    const normalizedSourceId = normalizeVoiceTransferId(sourceId);
+    const normalizedScene = normalizeVoiceTransferScene(scene);
+    if (normalizedSourceId) {
+      const cachedFull = getCachedFullBgm(normalizedSourceId, normalizedScene);
+      if (cachedFull) {
+        return {
+          musicId: cachedFull.hasMusic ? cachedFull.musicId : '',
+          musicPath: cachedFull.hasMusic ? getMusicPath(cachedFull.musicId) : '',
+          musicIsFullSource: true,
+          noMusicInSource: !cachedFull.hasMusic,
+        };
+      }
+      const sourcePath = resolveExistingSourcePath(normalizedSourceId);
+      if (sourcePath && existsSync(sourcePath)) {
+        const extracted = await extractFullSourceBgm({
+          sourceId: normalizedSourceId,
+          sourcePath,
+          scene: normalizedScene,
+          onProgress,
+        });
+        return {
+          musicId: extracted.hasMusic ? extracted.musicId : '',
+          musicPath: extracted.hasMusic ? getMusicPath(extracted.musicId) : '',
+          musicIsFullSource: true,
+          noMusicInSource: !extracted.hasMusic,
+        };
+      }
+    }
+
+    return {
+      musicId: fallbackMusicId,
+      musicPath: getMusicPath(fallbackMusicId),
+      musicIsFullSource: false,
+      noMusicInSource: false,
+    };
+  }
+
+  async function renderVoiceTransferMp3({ ttsWavPath, outputMp3Path, musicPath = '', restoreBgm = false, bgmLevel = 'standard', noMusicInSource = false }) {
     const normalizedLevel = normalizeBgmLevel(bgmLevel);
     const vocalFilter = 'highpass=f=85,loudnorm=I=-16:TP=-1.5:LRA=9,acompressor=threshold=-20dB:ratio=2.2:attack=12:release=120:makeup=1dB,alimiter=limit=0.92,aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo';
     const exportPureVocal = async (bgmSkippedReason = '') => {
@@ -565,6 +734,9 @@ export function createVoiceTransferService({
     };
 
     if (!restoreBgm) return exportPureVocal('');
+    if (noMusicInSource) {
+      return exportPureVocal('原文件未检测到明显背景音乐，已输出纯人声');
+    }
     if (!musicPath || !existsSync(musicPath)) {
       return exportPureVocal('原文件背景音乐不可用或已过期，已输出纯人声');
     }
@@ -586,13 +758,38 @@ export function createVoiceTransferService({
     try {
       const ratio = bgmLen / total;
       const stereo = 'aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,asetpts=PTS-STARTPTS';
-      let graph = `[0:a]${stereo}`;
-      if (ratio >= 0.90 && ratio <= 1.05 && bgmLen >= 6) {
-        if (Math.abs(bgmLen - total) > 0.035) graph += `,atempo=${ratio.toFixed(6)}`;
-      } else if (ratio < 0.90) {
-        // Seamless equal-power crossfade loop: join tail into opening once, then loop cleanly.
+      const ffmpegInputs = ['-i', musicPath];
+      let graph = '';
+      if (bgmLen >= total) {
+        // BGM is longer than or equal to target: use from the beginning and trim cleanly (fade-out applied next).
+        graph = `[0:a]${stereo},apad,atrim=duration=${total.toFixed(3)}[raw]`;
+      } else if (ratio >= 0.94 && bgmLen >= 6) {
+        // Within 6% of target: gentle tempo stretch avoids a tiny awkward loop right before fade-out.
+        graph = `[0:a]${stereo},atempo=${ratio.toFixed(6)},apad,atrim=duration=${total.toFixed(3)}[raw]`;
+      } else if (bgmLen > 30) {
+        // Long BGM (>30s) shorter than target: play full BGM first, then crossfade-loop from start
+        // using multi-input acrossfade to keep RAM usage minimal on small servers.
+        const crossfadeSec = Math.min(1.2, bgmLen / 4);
+        const step = Math.max(1, bgmLen - crossfadeSec);
+        const copies = Math.max(2, Math.ceil((total - crossfadeSec) / step));
+        for (let i = 1; i < copies; i++) ffmpegInputs.push('-i', musicPath);
+        const parts = [];
+        for (let i = 0; i < copies; i++) {
+          parts.push(`[${i}:a]${stereo}[b${i}]`);
+        }
+        let prev = 'b0';
+        for (let i = 1; i < copies; i++) {
+          const nextOut = i === copies - 1 ? 'looped' : `m${i}`;
+          parts.push(`[${prev}][b${i}]acrossfade=d=${crossfadeSec.toFixed(3)}:c1=qsin:c2=qsin[${nextOut}]`);
+          prev = nextOut;
+        }
+        parts.push(`[${prev}]apad,atrim=duration=${total.toFixed(3)}[raw]`);
+        graph = parts.join(';');
+      } else {
+        // Short BGM (<=30s) shorter than target: play full BGM first, then seamlessly crossfade-loop from start.
         const n = Math.floor(bgmLen * 48000);
         const d = Math.max(2400, Math.min(Math.round(1.2 * 48000), Math.floor(n / 4)));
+        graph = `[0:a]${stereo}`;
         if (n - d > 2400) {
           graph += `,asplit=4[intro][body][tail][head];` +
             `[intro]atrim=end_sample=${d},asetpts=PTS-STARTPTS[start];` +
@@ -605,10 +802,10 @@ export function createVoiceTransferService({
         } else {
           graph += `,aloop=loop=-1:size=${Math.max(1, n)}`;
         }
+        graph += `,apad,atrim=duration=${total.toFixed(3)}[raw]`;
       }
-      graph += `,apad,atrim=duration=${total.toFixed(3)}[raw]`;
       await exec('ffmpeg', [
-        '-nostdin', '-v', 'error', '-y', '-i', musicPath,
+        '-nostdin', '-v', 'error', '-y', ...ffmpegInputs,
         '-filter_complex', graph, '-map', '[raw]', '-f', 'f32le',
         rawBedPath,
       ], { timeout: 2 * 60 * 1000, killSignal: 'SIGKILL', maxBuffer: 4 * 1024 * 1024 });
@@ -755,12 +952,28 @@ export function createVoiceTransferService({
         ? { start: 0, end: metadata.durationSeconds, duration: metadata.durationSeconds }
         : parseVoiceTransferRange(body, metadata.durationSeconds);
       const scene = normalizeVoiceTransferScene(body?.scene);
+      const wantFullBgm = !forCopyTransfer && body?.restoreBgm === true;
+      const sliceCoversFullSource = range.start <= 0.05 && range.end >= metadata.durationSeconds - 0.05;
 
       const cacheKey = `${sourceId}:${range.start}:${range.end}:${scene}:${forCopyTransfer ? 'copy' : 'voice'}`;
       const cached = separationCache.get(cacheKey) || checkpoints?.get('separation',cacheKey);
       if (cached && cached.expiresAt > Date.now() && existsSync(cached.vocalPath)
           && (!cached.musicId || existsSync(path.join(uploadTempDir,`${cached.musicId}_vt_music.wav`)))
           && cached.speakers.every(sp => existsSync(getVocalPath(sp.vocalId)))) {
+        let resolvedMusicId = cached.musicId || '';
+        let resolvedMusicDuration = cached.musicDurationSeconds || 0;
+        let resolvedMusicIsFull = Boolean(cached.musicIsFullSource);
+        if (!forCopyTransfer) {
+          let fullBgm = getCachedFullBgm(sourceId, scene);
+          if (wantFullBgm && !resolvedMusicIsFull && !fullBgm) {
+            fullBgm = await extractFullSourceBgm({ sourceId, sourcePath, scene, onProgress });
+          }
+          if (fullBgm) {
+            resolvedMusicId = fullBgm.hasMusic ? fullBgm.musicId : '';
+            resolvedMusicDuration = fullBgm.hasMusic ? (fullBgm.durationSeconds || 0) : 0;
+            resolvedMusicIsFull = true;
+          }
+        }
         return {
           ok: true,
           vocalId: cached.vocalId,
@@ -772,9 +985,10 @@ export function createVoiceTransferService({
           scene,
           speakers: cached.speakers,
           sentences: forCopyTransfer ? cached.sentences : undefined,
-          musicId: cached.musicId || undefined,
-          musicUrl: cached.musicId ? `/uploads/${path.basename(getMusicPath(cached.musicId))}` : undefined,
-          musicDurationSeconds: cached.musicDurationSeconds || 0,
+          musicId: resolvedMusicId || undefined,
+          musicUrl: resolvedMusicId ? `/uploads/${path.basename(getMusicPath(resolvedMusicId))}` : undefined,
+          musicDurationSeconds: resolvedMusicDuration,
+          musicIsFullSource: resolvedMusicIsFull,
           requiresSpeakerSelection: cached.requiresSpeakerSelection,
           cached: true,
         };
@@ -787,6 +1001,8 @@ export function createVoiceTransferService({
       const musicPath = path.join(uploadTempDir, `${vocalId}_vt_music.wav`);
       const createdSpeakerPaths = [];
       let musicId = '';
+      let ownMusicPath = '';
+      let musicIsFullSource = false;
       let sentences = [];
       let currentStage = '校验原素材';
       const reportProgress = (stage, percent, details) => {
@@ -794,19 +1010,26 @@ export function createVoiceTransferService({
         onProgress(stage, percent, details);
       };
 
+      const existingFullBgm = !forCopyTransfer ? getCachedFullBgm(sourceId, scene) : null;
+      const bgmExtractEnd = Math.round(Math.min(metadata.durationSeconds, VOICE_TRANSFER_MAX_FULL_BGM_DURATION_SECONDS) * 1000) / 1000;
+      const combineFullBgm = wantFullBgm && !existingFullBgm && !sliceCoversFullSource && range.end <= bgmExtractEnd + 0.05;
+      const extractStart = combineFullBgm ? 0 : range.start;
+      const extractEnd = combineFullBgm ? bgmExtractEnd : range.end;
+      const extractDuration = Math.round((extractEnd - extractStart) * 1000) / 1000;
+
       try {
-        reportProgress('提取原音轨', 12);
+        reportProgress(combineFullBgm ? '提取原视频完整音轨' : '提取原音轨', 12);
         await exec('ffmpeg', [
           '-y', '-i', sourcePath,
           '-map', '0:a:0', '-vn',
-          '-af', `atrim=start=${range.start}:end=${range.end},asetpts=N/SR/TB`,
+          '-af', `atrim=start=${extractStart}:end=${extractEnd},asetpts=N/SR/TB`,
           '-ac', '2', '-ar', '44100', '-c:a', 'libmp3lame', '-b:a', '192k',
           sliceAudioPath,
-        ], { timeout: 2 * 60 * 1000, killSignal: 'SIGKILL', maxBuffer: 4 * 1024 * 1024 });
+        ], { timeout: 3 * 60 * 1000, killSignal: 'SIGKILL', maxBuffer: 4 * 1024 * 1024 });
 
-        reportProgress('分离人声与 BGM', 25);
+        reportProgress(combineFullBgm ? '分离原视频人声与完整 BGM' : '分离人声与 BGM', 25);
         const { voiceUrl, musicUrl, retried } = await separateVoiceWithMediaKit(sliceAudioPath, scene, mediaKey, mediaBase, () => reportProgress('分离服务请求波动，自动重试一次', 30, { retry: true }));
-        try { onSeparationUsage?.({ durationSeconds: range.duration, scene, forCopyTransfer }); } catch {}
+        try { onSeparationUsage?.({ durationSeconds: extractDuration, scene, forCopyTransfer }); } catch {}
         let musicDurationSeconds = 0;
         if (forCopyTransfer) {
           if (!musicUrl) {
@@ -815,18 +1038,66 @@ export function createVoiceTransferService({
           reportProgress('下载分离后的 BGM', 38);
           await downloadFile(musicUrl, musicPath);
           // SFX is deliberately excluded: sound effects can contain residual speech.
+          ownMusicPath = musicPath;
           scheduleCleanup?.(musicPath);
           musicId = vocalId;
           musicDurationSeconds = await probeAudioDuration(musicPath).catch(() => 0);
+          musicIsFullSource = true;
+        } else if (existingFullBgm) {
+          musicId = existingFullBgm.hasMusic ? existingFullBgm.musicId : '';
+          musicDurationSeconds = existingFullBgm.hasMusic ? (existingFullBgm.durationSeconds || 0) : 0;
+          musicIsFullSource = true;
+        } else if (combineFullBgm || sliceCoversFullSource) {
+          if (musicUrl) {
+            try {
+              reportProgress(combineFullBgm ? '下载原视频完整 BGM' : '下载分离后的 BGM', 38);
+              await downloadFile(musicUrl, musicPath);
+              ownMusicPath = musicPath;
+              scheduleCleanup?.(musicPath);
+              musicId = vocalId;
+              musicDurationSeconds = await probeAudioDuration(musicPath).catch(() => 0);
+              musicIsFullSource = true;
+              putCachedFullBgm(sourceId, scene, {
+                musicId: vocalId,
+                musicPath,
+                durationSeconds: musicDurationSeconds,
+                sourceDuration: metadata.durationSeconds,
+                hasMusic: true,
+                expiresAt: Date.now() + SEPARATION_CACHE_TTL_MS,
+              });
+            } catch (musicErr) {
+              await unlink(musicPath).catch(() => {});
+              ownMusicPath = '';
+              console.warn('[voice-transfer] full bgm download skipped:', musicErr?.message || musicErr);
+            }
+          } else {
+            musicIsFullSource = true;
+            putCachedFullBgm(sourceId, scene, {
+              musicId: '',
+              musicPath: '',
+              durationSeconds: 0,
+              sourceDuration: metadata.durationSeconds,
+              hasMusic: false,
+              expiresAt: Date.now() + SEPARATION_CACHE_TTL_MS,
+            });
+          }
+        } else if (wantFullBgm) {
+          // Very long video (>5 min) where vocal slice is past bgmExtractEnd: extract full BGM separately.
+          const fullBgm = await extractFullSourceBgm({ sourceId, sourcePath, scene, onProgress: reportProgress });
+          musicId = fullBgm.hasMusic ? fullBgm.musicId : '';
+          musicDurationSeconds = fullBgm.hasMusic ? (fullBgm.durationSeconds || 0) : 0;
+          musicIsFullSource = true;
         } else if (musicUrl) {
           try {
             reportProgress('下载分离后的 BGM', 38);
             await downloadFile(musicUrl, musicPath);
+            ownMusicPath = musicPath;
             scheduleCleanup?.(musicPath);
             musicId = vocalId;
             musicDurationSeconds = await probeAudioDuration(musicPath).catch(() => 0);
           } catch (musicErr) {
             await unlink(musicPath).catch(() => {});
+            ownMusicPath = '';
             console.warn('[voice-transfer] optional bgm download skipped:', musicErr?.message || musicErr);
           }
         }
@@ -841,7 +1112,7 @@ export function createVoiceTransferService({
             '-c:a', 'pcm_s16le', cleanVocalPath,
           ], { timeout: 2 * 60 * 1000, killSignal: 'SIGKILL', maxBuffer: 4 * 1024 * 1024 });
         } else {
-          await postProcessVocal(rawVocalPath, cleanVocalPath);
+          await postProcessVocal(rawVocalPath, cleanVocalPath, combineFullBgm ? range : null);
         }
         const cleanDuration = await probeAudioDuration(cleanVocalPath);
         if (!cleanDuration || cleanDuration < 0.5) {
@@ -934,6 +1205,7 @@ export function createVoiceTransferService({
           sentences,
           musicId,
           musicDurationSeconds,
+          musicIsFullSource,
           requiresSpeakerSelection,
           expiresAt: Date.now() + SEPARATION_CACHE_TTL_MS,
         });
@@ -952,15 +1224,16 @@ export function createVoiceTransferService({
           speakers,
           sentences: forCopyTransfer ? sentences : undefined,
           musicId: musicId || undefined,
-          musicUrl: musicId ? `/uploads/${path.basename(musicPath)}` : undefined,
+          musicUrl: musicId ? `/uploads/${path.basename(getMusicPath(musicId))}` : undefined,
           musicDurationSeconds,
+          musicIsFullSource,
           requiresSpeakerSelection,
           cached: false,
           retried: Boolean(retried),
         };
       } catch (error) {
         await unlink(cleanVocalPath).catch(() => {});
-        await unlink(musicPath).catch(() => {});
+        if (ownMusicPath) await unlink(ownMusicPath).catch(() => {});
         await Promise.all(createdSpeakerPaths.map((p) => unlink(p).catch(() => {})));
         throw fail(`${currentStage}：${error?.message || '处理失败，具体原因未确认'}`, error?.statusCode || 502);
       } finally {
@@ -1122,8 +1395,6 @@ export function createVoiceTransferService({
       const outputMp3Path = path.join(uploadTempDir, `${outputId}_vt_output.mp3`);
       const restoreBgm = body?.restoreBgm === true;
       const bgmLevel = normalizeBgmLevel(body?.bgmLevel);
-      const musicId = normalizeVoiceTransferId(body?.musicId || vocalId);
-      const musicPath = restoreBgm ? getMusicPath(musicId) : '';
 
       try {
         await pipeline(
@@ -1132,6 +1403,16 @@ export function createVoiceTransferService({
         );
         scheduleCleanup?.(ttsWavPath);
 
+        const resolvedBgm = await resolveBgmForMix({
+          restoreBgm,
+          sourceId: body?.sourceId,
+          scene: body?.scene,
+          musicId: body?.musicId || vocalId,
+          onProgress: (stage) => body.onSynthesisProgress?.(stage),
+        });
+        const musicId = resolvedBgm.musicId;
+        const musicPath = resolvedBgm.musicPath;
+
         body.onSynthesisProgress?.(restoreBgm && musicPath ? '正在混合背景音乐' : '正在导出 MP3');
         const mixResult = await renderVoiceTransferMp3({
           ttsWavPath,
@@ -1139,6 +1420,7 @@ export function createVoiceTransferService({
           musicPath,
           restoreBgm,
           bgmLevel,
+          noMusicInSource: resolvedBgm.noMusicInSource,
         });
 
         const mp3Info = await stat(outputMp3Path);
@@ -1156,6 +1438,7 @@ export function createVoiceTransferService({
           reusedVoice,
           ttsId,
           musicId: musicId || undefined,
+          musicIsFullSource: resolvedBgm.musicIsFullSource,
           bgmApplied: mixResult.bgmApplied,
           bgmLevel: mixResult.bgmLevel,
           bgmSkippedReason: mixResult.bgmSkippedReason || '',
@@ -1176,17 +1459,24 @@ export function createVoiceTransferService({
       await ensureTools();
       const restoreBgm = body?.restoreBgm === true;
       const bgmLevel = normalizeBgmLevel(body?.bgmLevel);
-      const musicId = normalizeVoiceTransferId(body?.musicId);
-      const musicPath = restoreBgm ? getMusicPath(musicId) : '';
       const outputId = randomBytes(10).toString('hex');
       const outputMp3Path = path.join(uploadTempDir, `${outputId}_vt_output.mp3`);
       try {
+        const resolvedBgm = await resolveBgmForMix({
+          restoreBgm,
+          sourceId: body?.sourceId,
+          scene: body?.scene,
+          musicId: body?.musicId,
+        });
+        const musicId = resolvedBgm.musicId;
+        const musicPath = resolvedBgm.musicPath;
         const mixResult = await renderVoiceTransferMp3({
           ttsWavPath,
           outputMp3Path,
           musicPath,
           restoreBgm,
           bgmLevel,
+          noMusicInSource: resolvedBgm.noMusicInSource,
         });
         const mp3Info = await stat(outputMp3Path);
         const mp3Duration = await probeAudioDuration(outputMp3Path).catch(() => 0);
@@ -1204,6 +1494,7 @@ export function createVoiceTransferService({
           remixed: true,
           ttsId,
           musicId: musicId || undefined,
+          musicIsFullSource: resolvedBgm.musicIsFullSource,
           bgmApplied: mixResult.bgmApplied,
           bgmLevel: mixResult.bgmLevel,
           bgmSkippedReason: mixResult.bgmSkippedReason || '',
@@ -1229,6 +1520,12 @@ export function createVoiceTransferService({
         }
         for (const key of separationCache.keys()) {
           if (key.startsWith(`${sourceId}:`)) separationCache.delete(key);
+        }
+        for (const [key, entry] of fullBgmCache.entries()) {
+          if (key.startsWith(`${sourceId}:`)) {
+            if (entry?.musicPath) await removeMediaWhenUnused(entry.musicPath);
+            fullBgmCache.delete(key);
+          }
         }
       }
       for (const vid of new Set(vocalIds)) {

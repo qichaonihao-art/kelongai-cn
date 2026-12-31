@@ -21,7 +21,7 @@ interface PersonTask {
   sourceName: string; duration: number; createdAt: number; updatedAt: number; libraryFolder?: string;
   videoUrl: string; maskedVideoUrl: string; generatedVideoUrl: string; error: string; notice: string; canRetry: boolean; canRecover: boolean; awaitingNotification?: boolean; generationTaskId?: string; ambiguous: boolean;
 }
-export type PersonLibrarySaveTarget = Pick<PersonTask, 'id' | 'model' | 'prompt' | 'createdAt'>;
+export type PersonLibrarySaveTarget = Pick<PersonTask, 'id' | 'model' | 'prompt' | 'createdAt' | 'hasProductReference' | 'productReferenceName' | 'sourceName'>;
 const API = '/api/person-replacement/tasks';
 const PENDING_KEY = 'kelongai.personReplacement.pendingRequest';
 const PROMPT_HISTORY_KEY = 'kelongai.personReplacement.promptHistory';

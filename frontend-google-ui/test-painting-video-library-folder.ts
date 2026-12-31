@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { resolvePaintingVideoLibraryFolder as resolve } from './src/lib/paintingVideoLibraryFolder';
+import { extractProductHintFromFileName, resolvePaintingVideoLibraryFolder as resolve } from './src/lib/paintingVideoLibraryFolder';
 
 const folders = ['通用素材', '青云志', '新款青云志', '千元机', '新款千元机', '百福临门'];
 let bindingReads = 0;
@@ -75,3 +75,33 @@ assert.equal((await resolve({
   loadBinding: async () => ({ folderName: '千年旺挂画' }),
 })).folder, '通用素材');
 console.log('PASS: ornament versus hanging folder isolation');
+
+// 元素替换：原视频为「背靠金山」，替换为「弥勒佛」，即便上次保存过「背靠金山」也必须识别为「弥勒佛」。
+const replaceFolders = ['通用素材', '背靠金山', '弥勒佛', '背靠金山挂画'];
+assert.equal((await resolve({
+  folders: replaceFolders,
+  lastFolder: '背靠金山',
+  painting: {
+    prompt: '这是“元素替换复刻”。仅把原视频中实际可见的【背靠金山】替换为【图片1中的弥勒佛】，保持运镜不变。',
+  },
+})).folder, '弥勒佛');
+assert.equal((await resolve({
+  folders: [...replaceFolders, '弥勒佛摆台'],
+  lastFolder: '背靠金山',
+  painting: {
+    name: extractProductHintFromFileName('弥勒佛摆台_正面.jpg'),
+    prompt: '【产品元素替换：ornament】把原视频中的背靠金山替换成图片1中的笑脸佛像。',
+  },
+})).folder, '弥勒佛摆台');
+assert.equal((await resolve({
+  folders: replaceFolders,
+  lastFolder: '',
+  painting: {
+    prompt: '将画面中原本的背靠金山挂画完整替换为图片1中的弥勒佛。',
+  },
+})).folder, '弥勒佛');
+assert.equal(extractProductHintFromFileName('笑迎百福弥勒佛摆台_正面.jpg'), '笑迎百福弥勒佛摆台');
+assert.equal(extractProductHintFromFileName('镜头_0.0-8.0秒.mp4'), '');
+assert.equal(extractProductHintFromFileName('IMG_20261231.jpg'), '');
+assert.equal(extractProductHintFromFileName('历史原图.jpg'), '');
+console.log('PASS: element replacement, filename hints, and replacement productType isolation');

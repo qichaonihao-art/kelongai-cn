@@ -24813,6 +24813,7 @@ const voiceTransferService = createVoiceTransferService({
   unregisterMimeType: (storedFileName) => {
     clipSourceMimeTypes.delete(storedFileName);
   },
+  separatePollTimeoutMs: 5 * 60 * 1000,
   sanitizeFileName,
 });
 
@@ -25155,7 +25156,7 @@ const voiceOutputJobs = new Map();
 const activeVoiceSeparations = new Map();
 
 function enqueueVoiceSeparation(body, req) {
-  const key = JSON.stringify([body?.sourceId, body?.startSeconds, body?.endSeconds, body?.scene]);
+  const key = JSON.stringify([body?.sourceId, body?.startSeconds, body?.endSeconds, body?.scene, Boolean(body?.restoreBgm)]);
   const id = /^[a-f0-9]{32}$/.test(body?.operationId) ? body.operationId : randomBytes(12).toString('hex');
   const prior = voiceSeparationJobs.get(id) || readSavedJob(checkpoints,'voice-job',id);
   const fingerprint = createHash('sha256').update(key).digest('hex');

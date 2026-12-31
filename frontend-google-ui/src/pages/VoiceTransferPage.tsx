@@ -582,6 +582,7 @@ export default function VoiceTransferPage({
             startSeconds: roundedStart,
             endSeconds: roundedEnd,
             scene,
+            restoreBgm,
           }),
         });
         if (!response.ok) {
@@ -690,6 +691,9 @@ export default function VoiceTransferPage({
       bgmLevel: (data.bgmLevel === 'soft' || data.bgmLevel === 'strong' ? data.bgmLevel : 'standard') as BgmLevel,
       bgmSkippedReason: data.bgmSkippedReason ? String(data.bgmSkippedReason) : '',
     });
+    if (data.musicId) {
+      setVocal((prev) => prev ? { ...prev, musicId: String(data.musicId) } : prev);
+    }
     if (data.bgmSkippedReason) setNotice(String(data.bgmSkippedReason));
   }
 
@@ -745,6 +749,8 @@ export default function VoiceTransferPage({
         credentials: 'include',
         body: JSON.stringify({
           operationId:attempt.id, vocalId: targetVocalId,
+          sourceId: source?.sourceId || undefined,
+          scene,
           text: trimmedText,
           restoreBgm,
           bgmLevel,
@@ -782,6 +788,8 @@ export default function VoiceTransferPage({
         credentials: 'include',
         body: JSON.stringify({
           ttsId: result.ttsId,
+          sourceId: source?.sourceId || undefined,
+          scene,
           musicId: result.musicId || vocal?.musicId || undefined,
           restoreBgm: nextRestoreBgm,
           bgmLevel: nextLevel,
@@ -798,10 +806,14 @@ export default function VoiceTransferPage({
         size: Number(data.size || 0),
         durationSeconds: Number(data.durationSeconds || 0),
         elapsedMs: Math.max(0, Date.now() - startedAt),
+        musicId: data.musicId ? String(data.musicId) : prev.musicId,
         bgmApplied: Boolean(data.bgmApplied),
         bgmLevel: (data.bgmLevel === 'soft' || data.bgmLevel === 'strong' ? data.bgmLevel : 'standard') as BgmLevel,
         bgmSkippedReason: data.bgmSkippedReason ? String(data.bgmSkippedReason) : '',
       } : prev);
+      if (data.musicId) {
+        setVocal((prev) => prev ? { ...prev, musicId: String(data.musicId) } : prev);
+      }
       if (data.bgmSkippedReason) setNotice(String(data.bgmSkippedReason));
       else setNotice(data.bgmApplied ? '已免费重新混入原文件 BGM（未重新调用配音）。' : '已切换为纯人声输出（未重新调用配音）。');
     } catch (caught) {
@@ -1623,8 +1635,8 @@ export default function VoiceTransferPage({
                 </div>
                 <p className="mt-1.5 text-[11px] leading-relaxed text-slate-500">
                   {restoreBgm
-                    ? '将当前分离出的原配乐按新文案时长自动裁剪或无缝循环铺底，统一响度并平滑淡出（零额外分离费用）。'
-                    : '默认关闭，保持纯人声 MP3 输出；勾选后自动混入原文件背景音乐。'}
+                    ? '优先使用原视频全程 BGM 铺底：新文案更长时自动从头无缝循环，更短时自动截取并平滑淡出，统一响度。'
+                    : '默认关闭，保持纯人声 MP3 输出；勾选后自动提取原视频全程背景音乐混入。'}
                 </p>
               </div>
 
@@ -1760,7 +1772,7 @@ export default function VoiceTransferPage({
                     </p>
                   )}
 
-                  {result.ttsId && (result.musicId || vocal?.musicId) && (
+                  {result.ttsId && (result.musicId || vocal?.musicId || source?.sourceId) && (
                     <div className="mt-2.5 flex flex-wrap items-center gap-1.5 rounded-lg bg-white/80 px-2.5 py-2 ring-1 ring-emerald-200/70">
                       <span className="mr-1 text-[11px] font-medium text-slate-600">免费切换混音（不重扣配音费）：</span>
                       <button

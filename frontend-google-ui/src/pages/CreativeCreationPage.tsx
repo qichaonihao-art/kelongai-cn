@@ -4,7 +4,7 @@ import { noteUsageAction } from '../lib/usageTelemetry';
 import type { CreativeTaskDestination } from '../lib/taskCapsuleNavigation';
 import { observeVideoActivity, startReverseActivity } from '../lib/creativeTaskActivity';
 import { ORNAMENT_MARKER, ORNAMENT_STRUCTURE_VERSION, ornamentVideoReferenceGuide } from '../../../legacy-project/ornament-creative.mjs';
-import { resolvePaintingVideoLibraryFolder, type VideoLibraryFolderChoiceSource } from '@/src/lib/paintingVideoLibraryFolder';
+import { extractProductHintFromFileName, resolvePaintingVideoLibraryFolder, type VideoLibraryFolderChoiceSource } from '@/src/lib/paintingVideoLibraryFolder';
 import PersonReplacementPanel from '@/src/components/PersonReplacementPanel';
 import Resolution720pConfirmModal from '@/src/components/Resolution720pConfirmModal';
 import UploadHistoryPreview from '@/src/components/UploadHistoryPreview';
@@ -3698,14 +3698,29 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
     const paintingSourceVariationRound = overrides?.variationRound ?? matchedPaintingSource?.variationRound;
     const paintingSourceImageHash = overrides?.imageHash || matchedPaintingSource?.imageHash;
     const paintingSourceCreativeSessionId = overrides?.creativeSessionId ?? matchedPaintingSource?.creativeSessionId;
+    const references = overrides?.references ?? seedanceReferences;
+    const referenceImageNameHint = references
+      .filter((item) => item.kind === 'image' && item.source !== 'clip-required-image')
+      .map((item) => extractProductHintFromFileName(item.fileName))
+      .find(Boolean) || '';
+    const inferredProductHint = reverseMode === 'replace'
+      ? (referenceImageNameHint || extractProductHintFromFileName(replaceImage?.fileName))
+      : reverseMode === 'image'
+        ? (
+          (imageToVideoAddPainting ? extractProductHintFromFileName(imageToVideoPainting?.fileName) : '')
+          || referenceImageNameHint
+          || extractProductHintFromFileName(selectedMedia?.fileName)
+        )
+        : reverseMode === 'direct'
+          ? (referenceImageNameHint || extractProductHintFromFileName(selectedMedia?.fileName))
+          : (referenceImageNameHint || extractProductHintFromFileName(paintingImage?.fileName));
     const paintingSourceName = matchedPaintingSource?.paintingName
-      || (paintingDirectionNumber ? String(paintingProfile?.name || '') : '');
+      || (paintingDirectionNumber ? String(paintingProfile?.name || '') : '')
+      || inferredProductHint;
     const paintingSourceSubject = matchedPaintingSource?.paintingSubject
       || (paintingDirectionNumber ? String(paintingProfile?.subject || '') : '');
     const paintingSourceUploadHistoryId = matchedPaintingSource?.uploadHistoryId
       || (paintingDirectionNumber ? paintingUploadHistoryId || undefined : undefined);
-
-    const references = overrides?.references ?? seedanceReferences;
     const isOrnamentPrompt = prompt.includes(ORNAMENT_MARKER) || prompt.includes('【产品元素替换：ornament】');
     const ornamentImages = references.filter(item => item.ornamentView);
     if (!isVideoEdit && (isOrnamentPrompt || ornamentImages.length)) {
@@ -5150,13 +5165,14 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
       } catch {
         // 图片哈希计算失败时，仍可沿用上次选择或按内容匹配。
       }
+      const batchPaintingHint = paintingProfile.name || extractProductHintFromFileName(paintingImage?.fileName);
       const choice = await resolvePaintingVideoLibraryFolder({
         folders: availableFolders,
         lastFolder: loadLastVideoLibraryFolder(),
-        painting: paintingProfile,
+        painting: batchPaintingHint ? { ...paintingProfile, name: batchPaintingHint } : paintingProfile,
         productType: paintingProductType,
         loadBinding: imageHash
-          ? () => getPaintingFolderBinding(imageHash, String(paintingProfile.name || ''), paintingProductType)
+          ? () => getPaintingFolderBinding(imageHash, String(batchPaintingHint || ''), paintingProductType)
           : undefined,
       });
       setPaintingBatchPrepareStage('正在读取已使用方向');
@@ -8164,7 +8180,18 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
                 </button>
               </div>
               <div hidden={!showPersonReplacement}><PersonReplacementPanel incomingClip={incomingEditClip} onSaveToLibrary={(task, onSaved) => {
-                void openSeedanceLibrarySave({ taskId: task.id, personReplacementId: task.id, model: task.model, prompt: task.prompt, createdAt: task.createdAt, onSaved });
+                const editPaintingName = task.hasProductReference
+                  ? extractProductHintFromFileName(task.productReferenceName)
+                  : extractProductHintFromFileName(task.sourceName);
+                void openSeedanceLibrarySave({
+                  taskId: task.id,
+                  personReplacementId: task.id,
+                  model: task.model,
+                  prompt: task.prompt,
+                  paintingName: editPaintingName || undefined,
+                  createdAt: task.createdAt,
+                  onSaved,
+                });
               }} /></div>
               <div hidden={showPersonReplacement}>
               {!VIDEO_DIRECT_PAINTING_ENABLED && seedanceTaskMode === 'video-edit-painting' && (
