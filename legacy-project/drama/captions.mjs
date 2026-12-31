@@ -255,8 +255,18 @@ export function speechRetry(p){
    if(!v?.rows?.length||v.accepted||v.repaired||v.dubRequired||v.group.seconds>p.redoSeconds||
       v.group.shots.some(s=>s.text&&s.speaker==='旁白')||!speechHold(p,v))continue
    const wanted=speechKey(content(v.group.shots)),got=speechKey(content(v.rows))
-   const leadingNoise=wanted.length>=4&&got.length>=wanted.length+4&&got.indexOf(wanted.slice(0,4))>=4
-   if(got&&(leadingNoise||Math.abs(got.length-wanted.length)>Math.max(4,wanted.length*.20)))
-     return {i,kind:'speech',previous:c.selected}
+   const leadPos=wanted.length>=4?got.indexOf(wanted.slice(0,4)):-1
+   const leadingNoise=leadPos>=2&&got.length>=wanted.length+2
+   const trailingNoise=wanted.length>=6&&leadPos===0&&got.length>=wanted.length+3
+   if(got&&(leadingNoise||trailingNoise||Math.abs(got.length-wanted.length)>Math.max(4,wanted.length*.20))){
+     const rawExpected=content(v.group.shots).trim()
+     const head=rawExpected.slice(0,6),tail=rawExpected.slice(-6)
+     const correction=leadingNoise
+       ?`上版在开头多加了多余词句（比定稿多 ${got.length-wanted.length} 字）。第0秒必须直接从「${head}…」开口，严禁补主语或加过渡词，说完「…${tail}」立即闭口静音。`
+       :trailingNoise
+         ?`上版在结尾多加了多余词句（比定稿多 ${got.length-wanted.length} 字）。说完「…${tail}」立即闭口静音，绝不自由发挥补尾句。`
+         :`上版有加词或漏句。只说本段指定台词（以「${head}…」开头、「…${tail}」结尾），每句一次，不朗读音色样本、摆放说明和前后段。保持自然语速，禁止赶读。`
+     return {i,kind:'speech',previous:c.selected,correction}
+   }
  }
 }

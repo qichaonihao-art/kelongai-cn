@@ -35,11 +35,12 @@ export function scene(g){
 export function context(p,g){
  const groups=p.plan?.groups||[],index=groups.indexOf(g)
  const prev=groups[index-1],next=groups[index+1]
+ const samePrev=!!(prev&&prev.at==null&&prev.room===g.room&&scene(prev)===scene(g))
  return [
   p.roomMode?'':places[scene(g)]||'主场景，保持人物、机位、光线与背景一致',
-  prev&&prev.at==null&&prev.room===g.room&&scene(prev)===scene(g)?'承接上一段结束状态，保留同一背景墙面、窗帘、灯光与陈设，不凭空增减人物，且上段已放稳的商品不得再次拿起重放：'+prev.end:'',
+  samePrev?'承接上一段结束状态，保留同一背景墙面、窗帘、灯光与陈设，不凭空增减人物，且上段已放稳的商品不得再次拿起重放：'+prev.end:'',
   next&&next.at==null&&next.room===g.room&&scene(next)===scene(g)?'收尾衔接下一段开场，保留左右手、朝向与商品位置：'+next.start:'',
-  prev&&prev.at==null&&g.at==null?'前段动作仅供衔接，不重演，换景时不继承前景家具：'+prev.shots.map(s=>s.action).join(' ').slice(-160):'',
+  !samePrev&&prev&&prev.at==null&&g.at==null?'前段动作仅供衔接，不重演，换景时不继承前景家具：'+(prev.end||prev.shots.map(s=>s.action).join(' ')).slice(-80):'',
   index===groups.length-1?'全片结尾镜头最后一句提前0.5秒说完，留自然微笑和安静尾帧，避免收尾戛然而止。':'',
   '同一角色无论出镜或画外音，年龄感、声线、音量、语速和口音不变。语句完整，自然换气，最后一句提前0.4秒说完，留安静尾帧。'
  ].filter(Boolean)

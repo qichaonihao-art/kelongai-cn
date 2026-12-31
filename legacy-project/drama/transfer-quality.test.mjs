@@ -1,9 +1,9 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {inspectSpeech,deliveryReview} from './captions.mjs'
-import {fitSpeech} from './continuity.mjs'
+import {inspectSpeech,deliveryReview,speechRetry} from './captions.mjs'
+import {fitSpeech,context} from './continuity.mjs'
 import {uniformVoice} from './voice-check.mjs'
-import {prepare,validate} from './plan.mjs'
+import {prepare,validate,shotOffscreen} from './plan.mjs'
 test('尺寸同义口播保留原时间和文案，颠倒长宽、单位数值或小数点仍提示',async()=>{
  const p={kind:'video',quality:true,sub:true}
  for(const [expected,text,ok] of [
@@ -72,4 +72,58 @@ test('按镜按需传人物图，纯商品特写不硬塞房间全景图，我�
  assert.equal(seg2.images.includes('oldman.jpg'),false)
  assert.equal(seg2.images.includes('roomB.jpg'),false)
  assert.match(seg2.prompt,/纯商品大特写镜头/)
+})
+
+test('纯画外音特写自动识别为离镜、避免同景重复前段动作，且口播纠偏精准提示开头或结尾加词',()=>{
+ const segOnCam={room:'A',start:'木桌后主讲人端坐',end:'主讲人微微前倾',shots:[{seconds:8,speaker:'主讲人',text:'开场一句。',action:'平视中景，主讲人端坐居中正对镜头，嘴唇随讲述自然张合'}]}
+ const segMixed={room:'A',start:'桌面近景，主讲人画外音延续',end:'摆台特写',shots:[{seconds:12,speaker:'主讲人',text:'一个三羊开泰摆台。',action:'桌面正面近景起，主讲人画外音延续；约第3秒切回木桌后平视中景，主讲人正对镜头讲述'}]}
+ const segProduct={room:'A',start:'桌面正面特写，主讲人画外音延续',end:'背面特写，画外音保持',shots:[{seconds:9,speaker:'主讲人',text:'得按老讲究来。',action:'桌面正面特写起，主讲人画外音持续；约第4秒切至背面特写，主讲人画外音延续'}]}
+ const segBed={room:'B',start:'卧室床边，主讲人低头看摆台，画外音延续',end:'镜头停在床头柜摆台近景，画外音保持',shots:[{seconds:10,speaker:'主讲人',text:'拿回家稳稳摆在桌面。',action:'卧室平视中景起，主讲人站在床边低头看摆台，主讲人画外音持续'}]}
+
+ assert.equal(shotOffscreen(segOnCam,segOnCam.shots[0]),false)
+ assert.equal(shotOffscreen(segMixed,segMixed.shots[0]),false)
+ assert.equal(shotOffscreen(segProduct,segProduct.shots[0]),true)
+ assert.equal(shotOffscreen(segBed,segBed.shots[0]),true)
+
+ const p={
+   kind:'video',provider:'h3',quality:true,speechFlow:true,roomMode:'auto',
+   product:'三羊开泰摆台',productImage:'prod.jpg',facts:'25厘米乘以20厘米，木质',
+   actors:[{name:'主讲人',image:'host.jpg',frameRef:true}],
+   bindings:[{name:'主讲人',mode:'source',voice:'v1.wav',length:4}],
+   samples:[{voice:'v1.wav'}],
+   rooms:[
+     {id:'A',name:'靠窗室内桌前',description:'木桌窗花',image:'rA.jpg',audited:'rA.jpg'},
+     {id:'B',name:'卧室',description:'床头柜',image:'rB.jpg',audited:'rB.jpg'},
+   ],
+   plan:{groups:[segOnCam,segMixed,segProduct,segBed]},
+ }
+
+ // Same room/scene does not duplicate 160-char prev action alongside 承接上一段结束状态
+ const ctxMixed=context(p,segMixed).join('\n')
+ assert.match(ctxMixed,/承接上一段结束状态/)
+ assert.doesNotMatch(ctxMixed,/前段动作仅供衔接/)
+
+ // Pure offscreen product closeup emits offscreen narration wording rather than lip-sync wording
+ const refProduct=prepare(p,segProduct)
+ assert.match(refProduct.prompt,/主讲人本人离镜继续讲，画内人物闭口/)
+ assert.doesNotMatch(refProduct.prompt,/入镜时同步口型/)
+ assert.match(refProduct.prompt,/本段全程画外音且画内人物闭口/)
+
+ // speechRetry detects 3-char leading ad-lib and builds targeted opening correction
+ const expected='一个三羊开泰摆台家里有属牛的老人会早早催着摆一个'
+ const leadRetry=speechRetry({
+   kind:'video',quality:true,provider:'h3',auto:true,copyRun:true,allowSpeechRedo:true,redoSeconds:12,
+   clips:[{selected:0,versions:[{group:{seconds:12,shots:[{speaker:'主讲人',text:expected}]},rows:[{text:'就是买'+expected}]}]}],
+ })
+ assert.equal(leadRetry?.i,0)
+ assert.match(leadRetry?.correction||'',/开头多加了多余词句/)
+ assert.match(leadRetry?.correction||'',/一个三羊开泰/)
+
+ // speechRetry detects trailing ad-lib and builds targeted ending correction
+ const tailRetry=speechRetry({
+   kind:'video',quality:true,provider:'h3',auto:true,copyRun:true,allowSpeechRedo:true,redoSeconds:12,
+   clips:[{selected:0,versions:[{group:{seconds:12,shots:[{speaker:'主讲人',text:expected}]},rows:[{text:expected+'真的特别好'}]}]}],
+ })
+ assert.equal(tailRetry?.i,0)
+ assert.match(tailRetry?.correction||'',/结尾多加了多余词句/)
 })

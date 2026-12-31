@@ -36,7 +36,7 @@ import {join} from 'node:path'
 import {pipeline} from 'node:stream/promises'
 import {createWriteStream} from 'node:fs'
 import {Transform} from 'node:stream'
-import {check,validate,prepare} from './plan.mjs'
+import {check,validate,prepare,shotOffscreen} from './plan.mjs'
 import {providers,probe} from './providers.mjs'
 const uid=()=>randomBytes(16).toString('hex')
 const sha=s=>createHash('sha256').update(s).digest('hex')
@@ -856,36 +856,48 @@ export function createDrama(c){
    if(v.seconds-v.rows.at(-1)?.end<.12)warn('末尾几乎无停顿，请试听尾字是否完整')
    const shots=g.shots.filter(s=>s.text)
    const name=shots[0].speaker
-   if(!ops.tone||shots.some(s=>s.speaker!==name))return
+   if(shots.some(s=>s.speaker!==name))return
    const ref=p.bindings?.find(r=>r.name===name)??p.actors.find(a=>a.name===name)
-   try{
-     const tone=v.tone=await ops.tone(v.id)
-     const base=ref?.voice?await ops.tone(ref.voice):null
-     const delta=v.toneDelta=deviation(tone,base)
-     if(tone?.pitch>0&&base?.pitch>0)v.pitchShift=Math.round(120*Math.log2(tone.pitch/base.pitch))/10
-     if(delta==='unknown'||delta==='ok')return
-     warn('音高或音色与参考差异较大，请试听')
-     const norm=s=>String(s||'').replace(/[\s\p{P}]/gu,'')
-     const expLen=norm(shots.map(s=>s.text).join('')).length,gotLen=norm(v.rows.map(r=>r.text).join('')).length
-     const majorMismatch=expLen>0&&(gotLen===0||Math.abs(gotLen-expLen)>Math.max(4,Math.ceil(expLen*.2)))
-     if((delta!=='strong'||!p.repair)||!p.voiceConsent||ref?.mode!=='source'||!ref.voice||!ops.repair||
-       v.repairAttempt||v.repaired||shots.some(s=>!s.offscreen&&s.speaker!=='旁白')||majorMismatch)return
-     reserve()
-     v.repairAttempt=true;save()
-     const id=uid()+'.mp4'
+   const pureOffscreen=shots.every(s=>s.speaker==='旁白'||shotOffscreen(g,s))
+   const speechBroken=!!speechHold(p,v)
+   let base=null,delta='unknown'
+   if(ops.tone){
      try{
-       await ops.repair(p,ref,v,id,shots.map(s=>s.text).join(''),save)
-       const fixed={...v,id,repaired:true,accepted:false,applyEdits:false,rows:await ops.captions(id),tone:await ops.tone(id)}
-       await inspectSpeech(p,g,fixed,ops)
-       if(fixed.warning||fixed.seconds-fixed.rows.at(-1)?.end<.15||deviation(fixed.tone,base)!=='ok')throw Error('未通过复核')
-       fixed.toneDelta='ok'
-       fixed.pitchShift=Math.round(120*Math.log2(fixed.tone.pitch/base.pitch))/10
-       fixed.warning=['已生成统一音色候选，请试听后确认。上一版保留原声',picture].filter(Boolean).join(' · ')
-       db.files[id]={owner:p.owner}
-       clip.selected=clip.versions.push(fixed)-1
-       if(p.provider==='h3'&&canTransfer(p,fixed))transfer.warm(fixed.id)
-     }catch{rmSync(path(id),{force:true});warn('音色修复未通过或服务不可用，已保留原声，不自动重试')}
-   }catch{warn('声音检测未完成，请试听原声')}
+       const tone=v.tone=await ops.tone(v.id)
+       base=ref?.voice?await ops.tone(ref.voice):null
+       delta=v.toneDelta=deviation(tone,base)
+       if(tone?.pitch>0&&base?.pitch>0)v.pitchShift=Math.round(120*Math.log2(tone.pitch/base.pitch))/10
+       if(delta!=='unknown'&&delta!=='ok')warn('音高或音色与参考差异较大，请试听')
+     }catch{warn('声音检测未完成，请试听原声')}
+   }
+   const norm=s=>String(s||'').replace(/[\s\p{P}]/gu,'')
+   const expLen=norm(shots.map(s=>s.text).join('')).length,gotLen=norm(v.rows.map(r=>r.text).join('')).length
+   const majorMismatch=expLen>0&&(gotLen===0||Math.abs(gotLen-expLen)>Math.max(4,Math.ceil(expLen*.2)))
+   const canRepairTone=delta==='strong'&&p.repair&&!majorMismatch
+   const canRepairOffscreenSpeech=speechBroken&&pureOffscreen&&(p.repair||p.uniformNarrator)
+   if((!canRepairTone&&!canRepairOffscreenSpeech)||!p.voiceConsent||ref?.mode!=='source'||!ref.voice||!ops.repair||
+     v.repairAttempt||v.repaired||!pureOffscreen)return
+   reserve()
+   v.repairAttempt=true;save()
+   const id=uid()+'.mp4'
+   try{
+     await ops.repair(p,ref,v,id,shots.map(s=>s.text).join(''),save)
+     const fixedRows=await ops.captions(id)
+     const fixedTone=ops.tone?await ops.tone(id).catch(()=>null):null
+     const fixed={...v,id,repaired:true,accepted:false,applyEdits:false,rows:fixedRows,tone:fixedTone}
+     await inspectSpeech(p,g,fixed,ops)
+     const fixedDelta=fixedTone&&base?deviation(fixedTone,base):'ok'
+     const okSpeech=canRepairOffscreenSpeech?!deliveryReview(p,fixed).block:!fixed.warning
+     const okTail=fixed.seconds-(fixed.rows.at(-1)?.end??0)>=(canRepairOffscreenSpeech?.12:.15)
+     const okTone=canRepairOffscreenSpeech?fixedDelta!=='strong':fixedDelta==='ok'
+     if(!okSpeech||!okTail||!okTone)throw Error('未通过复核')
+     fixed.toneDelta=fixedDelta
+     if(fixedTone?.pitch>0&&base?.pitch>0)fixed.pitchShift=Math.round(120*Math.log2(fixedTone.pitch/base.pitch))/10
+     fixed.warning=[canRepairOffscreenSpeech?'已按原声重配修正画外音口播，请试听确认。上一版保留原声':'已生成统一音色候选，请试听后确认。上一版保留原声',picture].filter(Boolean).join(' · ')
+     db.files[id]={owner:p.owner}
+     clip.selected=clip.versions.push(fixed)-1
+     if(p.provider==='h3'&&canTransfer(p,fixed))transfer.warm(fixed.id)
+   }catch{rmSync(path(id),{force:true});warn(canRepairOffscreenSpeech?'画外音口播重配未通过或服务不可用，已保留原声，不自动重试':'音色修复未通过或服务不可用，已保留原声，不自动重试')}
  }
  async function finishReview(p){
    if(pending.has(p.id))return
@@ -1113,7 +1125,7 @@ export function createDrama(c){
          p.redoHistory.push(retry)
          p.redoUsed=retry
          try{
-           enqueue(p,[retry.i],'上版有加词或漏句。只说本段指定台词，每句一次，不朗读音色样本、摆放说明和前后段。保持自然语速，禁止赶读。')
+           enqueue(p,[retry.i],retry.correction||'上版有加词或漏句。只说本段指定台词，每句一次，不朗读音色样本、摆放说明和前后段。保持自然语速，禁止赶读。')
            flow.record(p,'口播纠偏','开始',{segment:retry.i+1,redoCount:p.redoHistory.length})
          }catch(e){
            flow.record(p,'口播纠偏','异常',{segment:retry.i+1},e)
