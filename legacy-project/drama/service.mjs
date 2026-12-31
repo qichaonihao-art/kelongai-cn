@@ -1,3 +1,4 @@
+import {localSlots,recognizeProduct,together} from './performance.mjs'
 import { createMediaProcessExecutor } from '../media-process-queue.mjs';
 import {lessons,retryChoice,remedies,safeEffects,severeVisualIssue} from './director.mjs'
 import {checkTransfer,verifyTransfer,copyKey,needsProductCheck,manualProductKey} from './product-check.mjs'
@@ -36,7 +37,7 @@ import {join} from 'node:path'
 import {pipeline} from 'node:stream/promises'
 import {createWriteStream} from 'node:fs'
 import {Transform} from 'node:stream'
-import {check,validate,prepare} from './plan.mjs'
+import {check,validate,prepare,productRefs} from './plan.mjs'
 import {providers,probe} from './providers.mjs'
 const uid=()=>randomBytes(16).toString('hex')
 const sha=s=>createHash('sha256').update(s).digest('hex')
@@ -169,6 +170,48 @@ export function createDrama(c){
    r.cleanup={state:'new',refs:[id]}
    return true
  }
+ function reusableFrame(p,r){
+   if(p.roomMode==='frame'&&!r.manual&&!r.pendingImage&&!r.cleanup&&r.times?.length&&db.files[p.source]?.hash){
+     return db.projects.filter(x=>x!==p&&x.owner===p.owner&&x.phase==='已交付'&&x.roomMode==='frame'&&
+         x.ratio===p.ratio&&!!x.keepEffects===!!p.keepEffects&&db.files[x.source]?.hash===db.files[p.source].hash)
+         .flatMap(x=>x.rooms||[]).find(a=>a.name===r.name&&a.image&&a.audited===a.image&&!a.warning&&!a.skip&&!a.manual&&
+           Number.isFinite(a.frameAt)&&r.times.some(t=>Math.abs(t-a.frameAt)<.5)&&db.files[a.image]?.owner===p.owner&&existsSync(path(a.image)))
+   }
+ }
+ const candidates=new WeakMap()
+ function discardFrames(pool){
+   for(const {id} of pool)if(!db.files[id])rmSync(path(id),{force:true})
+ }
+ async function prepareFrames(p,r,times){
+   const pool=[]
+   let ranked,rankNote
+   try{
+     for(const time of times){
+       const [id]=await (ops.frames||frames)(p.source,[time],path).catch(()=>[])
+       if(id)pool.push({id,time})
+     }
+     if(pool.length&&ops.rankRoomFrames){
+       try{ranked=await ops.rankRoomFrames(pool.map(x=>x.id),r,p.keepEffects)}
+       catch{rankNote='批量比较不可用，改为逐帧检查'}
+     }
+     return {key:JSON.stringify(times),pool,ranked,rankNote}
+   }catch(e){discardFrames(pool);throw e}
+ }
+ async function warmRoom(p){
+   if(p.roomMode!=='frame')return
+   const r=p.rooms.find(r=>!r.skip&&!r.manual&&!r.cleanup&&!r.pendingImage&&!r.image&&
+     p.plan.groups.some(g=>g.room===r.id)&&!reusableFrame(p,r))
+   if(!r)return
+   const times=sceneCandidates(p,r)
+   if(!times.length)return
+   const start=Date.now()
+   try{
+     reserve()
+     const prepared=await prepareFrames(p,{...r,times:r.times?.length?r.times:times},times)
+     candidates.set(r,prepared)
+     flow.record(p,'场景候选处理','完成',{ms:Date.now()-start,candidates:prepared.pool.length})
+   }catch(e){flow.record(p,'场景候选处理','提醒',{},e)}
+ }
  async function selectFrame(p,r){
    const times=sceneCandidates(p,r)
    if(!times.length)throw Error('缺少该场景的原片时间，请点「从原片取图」指定秒数')
@@ -176,20 +219,14 @@ export function createDrama(c){
      r.times=times;r.estimatedTimes=true
      if(p.phase==='分析中'&&!p.autoTransfer){p.auto=false;p.roomReview=true}
    }
-   const pool=[]
+   const pending=candidates.get(r)
+   const prepared=pending&&pending.key===JSON.stringify(times)?pending:await prepareFrames(p,r,times)
+   const {pool,ranked,rankNote}=prepared
    try{
-     for(const time of times){
-       const [id]=await (ops.frames||frames)(p.source,[time],path).catch(()=>[])
-       if(id)pool.push({id,time})
-     }
      r.sampleCount=pool.length
      if(!pool.length)throw Error('原片取图失败，请换图或仅用描述')
-     delete r.rankNote
-     let ranked
-     if(ops.rankRoomFrames){
-       try{ranked=await ops.rankRoomFrames(pool.map(x=>x.id),r,p.keepEffects)}
-       catch{r.rankNote='批量比较不可用，改为逐帧检查'}
-     }
+     if(rankNote)r.rankNote=rankNote
+     else delete r.rankNote
      const order=ranked??pool.slice(0,3).map((_,i)=>({index:i+1,clean:true}))
      if(!order.length)throw Error('未找到匹配地点的清晰全景')
      const blocked=[]
@@ -279,15 +316,10 @@ export function createDrama(c){
        continue
      }
      if(p.roomMode==='manual'){r.skip=true;r.message='按分镜描述，可上传替换';continue}
-     if(p.roomMode==='frame'&&!r.manual&&!r.pendingImage&&!r.cleanup&&r.times?.length&&db.files[p.source]?.hash){
-       const reusable=db.projects.filter(x=>x!==p&&x.owner===p.owner&&x.phase==='已交付'&&x.roomMode==='frame'&&
-         x.ratio===p.ratio&&!!x.keepEffects===!!p.keepEffects&&db.files[x.source]?.hash===db.files[p.source].hash)
-         .flatMap(x=>x.rooms||[]).find(a=>a.name===r.name&&a.image&&a.audited===a.image&&!a.warning&&!a.skip&&!a.manual&&
-           Number.isFinite(a.frameAt)&&r.times.some(t=>Math.abs(t-a.frameAt)<.5)&&db.files[a.image]?.owner===p.owner&&existsSync(path(a.image)))
-       if(reusable){
+     const reusable=reusableFrame(p,r)
+     if(reusable){
          Object.assign(r,{image:reusable.image,audited:reusable.image,frameAt:reusable.frameAt,generated:!!reusable.generated,reused:true,message:'已复用同一原片的已检查场景'})
          continue
-       }
      }
      if(p.roomMode==='auto'&&!r.job){
        const match=db.projects.find(x=>x!==p&&x.owner===p.owner&&x.source===p.source&&x.ratio===p.ratio&&x.roomMode==='auto'&&
@@ -502,55 +534,79 @@ export function createDrama(c){
    delete p.portraitIssue
    p.plan.warnings=p.plan.warnings.filter(x=>x!==issue&&!x.startsWith('没有固定演员')&&!x.startsWith('未找到足够清晰的原片人物照')&&!names.some(n=>x===n+'尚未绑定演员照片'))
  }
+ async function productAnalysis(p){
+   if(p.draft||p.productView||!ops.productView)return
+   const start=Date.now()
+   if(!p.source)stage(p,'识别商品')
+   const inputs=productRefs(p).map(([label,id])=>{
+     const file=db.files[id]
+     return [label,file?.owner===p.owner&&file.hash]
+   })
+   const key=ops.productVersion&&inputs.every(([,hash])=>hash)&&sha(JSON.stringify([p.owner,ops.productVersion,inputs]))
+   try{
+     const {value,hit}=await recognizeProduct(db,key,()=>ops.productView(p))
+     p.productView=value
+     if(hit&&!p.source)stage(p,'复用商品识别')
+     flow.record(p,hit?'商品缓存命中':'商品视觉处理','完成',{ms:Date.now()-start})
+   }catch(e){flow.record(p,'商品视觉处理','异常',{ms:Date.now()-start},e);throw e}
+ }
  function launch(p){
    p.timing??={steps:[],partial:true}
    stages.set(p.id,'等待分析')
    p.phase='分析中'
    queue(p,async()=>{
-     if(p.source){
-       const k=sha(p.owner+(db.files[p.source].hash||p.source)+(p.roomMode?'rooms-v1':'')+(p.extract?'voice-v2':'v2'))
-       stage(p,db.cache[k]?'复用原片分析':'解析原片、识别台词与镜头')
-       if(!db.cache[k]){
-         // Same device, source hash, extraction consent and analysis mode as the full cache.
-         const key='audio:'+k
-         const prior=db.cache[key]
-         const intact=prior&&[prior.music,...(prior.samples||[]).map(x=>x.voice)].filter(Boolean)
-           .every(id=>db.files[id]?.owner===p.owner&&existsSync(path(id)))
-         const a=await ops.analyze(p.source,p.extract,(label,e)=>{
-           if(e)flow.record(p,'原片视觉分析','提醒',{attempt:1},e)
-           stage(p,label)
-         },intact?prior:undefined,part=>{
-           for(const s of part.samples||[])db.files[s.voice]={owner:p.owner,sample:true}
-           if(part.music)db.files[part.music]={owner:p.owner}
-           db.cache[key]=part;save()
-         })
-         delete db.cache[key]
-         for(const sample of a.samples||[])db.files[sample.voice]={owner:p.owner,sample:true}
-         if(a.music)db.files[a.music]={owner:p.owner}
-         db.cache[k]={...a,cachedAt:Date.now()};save()
+     await together(async()=>{
+       if(p.source){
+         const k=sha(p.owner+(db.files[p.source].hash||p.source)+(p.roomMode?'rooms-v1':'')+(p.extract?'voice-v2':'v2'))
+         stage(p,db.cache[k]?'复用原片分析':'解析原片、识别台词与镜头')
+         if(!db.cache[k]){
+           // Same device, source hash, extraction consent and analysis mode as the full cache.
+           const key='audio:'+k
+           const prior=db.cache[key]
+           const intact=prior&&[prior.music,...(prior.samples||[]).map(x=>x.voice)].filter(Boolean)
+             .every(id=>db.files[id]?.owner===p.owner&&existsSync(path(id)))
+           const a=await ops.analyze(p.source,p.extract,(label,e)=>{
+             if(e)flow.record(p,'原片视觉分析','提醒',{attempt:1},e)
+             stage(p,label)
+           },intact?prior:undefined,part=>{
+             for(const s of part.samples||[])db.files[s.voice]={owner:p.owner,sample:true}
+             if(part.music)db.files[part.music]={owner:p.owner}
+             db.cache[key]=part;save()
+           },ms=>flow.record(p,'分析预览编码','完成',{ms}))
+           delete db.cache[key]
+           for(const sample of a.samples||[])db.files[sample.voice]={owner:p.owner,sample:true}
+           if(a.music)db.files[a.music]={owner:p.owner}
+           db.cache[k]={...a,cachedAt:Date.now()};save()
+         }
+         if(p.bgm==='source'&&db.cache[k].music&&!db.cache[k].musicProfile&&ops.estimateMusic){
+           const profile=await ops.estimateMusic(p.source,db.cache[k].music)
+           if(profile)db.cache[k].musicProfile=profile
+         }
+         Object.assign(p,db.cache[k])
+         const samples=lessons(db.projects,p)
+         if(samples.lines.length||samples.actions.length)p.lessons=samples
+         if(p.provider==='h3'&&p.samples)p.samples=p.samples.filter(s=>s.length>=2)
        }
-       if(p.bgm==='source'&&db.cache[k].music&&!db.cache[k].musicProfile&&ops.estimateMusic){
-         const profile=await ops.estimateMusic(p.source,db.cache[k].music)
-         if(profile)db.cache[k].musicProfile=profile
-       }
-       Object.assign(p,db.cache[k])
-       if(p.keepEffects){
-         stage(p,'辨认原片无字装饰')
-         const prior=db.projects.find(x=>x!==p&&x.owner===p.owner&&x.keepEffects&&Array.isArray(x.effects)&&db.files[x.source]?.hash&&db.files[x.source].hash===db.files[p.source].hash)
-         try{
-           p.effects=safeEffects({effects:prior?.effects??await ops.effects(p)},p.duration)
-           delete p.effectError
-         }catch{delete p.effects;p.effectError='未能识别原片装饰，本次按干净画面制作'}
-       }
-       const samples=lessons(db.projects,p)
-       if(samples.lines.length||samples.actions.length)p.lessons=samples
-       if(p.provider==='h3'&&p.samples)p.samples=p.samples.filter(s=>s.length>=2)
-     }
-     if((p.smartTransfer||p.sourceCast)&&(!p.guide||p.guide.failed)){
-       stage(p,'定位商品切入点，保留原话')
-       try{p.guide=await ops.guide(p)}
-       catch{p.guide={zones:[],people:[],uncertain:[],failed:true}}
-     }
+       if(p.source&&p.keepEffects)stage(p,'辨认原片无字装饰')
+       else if((p.smartTransfer||p.sourceCast)&&(!p.guide||p.guide.failed))stage(p,'定位商品切入点，保留原话')
+       await together(async()=>{
+         if(p.source&&p.keepEffects){
+           const start=Date.now()
+           const prior=db.projects.find(x=>x!==p&&x.owner===p.owner&&x.keepEffects&&Array.isArray(x.effects)&&db.files[x.source]?.hash&&db.files[x.source].hash===db.files[p.source].hash)
+           try{
+             p.effects=safeEffects({effects:prior?.effects??await ops.effects(p)},p.duration)
+             flow.record(p,'装饰处理','完成',{ms:Date.now()-start})
+             delete p.effectError
+           }catch{delete p.effects;p.effectError='未能识别原片装饰，本次按干净画面制作'}
+         }
+       },async()=>{
+         if((p.smartTransfer||p.sourceCast)&&(!p.guide||p.guide.failed)){
+           const start=Date.now()
+           try{p.guide=await ops.guide(p);flow.record(p,'切入点处理','完成',{ms:Date.now()-start})}
+           catch{p.guide={zones:[],people:[],uncertain:[],failed:true}}
+         }
+       })
+     },()=>productAnalysis(p))
      // Accept old saved drafts only if valid. A failed retry must not reuse a rejected draft.
      function acceptDraft(draft){
        try{
@@ -593,7 +649,7 @@ export function createDrama(c){
      if(p.draft){try{acceptDraft(p.draft)}catch{/* This retry replaces the invalid legacy draft. */}}
      if(!p.draft){
        let next
-       stage(p,p.productView?'复用商品识别':'识别商品')
+       if(!ops.productView||!p.productView)stage(p,p.productView?'复用商品识别':'识别商品')
        try{next=await ops.plan(p,()=>stage(p,'编排分镜'))}catch(e){
          if(e instanceof SyntaxError)p.planError='输出不是有效 JSON，请检查格式与结尾是否完整'
          throw e
@@ -602,43 +658,51 @@ export function createDrama(c){
        acceptDraft(next)
      }
      const draft=p.draft
-     if(p.sourceCast){
-       const before=p.actors.length
-       await fillPortraits(p,false)
-       if(p.actors.length!==before)p.plan=validate(p,draft)
-       if(p.portraitIssue)p.plan.warnings.push(p.portraitIssue)
-     }
-     if(p.art){
-       stage(p,'补齐演员与场景')
-       if(!p.actors.length){
-         const names=[...new Set(p.plan.groups.flatMap(g=>g.shots.filter(s=>s.text&&s.speaker!=='旁白').map(s=>s.speaker)))]
-         check(names.length<=3,'自动演员最多三位')
-         const people=[]
-         for(const [i,name] of names.entries()){
-           const imageId=await image(p,'person'+i,'只画一个虚构演员：'+name+'。正面半身真实生活照，完整发型与衣着，纯色背景，无字，无商品，无其他人。剧本设定：'+p.cast)
-           people.push({name,image:imageId,length:0})
+     const rooms=p.rooms||[]
+     try{
+       if(p.sourceCast){
+         const before=p.actors.length
+         await together(()=>fillPortraits(p,false),()=>warmRoom(p))
+         if(p.actors.length!==before)p.plan=validate(p,draft)
+         if(p.portraitIssue)p.plan.warnings.push(p.portraitIssue)
+       }
+       if(p.art){
+         stage(p,'补齐演员与场景')
+         if(!p.actors.length){
+           const names=[...new Set(p.plan.groups.flatMap(g=>g.shots.filter(s=>s.text&&s.speaker!=='旁白').map(s=>s.speaker)))]
+           check(names.length<=3,'自动演员最多三位')
+           const people=[]
+           for(const [i,name] of names.entries()){
+             const imageId=await image(p,'person'+i,'只画一个虚构演员：'+name+'。正面半身真实生活照，完整发型与衣着，纯色背景，无字，无商品，无其他人。剧本设定：'+p.cast)
+             people.push({name,image:imageId,length:0})
+           }
+           p.actors=people
          }
-         p.actors=people
+         if(!p.roomMode&&!p.scene)p.scene=await image(p,'scene','按以下设定生成主要场景单张实拍空镜，禁止人物、文字、商品、分屏。'+p.cast)
+         p.plan=validate(p,draft)
        }
-       if(!p.roomMode&&!p.scene)p.scene=await image(p,'scene','按以下设定生成主要场景单张实拍空镜，禁止人物、文字、商品、分屏。'+p.cast)
-       p.plan=validate(p,draft)
-     }
-     if(needsProductCheck(p)){
-       try{await repairProduct(p)}
-       catch(e){
-         flow.record(p,'商品复核','异常',{},e)
-         p.productCheck={failed:true,reason:e.message?.includes('商品文案未通过核对')?msg(e):''};p.auto=false
-         p.plan.warnings.push('商品转移未完成，已暂停生成。请重新转移商品文案或修改台词后核对。')
+       if(needsProductCheck(p)){
+         try{await repairProduct(p)}
+         catch(e){
+           flow.record(p,'商品复核','异常',{},e)
+           p.productCheck={failed:true,reason:e.message?.includes('商品文案未通过核对')?msg(e):''};p.auto=false
+           p.plan.warnings.push('商品转移未完成，已暂停生成。请重新转移商品文案或修改台词后核对。')
+         }
+       }
+       if(p.smartTransfer&&p.guide&&!p.productCheck?.key){
+         const g=p.guide
+         if(g.failed||!g.zones.length)p.plan.warnings.push('未可靠定位商品切入点，已保留原话，请核对转场和商品介绍')
+         else if(g.missing.length||g.uncertain.length)p.plan.warnings.push('请核对标记的衔接句和商品介绍')
+         if(!p.learningInfo?.exact&&g.zones.some(z=>z.type==='product'))p.plan.warnings.push('未匹配到同款学习文案，请核对商品寓意')
+       }
+       if(p.smartTransfer&&p.productCheck?.key&&!p.learningInfo?.exact&&p.guide?.zones?.some(z=>z.type==='product'))p.plan.warnings.push('未匹配到同款学习文案，请核对商品寓意')
+       if(p.roomMode)await buildRooms(p)
+     }finally{
+       for(const r of rooms){
+         const pending=candidates.get(r)
+         if(pending){candidates.delete(r);discardFrames(pending.pool)}
        }
      }
-     if(p.smartTransfer&&p.guide&&!p.productCheck?.key){
-       const g=p.guide
-       if(g.failed||!g.zones.length)p.plan.warnings.push('未可靠定位商品切入点，已保留原话，请核对转场和商品介绍')
-       else if(g.missing.length||g.uncertain.length)p.plan.warnings.push('请核对标记的衔接句和商品介绍')
-       if(!p.learningInfo?.exact&&g.zones.some(z=>z.type==='product'))p.plan.warnings.push('未匹配到同款学习文案，请核对商品寓意')
-     }
-     if(p.smartTransfer&&p.productCheck?.key&&!p.learningInfo?.exact&&p.guide?.zones?.some(z=>z.type==='product'))p.plan.warnings.push('未匹配到同款学习文案，请核对商品寓意')
-     if(p.roomMode)await buildRooms(p)
      if(p.extract){
        stage(p,'匹配角色音色')
        p.samples??=[]
@@ -807,28 +871,39 @@ export function createDrama(c){
  }
  async function inspect(p,g,clip,v){
    delete v.dialogue
-   if(p.visualCheck&&!v.visualDone){
-     await checkPicture(p,g,v)
-     if(p.copyRun&&!v.visualDone&&!/HTTP · 4(?!29)|无法转换|超时/.test(v.visualIssue)){
-       if(!c.mock)await new Promise(resolve=>setTimeout(resolve,1500))
-       await checkPicture(p,g,v)
-     }
+   const hasSpeech=g.shots.some(s=>s.text)
+   const route=hasSpeech&&v.dubRequired&&!v.dubbed&&p.quality&&!v.dubAttempt?voiceRoute(p,g):null
+   const recognize=async()=>{
+     const start=Date.now()
+     const rows=await ops.captions(v.id)
+     flow.record(p,'识别用时','完成',{ms:Date.now()-start,segment:p.clips.indexOf(clip)+1})
+     return rows
    }
+   const [,first]=await together(async()=>{
+     const start=Date.now()
+     if(p.visualCheck&&!v.visualDone){
+       await checkPicture(p,g,v)
+       if(p.copyRun&&!v.visualDone&&!/HTTP · 4(?!29)|无法转换|超时/.test(v.visualIssue)){
+         if(!c.mock)await new Promise(resolve=>setTimeout(resolve,1500))
+         await checkPicture(p,g,v)
+       }
+       flow.record(p,'抽检用时',v.visualDone?'完成':'提醒',{ms:Date.now()-start,segment:p.clips.indexOf(clip)+1})
+     }
+   },async()=>hasSpeech&&!route?.pure?Promise.allSettled([recognize()]):null)
    const picture=v.visualIssue?'画面抽检 · '+v.visualIssue:''
-   if(g.shots.every(s=>!s.text)){v.rows=[];v.warning=picture;return}
-   const route=v.dubRequired&&!v.dubbed&&p.quality&&!v.dubAttempt?voiceRoute(p,g):null
+   if(!hasSpeech){v.rows=[];v.warning=picture;return}
    if(route?.pure){
      v.rows=[]
      await dubNarrator(p,g,clip,v,route)
      return
    }
    // Retry recognition on the downloaded clip, never resubmit the video.
-   const recognize=async()=>await ops.captions(v.id)
    let rows
    for(let attempt=0;attempt<2;attempt++){
      if(attempt&&!c.mock)await new Promise(resolve=>setTimeout(resolve,1800))
      try{
-       rows=await recognize()
+       if(!attempt&&first[0].status==='rejected')throw first[0].reason
+       rows=attempt?await recognize():first[0].value
        if(Array.isArray(rows)&&rows.some(r=>r?.text?.trim()))break
        flow.record(p,'语音识别','提醒',{reason:'识别结果为空',segment:p.clips.indexOf(clip)+1,attempt:attempt+1})
        rows=null
@@ -986,8 +1061,9 @@ export function createDrama(c){
    await pipeline(r.body,limited(220e6),createWriteStream(file,{flags:'wx'}))
  }
  const busy=new Set()
- // LA orders run remotely. Polling, downloads and local processing retain two workers.
+ // Only status GETs may bypass the two local processing slots.
  const laSubmitting=new Set()
+ const slots=localSlots(busy,laSubmitting)
  const laLimit=Math.max(1,Math.min(10,Math.floor(Number(c.laLimit||process.env.DRAMA_CONCURRENCY)||10)))
  let activeLimit=laLimit,resumeAt=0,raiseAt=0
  function rateLimited(){
@@ -1029,6 +1105,11 @@ export function createDrama(c){
    const initial=clip.status,started=Date.now(),visualOnly=g.at!=null||clip.ref?.dubMode==='pure'
    let operation=initial
    const note=(label,result,metrics={},err)=>flow.record(p,label,result,{...metrics,segment:i+1},err)
+   async function acquireLocal(){
+     const start=Date.now()
+     await slots.acquire(clip)
+     note('本地处理排队','完成',{ms:Date.now()-start})
+   }
    async function download(label,file,url,task,provider){
      operation=label
      const start=Date.now()
@@ -1066,6 +1147,7 @@ export function createDrama(c){
        const result=await hd.pollEnhance(job.task)
        if(result.failed){clip.status='增强失败';clip.issue=msg(Error(result.message));return}
        if(!result.url){clip.retries=0;return}
+       await acquireLocal()
        reserve()
        const cloud=path(uid()+'.mp4')
        id=uid()+'.mp4';partial=path(id)
@@ -1080,6 +1162,7 @@ export function createDrama(c){
        clip.issue=''
        if(['failed','error','cancelled','canceled','expired'].includes(result.status)){clip.status='失败';if(isYoukou(p))clip.issue=(p.provider==='h3'?'H3':p.provider==='sdxx'?'SD 2.6 Flash XX':'LA')+' 原任务'+clip.task+' 未完成，请核实费用后再重做'+(result.issue?' · '+result.issue:'');return}
        if(!result.url){check(['queued','pending','running','in_queue','processing','submitted','waiting'].includes(result.status),'未获得有效结果，暂停查询');clip.retries=0;clip.retryAt=0;return}
+       await acquireLocal()
        const vModel=({sdxx:'youkou-sd26-flash-xx',h3:'youkou-minimax-h3',la:'la-wan3.0-video',relay:'apimart-wan3.0-video',wan:'wan3.0-video',seed:'doubao-seedance-2-5-260628'})[p.provider]||p.provider
        meter.usage({eventKey:'drama:video:'+p.provider+':'+clip.task,category:'video',subType:'drama',provider:p.provider,model:vModel,status:'succeeded',durationSeconds:g.seconds,resolution:p.res,unit:'second'})
        reserve();id=uid()+'.mp4';partial=path(id)
@@ -1169,7 +1252,7 @@ export function createDrama(c){
      }
      const retryQuery=isYoukou(p)&&clip.status==='查询暂停'&&clip.retryAt
      if(!retryQuery&&(stoppedHD(clip)||['结果未知','查询暂停','失败','待核对'].includes(clip.status)))hold(p)
-     busy.delete(clip);laSubmitting.delete(clip);save()
+     slots.release(clip);save()
      if(!c.mock&&isYoukou(p)&&clip.status==='待增强')fillLA()
    }
  }
@@ -1217,7 +1300,7 @@ export function createDrama(c){
    // Keep two local active workers. Uncertain remote orders hold only their own provider's quota.
    const used=new Map()
    let free=2,hdFree=2,updated=false
-   const workersFull=()=>busy.size-laSubmitting.size>=2
+   const workersFull=slots.full
    for(const {x,p} of all){
      if(!isYoukou(p)&&(busy.has(x)||runningHD(x)||['提交中','生成中','核对中'].includes(x.status)))free--
      if(x.status==='提交增强中'||x.status==='增强中'||(x.status==='待增强'&&busy.has(x)))hdFree--
@@ -1231,8 +1314,9 @@ export function createDrama(c){
    const queries=all.filter(({x})=>x.status==='生成中'||(runningHD(x)&&(!x.retryAt||Date.now()>=x.retryAt))||(x.status==='查询暂停'&&x.task&&x.retryAt&&Date.now()>=x.retryAt))
    queries.sort((a,b)=>(polled.get(a.x)||0)-(polled.get(b.x)||0))
    for(const {x,p,i} of queries){
-     if(workersFull())break
      if(busy.has(x)||pending.has(p.id))continue
+     const query=x.status==='增强中'&&x.enhance?.task||!x.enhance&&['生成中','查询暂停'].includes(x.status)&&x.task
+     if(query ? !slots.canPoll() : workersFull())continue
      if(x.status==='待增强'){
        if(hdFree<=0)continue
        hdFree--
@@ -1240,6 +1324,7 @@ export function createDrama(c){
      if(x.status==='查询暂停'&&x.task&&x.retryAt&&Date.now()>=x.retryAt){
        x.status='生成中';x.retryAt=0;if(!isYoukou(p))free--
      }
+     if(query)slots.begin(x)
      polled.set(x,++order)
      if(x.status==='生成中'||runningHD(x))void processOne(p,i).catch(e=>console.warn('剧情查询失败',msg(e)))
    }
@@ -1572,6 +1657,10 @@ export function createDrama(c){
       if(op==='finish'){
         leases.delete(p.id)
         p.timing??={steps:[],partial:true}
+        for(const [field,label] of Object.entries({download:'轻剪下载',music:'轻剪配乐',encode:'轻剪编码',verify:'轻剪校验'})){
+          const ms=b.timings?.[field]
+          if(Number.isSafeInteger(ms)&&ms>=0&&ms<=3600000)flow.record(p,label,'完成',{ms})
+        }
         flow.record(p,'轻剪合成',b.error?'异常':'完成',{},b.error)
         d.state=p.phase=b.error?'合成失败':'已交付'
         if(!b.error)d.finishedAt=Date.now()
@@ -1712,6 +1801,7 @@ export function createDrama(c){
         p.bindings=scope.bindings;delete p.speakerReview;p.auto=false
       }
       if(b.photos){
+        if(JSON.stringify(productRefs(p))!==JSON.stringify(productRefs(staged)))delete p.productView
         p.views=staged.views;p.actors=staged.actors;p.auto=false
         if(p.sourceCast&&speaking(draft).every(n=>n==='旁白'||p.actors.some(a=>a.name===n&&a.image))){
           setPortraitFallback(p,[])

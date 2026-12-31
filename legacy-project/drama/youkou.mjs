@@ -215,9 +215,18 @@ export function createLA(file,key,request=fetch,{h3=false,sdxx=false,gate={next:
      const prompt=ref.prompt.replace(/^(图\d+：|音频\d+仅参考)/gm,'@$1')
      const fields=await ready({res:p.res,ratio:p.ratio,seconds:g.seconds,images:ref.images.length,audios:ref.audio.length,prompt})
      check(prompt.trim()&&[...prompt].length<=(sdxx?15000:20000)&&Buffer.byteLength(prompt)<=(sdxx?60000:80000),'请检查 LA 提示词长度')
-     const input_images=[],input_audios=[]
-     for(const id of ref.images)input_images.push(await reference(p,id,onRetry))
-     for(const id of ref.audio)input_audios.push(await reference(p,id,onRetry))
+     // The shared gate limits file reads and uploads across all projects.
+     const ids=[...ref.images,...ref.audio],uploaded=[]
+     let next=0,failure
+     async function consume(){
+       while(!failure&&next<ids.length){
+         const i=next++
+         try{uploaded[i]=await reference(p,ids[i],onRetry)}catch(e){failure??=e}
+       }
+     }
+     await Promise.all([consume(),consume(),consume()])
+     if(failure)throw failure
+     const input_images=uploaded.slice(0,ref.images.length),input_audios=uploaded.slice(ref.images.length)
      const payload={model,prompt,resolution:h3?p.res:'480P',aspect_ratio:p.ratio,duration_seconds:g.seconds}
      if(input_images.length)payload.input_images=input_images
      if(input_audios.length)payload.input_audios=input_audios

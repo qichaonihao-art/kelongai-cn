@@ -341,3 +341,26 @@ test('三个渠道共用三个上传槽，失败后释放，不产生视频订�
  assert.equal(peak,3)
  assert.equal(gate.uploads,0)
 })
+
+test('同一段参考图并发、乱序完成仍按输入顺序提交一次',async t=>{
+ const dir=mkdtempSync(join(tmpdir(),'la-order-'))
+ t.after(()=>rmSync(dir,{recursive:true,force:true}))
+ const images=['a.jpg','b.jpg','c.jpg','d.jpg']
+ images.forEach((name,i)=>writeFileSync(join(dir,name),Buffer.from([255,216,255,i,217])))
+ let active=0,peak=0,orders=0
+ const api=createLA(id=>join(dir,id),'test',async(url,o)=>{
+   if(url===base+'/catalog')return catalog()
+   if(url===base+'/media/uploads'){
+     peak=Math.max(peak,++active)
+     const i=Buffer.from(await o.body.get('file').arrayBuffer())[3]
+     await new Promise(done=>setTimeout(done,i?5:35))
+     active--
+     return Response.json({media_id:'id'+i,status:'ready'},{status:201})
+   }
+   orders++
+   assert.deepEqual(JSON.parse(o.body).input_images,images.map((_,i)=>({media_id:'id'+i})))
+   return Response.json({id:1,status_url:'/v1/tasks/1'},{status:202})
+ })
+ await api.submit(p,g,{...ref,images},'attempt01')
+ assert.deepEqual([peak,orders],[3,1])
+})

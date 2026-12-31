@@ -1126,3 +1126,35 @@ test('纯旁白无需模型人声，混合段保留现场对白，历史重配�
  assert.equal(posts,1);assert.equal(repairs,2)
  assert.ok((await a.call('redub',{...updated,confirmed:true})).error)
 })
+
+test('同设备同角度商品缓存跨任务及重启，换图、换角度、换设备重新识别',async t=>{
+ let calls=0
+ const mock={productVersion:'v1',productView:async()=>String(++calls)}
+ const a=setup(t,mock)
+ await a.create()
+ a.restart()
+ await a.create()
+ assert.equal(calls,1)
+ await a.create('b')
+ assert.equal(calls,2)
+ const {id}=await a.call('upload?ext=jpg',Buffer.from([255,216,255,1,217]))
+ await a.create('a','relay',{views:{side:id}})
+ assert.equal(calls,3)
+ await a.create('a','relay',{views:{back:id}})
+ assert.equal(calls,4)
+})
+
+test('原片与商品、装饰与切入点同时开始，分镜读取完整结果',async t=>{
+ const seen=[]
+ const a=setup(t,{
+   analyze:async()=>{seen.push('原片');await flush();seen.push('原片结束');return {duration:16,rows:['甲','乙','丙','丁'].map((text,i)=>({text,start:i*4,end:i*4+3}))}},
+   productView:async()=>{seen.push('商品');return '正面金边'},
+   effects:async()=>{seen.push('装饰');await flush();seen.push('装饰结束');return []},
+   guide:async()=>{seen.push('切入');return {zones:[],people:[],missing:[],uncertain:[]}},
+   plan:p=>{seen.push(p.productView);return draft()}
+ })
+ const source=(await a.call('upload?ext=mp4',Buffer.from('1234ftyp0000'))).id
+ await a.create('a','relay',{source,kind:'video',quality:true,smartTransfer:true,keepEffects:true,auto:false})
+ for(let n=0;n<10&&!seen.includes('正面金边');n++)await flush()
+ assert.deepEqual(seen,['原片','商品','原片结束','装饰','切入','装饰结束','正面金边'])
+})
