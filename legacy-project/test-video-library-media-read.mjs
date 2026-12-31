@@ -62,5 +62,5 @@ try {
   // Let background filesystem checks finish before removing their inputs.
   await new Promise(resolve => setImmediate(resolve));
   db.close();
-  await rm(root, { recursive: true, force: true });
+  await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 }

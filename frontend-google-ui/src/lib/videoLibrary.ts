@@ -217,28 +217,86 @@ export async function getVideoLibrary(filters?: { folder?: string; query?: strin
   };
 }
 
-export async function uploadVideoLibraryVideo(file: File, folderName: string) {
-  const params = new URLSearchParams({
-    folderName,
-    fileName: file.name,
+type UploadCallback = (loaded: number, stage: string) => void;
+let directUnavailableUntil = 0;
+
+function sendVideo(url: string, body: File | FormData | null, headers: Record<string, string>, track: (ratio: number) => void) {
+  return new Promise<{ status: number; data: any }>((resolve) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', url);
+    xhr.timeout = body ? 30 * 60_000 : 210_000;
+    for (const [key, value] of Object.entries(headers)) xhr.setRequestHeader(key, value);
+    let idle: ReturnType<typeof setTimeout>;
+    function watchUpload() {
+      clearTimeout(idle);
+      idle = setTimeout(() => xhr.abort(), 90_000);
+    }
+    if (body) watchUpload();
+    xhr.upload.onprogress = e => {
+      watchUpload();
+      if (e.lengthComputable && e.total) track(e.loaded / e.total);
+    };
+    xhr.upload.onload = () => clearTimeout(idle);
+    xhr.onloadend = () => {
+      clearTimeout(idle);
+      let data;
+      try { data = JSON.parse(xhr.responseText); } catch { /* OSS returns an empty body */ }
+      resolve({ status: xhr.status, data });
+    };
+    xhr.send(body);
   });
-  const response = await fetch(`/api/video-library/videos?${params.toString()}`, {
-    method: 'POST',
-    credentials: 'include',
-    headers: {
-      'Content-Type': file.type || 'application/octet-stream',
-    },
-    body: file,
-  });
-  const json = await readJson(response);
-  if (!response.ok) throw new Error(errorMessage(json, '上传视频失败'));
-  invalidateVideoLibraryCache();
-  return {
-    item: json?.item as VideoLibraryItem,
-    duplicate: Boolean(json?.duplicate),
-    message: typeof json?.message === 'string' ? json.message : '',
-  };
 }
+
+export async function uploadVideoLibraryVideo(file: File, folderName: string, update: UploadCallback = () => {}) {
+  const headers = { 'X-Library-Background': '1' };
+  const type = file.type || 'application/octet-stream';
+  const params = new URLSearchParams({ folderName, fileName: file.name });
+  let ticket = '';
+  if (file.size >= 4 * 1024 ** 2 && file.size <= 1024 ** 3 && Date.now() >= directUnavailableUntil) {
+    update(0, '准备直传');
+    const query = new URLSearchParams({ fileName: file.name, type, size: String(file.size) });
+    const info = await fetch('/api/video-library/upload-ticket?' + query, {
+      method: 'POST', headers, signal: AbortSignal.timeout(5000),
+    }).then(readJson).catch(() => null);
+    if (info?.ticket) {
+      const form = new FormData();
+      for (const [k, v] of Object.entries(info.ticket.fields)) form.append(k, String(v));
+      form.append('file', file, 'video');
+      let sent = false;
+      const result = await sendVideo(info.ticket.url, form, {}, ratio => {
+        sent = ratio === 1;
+        update(file.size * ratio, 'OSS 直传');
+      });
+      // A CORS failure can conceal a successful POST. Verify before retransmission.
+      if ((result.status >= 200 && result.status < 300) || (!result.status && sent)) ticket = info.ticket.id;
+    }
+    if (!ticket) directUnavailableUntil = Date.now() + 300_000;
+  }
+  for (let attempt = 0; ; attempt++) {
+    const stage = attempt ? '第 ' + attempt + ' 次重试' : '上传中';
+    update(ticket ? file.size : 0, ticket ? '校验入库' : stage);
+    const result = await sendVideo('/api/video-library/videos?' + params, ticket ? null : file,
+      { ...headers, 'Content-Type': type, ...(ticket ? { 'X-Library-Ticket': ticket } : {}) },
+      ratio => update(file.size * ratio, ratio === 1 ? '校验入库' : stage));
+    const json = result.data;
+    if (result.status >= 200 && result.status < 300 && json?.item?.id) {
+      invalidateVideoLibraryCache();
+      return { item: json.item as VideoLibraryItem, duplicate: Boolean(json.duplicate) };
+    }
+    if (ticket && json?.retryViaServer) {
+      ticket = '';
+      directUnavailableUntil = Date.now() + 300_000;
+      attempt--;
+      continue;
+    }
+    if (attempt >= 2 || ![0, 408, 429, 500, 502, 503, 504].includes(result.status)) {
+      throw new Error(errorMessage(json, result.status ? '上传失败 HTTP ' + result.status : '网络中断，请重试'));
+    }
+    update(0, '等待重试');
+    await new Promise(resolve => setTimeout(resolve, (attempt + 1) * 1500 + Math.random() * 500));
+  }
+}
+
 
 export async function createVideoLibraryFolder(folderName: string) {
   const response = await fetch('/api/video-library/folders', {
