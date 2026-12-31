@@ -338,7 +338,10 @@ export async function getVideoLibraryFolders() {
   const response = await fetch('/api/video-library/folders', { credentials: 'include' });
   const json = await readJson(response);
   if (!response.ok) throw new Error(errorMessage(json, '读取视频素材库文件夹失败'));
-  return Array.isArray(json?.folders) ? json.folders.map(String) : ['通用素材'];
+  if (!Array.isArray(json?.folders) || !json.folders.every((name: unknown) => typeof name === 'string' && name.trim())) {
+    throw new Error('文件夹列表返回异常，请重新读取。');
+  }
+  return json.folders as string[];
 }
 
 export async function getVideoLibrarySummary(signal?: AbortSignal) {

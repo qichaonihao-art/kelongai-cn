@@ -1,10 +1,11 @@
+import { autoSaveLabel, autoSaveVideo, pruneVideoReceipts, type AutoState } from '../lib/videoAutoSave';
 import { createVideoDraftStore } from '../lib/videoTaskDraft';
 import { imageIntentRules, intentGroups, toggleImageChoice, type ImageChoice } from '../lib/imageVideoIntent';
 import { noteUsageAction } from '../lib/usageTelemetry';
 import type { CreativeTaskDestination } from '../lib/taskCapsuleNavigation';
-import { observeVideoActivity, startReverseActivity } from '../lib/creativeTaskActivity';
+import { observeVideoActivity, readCreativeActivities, startReverseActivity } from '../lib/creativeTaskActivity';
 import { ORNAMENT_MARKER, ORNAMENT_STRUCTURE_VERSION, ornamentVideoReferenceGuide } from '../../../legacy-project/ornament-creative.mjs';
-import { extractProductHintFromFileName, resolvePaintingVideoLibraryFolder, type VideoLibraryFolderChoiceSource } from '@/src/lib/paintingVideoLibraryFolder';
+import { extractProductHintFromFileName, productImageHint, resolvePaintingVideoLibraryFolder, type VideoLibraryFolderChoiceSource, type VideoFolderTarget } from '@/src/lib/paintingVideoLibraryFolder';
 import PersonReplacementPanel from '@/src/components/PersonReplacementPanel';
 import Resolution720pConfirmModal from '@/src/components/Resolution720pConfirmModal';
 import UploadHistoryPreview from '@/src/components/UploadHistoryPreview';
@@ -184,6 +185,7 @@ interface SavedCreativeSession {
 }
 
 interface SeedanceHistoryItem {
+  autoSave?: AutoState;
   id: string;
   taskId: string;
   model: SeedanceModelId;
@@ -208,6 +210,7 @@ interface SeedanceHistoryItem {
   paintingImageHash?: string;
   paintingName?: string;
   paintingSubject?: string;
+  folderTarget?: VideoFolderTarget;
   paintingUploadHistoryId?: number;
 }
 
@@ -223,6 +226,7 @@ interface SeedanceLibrarySaveTarget {
   paintingImageHash?: string;
   paintingName?: string;
   paintingSubject?: string;
+  folderTarget?: VideoFolderTarget;
   paintingUploadHistoryId?: number;
 }
 
@@ -779,6 +783,7 @@ function parsePaintingBatchRequestedCount(value: string, max = 40): number | nul
 }
 
 interface ReverseSeedanceSyncSnapshot {
+  folderTarget?: VideoFolderTarget;
   ornamentSize?: { widthCm: number; heightCm: number };
   mode: Exclude<ReverseMode, 'painting'>;
   referenceImages: SelectedCreativeMedia[];
@@ -800,6 +805,7 @@ type PaintingTaskSource = {
   uploadHistoryId?: number;
 };
 interface VideoTaskDraft extends SeedanceManualPreference {
+  folderTarget?: VideoFolderTarget;
   prompt: string;
   dialogue: string[];
   audioMode: ClipAudioMode;
@@ -1228,6 +1234,7 @@ function createSeedanceHistoryItem(
     paintingImageHash?: string;
     paintingName?: string;
     paintingSubject?: string;
+    folderTarget?: VideoFolderTarget;
     paintingUploadHistoryId?: number;
   }
 ): SeedanceHistoryItem {
@@ -1238,6 +1245,7 @@ function createSeedanceHistoryItem(
     taskId: task.taskId,
     model: options.model,
     taskMode: options.taskMode || 'generate',
+    autoSave: options.taskMode === 'video-edit-painting' ? undefined : 'pending',
     prompt: options.prompt,
     status: task.status,
     videoUrl: task.videoUrl,
@@ -1256,6 +1264,7 @@ function createSeedanceHistoryItem(
     paintingImageHash: options.paintingImageHash,
     paintingName: options.paintingName,
     paintingSubject: options.paintingSubject,
+    folderTarget: options.folderTarget,
     paintingUploadHistoryId: options.paintingUploadHistoryId,
     isGood: false,
   };
@@ -1843,6 +1852,8 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
   const [seedanceClock, setSeedanceClock] = useState(Date.now());
   const [seedanceVideoModal, setSeedanceVideoModal] = useState(false);
   const [seedanceModalItem, setSeedanceModalItem] = useState<SeedanceHistoryItem | null>(null);
+  const folderRequest = useRef(0);
+  const folderContext = useRef<{prompt: string; target?: VideoFolderTarget; file?: File} | null>(null);
   const [seedanceLibrarySaveTarget, setSeedanceLibrarySaveTarget] = useState<SeedanceLibrarySaveTarget | null>(null);
   const [videoLibraryFolders, setVideoLibraryFolders] = useState<string[]>([]);
   const [selectedVideoLibraryFolder, setSelectedVideoLibraryFolder] = useState(loadLastVideoLibraryFolder);
@@ -2455,6 +2466,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
     const recovery = new AbortController();
     let cancelled = false;
     const timer = window.setTimeout(() => {
+      pruneVideoReceipts(SEEDANCE_HISTORY_MAX_AGE_MS);
       const history = loadSeedanceHistory();
       seedanceHistoryHydratedRef.current = true;
       if (!cancelled) setSeedanceHistory(history);
@@ -2521,6 +2533,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
     setSeedanceTask(seedanceHistoryItemToTask(activeItem));
     setSeedanceTaskMode(activeItem.taskMode || 'generate');
     setSeedanceModel(activeItem.model);
+    folderContext.current = { prompt: activeItem.prompt.trim(), target: activeItem.folderTarget };
     setSeedancePrompt(activeItem.prompt);
     clearSeedanceDialogueReview();
     setSeedanceRatio(activeItem.ratio);
@@ -3043,6 +3056,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
       saveAdditionalChangeHistory(additionalChange);
       pendingReverseSeedanceSyncRef.current = {
         mode: 'image',
+        folderTarget: { addedPainting: imageToVideoAddPainting },
         referenceImages: [selectedMedia, imageToVideoAddPainting ? imageToVideoPainting : null]
           .filter((media): media is SelectedCreativeMedia => Boolean(media?.kind === 'image')),
         requestedDuration: durationSeconds,
@@ -3119,6 +3133,10 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
     pendingReverseSeedanceSyncRef.current = {
       mode: reverseMode === 'replace' ? 'replace' : 'direct',
       referenceImages: reverseMode === 'replace' ? replacementImages : [],
+      folderTarget: reverseMode === 'replace' ? {
+        replaceWith: replaceWith.trim(), replaceFrom: replaceTarget.trim(),
+        productType: replacementProductType === 'generic' ? undefined : replacementProductType,
+      } : { directName: extractProductHintFromFileName(sourceVideo.fileName) },
       replacementProductType: reverseMode === 'replace' ? replacementProductType : undefined,
       ornamentSize: reverseMode === 'replace' && replacementProductType === 'ornament' ? { widthCm: replacementOrnamentWidthCm, heightCm: replacementOrnamentHeightCm } : undefined,
       requestedDuration: durationSeconds,
@@ -3215,6 +3233,10 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
       ? `${SEEDANCE_SHOT_FIDELITY_LOCK}\n\n${promptWithRequiredDialogue}`
       : promptWithRequiredDialogue;
     const finalPrompt = appendClipAudioDirective(syncedPrompt, activeClipAudioMode, requestedDialogueLines);
+    folderContext.current = {
+      prompt: finalPrompt.trim(), target: snapshot?.folderTarget,
+      file: snapshot?.referenceImages[snapshot.folderTarget?.addedPainting ? 1 : 0]?.file,
+    };
     setSeedancePrompt(finalPrompt);
     setSeedanceDialogueLines(dialogueLines);
     if (dialogueLines.length > 0) setIsSeedancePromptEditing(false);
@@ -3257,12 +3279,22 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
     if (syncRevision && seedancePrompt.trim()) saveVideoDraft(seedancePrompt, seedanceReferences);
   }, [syncRevision]);
 
+  function currentFolderTarget(prompt: string, references: SeedanceReferenceFile[]) {
+    const context = folderContext.current;
+    if (!context) return undefined;
+    if (context.target?.addedPainting && context.file && references.some(ref => ref.file === context.file)) return context.target;
+    if (context.prompt !== prompt.trim()) return undefined;
+    if (context.file && !references.some(ref => ref.file === context.file)) return undefined;
+    return context.target;
+  }
+
   function saveVideoDraft(prompt: string, references: SeedanceReferenceFile[], overrides: Partial<VideoTaskDraft> = {}) {
     const hasClip = references.some(item => item.source === 'clip-audio');
     const source = paintingSeedanceSourceRef.current;
     try {
       if (!draftStore) throw new Error();
       const writing = draftStore.save({
+        folderTarget: currentFolderTarget(prompt, references),
         prompt, duration: seedanceDuration, model: seedanceModel, ratio: seedanceRatio,
         resolution: seedanceResolution, generateAudio: seedanceGenerateAudio, watermark: seedanceWatermark,
         dialogue: seedanceDialogueLines, audioMode: hasClip ? clipAudioMode : 'none',
@@ -3328,6 +3360,8 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
       setSeedanceReferences(recovered);
       lastReplacementSyncedRef.current = false;
       paintingSeedanceSourceRef.current = draft?.painting ?? null;
+      folderContext.current = { prompt: task.prompt.trim(), target: draft?.folderTarget,
+        file: recovered[draft?.folderTarget?.addedPainting ? 1 : 0]?.file };
       setSeedancePrompt(task.prompt);
       setSeedanceDuration(task.duration);
       setSeedanceTaskMode('generate');
@@ -3699,21 +3733,11 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
     const paintingSourceImageHash = overrides?.imageHash || matchedPaintingSource?.imageHash;
     const paintingSourceCreativeSessionId = overrides?.creativeSessionId ?? matchedPaintingSource?.creativeSessionId;
     const references = overrides?.references ?? seedanceReferences;
-    const referenceImageNameHint = references
-      .filter((item) => item.kind === 'image' && item.source !== 'clip-required-image')
-      .map((item) => extractProductHintFromFileName(item.fileName))
-      .find(Boolean) || '';
-    const inferredProductHint = reverseMode === 'replace'
-      ? (referenceImageNameHint || extractProductHintFromFileName(replaceImage?.fileName))
-      : reverseMode === 'image'
-        ? (
-          (imageToVideoAddPainting ? extractProductHintFromFileName(imageToVideoPainting?.fileName) : '')
-          || referenceImageNameHint
-          || extractProductHintFromFileName(selectedMedia?.fileName)
-        )
-        : reverseMode === 'direct'
-          ? (referenceImageNameHint || extractProductHintFromFileName(selectedMedia?.fileName))
-          : (referenceImageNameHint || extractProductHintFromFileName(paintingImage?.fileName));
+    const folderTarget = matchedPaintingSource?.productType
+      ? { productType: matchedPaintingSource.productType }
+      : currentFolderTarget(prompt, references);
+    // 只取本次实际提交的产品图，不读左栏此刻的素材、原视频或摆件背面。
+    const inferredProductHint = productImageHint(references, folderTarget);
     const paintingSourceName = matchedPaintingSource?.paintingName
       || (paintingDirectionNumber ? String(paintingProfile?.name || '') : '')
       || inferredProductHint;
@@ -3849,6 +3873,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
         directionNumber: paintingDirectionNumber,
         variationRound: paintingSourceVariationRound,
         paintingImageHash: paintingSourceImageHash,
+        folderTarget,
         paintingName: paintingSourceName || undefined,
         paintingSubject: paintingSourceSubject || undefined,
         paintingUploadHistoryId: paintingSourceUploadHistoryId,
@@ -3911,6 +3936,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
               directionNumber: paintingDirectionNumber,
               variationRound: paintingSourceVariationRound,
               paintingImageHash: paintingSourceImageHash,
+              folderTarget,
               paintingName: paintingSourceName || undefined,
               paintingSubject: paintingSourceSubject || undefined,
               paintingUploadHistoryId: paintingSourceUploadHistoryId,
@@ -3993,6 +4019,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
     }
     setSeedanceTask(seedanceHistoryItemToTask(item));
     setSeedanceTaskMode(item.taskMode || 'generate');
+    folderContext.current = { prompt: item.prompt.trim(), target: item.folderTarget };
     setSeedancePrompt(item.prompt);
     clearSeedanceDialogueReview();
     setSeedanceReplaceHighlight(null);
@@ -4004,37 +4031,90 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
     setSeedanceWatermark(item.watermark);
   }
 
+  async function chooseLibraryFolder(target: SeedanceLibrarySaveTarget, folders: string[]) {
+    return resolvePaintingVideoLibraryFolder({
+      folders,
+      lastFolder: loadLastVideoLibraryFolder(),
+      requireMatch: true, target: target.folderTarget,
+      painting: { name: target.paintingName, subject: target.paintingSubject, prompt: target.prompt },
+      loadBinding: target.paintingImageHash
+        ? () => getPaintingFolderBinding(target.paintingImageHash!, '', target.folderTarget?.productType || paintingProductTypeFromPrompt(target.prompt))
+        : undefined,
+    });
+  }
+
+  // The main player polls only the selected task. Reconcile other finished tasks
+  // with the existing task capsule, without starting a second polling loop per video.
+  const historyForImport = useRef(seedanceHistory);
+  useEffect(() => { historyForImport.current = seedanceHistory; }, [seedanceHistory]);
+  useEffect(() => {
+    let checking = false;
+    let disposed = false;
+    const timer = window.setInterval(async () => {
+      if (checking) return;
+      const pending = historyForImport.current.filter(item => item.autoSave === 'pending'
+        && !item.libraryFolder && !item.videoUrl && item.taskId !== seedanceTask?.taskId
+        && !isSeedanceFailureStatus(item.status) && item.status !== 'creating'
+        && Date.now() - (item.createdAt ? item.createdAt * (item.createdAt > 1e12 ? 1 : 1000) : Date.parse(item.savedAt)) < 86400000);
+      if (!pending.length) return;
+      const running = new Set(readCreativeActivities().items.filter(a => a.status === 'running').map(a => a.id));
+      checking = true;
+      try {
+        for (const item of pending.filter(row => !running.has('manual-video:' + row.taskId)).slice(0, 2)) {
+          if (disposed) break;
+          const result = await querySeedanceTask(item.taskId).catch(() => null);
+          if (!disposed && result) updateSeedanceHistoryTask(result);
+        }
+      } finally { checking = false; }
+    }, 10000);
+    return () => { disposed = true; window.clearInterval(timer); };
+  }, [seedanceTask?.taskId]);
+
+  const importing = useRef(false);
+  useEffect(() => {
+    if (importing.current) return;
+    const item = seedanceHistory.find(row => row.autoSave === 'pending' && row.videoUrl && !row.libraryFolder);
+    if (!item) return;
+    importing.current = true;
+    const run = async () => autoSaveVideo({
+      taskId: item.taskId, model: item.model, createdAt: item.createdAt,
+      paintingDirectionNumber: item.directionNumber, paintingVariationRound: item.variationRound,
+    }, async () => (await chooseLibraryFolder(item, await getVideoLibraryFolders())).folder, window.localStorage);
+    void run().catch(() => ({ autoSave: 'failed' as const })).then(outcome => {
+      importing.current = false;
+      setSeedanceHistory(previous => previous.map(row => row.taskId === item.taskId && !row.libraryFolder
+        ? { ...row, autoSave: undefined, ...outcome } : row));
+    });
+  }, [seedanceHistory]);
+
   async function openSeedanceLibrarySave(target: SeedanceLibrarySaveTarget) {
+    const request = ++folderRequest.current;
+    setSelectedVideoLibraryFolder('');
+    setVideoLibraryFolders([]);
     setSeedanceLibrarySaveTarget(target);
     setVideoLibrarySaveError('');
     setVideoLibrarySaveNotice('');
     setShowVideoLibraryFolderChoices(false);
     setIsVideoLibraryFolderLoading(true);
     try {
-      const folders = await getVideoLibraryFolders();
-      const availableFolders = folders.length ? folders : ['通用素材'];
-      const choice = await resolvePaintingVideoLibraryFolder({
-        folders: availableFolders,
-        lastFolder: loadLastVideoLibraryFolder(),
-        painting: { name: target.paintingName, subject: target.paintingSubject, prompt: target.prompt },
-        loadBinding: target.paintingImageHash
-          ? () => getPaintingFolderBinding(target.paintingImageHash!, target.paintingName, paintingProductTypeFromPrompt(target.prompt))
-          : undefined,
-        recentSavedFolder: seedanceHistory.find((item) => item.libraryFolder && availableFolders.includes(item.libraryFolder))?.libraryFolder,
-      });
+      const availableFolders = await getVideoLibraryFolders();
+      if (!availableFolders.length) throw new Error('请先在视频素材库创建文件夹，再重新读取。');
+      const choice = await chooseLibraryFolder(target, availableFolders);
+      if (folderRequest.current !== request) return;
+      setShowVideoLibraryFolderChoices(!choice.folder);
       setVideoLibraryFolders(availableFolders);
       setSelectedVideoLibraryFolder(choice.folder);
       setVideoLibraryFolderChoiceSource(choice.source);
     } catch (error) {
-      setVideoLibrarySaveError(error instanceof Error ? error.message : '读取视频素材库文件夹失败');
+      if (folderRequest.current === request) setVideoLibrarySaveError(error instanceof Error ? error.message : '读取视频素材库文件夹失败');
     } finally {
-      setIsVideoLibraryFolderLoading(false);
+      if (folderRequest.current === request) setIsVideoLibraryFolderLoading(false);
     }
   }
 
   async function handleSaveSeedanceToLibrary() {
     const target = seedanceLibrarySaveTarget;
-    if (!target || isSavingToVideoLibrary || !selectedVideoLibraryFolder) return;
+    if (!target || isSavingToVideoLibrary || isVideoLibraryFolderLoading || !selectedVideoLibraryFolder || !videoLibraryFolders.includes(selectedVideoLibraryFolder)) return;
     setIsSavingToVideoLibrary(true);
     setVideoLibrarySaveError('');
     try {
@@ -4059,7 +4139,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
       if (target.paintingImageHash) {
         try {
           await setPaintingFolderBinding({
-            productType: paintingProductTypeFromPrompt(target.prompt),
+            productType: target.folderTarget?.productType || paintingProductTypeFromPrompt(target.prompt),
             paintingName: target.paintingName,
             uploadHistoryId: target.paintingUploadHistoryId,
             imageHash: target.paintingImageHash,
@@ -4071,7 +4151,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
       }
       setSeedanceHistory((previous) => previous.map((item) => (
         item.taskId === target.taskId
-          ? { ...item, libraryFolder: result.item.folderName }
+          ? { ...item, libraryFolder: result.item.folderName, autoSave: undefined }
           : item
       )));
       const enhancementSuffix = result.enhancement?.queued
@@ -4793,6 +4873,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
       const ratio = paintingPlan.ratio || '9:16';
       const maxDuration = seedanceModel === 'doubao-seedance-2-5-260628' ? 30 : 15;
       const durationSeconds = Math.min(maxDuration, Math.max(4, Math.round(duration)));
+      folderContext.current = null;
       setSeedancePrompt(prompt.trim());
       if (isWanVideoModel(seedanceModel)) setSeedanceGenerateAudio(paintingWanGenerateAudio);
       clearSeedanceDialogueReview();
@@ -5156,23 +5237,28 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
       setPaintingVariationRound(variationRound);
 
       setPaintingBatchPrepareStage('正在读取素材库文件夹');
-      const folders = await getVideoLibraryFolders().catch(() => [] as string[]);
-      const availableFolders = folders.length ? folders : ['通用素材'];
+      setPaintingBatchFolder('');
+      setPaintingBatchFolderId(null);
+      setPaintingBatchFolderList([]);
+      const folders = await getVideoLibraryFolders();
+      if (!folders.length) throw new Error('请先在视频素材库创建文件夹，再开始批量生成。');
+      const availableFolders = folders;
       setPaintingBatchFolderList(availableFolders);
       let imageHash = '';
       try {
         imageHash = await sha256File(paintingImage.file);
       } catch {
-        // 图片哈希计算失败时，仍可沿用上次选择或按内容匹配。
+        // 图片哈希计算失败时，只按本次作品内容匹配。
       }
       const batchPaintingHint = paintingProfile.name || extractProductHintFromFileName(paintingImage?.fileName);
       const choice = await resolvePaintingVideoLibraryFolder({
         folders: availableFolders,
         lastFolder: loadLastVideoLibraryFolder(),
+        requireMatch: true,
         painting: batchPaintingHint ? { ...paintingProfile, name: batchPaintingHint } : paintingProfile,
         productType: paintingProductType,
         loadBinding: imageHash
-          ? () => getPaintingFolderBinding(imageHash, String(batchPaintingHint || ''), paintingProductType)
+          ? () => getPaintingFolderBinding(imageHash, '', paintingProductType)
           : undefined,
       });
       setPaintingBatchPrepareStage('正在读取已使用方向');
@@ -5189,7 +5275,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
       setPaintingBatchFolder(choice.folder);
       setPaintingBatchFolderId(choice.folderId);
       setPaintingBatchFolderChoiceSource(choice.source);
-      setShowPaintingBatchFolderChoices(false);
+      setShowPaintingBatchFolderChoices(!choice.folder);
       if (paintingBatchStartOrder === 'random') {
         setPaintingBatchRandomOrder(createRandomPaintingDirectionOrder(isOrnament ? 44 : 40));
       }
@@ -5313,6 +5399,10 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
   }
 
   async function handlePaintingConfirmBatch(confirmed720p = false) {
+    if (!paintingBatchFolder || !paintingBatchFolderList.includes(paintingBatchFolder)) {
+      setPaintingBatchSubmitError('请先选择本批次要保存的素材库文件夹。');
+      return;
+    }
     if (!paintingImage || !paintingProfile) {
       const message = '当前挂画资料已经失效，请关闭弹窗并重新选择图片。';
       setPaintingError(message);
@@ -8864,22 +8954,23 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
                             onClick={() => void openSeedanceLibrarySave({
                               taskId: seedanceTask.taskId,
                               model: seedanceHistory.find((item) => item.taskId === seedanceTask.taskId)?.model || seedanceModel,
-                              prompt: activeVideoHistoryItem?.prompt || seedancePrompt,
+                              prompt: activeVideoHistoryItem?.prompt,
                               createdAt: seedanceTask.createdAt,
                               directionNumber: seedanceTask.directionNumber,
                               variationRound: seedanceTask.variationRound,
                               paintingImageHash: activeVideoHistoryItem?.paintingImageHash,
+                              folderTarget: activeVideoHistoryItem?.folderTarget,
                               paintingName: activeVideoHistoryItem?.paintingName,
                               paintingSubject: activeVideoHistoryItem?.paintingSubject,
                               paintingUploadHistoryId: activeVideoHistoryItem?.paintingUploadHistoryId,
                             })}
-                            disabled={!seedanceTask.taskId || !!currentSeedanceLibraryFolder}
+                            disabled={!seedanceTask.taskId || !!currentSeedanceLibraryFolder || activeVideoHistoryItem?.autoSave === 'pending'}
                             className="inline-flex h-8 items-center gap-1.5 rounded-full border border-indigo-200 bg-indigo-50 px-3 text-[11px] font-bold text-indigo-700 transition-colors hover:bg-indigo-100 disabled:cursor-not-allowed disabled:border-emerald-200 disabled:bg-emerald-50 disabled:text-emerald-700"
                           >
                             {currentSeedanceLibraryFolder ? <Check className="size-3.5" /> : <FolderOpen className="size-3.5" />}
                             {currentSeedanceLibraryFolder
                               ? `已保存至 ${currentSeedanceLibraryFolder}`
-                              : '保存到视频素材库'}
+                              : autoSaveLabel(activeVideoHistoryItem?.autoSave)}
                           </button>
                         </div>
                       </div>
@@ -9095,15 +9186,16 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
                                                   directionNumber: item.directionNumber,
                                                   variationRound: item.variationRound,
                                                   paintingImageHash: item.paintingImageHash,
+                                                  folderTarget: item.folderTarget,
                                                   paintingName: item.paintingName,
                                                   paintingSubject: item.paintingSubject,
                                                   paintingUploadHistoryId: item.paintingUploadHistoryId,
                                                 })}
-                                                disabled={!!item.libraryFolder}
+                                                disabled={!!item.libraryFolder || item.autoSave === 'pending'}
                                                 className="inline-flex h-9 items-center gap-1.5 rounded-full border border-indigo-200 bg-indigo-50 px-4 text-xs font-bold text-indigo-700 transition-colors hover:bg-indigo-100 disabled:cursor-not-allowed disabled:border-emerald-200 disabled:bg-emerald-50 disabled:text-emerald-700"
                                               >
                                                 {item.libraryFolder ? <Check className="size-3.5" /> : <FolderOpen className="size-3.5" />}
-                                                {item.libraryFolder ? `已保存至 ${item.libraryFolder}` : '保存到素材库'}
+                                                {item.libraryFolder ? `已保存至 ${item.libraryFolder}` : autoSaveLabel(item.autoSave)}
                                               </button>
                                               <a
                                                 href={item.videoUrl}
@@ -9253,16 +9345,18 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
                     <Loader2 className="mr-2 size-4 animate-spin" />
                     正在自动识别文件夹…
                   </div>
+                ) : videoLibrarySaveError && !videoLibraryFolders.length ? (
+                  <button type="button" className="text-sm font-semibold text-indigo-700" onClick={() => void openSeedanceLibrarySave(seedanceLibrarySaveTarget)}>重新读取文件夹</button>
                 ) : videoLibraryFolders.length > 0 ? (
                   <div>
                     <div className="flex items-center justify-between gap-3 rounded-2xl border border-indigo-200 bg-indigo-50 px-4 py-3">
                       <div className="min-w-0">
                         <div className="flex items-center gap-2 text-sm font-black text-indigo-800">
                           <FolderOpen className="size-4 shrink-0" />
-                          <span className="truncate">{selectedVideoLibraryFolder}</span>
+                          <span className="truncate">{selectedVideoLibraryFolder || '请选择保存文件夹'}</span>
                         </div>
                         <div className="mt-1 text-[10px] leading-4 text-indigo-600">
-                          {getVideoLibraryFolderChoiceLabel(videoLibraryFolderChoiceSource)}
+                          {!selectedVideoLibraryFolder ? '暂时无法确定产品，请从下方选择' : getVideoLibraryFolderChoiceLabel(videoLibraryFolderChoiceSource)}
                         </div>
                       </div>
                       <button
@@ -9527,10 +9621,10 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
                     <div className="min-w-0">
                       <div className="flex items-center gap-2 text-sm font-black text-rose-800">
                         <FolderOpen className="size-4 shrink-0" />
-                        <span className="truncate">{paintingBatchFolder}</span>
+                        <span className="truncate">{paintingBatchFolder || '请选择保存文件夹'}</span>
                       </div>
                       <div className="mt-1 text-[10px] leading-4 text-rose-600">
-                        {getVideoLibraryFolderChoiceLabel(paintingBatchFolderChoiceSource)}
+                        {!paintingBatchFolder ? '暂时无法确定产品，请从下方选择' : getVideoLibraryFolderChoiceLabel(paintingBatchFolderChoiceSource)}
                       </div>
                     </div>
                     <button
@@ -9571,7 +9665,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
                 </div>
               ) : (
                 <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs leading-5 text-amber-700">
-                  素材库还没有文件夹，将自动保存到「通用素材」。
+                  请先到素材库创建文件夹。
                 </div>
               )}
             </div>
@@ -9650,7 +9744,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
                   </button>
                   <button
                     type="button"
-                    disabled={paintingBatchCreating || paintingBatchConfirming || parsePaintingBatchRequestedCount(paintingBatchRequestedCount, isOrnament ? 44 : 40) === null}
+                    disabled={!paintingBatchFolder || paintingBatchCreating || paintingBatchConfirming || parsePaintingBatchRequestedCount(paintingBatchRequestedCount, isOrnament ? 44 : 40) === null}
                     onClick={() => void handlePaintingConfirmBatch()}
                     className="inline-flex h-10 items-center gap-2 rounded-full bg-amber-600 px-4 text-xs font-bold text-white shadow-sm hover:bg-amber-700 disabled:cursor-not-allowed disabled:bg-slate-300"
                   >
@@ -9680,7 +9774,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
                   ) : (
                     <button
                       type="button"
-                      disabled={paintingBatchCreating || paintingBatchConfirming || parsePaintingBatchRequestedCount(paintingBatchRequestedCount, isOrnament ? 44 : 40) === null || selectPaintingBatchIdeas(paintingBatchIdeas).length === 0}
+                      disabled={!paintingBatchFolder || paintingBatchCreating || paintingBatchConfirming || parsePaintingBatchRequestedCount(paintingBatchRequestedCount, isOrnament ? 44 : 40) === null || selectPaintingBatchIdeas(paintingBatchIdeas).length === 0}
                       onClick={() => void handlePaintingConfirmBatch()}
                       className="inline-flex h-10 items-center gap-2 rounded-full bg-rose-600 px-5 text-xs font-bold text-white shadow-sm shadow-rose-200 hover:bg-rose-700 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:shadow-none"
                     >

@@ -387,3 +387,25 @@
 - 方向仍为 44。模块二按操作编号异步登记并查询回执，恢复时仅查原记录。同一图片按文件版本与传输格式缓存，保留现有正、背、侧面选图顺序和模型输入。新增 legacy-project/video-submissions.mjs、legacy-project/reference-cache.mjs 及前后端回归测试。回滚仅恢复上述提交与图片准备逻辑及对应新增文件，保留其他模块的独立改动。
 - 前端生产构建通过。后端联合回归 28 项通过，含模拟断线与回执防重、摆件及贴画、批量、音色、媒体队列、封面及 OSS 下载。前端断线、摆件、贴画、视频错误、产品替换、文案批次和任务草稿通过，Node 中模拟浏览器事件。
 - 同环境对比基线，剧情剪辑均为 200 通过、10 失败（其中 2 项无法监听本地端口），前端创意网络均为 88 通过、2 项旧错误文案断言失败。全项目类型检查仍报下载页、统计页和草稿测试的原有类型错误。未连接真实模型和 OSS，未部署。
+
+### 2026-12-31 11:03（北京时间）· 模块二入库匹配修改前
+
+- 基线 `d38f63c441179ef180c78d979af54eeaf98ebb30`，实测摆件 44 个方向。修改前工作树干净，涉及本日志及 frontend-google-ui 下的 src/pages/CreativeCreationPage.tsx、src/lib/paintingVideoLibraryFolder.ts、src/lib/videoLibrary.ts、test-painting-video-library-folder.ts。
+- 仅修改入库目标信息传递与文件夹选择，保留生成提示词、方向和素材上传规则。
+- 范围补充：用户明确四个入口识别明确时自动入库。新增 src/lib/videoAutoSave.ts、test-video-auto-save.ts（原先不存在），复用已有保存接口与任务跟踪。
+
+### 2026-12-31 11:12（北京时间）· 四入口入库匹配修改后
+
+- 直接反推、元素替换、图生视频、AI 生成素材共用严格匹配。新单条任务在创作页按任务记录自动入库，批次沿用服务器入库流程。歧义时等待手选。保留 44 个摆件方向、生成参数、提示词和参考图提交顺序。
+- 前端 15 项测试通过，其中贴画和素材库加载使用临时浏览器接口模拟。摆件后端回归、Vite 构建、git diff --check 通过。全量 tsc 仍报告 DouyinDownloaderPage、UsageStatsPage、test-video-task-draft 的类型问题。未调用生产模型或部署。
+- 回退时以修改前基线对照上述文件，只撤销入库相关代码和测试，保留共享页面后续改动，不修改素材库或历史业务数据。
+
+### 2026-12-31 11:13（北京时间）· 同画芯形态区分修改前
+
+- 基线 d38f63c441179ef180c78d979af54eeaf98ebb30，44 个方向。CreativeCreationPage.tsx、paintingVideoLibraryFolder.ts、test-painting-video-library-folder.ts 和本日志已有未提交改动，原件见 docs/ornament-checkpoints/20261231-1113/。仅调整入库判断，不改变生成流程。
+
+### 2026-12-31 11:14（北京时间）· 同画芯形态区分修改后
+
+- 本轮仅修改 paintingVideoLibraryFolder.ts 和 test-painting-video-library-folder.ts 的形态识别及回归用例。44 个方向保持原样。形态不明确或同画芯缺少目标形态时转手选。
+- 前端 15 项测试（含模拟浏览器接口）、生产构建和 git diff --check 通过。全量类型检查与上一轮输出一致，仍有原有错误。未上线。
+- 如需撤回本轮，只对照 20261231-1113 快照恢复上述两个文件的相关改动，不覆盖后续修改。

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { extractProductHintFromFileName, resolvePaintingVideoLibraryFolder as resolve } from './src/lib/paintingVideoLibraryFolder';
+import { productImageHint, extractProductHintFromFileName, resolvePaintingVideoLibraryFolder as resolve } from './src/lib/paintingVideoLibraryFolder';
 
 const folders = ['通用素材', '青云志', '新款青云志', '千元机', '新款千元机', '百福临门'];
 let bindingReads = 0;
@@ -105,3 +105,60 @@ assert.equal(extractProductHintFromFileName('镜头_0.0-8.0秒.mp4'), '');
 assert.equal(extractProductHintFromFileName('IMG_20261231.jpg'), '');
 assert.equal(extractProductHintFromFileName('历史原图.jpg'), '');
 console.log('PASS: element replacement, filename hints, and replacement productType isolation');
+
+const strict = async (options: Partial<Parameters<typeof resolve>[0]>) => (await resolve({
+  folders: [...replaceFolders, '金山弥勒佛', '五路财神'], lastFolder: '背靠金山', requireMatch: true, ...options,
+})).folder;
+const target = {replaceFrom: '背靠金山', replaceWith: '弥勒佛'};
+assert.equal(await strict({target, painting: {name: '背靠金山', prompt:'原视频背靠金山'}, loadBinding: staleBinding}), '弥勒佛');
+assert.equal(await strict({target, folders:['金山弥勒佛','背靠金山']}), '');
+assert.equal(await strict({target:{...target, replaceWith:'图片中的摆台'}, painting:{name:'弥勒佛', prompt:'原视频背靠金山'}}), '弥勒佛');
+assert.equal(await strict({target:{...target, replaceWith:'图片中的摆台'}, painting:{prompt:'原视频背靠金山'}}), '');
+assert.equal(await strict({painting:{prompt:'将背靠金山换成弥勒佛'}}), '弥勒佛');
+assert.equal(await strict({painting:{prompt:'展示五路财神，禁止出现弥勒佛'}}), '五路财神');
+assert.equal(await strict({painting:{prompt:'同时展示五路财神、弥勒佛'}}), '');
+assert.equal(await strict({painting:{prompt:'不要出现背靠金山'}}), '');
+assert.equal(await strict({painting:{name:'金山弥勒佛'}}), '金山弥勒佛');
+assert.equal(await strict({painting:{name:'青云志'}, folders,lastFolder:'新款青云志'}), '青云志');
+assert.equal(await strict({painting:{name:'青云志'}, folders:['新款青云志']}), '');
+assert.equal(await strict({painting:{name:'弥勒佛'}, folders:['弥勒佛贴画','弥勒佛挂画'], lastFolder:'弥勒佛挂画'}), '');
+for (const [type, folder] of [['ornament','弥勒佛摆件'], ['hanging','弥勒佛挂画'], ['sticker','弥勒佛PVC贴画']] as const) {
+  const variants = ['弥勒佛摆件','弥勒佛挂画','弥勒佛PVC贴画'];
+  assert.equal(await strict({folders: variants, productType:type, painting:{name:'弥勒佛'}}), folder);
+  assert.equal(await strict({folders: variants, target:{...target, productType:type}}), folder);
+  assert.equal(await strict({folders: variants.filter(f => f !== folder), productType:type, painting:{name:'弥勒佛'}}), '');
+}
+assert.equal(await strict({}), '');
+assert.equal(await strict({folders:[]}), '');
+console.log('PASS: strict auto-save across prompt, image, replacement, batch and uncertain targets');
+const scene = {kind:'image', fileName:'背靠金山.jpg'};
+const product = {kind:'image', fileName:'弥勒佛_正面.jpg'};
+assert.equal(productImageHint([scene,product], {addedPainting:true}), '弥勒佛');
+assert.equal(productImageHint([scene], {addedPainting:true}), '');
+assert.equal(productImageHint([{...scene,source:'clip-required-image'},product]), '弥勒佛');
+assert.equal(productImageHint([{...scene,ornamentView:'back'}, {...product,ornamentView:'front'}]), '弥勒佛');
+assert.equal(productImageHint([{...scene,kind:'video'}]), '');
+assert.equal(await strict({folders:['弥勒佛挂画','弥勒佛摆件'], painting:{prompt:'展示弥勒佛摆台'}}), '弥勒佛摆件');
+const direct = {directName:extractProductHintFromFileName('五路财神.mp4')};
+assert.equal(await strict({target:direct, painting:{prompt:'镜头缓慢拉近'}}), '五路财神');
+assert.equal(await strict({target:direct, painting:{prompt:'展示弥勒佛'}}), '弥勒佛');
+assert.equal(await strict({target:direct, painting:{prompt:'禁止出现五路财神'}}), '');
+assert.equal(await strict({target:direct, painting:{prompt:'将背靠金山换成未知作品'}}), '');
+
+const forms = ['【摆件】弥勒佛', '弥勒佛（挂画）', 'PVC背胶贴画-弥勒佛'];
+const same = (options: Partial<Parameters<typeof resolve>[0]>) => strict({folders:forms, ...options});
+assert.equal(await same({painting:{prompt:'把弥勒佛挂画替换成弥勒佛摆台'}}), forms[0]);
+assert.equal(await same({painting:{prompt:'把背靠金山挂画替换成弥勒佛贴画'}}), forms[2]);
+assert.equal(await same({painting:{prompt:'展示弥勒佛，不要出现摆台'},target:{directName:'弥勒佛挂画'}}), forms[1]);
+assert.equal(await same({painting:{prompt:'展示弥勒佛台摆'}}), forms[0]);
+assert.equal(await same({painting:{name:'弥勒佛'},loadBinding:async()=>({folderName:forms[0]})}), '');
+assert.equal(await same({painting:{name:'弥勒佛挂画',prompt:'展示弥勒佛摆件'}}), '');
+assert.equal(await same({painting:{name:'弥勒佛'},productType:'sticker',folders:[forms[0], '弥勒佛']}), '');
+assert.equal(await same({painting:{name:'弥勒佛'},productType:'sticker',folders:[...forms,'弥勒佛']}), forms[2]);
+assert.equal(await same({painting:{name:'弥勒佛'},productType:'ornament',folders:['弥勒佛摆件挂画']}), '');
+assert.equal(await same({target:{replaceFrom:'弥勒佛挂画', replaceWith:'图片中的摆台', productType:'ornament'},painting:{name:'弥勒佛'}}),forms[0]);
+assert.equal(await same({target:{replaceFrom:'青云志挂画', replaceWith:'弥勒佛摆件', productType:'sticker'}}), '');
+assert.equal(await same({painting:{name:'弥勒佛'},productType:'ornament',folders:['弥勒佛（桌摆）']}),'弥勒佛（桌摆）');
+console.log('PASS: same artwork across three physical formats, source/target changes, ambiguous bindings');
+assert.equal(await same({painting:{name:'弥勒佛'},productType:'hanging',folders:[forms[0],'五路财神挂画'],loadBinding:async()=>({folderName:'五路财神挂画'})}), '');
+assert.equal(await same({target:{replaceWith:'金山弥勒佛',productType:'sticker'},folders:['金山弥勒佛挂画','弥勒佛贴画']}), '');

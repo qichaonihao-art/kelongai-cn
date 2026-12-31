@@ -2,11 +2,13 @@ export type VideoLibraryFolderChoiceSource = 'remembered' | 'matched' | 'last-us
 
 type ProductType = 'hanging' | 'sticker' | 'ornament';
 
-function productTypeFromName(value = ''): ProductType | undefined {
-  if (/摆台|摆件/.test(value)) return 'ornament';
-  if (/背胶|贴画/.test(value)) return 'sticker';
-  if (/挂画|装饰画|卷轴|挂轴/.test(value)) return 'hanging';
-  return undefined;
+function productTypes(value = '') {
+  const types = new Set<ProductType>();
+  if (/摆台|摆件|台摆|桌摆/.test(value)) types.add('ornament');
+  if (/背胶|贴画|墙贴|自粘画/.test(value)) types.add('sticker');
+  if (/挂画|卷轴|挂轴/.test(value)) types.add('hanging');
+  if (!types.size && /装饰画/.test(value)) types.add('hanging');
+  return types;
 }
 
 function productTypeFromPrompt(prompt = ''): ProductType | undefined {
@@ -73,115 +75,150 @@ function parsePromptForFolderMatch(prompt?: string): { replacementTargets: strin
   return { replacementTargets, cleanedPrompt };
 }
 
-function scorePaintingFolderText(folderText: string, sourceText: string, baseScore: number): number {
-  if (!folderText || !sourceText || folderText.length < 2) return 0;
-  if (folderText === sourceText) return baseScore + 20;
-  if (sourceText.includes(folderText) || folderText.includes(sourceText)) return baseScore;
-
-  const folderCharacters = Array.from(new Set(folderText));
-  const sourceCharacters = new Set(sourceText);
-  const overlap = folderCharacters.filter((character) => sourceCharacters.has(character)).length;
-  if (overlap >= 2 && overlap / folderCharacters.length >= 0.75) return baseScore - 25;
-  return 0;
+export interface VideoFolderTarget {
+  directName?: string;
+  replaceWith?: string;
+  replaceFrom?: string;
+  productType?: ProductType;
+  addedPainting?: boolean;
 }
 
-function scoreBestPaintingVideoLibraryFolder(
-  folders: string[],
-  painting?: { name?: string; subject?: string; prompt?: string } | null
-): { folder: string; score: number } | null {
-  const normalizedName = normalizePaintingFolderMatchText(painting?.name);
-  const normalizedSubject = normalizePaintingFolderMatchText(painting?.subject);
-  const { replacementTargets, cleanedPrompt } = parsePromptForFolderMatch(painting?.prompt);
-  const normalizedTargets = replacementTargets.map(normalizePaintingFolderMatchText).filter(Boolean);
-  const normalizedPrompt = normalizePaintingFolderMatchText(cleanedPrompt);
-  let best: { folder: string; score: number } | null = null;
-
-  for (const folder of folders) {
-    if (GENERIC_VIDEO_LIBRARY_FOLDERS.has(folder.trim())) continue;
-    const normalizedFolder = normalizePaintingFolderMatchText(folder);
-    const targetScore = normalizedTargets.reduce(
-      (max, target) => Math.max(max, scorePaintingFolderText(normalizedFolder, target, 95)),
-      0
-    );
-    const score = Math.max(
-      scorePaintingFolderText(normalizedFolder, normalizedName, 100),
-      targetScore,
-      scorePaintingFolderText(normalizedFolder, normalizedSubject, 85),
-      scorePaintingFolderText(normalizedFolder, normalizedPrompt, 82)
-    );
-    if (score < 70) continue;
-    if (!best || score > best.score || (score === best.score && folder.length > best.folder.length)) {
-      best = { folder, score };
-    }
-  }
-
-  return best;
+// Only inspect the product reference, never the source clip, scene, or back view.
+export function productImageHint(references: ReadonlyArray<{
+  kind: string; source?: string; ornamentView?: string; fileName?: string;
+}>, target?: VideoFolderTarget) {
+  const images = references.filter(item => item.kind === 'image' && item.source !== 'clip-required-image');
+  const front = images.find(item => item.ornamentView === 'front');
+  const product = front || (target?.addedPainting ? images[1] : images.find(item => !item.ornamentView));
+  return extractProductHintFromFileName(product?.fileName);
 }
 
-function suggestPaintingVideoLibraryFolder(
-  folders: string[],
-  painting?: { name?: string; subject?: string; prompt?: string } | null
-): string | null {
-  return scoreBestPaintingVideoLibraryFolder(folders, painting)?.folder || null;
+function productKey(value = '') {
+  return normalizePaintingFolderMatchText(value.replace(/(?:pvc\s*)?(?:背胶|自粘)?(?:贴画|墙贴)|自粘画|固定一体|台摆|桌摆|摆台|摆件/gi, ''))
+    .replace(/^(?:参考图|图片\d*|图\d+)(?:中|里)?的?(?:完整)?/, '')
+    .replace(/^(?:目标|完整|指定)?(?:产品|物体|元素|款式|物品|商品|画面|图案|内容)$/, '');
 }
 
-// 同款连续入库时，用户上次实际保存的选择优先于识别结果和旧绑定。
+// 单条入库只使用当前任务的证据。商品类型用来排除异类或区分同名，不能压过作品名。
 export async function resolvePaintingVideoLibraryFolder(options: {
   folders: string[];
   lastFolder: string;
   painting?: PaintingFolderContent | null;
   loadBinding?: () => Promise<FolderBinding | null>;
   recentSavedFolder?: string;
+  requireMatch?: boolean;
+  target?: VideoFolderTarget;
   productType?: ProductType;
 }): Promise<{ folder: string; source: VideoLibraryFolderChoiceSource; folderId: number | null }> {
-  const { lastFolder, painting, loadBinding, recentSavedFolder } = options;
+  const { painting, target, lastFolder, loadBinding } = options;
   const prompt = painting?.prompt || '';
-  const productType = options.productType
-    || productTypeFromPrompt(prompt)
-    || productTypeFromName(painting?.name);
-  // 先按产品类型限制候选，历史位置和绑定也必须通过同样的检查。
-  let folders = options.folders.filter((folder) => {
-    const folderType = productTypeFromName(folder);
-    return !productType || !folderType || folderType === productType;
-  });
-  const typedFolders = folders.filter((folder) => productType && productTypeFromName(folder) === productType);
-  if (suggestPaintingVideoLibraryFolder(typedFolders, painting)) {
-    folders = typedFolders;
-  }
-  const hasContent = [painting?.name, painting?.subject, painting?.prompt]
-    .some((value) => normalizePaintingFolderMatchText(value));
-  // 提示词常只写作品名，不含文件夹里的款式前缀（如“新款青云志”）。
-  const lastPaintingName = lastFolder.replace(/^(?:新款|旧款|老款)/, '');
-  const bestOverall = scoreBestPaintingVideoLibraryFolder(folders, painting);
-  const lastMatch = folders.includes(lastFolder)
-    ? scoreBestPaintingVideoLibraryFolder([lastFolder, lastPaintingName], painting)
-    : null;
-  const overriddenByStrongerProduct = Boolean(
-    bestOverall
-    && bestOverall.folder !== lastFolder
-    && bestOverall.score >= 95
-    && (lastMatch?.score ?? 0) < 95
-  );
-  if (folders.includes(lastFolder) && !overriddenByStrongerProduct && (
-    !hasContent || Boolean(lastMatch)
-  )) {
-    return { folder: lastFolder, source: 'last-used', folderId: null };
-  }
+  const choose = (folder = '', source: VideoLibraryFolderChoiceSource = folder ? 'matched' : 'manual', folderId: number | null = null) =>
+    ({folder, source, folderId});
+  const { replacementTargets, cleanedPrompt } = parsePromptForFolderMatch(prompt);
+  const isReplacement = Boolean(target?.replaceWith || /【产品元素替换：|元素替换复刻|替换为|替换成|换成/.test(prompt));
+  const positiveParts = cleanedPrompt.split(/[，。；！、\n,;!]/)
+    .filter(part => !/(?:不要|禁止|不得|去掉|避免|去除|不出现|不能|移除|排除|不含|不可|没有)/.test(part));
 
-  try {
-    const binding = await loadBinding?.();
-    if (binding && folders.includes(binding.folderName)) {
-      return { folder: binding.folderName, source: 'remembered', folderId: binding.folderId ?? null };
+  // 形态只从当前商品提取。替换时原片中的挂画、摆件等不能参与目标判断。
+  const selected = options.productType || target?.productType || productTypeFromPrompt(prompt);
+  const requested = productTypes(target?.replaceWith);
+  if (options.requireMatch && (requested.size > 1 || (selected && requested.size && !requested.has(selected)))) return choose();
+  const inferred = isReplacement
+    ? productTypes(replacementTargets.join('，'))
+    : productTypes(positiveParts.join('，'));
+  const imageTypes = productTypes(painting?.name);
+  const evidence = new Set([...imageTypes, ...inferred]);
+  if (options.requireMatch && !selected && !requested.size && evidence.size > 1) return choose();
+  const direct = productTypes(target?.directName);
+  const type = selected || [...requested][0] || [...imageTypes][0] || [...inferred][0]
+    || (!isReplacement && direct.size === 1 ? [...direct][0] : undefined);
+
+  const entries = options.folders.map(folder => ({ folder, key: productKey(folder), kinds: productTypes(folder) }));
+  const labeledKeys = new Set(entries.filter(entry => entry.kinds.size).map(entry => entry.key));
+  const candidates = entries.flatMap(({folder, key, kinds}) => {
+    if (GENERIC_VIDEO_LIBRARY_FOLDERS.has(folder.trim()) || key.length < 2 || kinds.size > 1) return [];
+    if (type && kinds.size && !kinds.has(type)) return [];
+    if (options.requireMatch) {
+      // 同画芯已有形态目录时，不能退到无形态的旧目录，也不能用历史绑定猜形态。
+      if ((!type && kinds.size) || (!kinds.size && labeledKeys.has(key))) return [];
     }
-  } catch {
-    // 历史绑定不可用时继续匹配，不阻断入库。
+    return [{folder, key, typed: Boolean(type && kinds.has(type))}];
+  });
+  const variant = (name: string) => productKey(name).replace(/^(新款|旧款|老款)/, '');
+  function match(text: string, allowPartial = true) {
+    const key = productKey(text);
+    if (key.length < 2) return [];
+    if (options.requireMatch && labeledKeys.has(key) && !candidates.some(c => c.key === key)) return [];
+    const hits = candidates.filter(c => key.includes(c.key)
+      || (!options.requireMatch && allowPartial && c.key.includes(key)));
+    const exact = hits.filter(c => c.key === key);
+    const contained = hits.filter(c => key.includes(c.key));
+    const namedType = type && hits.filter(c => c.typed && (key.includes(c.key) || variant(c.key) === variant(key)));
+    const best = namedType && namedType.length && !options.requireMatch ? namedType : exact.length ? exact : contained.length ? contained : hits.filter(c => variant(c.key) === variant(key));
+    return best.filter(c => !best.some(other => other.key !== c.key && key.includes(other.key) && other.key.includes(c.key))
+      && (c.typed || !best.some(other => other.key === c.key && other.typed)));
   }
-
-  const matchedFolder = bestOverall?.folder || null;
-  if (matchedFolder) return { folder: matchedFolder, source: 'matched', folderId: null };
-
-  const previousFolder = [lastFolder, recentSavedFolder].find((folder) => folder && folders.includes(folder));
-  if (previousFolder) return { folder: previousFolder, source: 'last-used', folderId: null };
-  const folder = ['通用素材', '待分类'].find((candidate) => folders.includes(candidate)) || folders[0] || '通用素材';
-  return { folder, source: 'fallback', folderId: null };
+  const explicit = target?.replaceWith || '';
+  if (productKey(explicit).length >= 2 && !GENERIC_REPLACEMENT_TARGET_PATTERN.test(explicit)) {
+    const hits = match(explicit);
+    return choose(hits.length === 1 ? hits[0].folder : '');
+  }
+  const from = productKey(target?.replaceFrom);
+  const originalName = prompt.match(/(?:把|将)([^，。；\n]{1,60}?)(?:替换为|替换成|换成)/)?.[1];
+  const original = productKey(originalName);
+  const oldTypes = productTypes(target?.replaceFrom || originalName);
+  const sameArtNewForm = type && oldTypes.size === 1 && !oldTypes.has(type);
+  const old = (key: string) => from.includes(key) || original.includes(key);
+  const imageKey = productKey(painting?.name);
+  if (options.requireMatch && labeledKeys.has(imageKey) && !candidates.some(c => c.key === imageKey)
+    && !isReplacement) return choose();
+  const imageHits = match(painting?.name || '').filter(c => !isReplacement || !old(c.key) || (sameArtNewForm && imageKey === c.key));
+  const targetHits = new Set(replacementTargets.flatMap(value => match(value, false)).filter(c => !old(c.key) || sameArtNewForm));
+  // 自动入库不使用上次目录消除歧义。
+  const prior = options.requireMatch ? undefined : candidates.find(c => c.folder === lastFolder);
+  if (!isReplacement && !type && prior && variant(prior.key) === variant(painting?.name || '')) {
+    return choose(lastFolder, 'last-used');
+  }
+  if (imageHits.length === 1) {
+    if (targetHits.size > 1 || (targetHits.size && !targetHits.has(imageHits[0]))) return choose();
+    const hit = imageHits[0];
+    if (!isReplacement && loadBinding) {
+      const binding = await loadBinding().catch(() => null);
+      if (binding?.folderName === hit.folder) return choose(hit.folder, 'remembered', binding.folderId ?? null);
+    }
+    return choose(hit.folder);
+  }
+  if (targetHits.size) return choose(targetHits.size === 1 ? [...targetHits][0].folder : '');
+  if (loadBinding) {
+    const binding = await loadBinding().catch(() => null);
+    if (binding && candidates.some(c => c.folder === binding.folderName && !old(c.key))
+      && (!imageHits.length || imageHits.some(c => c.folder === binding.folderName))) {
+      return choose(binding.folderName, 'remembered', binding.folderId ?? null);
+    }
+  }
+  // 替换任务不拿原片描述、上次目录或一般台词猜目标。
+  if (isReplacement) return choose();
+  if (options.requireMatch && imageHits.length > 1) return choose();
+  const hits = match(painting?.subject || '', false);
+  const remaining = hits.length ? hits : [...new Set(positiveParts.flatMap(part => match(part, false)))];
+  // A direct reverse may have only a named source file. Never use it for a replacement
+  // or to break a tie, override the prompt, or reintroduce an excluded product.
+  if (!remaining.length && target?.directName && !painting?.name && !productKey(prompt).includes(productKey(target.directName))) {
+    const key = productKey(target.directName);
+    const named = match(target.directName).filter(c => c.key === key);
+    return choose(named.length === 1 ? named[0].folder : '');
+  }
+  if (remaining.length !== 1) {
+    if (!options.requireMatch && !remaining.length) {
+      if (!painting?.name && !painting?.subject && !prompt) {
+        const prior = [lastFolder, options.recentSavedFolder].find(f => candidates.some(c => c.folder === f));
+        if (prior) return choose(prior, 'last-used');
+      }
+      return choose('通用素材', 'fallback');
+    }
+    return choose();
+  }
+  if (!isReplacement && prior && variant(prior.key) === variant(remaining[0].key)) return choose(lastFolder, 'last-used');
+  const folder = remaining[0].folder;
+  return choose(folder, folder === lastFolder ? 'last-used' : 'matched');
 }
