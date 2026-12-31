@@ -2021,6 +2021,15 @@ function redub(index){
  }
  if(confirm('按已确认的台词重配 '+n+' 段独立旁白，复用原片授权音色。人物对白保留，不重新生成视频。克隆、配音和语音核对另计费。保留旧版，核对通过后可另存成片。'))send('redub',{index,confirmed:true})
 }
+function patchSpeech(index,mode){
+ if(dirty)return alert('请先保存修改，原声修错字使用已确认的台词。')
+ const info=p.clips[index]?.canPatchSpeech
+ const chosen=mode||info?.mode||'partial'
+ const desc=chosen==='partial'
+   ?'仅用原片授权音色替换出错的 '+(info?.changedRows||1)+' 句音频并自动对齐响度，其余正常原声和视频画面保持不动。'
+   :'按原视频每句起止时间轴用原片授权音色逐句重配本段（同时修正错字与音色偏差），视频画面保持不动。'
+ if(confirm(desc+'不重新生成视频，仅产生极少配音与识别费用；原版会保留，试听不满意可随时切回或再重做视频。'))send('patchSpeech',{index,mode:chosen,confirmed:true})
+}
 function send(op,b={},paid=false){
  if(['generate','redo'].includes(op)&&p.clips.some(x=>['增强暂停','增强失败','增强结果未知'].includes(x.status)))return alert('请先处理暂停或失败的增强任务')
  if(dirty&&op==='redo'&&[...changed].some(i=>i!==b.index))return alert('还有其他分段未保存，请先处理其他分段，以免修改丢失。')
@@ -2372,6 +2381,7 @@ function draw(poll=false){
  if(compact)html+=copyDesk()+'<details id=advancedReview ontoggle="switchReview()" '+(p.error&&!p.productCheck?.failed&&!p.portraitIssue&&!/未找到可用的「.*」人物图|旁白身份存疑|请在确认全片文案处选择/.test(p.error)?'open':'')+'><summary>高级设置 · 场景、人物、音色与分镜 / 分段试做</summary>'
  if(p.phase==='已暂停')html+='<p class=warn>后续提交已暂停。已受理的任务继续查询，请核对异常分段后手动继续。</p>'
  if(p.working&&p.stage==='旁白重配')html+='<p>按确认稿重配旁白并核对声音，原版已保留。</p>'
+ if(p.working&&p.stage==='原声修错字')html+='<p>正在用原片授权音色修音并卡口型对齐，视频画面不重编码，原版已保留。</p>'
  const canDub=!p.working&&['分段生成','已交付','合成失败'].includes(p.phase)&&p.clips.every(c=>c.status==='已完成')
  const nDub=canDub?p.clips.filter(c=>c.canDub).length:0
  if(nDub)html+='<div class=actions>'+btn('只重配旁白 · '+nDub+' 段','redub()')+'<small>保留画面和人物对白，配音及核对另计费。</small></div>'
@@ -2420,13 +2430,20 @@ function draw(poll=false){
  if(['待增强','增强中','提交增强中'].includes(x.status))s+='<small>保留生成时的人声，增强完成后自动核对音画。'+(x.retryAt?'正在等待重试。':'')+'</small>'
  if(v){s+=btn((v.enhanced?'预览增强版 V':'预览 V')+(x.selected+1),"play('"+v.id+"',this)")+' '+x.versions.map((_,j)=>p.cleaned||['等待轻剪','合成中'].includes(p.phase)||j===x.selected?'':btn('选 V'+(j+1),"send('select',{index:"+i+",version:"+j+"})")).join('')
  if(canDub&&x.canDub)s+=btn(v.pendingDub?'只重查已保存配音':'只重配本段旁白','redub('+i+')')
+ if(!p.cleaned&&!['等待轻剪','合成中'].includes(p.phase)&&x.status==='已完成'&&x.canPatchSpeech){
+   const ps=x.canPatchSpeech
+   s+=btn(ps.mode==='partial'?'原声修错字（仅换 '+ps.changedRows+' 句）':'原声修错字（全段卡口型重配）','patchSpeech('+i+')')
+   if(ps.mode==='partial'&&ps.totalRows>1)s+=btn('全段卡口型重配','patchSpeech('+i+',"full")')
+ }
  if(v.dialogue){
    const d=v.dialogue
    s+='<small>多人对白 · 台词已对齐 '+esc(String(d.aligned))+' / '+esc(String(d.turns))+' 镜 · 有声音编号 '+esc(String(d.known))+' 镜 · 已比对参考音色 '+esc(String(d.compared))+' 镜</small>'
    if(d.note)s+='<p class=warn>试听提示（不影响交付） · '+esc(d.note)+'</p>'
  }
  if(v.dubIssue)s+='<p class=warn>'+esc(v.dubIssue)+'</p>'
+ if(v.patchIssue)s+='<p class=warn>'+esc(v.patchIssue)+'</p>'
  if(v.dubbed)s+='<p>已按确认稿重配'+(v.dubbed==='mixed'?'旁白，保留人物对白':'独立旁白')+'，原版可回看。</p>'
+ else if(v.patched)s+='<p>已按原声修错字（'+(v.patched==='partial'?'仅替换错句并匹配响度':'全段卡原句时间轴重配')+'），原版可随时切回对比。</p>'
  else if(v.repaired)s+='<p>统一音色候选 · 可切换上一版对比原声</p>'
  if(!p.cleaned&&p.visualCheck&&!v.visualDone&&x.status==='已完成'&&!['等待轻剪','合成中'].includes(p.phase))s+=btn('只重查画面，不重做视频',"send('recheckPicture',{index:"+i+"},true)")
  if(v.visualDone&&v.visualIssue)s+='<p class=warn>请预览本段。若商品被遮挡，可先修复项目场景图，再单独重做本段。</p>'

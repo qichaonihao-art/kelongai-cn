@@ -9,7 +9,7 @@ import {stepFor} from './timeline.mjs'
 const phases='分析中 分析中断 待审稿 分段生成 已暂停 等待轻剪 合成中 合成失败 已交付'.split(' ')
 const states='待生成 排队 提交中 生成中 待增强 提交增强中 增强中 核对中 待核对 查询暂停 结果未知 增强暂停 增强失败 增强结果未知 失败 已完成'.split(' ')
 const steps=[...phases,...states,...'等待分析 解析原片、识别台词与镜头 复用原片分析 辨认原片无字装饰 定位商品切入点，保留原话 复用商品识别 识别商品 编排分镜 从原片选取人物造型 从原片补选主讲人出镜画面 缩小候选图重试人物识别 补齐演员与场景 核对口播商品和使用方式 准备场景图 局部修复场景 换帧局部修复 匹配角色音色 复核主讲人与旁白 审核全片连续性 等待审稿 核对已确认文案中的商品 检查场景与人物 按确认文案核对并修正画面 对照原片检查全片衔接 分段已齐 生成、增强与核对 生成与核对 等待处理异常 等待继续生成 轻剪合成 复用人声与音乐分离 精简预览重试视觉分析 原片预处理 人声与音乐分离 原片视觉分析 原片音色与配乐 上传原片 链接解析'.split(' ')]
-const actions={redub:'旁白重配',new:'新建任务',upload:'素材上传','import-link':'链接解析',quoteCopy:'文案报价',approveCopy:'确认文案',repairProduct:'重新转移商品',retryPortrait:'重选人物',retryAnalysis:'重新分析',save:'保存分镜',redo:'单段重做',generate:'生成分段',inspect:'重查语音',select:'切换版本或字幕',resumeEnhance:'恢复增强',resume:'恢复查询',deliver:'交给轻剪',claim:'轻剪接单',finish:'轻剪合成',room:'处理场景',bind:'绑定原任务',halt:'停止排队',suggestEdits:'修正分镜',recheckPicture:'复查画面',recheckDirector:'复查衔接'}
+const actions={redub:'旁白重配',patchSpeech:'原声修错字',new:'新建任务',upload:'素材上传','import-link':'链接解析',quoteCopy:'文案报价',approveCopy:'确认文案',repairProduct:'重新转移商品',retryPortrait:'重选人物',retryAnalysis:'重新分析',save:'保存分镜',redo:'单段重做',generate:'生成分段',inspect:'重查语音',select:'切换版本或字幕',resumeEnhance:'恢复增强',resume:'恢复查询',deliver:'交给轻剪',claim:'轻剪接单',finish:'轻剪合成',room:'处理场景',bind:'绑定原任务',halt:'停止排队',suggestEdits:'修正分镜',recheckPicture:'复查画面',recheckDirector:'复查衔接'}
 const labels=[...steps,...Object.values(actions),...'口播纠偏 分段下载 增强下载 语音交付核对 语音识别 画面抽检 商品复核 选取人物 场景回退 文案手动放行 分段排队 分镜自动拆段 成片检查 轻剪重新接单 本地处理排队 分析预览编码 商品缓存命中 商品视觉处理 装饰处理 切入点处理 场景候选处理 识别用时 抽检用时 轻剪下载 轻剪配乐 轻剪编码 轻剪校验'.split(' ')]
 const rules=[
  [/上传素材(?:超时| HTTP 408)/,'参考素材上传超时'],[/上传素材连接异常/,'参考素材连接异常'],

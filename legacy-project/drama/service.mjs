@@ -16,7 +16,7 @@ import {expandLines} from './line-order.mjs'
 import {catalog,sceneCandidates,frames,cleanPrompt,still} from './scenes.mjs'
 import {identity,fitSpeech,lipFixes} from './continuity.mjs'
 import {voiceRoute,fitWindows,safeCuts} from './voice-route.mjs'
-import {deviation} from './voice-check.mjs'
+import {deviation,planSpeechPatch} from './voice-check.mjs'
 import {reviewEdits,signature,suggestEdits} from './consistency.mjs'
 import {track,stepFor} from './timeline.mjs'
 import {arrange} from './strategy.mjs'
@@ -869,6 +869,58 @@ export function createDrama(c){
      return false
    }
  }
+ async function patchSpeechClip(p,g,clip,v,plan){
+   const id=uid()+'.mp4',segment=p.clips.indexOf(clip)+1,start=Date.now()
+   const note=(result,err)=>flow.record(p,'原声修错字',result,{segment,ms:Date.now()-start,mode:plan.mode,changes:plan.windows.length},err)
+   try{
+     reserve()
+     await ops.repair(p,plan.ref,v,id,{
+       windows:plan.windows,
+       pure:plan.pure,
+       minSpeed:.85,
+       maxSpeed:1.18,
+       matchLevel:!plan.pure,
+     },save)
+     let rows
+     for(let attempt=0;attempt<2;attempt++){
+       try{rows=await ops.captions(id)}catch{}
+       if(rows?.some(r=>r.text?.trim()))break
+       if(!attempt&&!c.mock)await new Promise(resolve=>setTimeout(resolve,1500))
+     }
+     if(!rows?.length)throw Error('修音后语音识别未完成')
+     const fixed={id,seconds:v.seconds,task:v.task,group:structuredClone(g),ref:v.ref,enhanced:v.enhanced,
+       enhanceTask:v.enhanceTask,visualDone:v.visualDone,visualIssue:v.visualIssue,rows,
+       repaired:true,patched:plan.mode,accepted:false}
+     await inspectSpeech(p,g,fixed,ops)
+     if(ops.tone){
+       try{
+         fixed.tone=await ops.tone(id)
+         const base=await ops.tone(plan.ref.voice)
+         fixed.toneDelta=deviation(fixed.tone,base)
+         if(base?.pitch>0&&fixed.tone?.pitch>0)fixed.pitchShift=Math.round(120*Math.log2(fixed.tone.pitch/base.pitch))/10
+       }catch{fixed.toneDelta='unknown'}
+     }
+     const picture=fixed.visualIssue?'画面抽检 · '+fixed.visualIssue:''
+     const speechWarn=fixed.warning&&!fixed.warning.startsWith('画面抽检')?fixed.warning:''
+     fixed.warning=[
+       speechWarn,
+       picture,
+       fixed.toneDelta==='strong'?'音色与参考差异较大，请试听':'',
+     ].filter(Boolean).join(' · ')
+     db.files[id]={owner:p.owner}
+     clip.selected=clip.versions.push(fixed)-1
+     delete v.patchIssue
+     note('完成')
+     if(p.provider==='h3'&&canTransfer(p,fixed))transfer.warm(id)
+     return true
+   }catch(e){
+     rmSync(path(id),{force:true});delete db.files[id]
+     const known=['字数或时长差异过大，语速会失真，建议单段重做','旁白时间异常','人物原声时长不足','修音后语音识别未完成','音色创建状态待核对','未配置配音']
+     v.patchIssue=(known.includes(e.message)?e.message:'原声修错字失败，请核对语音服务')+'，已保留原版'
+     note('异常',e)
+     return false
+   }
+ }
  async function inspect(p,g,clip,v){
    delete v.dialogue
    const hasSpeech=g.shots.some(s=>s.text)
@@ -1472,7 +1524,9 @@ export function createDrama(c){
     if(op==='list')return json(list.map(p=>({...projectView(p),generationLimit:isYoukou(p)?activeLimit:undefined,clips:p.clips?.map(x=>{
       const v=x.versions[x.selected]
       const canDub=!!(!p.cleaned&&v?.group&&!v.dubbed&&voiceRoute({...p,uniformNarrator:true,dubMixed:true},v.group))
-      return {...deliveryPreview(p,x),canDub}
+      const patchPlan=!p.cleaned&&x.status==='已完成'&&v&&!v.dubbed?planSpeechPatch(p,v):null
+      const canPatchSpeech=patchPlan?{mode:patchPlan.mode,changedRows:patchPlan.changedRows,totalRows:patchPlan.totalRows}:null
+      return {...deliveryPreview(p,x),canDub,canPatchSpeech}
     }),book:undefined,bill:billFor(p),lipFixes:p.quality&&p.phase==='待审稿'&&p.plan?lipFixes(p.plan):undefined,angleIssues:p.phase==='待审稿'?p.plan?.groups.map(g=>conflict(p,g)):undefined,dramaVoices:undefined,enrolling:undefined,serverNow:Date.now(),currentStep:stepFor(p,stages.get(p.id)),stage:stages.get(p.id),working:pending.has(p.id),delivery:p.delivery?{state:p.delivery.state,result:p.delivery.result}:null})))
     check(req.method==='POST','不支持的请求')
     if(op==='upload'){
@@ -1964,6 +2018,23 @@ export function createDrama(c){
         }
         if(changed)compareCast(p)
         if(changed<todo.length)p.error='有 '+(todo.length-changed)+' 段旁白未通过重配，请查看对应分段。原版已保留。'
+      })
+    }else if(op==='patchSpeech'&&x){
+      check(b.confirmed===true&&!p.cleaned&&p.voiceConsent&&p.extract&&ops.repair,'请先确认原声修错字及声音授权')
+      check(['分段生成','已交付','合成失败'].includes(p.phase)&&x.status==='已完成'&&!busy.has(x),'请等当前分段完成后再修音')
+      const v=x.versions[x.selected]
+      const mode=b.mode==='full'||b.mode==='partial'?b.mode:undefined
+      const plan=planSpeechPatch(p,v,{mode})
+      check(plan,'当前分段字数差异过大或缺少原片音色，暂不适合原声修错字，请单段重做')
+      check(existsSync(path(v.id))&&(c.mock||existsSync(path(plan.ref.voice))),'视频或原片音色已过期')
+      rememberOutput(p)
+      queue(p,async()=>{
+        stage(p,'原声修错字')
+        if(await patchSpeechClip(p,v.group,x,v,plan)){
+          p.delivery=null;p.phase='分段生成';p.auto=false;delete p.autoCompose;delete p.directorResult
+          compareCast(p)
+        }else if(v.patchIssue)p.error='第 '+(i+1)+' 段：'+v.patchIssue
+        save()
       })
     }else if(op==='redo'&&x&&['已完成','失败','待核对'].includes(x.status)){
       check(!p.cleaned,'原分段已清理，无法单独重做，本机成片仍可使用')

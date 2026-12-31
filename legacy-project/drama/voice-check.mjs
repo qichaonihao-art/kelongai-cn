@@ -103,9 +103,135 @@ export function makeRepair(keys,file,probe,service,record){
  }
 }
 
+const READABLE_RE=/[^\s\p{P}]/u
+const normSpeech=s=>spoken(String(s||'')).toLowerCase().replace(/[\s\p{P}]/gu,'')
+ .replaceAll('合家幸福','阖家幸福').replaceAll('三阳开泰','三羊开泰')
+ .replaceAll('定位羊年','丁未羊年').replaceAll('百田面','摆台面')
+ .replaceAll('减下的底气','攒下的底气').replaceAll('锦里聚财','锦鲤聚财')
+
+function splitExpectedToRows(expected,rows){
+ const expChars=Array.from(String(expected||''))
+ const readableIdx=[]
+ for(let i=0;i<expChars.length;i++)if(READABLE_RE.test(expChars[i]))readableIdx.push(i)
+ const expLen=readableIdx.length
+ const rowLens=rows.map(r=>Array.from(String(r?.text||'')).filter(c=>READABLE_RE.test(c)).length)
+ const gotLen=rowLens.reduce((a,b)=>a+b,0)
+ if(!expLen||!gotLen)return null
+ const chunks=[]
+ let prevPos=0,cumGot=0
+ for(let k=0;k<rows.length;k++){
+   cumGot+=rowLens[k]
+   if(k===rows.length-1){
+     chunks.push(expChars.slice(prevPos).join('').trim())
+     break
+   }
+   let targetCount=expLen===gotLen?cumGot:Math.round((cumGot/gotLen)*expLen)
+   targetCount=Math.max(1,Math.min(expLen-1,targetCount))
+   let cutPos=(readableIdx[targetCount-1]??0)+1
+   while(cutPos<expChars.length&&/[，。！？；、,.!?;:：”’」』）】]/.test(expChars[cutPos]))cutPos++
+   if(expLen!==gotLen){
+     // Snap to nearest punctuation boundary within +/-4 readable chars when lengths differ slightly.
+     let best=cutPos,bestDist=Infinity
+     for(let d=-4;d<=4;d++){
+       const idx=targetCount+d
+       if(idx<1||idx>=expLen)continue
+       const p0=(readableIdx[idx-1]??0)+1
+       if(p0<expChars.length&&/[，。！？；、,.!?;:]/.test(expChars[p0])){
+         let p1=p0+1
+         while(p1<expChars.length&&/[”’」』）】]/.test(expChars[p1]))p1++
+         if(p1>prevPos&&Math.abs(d)<bestDist){best=p1;bestDist=Math.abs(d)}
+       }
+     }
+     cutPos=best
+   }
+   if(cutPos<=prevPos)cutPos=Math.min(expChars.length,prevPos+1)
+   chunks.push(expChars.slice(prevPos,cutPos).join('').trim())
+   prevPos=cutPos
+ }
+ return chunks.every(Boolean)?chunks:null
+}
+
+// Plan a low-cost TTS speech patch aligned to the clip's existing ASR sentence windows.
+// Widened tolerance: up to +-3 chars or +-15% of expected length.
+export function planSpeechPatch(p,v,{mode}={}){
+ if(!p?.quality||p.kind!=='video'||p.cleaned||!p.voiceConsent||!p.extract)return null
+ if(!v?.group?.shots?.length||!Array.isArray(v.rows)||!v.rows.length||!(v.seconds>0))return null
+ const shots=v.group.shots.filter(s=>s.text?.trim())
+ if(!shots.length)return null
+ const speaker=shots[0].speaker
+ if(!speaker||shots.some(s=>s.speaker!==speaker))return null
+ const ref=p.bindings?.find(b=>b.name===speaker)??p.actors?.find(a=>a.name===speaker)
+ if(ref?.mode!=='source'||!ref.voice||!p.samples?.some(s=>s.voice===ref.voice))return null
+ const validRows=v.rows.filter(r=>r?.text?.trim()&&Number.isFinite(r.start)&&Number.isFinite(r.end)&&r.end>r.start+.15)
+ if(!validRows.length)return null
+ const expected=shots.map(s=>s.text).join('')
+ const recognized=validRows.map(r=>r.text).join('')
+ const expLen=Array.from(expected).filter(c=>READABLE_RE.test(c)).length
+ const gotLen=Array.from(recognized).filter(c=>READABLE_RE.test(c)).length
+ if(!expLen||!gotLen)return null
+ const maxDiff=Math.max(3,Math.round(expLen*.15))
+ if(Math.abs(gotLen-expLen)>maxDiff)return null
+ const speechDiff=normSpeech(recognized)!==normSpeech(expected)
+ const toneDrifted=v.toneDelta==='suspect'||v.toneDelta==='strong'
+ if(!speechDiff&&!toneDrifted)return null
+ const chunks=splitExpectedToRows(expected,validRows)
+ if(!chunks)return null
+ const aligned=validRows.map((r,idx)=>({
+   start:Math.max(0,r.start),
+   end:Math.min(v.seconds,r.end),
+   text:chunks[idx],
+   changed:normSpeech(r.text)!==normSpeech(chunks[idx]),
+ }))
+ const changedCount=aligned.filter(x=>x.changed).length
+ const preferFull=mode==='full'||(!mode&&(toneDrifted||aligned.length===1||changedCount===aligned.length||!changedCount))
+ const chosenMode=preferFull?'full':'partial'
+ const targetRows=chosenMode==='full'?aligned:aligned.filter(x=>x.changed)
+ if(!targetRows.length)return null
+ // Merge adjacent windows with tiny gap and expand gently into surrounding silence without colliding.
+ const windows=[]
+ for(const item of targetRows){
+   const prev=windows.at(-1)
+   if(prev&&item.start-prev.end<.15){
+     prev.end=item.end
+     prev.text+=item.text
+   }else windows.push({start:item.start,end:item.end,text:item.text})
+ }
+ if(chosenMode==='partial'){
+   for(const w of windows){
+     const prevRow=aligned.filter(r=>r.end<=w.start+.01).at(-1)
+     const nextRow=aligned.find(r=>r.start>=w.end-.01)
+     const minStart=prevRow?Math.min(w.start,prevRow.end+.04):0
+     const maxEnd=nextRow?Math.max(w.end,nextRow.start-.04):v.seconds
+     w.start=Math.max(minStart,w.start-.05)
+     w.end=Math.min(maxEnd,w.end+.05)
+   }
+ }
+ if(windows.some(w=>!(w.end-w.start>=.35)))return null
+ return {
+   ref,
+   mode:chosenMode,
+   pure:chosenMode==='full',
+   windows,
+   changedRows:chosenMode==='full'?aligned.length:changedCount,
+   totalRows:aligned.length,
+ }
+}
+
+function measureActiveRms(pcm){
+ let sum=0,count=0
+ const frame=960*4 // 20ms stereo 16-bit
+ for(let at=0;at+frame<=pcm.length;at+=frame){
+   let e=0
+   for(let p=at;p<at+frame;p+=2){const s=pcm.readInt16LE(p);e+=s*s}
+   const rms=Math.sqrt(e/(frame/2))
+   if(rms>220){sum+=e;count+=frame/2}
+ }
+ return count?Math.sqrt(sum/count):0
+}
+
 // Replace only the requested windows. Trim in samples rather than using a
 // frame-level volume envelope, which can bleed the old voice across a cut.
-export async function muxNarration(source,target,duration,{windows,pure},synth,probe){
+export async function muxNarration(source,target,duration,{windows,pure,minSpeed=.94,maxSpeed=1.08,matchLevel=false},synth,probe){
  const tmp=[]
  const rate=48000,at=t=>Math.round(t*rate)*4 // stereo signed 16-bit PCM
  if(!(duration>0&&duration<=31)||!windows.length)throw Error('旁白时间异常')
@@ -116,10 +242,12 @@ export async function muxNarration(source,target,duration,{windows,pure},synth,p
  // Build the complete audio track before muxing. A video stream copy can
  // finish before FFmpeg's multi-input concat filter has drained its audio.
  const pcm=Buffer.alloc(at(duration))
+ let targetRms=0
  if(!pure){
    const original=await decode(source,'anull',duration)
    if(original.length<at(duration-.2))throw Error('人物原声时长不足')
    original.copy(pcm)
+   if(matchLevel)targetRms=measureActiveRms(original)
  }
  let cursor=0
  try{
@@ -131,12 +259,22 @@ export async function muxNarration(source,target,duration,{windows,pure},synth,p
      await writeFile(path,await synth(line),{flag:'wx',mode:0o600})
      const seconds=await probe(path),span=w.end-w.start
      const pad=Math.min(.28,span*.08)
-     const speed=Math.max(.94,seconds/(span-pad))
-     if(!(seconds>0&&speed<=1.08))throw Error('旁白过长，无法自然读完')
-     const delay=Math.round(Math.min(.12,(span-seconds/speed)*.36)*1000)
+     const speed=Math.max(minSpeed,seconds/(span-pad))
+     if(!(seconds>0&&speed<=maxSpeed))throw Error(maxSpeed>1.08?'字数或时长差异过大，语速会失真，建议单段重做':'旁白过长，无法自然读完')
+     const delay=Math.round(Math.min(.12,Math.max(0,(span-seconds/speed)*.36))*1000)
      const voice=await decode(path,'atempo='+speed,span+.2)
+     if(matchLevel&&targetRms>0){
+       const voiceRms=measureActiveRms(voice)
+       if(voiceRms>120){
+         const gain=Math.max(.45,Math.min(2.2,targetRms/voiceRms))
+         for(let pos=0;pos+2<=voice.length;pos+=2){
+           const scaled=Math.round(voice.readInt16LE(pos)*gain)
+           voice.writeInt16LE(Math.max(-32768,Math.min(32767,scaled)),pos)
+         }
+       }
+     }
      const start=at(w.start),end=at(w.end),offset=start+at(delay/1000)
-     if(!voice.length||offset+voice.length>end)throw Error('旁白过长，无法自然读完')
+     if(!voice.length||offset+voice.length>end)throw Error(maxSpeed>1.08?'字数或时长差异过大，语速会失真，建议单段重做':'旁白过长，无法自然读完')
      const fadeFrames=Math.min(Math.round(rate*.035),Math.floor((end-start)/8))
      for(let f=0;f<fadeFrames;f++){
        const gOut=1-(f+1)/fadeFrames,gIn=(f+1)/fadeFrames

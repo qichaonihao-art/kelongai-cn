@@ -5,7 +5,7 @@ import {mkdtempSync,rmSync,copyFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {voiceRoute,fitWindows,safeCuts} from './voice-route.mjs'
-import {muxNarration} from './voice-check.mjs'
+import {muxNarration,planSpeechPatch} from './voice-check.mjs'
 import {probe} from './providers.mjs'
 import {prepare} from './plan.mjs'
 import {speechHold} from './captions.mjs'
@@ -98,4 +98,60 @@ test('付费纠偏仅限明确授权的单次严重口播偏差，旁白、空�
  delete v.dubRequired
  v.rows=[]
  assert.equal(speechRetry(project),undefined)
+})
+
+test('原声修错字规划：支持放宽容错(±3字或15%)、音色正常仅换错句、音色偏移自动全段卡口型重配',async t=>{
+ const proj={
+   kind:'video',quality:true,extract:true,voiceConsent:true,
+   bindings:[{name:'主讲人',mode:'source',voice:'host.wav',length:6}],
+   samples:[{voice:'host.wav'}],
+ }
+ const group={
+   seconds:14,
+   shots:[
+     {speaker:'主讲人',seconds:14,text:'金山聚的是宝，弥勒迎的是福。老话说，心宽一寸，路宽一丈。心里有个安稳的念想，做事才更有底气。'},
+   ],
+ }
+ const rows=[
+   {start:.2,end:3.4,text:'金山聚的是宝，弥勒迎的是福。'},
+   {start:3.7,end:6.2,text:'老话说，心宽一寸，路宽一张。'}, // 错字：一张 vs 一丈
+   {start:6.6,end:11.5,text:'心里有个安稳的念想，做事才更有底气。'},
+ ]
+ // 1. toneDelta='ok' -> partial mode, only patches row 2
+ const partial=planSpeechPatch(proj,{seconds:14,group,rows,toneDelta:'ok'})
+ assert.equal(partial?.mode,'partial')
+ assert.equal(partial?.pure,false)
+ assert.equal(partial?.changedRows,1)
+ assert.equal(partial?.windows.length,1)
+ assert.match(partial.windows[0].text,/路宽一丈/)
+
+ // 2. toneDelta='suspect' -> auto full mode, keeps all 3 original sentence windows
+ const full=planSpeechPatch(proj,{seconds:14,group,rows,toneDelta:'suspect'})
+ assert.equal(full?.mode,'full')
+ assert.equal(full?.pure,true)
+ assert.equal(full?.windows.length,3)
+ assert.equal(full?.windows[0].start,.2)
+ assert.equal(full?.windows[2].end,11.5)
+
+ // 3. Widened tolerance: +3 chars accepted, +10 chars rejected
+ const plus3=planSpeechPatch(proj,{seconds:14,group,rows:[rows[0],{...rows[1],text:'那老话说啊，心宽一寸，路宽一张。'},rows[2]],toneDelta:'ok'})
+ assert.ok(plus3)
+ const tooMany=planSpeechPatch(proj,{seconds:14,group,rows:[rows[0],{...rows[1],text:'今天给大家介绍一下老话说心宽一寸路宽一张非常不错'},rows[2]],toneDelta:'ok'})
+ assert.equal(tooMany,null)
+
+ // 4. Real FFmpeg test: widened tempo (1.15x) + loudness matching preserves video stream untouched
+ const root=mkdtempSync(join(tmpdir(),'patch-speech-'))
+ t.after(()=>rmSync(root,{recursive:true,force:true}))
+ const f=name=>join(root,name+'.mp4')
+ const ff=(...args)=>execFileSync('ffmpeg',['-v','error',...args],{maxBuffer:4e6})
+ ff('-f','lavfi','-i','testsrc2=s=240x320:d=4:r=12','-f','lavfi','-i','sine=f=350:d=4','-c:v','libx264','-c:a','aac',f('src'))
+ const hash=id=>ff('-i',f(id),'-map','0:v','-c','copy','-f','hash','-').toString()
+ // 2.1s TTS into a 2.0s window -> ~1.13x speed (within 1.18x, rejected by strict 1.08x)
+ const synth=async()=>ff('-f','lavfi','-i','sine=f=700:d=2.1','-af','volume=0.2','-ar','24000','-f','wav','pipe:1')
+ await muxNarration(f('src'),f('patched'),4,{windows:[{start:1,end:3,text:'修错字'}],pure:false,minSpeed:.85,maxSpeed:1.18,matchLevel:true},synth,probe)
+ assert.equal(hash('patched'),hash('src'))
+ assert.ok(Math.abs(await probe(f('patched'))-4)<.05)
+ // 2.5s TTS into a 2.0s window -> >1.18x speed -> cleanly rejected with clear message
+ const tooLong=async()=>ff('-f','lavfi','-i','sine=f=700:d=2.5','-ar','24000','-f','wav','pipe:1')
+ await assert.rejects(muxNarration(f('src'),f('bad'),4,{windows:[{start:1,end:3,text:'太长'}],pure:false,minSpeed:.85,maxSpeed:1.18,matchLevel:true},tooLong,probe),/语速会失真/)
 })
