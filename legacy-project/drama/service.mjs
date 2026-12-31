@@ -1736,7 +1736,10 @@ export function createDrama(c){
       }
       return json({ok:true})
     }
-    check(!reviewing.has(p.id)&&!pending.has(p.id)&&d?.state!=='合成中'&&b.rev===p.rev,'任务处理中或版本已更新，请刷新')
+    check(!reviewing.has(p.id),'正在核对分镜，请稍候')
+    check(!pending.has(p.id),'后台正在处理「'+(stages.get(p.id)||'当前任务')+'」，请稍候')
+    check(d?.state!=='合成中','轻剪正在合成视频，请稍候')
+    check(b.rev===p.rev,'页面状态已更新，请刷新后重试')
     check(d?.state!=='等待轻剪','已自动排队，请等轻剪完成后再修改')
     const i=b.index,x=p.clips?.[i]
     const requestHash=['save','redo','generate'].includes(op)?signature([op,{...b,approval:undefined}]):null

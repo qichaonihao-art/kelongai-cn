@@ -1726,7 +1726,7 @@ async function run(fn,keepDraft=false){if(sending)return;$('detail').querySelect
    const key=draftKey(current),d=readTab(key)
    if(d&&d.rev===p.rev)storeTab(key,{...d,rev:p.rev+1})
  }else storeTab(draftKey(current),null)
- dirty=false;$('msg').textContent='';await refresh()}catch(e){if(e.login)reconnect(e.message,true);statusFor(p);$('msg').textContent=e.message;if(e.review)displayIssues(e);else if(e.conflict)showConflict(e.conflict);if(p&&!e.login)void refreshBill(p)}finally{sending=false;document.body.classList.remove('busy');$('newForm').inert=false;$('detail').inert=false}}
+ dirty=false;$('msg').textContent='';await refresh()}catch(e){if(e.login)reconnect(e.message,true);statusFor(p);if(!e.login&&/请刷新/.test(String(e.message||''))){await refresh();$('msg').textContent='页面状态已自动同步到最新，请再点一次刚才的操作'}else{$('msg').textContent=e.message;if(e.review)displayIssues(e);else if(e.conflict)showConflict(e.conflict);if(p&&!e.login)void refreshBill(p)}}finally{sending=false;document.body.classList.remove('busy');$('newForm').inert=false;$('detail').inert=false}}
 let epoch=0
 async function refresh(poll=false){
  const seq=++epoch
