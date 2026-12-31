@@ -9,11 +9,11 @@ import {providers} from './providers.mjs'
 
 const draft=()=>({groups:[0,1,2,3].map(i=>({seconds:4,start:'坐',end:'笑',shots:[{action:'点头',speaker:'奶奶',seconds:4,lines:[i]}]}))})
 const flush=()=>new Promise(r=>setImmediate(r))
-function setup(t,overrides={},lookupDramaTask,usage){
+function setup(t,overrides={},lookupDramaTask,usage,laLimit){
  const root=mkdtempSync(join(tmpdir(),'drama-safe-'))
  t.after(()=>rmSync(root,{force:true,recursive:true}))
  const file=join(root,'drama-v1','projects.json')
- const opts={root,lookupDramaTask,usage,mock:{plan:draft,...overrides}}
+ const opts={root,lookupDramaTask,usage,laLimit,mock:{plan:draft,...overrides}}
  let app=createDrama(opts)
  async function call(op,body,owner='a'){
    const req=Readable.from([Buffer.isBuffer(body)?body:Buffer.from(JSON.stringify(body||{}))])
@@ -315,7 +315,7 @@ test('LA 双设备共用 5 个名额，增强不占生成名额，重启后按�
    submit:async(p,g,r,key)=>{assert.ok(!attempts.has(key));attempts.add(key);return String(attempts.size)},
    poll:async()=>({status:'running'}),
    uploadSource:async()=> 'source',submitEnhance:async()=>String(++hd),pollEnhance:async()=>({})
- })
+ },undefined,undefined,5)
  for(const owner of ['a','b'])await a.create(owner,'la',{res:'480p'})
  await a.tick();await a.tick()
  assert.equal(attempts.size,5)
@@ -331,7 +331,7 @@ test('LA 双设备共用 5 个名额，增强不占生成名额，重启后按�
 })
 test('LA 5 个未返回的请求不能重复提交，503 保留原名额并停止该项目',async t=>{
  const requests=[]
- const a=setup(t,{submit:()=>new Promise((resolve,reject)=>requests.push({resolve,reject})),poll:async()=>({status:'running'})})
+ const a=setup(t,{submit:()=>new Promise((resolve,reject)=>requests.push({resolve,reject})),poll:async()=>({status:'running'})},undefined,undefined,5)
  for(const owner of ['a','b'])await a.create(owner,'la',{res:'480p'})
  await a.tick();await a.tick();assert.equal(requests.length,5)
  requests[0].reject(Error('HTTP 503 media_processing_pending'))
@@ -515,18 +515,36 @@ test('生成时允许明确忽略创意建议，不可把试生成扩大为全�
  assert.equal((await a.state()).clips.filter(c=>c.status==='排队').length,2)
 })
 
-test('H3 和 LA 共用五个并发名额，重启后保留规格且不重复提交',async t=>{
+test('H3、LA 和 SD XX 共用十个并发名额，重启后保留规格且不重复提交',async t=>{
  const posts=[]
  const a=setup(t,{submit:async p=>String(posts.push([p.provider,p.res])),poll:async()=>({status:'running'})})
  await a.create('a','la',{res:'480p'})
  await a.create('b','h3',{res:'768p'})
+ await a.create('c','sdxx',{res:'480p'})
  await a.tick();await a.tick()
- assert.equal(posts.length,5)
+ assert.ok(posts.some(([model,res])=>model==='sdxx'&&res==='480p'))
+ assert.equal(posts.length,10)
  assert.ok(posts.some(([model,res])=>model==='h3'&&res==='768p'))
  assert.ok(posts.some(([model,res])=>model==='la'&&res==='480p'))
  a.restart();await a.tick()
- assert.equal(posts.length,5)
+ assert.equal(posts.length,10)
  assert.equal((await a.state('b')).res,'768p')
+})
+
+test('第三方限流降低共用名额，受理未知不重发，冷却后逐步恢复',async t=>{
+ let now=Date.now(),posts=0
+ t.mock.method(Date,'now',()=>now)
+ const a=setup(t,{submit:async()=>{if(++posts===1)throw Object.assign(Error('busy'),{status:429});return String(posts)},poll:async()=>({status:'running'})})
+ await a.create('a','la',{res:'480p'})
+ await a.tick()
+ const first=posts
+ assert.equal((await a.state()).generationLimit,5)
+ assert.equal((await a.state()).clips[0].status,'结果未知')
+ await a.create('b','h3',{res:'1080p'})
+ await a.tick();assert.equal(posts,first)
+ now+=31000;await a.tick();assert.equal(posts,5)
+ now+=61000;await a.tick();assert.equal(posts,6)
+ assert.equal((await a.state()).clips[0].status,'结果未知')
 })
 
 test('轻剪可选进度只返回本设备的生成摘要，不占用交付任务',async t=>{
@@ -589,7 +607,7 @@ test('原片选帧的同一参考和声音覆盖口播、特写与回镜，自�
  assert.ok(p.clips.every(x=>x.ref.images.includes(face)&&x.ref.audio[0]===voice))
 })
 
-for(const [provider,noFrame] of [['la',false],['h3',false],['h3',true]])test(noFrame?'自动场景截图不可用时不使用带遮挡的截图，按描述完成交付':provider+' 只审文案：原片取图、纠正分镜、重查画面、保留确认稿并自动交付，不重复提交',async t=>{
+for(const [provider,noFrame] of [['la',false],['sdxx',false],['h3',false],['h3',true]])test(noFrame?'自动场景截图不可用时不使用带遮挡的截图，按描述完成交付':provider+' 只审文案：原片取图、纠正分镜、重查画面、保留确认稿并自动交付，不重复提交',async t=>{
  const {execFileSync}=await import('node:child_process')
  const media=execFileSync('ffmpeg',['-v','error','-f','lavfi','-i','color=blue:s=480x854:d=4:r=24','-f','lavfi','-i','sine=f=360:d=4','-c:a','aac','-c:v','libx264','-threads','1','-f','mp4','-movflags','frag_keyframe+empty_moov','pipe:1'])
  const hd=execFileSync('ffmpeg',['-v','error','-f','lavfi','-i','color=blue:s=1080x1920:d=4:r=24','-c:v','libx264','-threads','1','-f','mp4','-movflags','frag_keyframe+empty_moov','pipe:1'])
@@ -624,7 +642,7 @@ for(const [provider,noFrame] of [['la',false],['h3',false],['h3',true]])test(noF
    }
  })
  const source=(await a.call('upload?ext=mp4',media)).id
- await a.create('a',provider,{source,kind:'video',quality:true,roomMode:'frame',visualCheck:true,res:provider==='la'?'480p':'1080p',auto:false})
+ await a.create('a',provider,{source,kind:'video',quality:true,roomMode:'frame',visualCheck:true,res:provider!=='h3'?'480p':'1080p',auto:false})
  async function wait(phase){
    for(let i=0;i<250;i++){
      const p=await a.state()
@@ -644,7 +662,7 @@ for(const [provider,noFrame] of [['la',false],['h3',false],['h3',true]])test(noF
  assert.ok((await a.call('approveCopy',body)).error)
  const done=await wait('等待轻剪')
  assert.equal(done.plan.groups[1].shots[0].action,'放在书桌上')
- assert.ok(done.clips.every(c=>!!c.versions[0].enhanced===(provider==='la')))
+ assert.ok(done.clips.every(c=>!!c.versions[0].enhanced===(provider!=='h3')))
  assert.ok(done.clips.every(c=>!c.reviewReason&&c.versions[0].warning));assert.equal(posts,2);assert.equal(checks,3);assert.equal(recognitions,3);if(noFrame){
    assert.ok(framesChecked>0)
    assert.equal(done.rooms[0].skip,true)

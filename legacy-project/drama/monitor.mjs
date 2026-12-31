@@ -148,7 +148,7 @@ function snapshot(p,index,events,now){
  })
  const last=timeline.at(-1)
  return {index,created:stamp(p.created),phase:pick(p.phase,phases),current:last?.status==='进行中'?last.step:current,
-   model:pick(p.provider,['h3','la','relay','wan','seed']),resolution:pick(p.res,['480p','720p','768p','1080p']),
+   model:pick(p.provider,['h3','la','sdxx','relay','wan','seed']),resolution:pick(p.res,['480p','720p','768p','1080p']),
    elapsedMs:Math.max(0,(num(p.timing?.finishedAt)??now)-stamp(p.created)),reviewMs:timeline.filter(t=>t.step==='等待审稿').reduce((n,x)=>n+x.ms,0),
    sourceSeconds:num(p.duration),plannedSeconds:num(p.plan?.duration),billableSeconds:num(p.plan?.billable??p.plan?.duration),
    settings:{uniformNarrator:!!p.uniformNarrator,subtitles:!!p.sub,sourceCast:!!p.sourceCast,copyRun:!!p.copyRun,visualCheck:!!p.visualCheck,keepEffects:!!p.keepEffects,music:pick(p.bgm,['source','custom','none'])},

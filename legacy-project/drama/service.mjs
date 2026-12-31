@@ -988,12 +988,26 @@ export function createDrama(c){
  const busy=new Set()
  // LA orders run remotely. Polling, downloads and local processing retain two workers.
  const laSubmitting=new Set()
- const laLimit=Math.max(1,Math.min(10,Number(c.laLimit||process.env.DRAMA_CONCURRENCY)||5))
+ const laLimit=Math.max(1,Math.min(10,Math.floor(Number(c.laLimit||process.env.DRAMA_CONCURRENCY)||10)))
+ let activeLimit=laLimit,resumeAt=0,raiseAt=0
+ function rateLimited(){
+   const now=Date.now()
+   if(now>=resumeAt)activeLimit=Math.max(1,Math.floor(activeLimit/2))
+   resumeAt=now+30000
+   raiseAt=resumeAt+60000
+ }
+ function generationLimit(){
+   if(activeLimit<laLimit&&Date.now()>=raiseAt){
+     activeLimit++
+     raiseAt=Date.now()+60000
+   }
+   return activeLimit
+ }
  const holdsSlot=(x,p)=>['提交中','生成中'].includes(x.status)||(p?.phase!=='已取消'&&['查询暂停','结果未知'].includes(x.status)&&(x.retryAt>0||!x.stuckAt||Date.now()-x.stuckAt<1800000))
  function fillLA(){
-   if(c.busy?.())return
+   if(c.busy?.()||Date.now()<resumeAt)return
    const projects=db.projects.filter(p=>isYoukou(p)&&p.clips)
-   let slots=laLimit
+   let slots=generationLimit()
    for(const p of projects)for(const x of p.clips){
      if(holdsSlot(x,p))slots--
    }
@@ -1064,9 +1078,9 @@ export function createDrama(c){
      }else{
        const result=await ops.poll(p,clip.task)
        clip.issue=''
-       if(['failed','error','cancelled','canceled','expired'].includes(result.status)){clip.status='失败';if(isYoukou(p))clip.issue=(p.provider==='h3'?'H3':'LA')+' 原任务'+clip.task+' 未完成，请核实费用后再重做'+(result.issue?' · '+result.issue:'');return}
+       if(['failed','error','cancelled','canceled','expired'].includes(result.status)){clip.status='失败';if(isYoukou(p))clip.issue=(p.provider==='h3'?'H3':p.provider==='sdxx'?'SD 2.6 Flash XX':'LA')+' 原任务'+clip.task+' 未完成，请核实费用后再重做'+(result.issue?' · '+result.issue:'');return}
        if(!result.url){check(['queued','pending','running','in_queue','processing','submitted','waiting'].includes(result.status),'未获得有效结果，暂停查询');clip.retries=0;clip.retryAt=0;return}
-       const vModel=({h3:'youkou-minimax-h3',la:'la-wan3.0-video',relay:'apimart-wan3.0-video',wan:'wan3.0-video',seed:'doubao-seedance-2-5-260628'})[p.provider]||p.provider
+       const vModel=({sdxx:'youkou-sd26-flash-xx',h3:'youkou-minimax-h3',la:'la-wan3.0-video',relay:'apimart-wan3.0-video',wan:'wan3.0-video',seed:'doubao-seedance-2-5-260628'})[p.provider]||p.provider
        meter.usage({eventKey:'drama:video:'+p.provider+':'+clip.task,category:'video',subType:'drama',provider:p.provider,model:vModel,status:'succeeded',durationSeconds:g.seconds,resolution:p.res,unit:'second'})
        reserve();id=uid()+'.mp4';partial=path(id)
        await download('分段下载',partial,result.url,isYoukou(p)?clip.task:null,p.provider)
@@ -1125,6 +1139,7 @@ export function createDrama(c){
    }catch(e){
      if(partial){try{rmSync(partial,{force:true})}catch{}}
      clip.issue=msg(e)
+     if(isYoukou(p)&&!clip.enhance&&e.status===429)rateLimited()
      if(clip.enhance){
        if(clip.status==='提交增强中')clip.status=e.rejected?'增强失败':'增强结果未知'
        else{
@@ -1357,7 +1372,7 @@ export function createDrama(c){
       return json(eligible?await transfer.link(id):{})
     }
     if(op==='file'){const id=url.searchParams.get('id');check(owns(owner,id),'文件不可用');return preview(res,id)}
-    if(op==='list')return json(list.map(p=>({...projectView(p),clips:p.clips?.map(x=>{
+    if(op==='list')return json(list.map(p=>({...projectView(p),generationLimit:isYoukou(p)?activeLimit:undefined,clips:p.clips?.map(x=>{
       const v=x.versions[x.selected]
       const canDub=!!(!p.cleaned&&v?.group&&!v.dubbed&&voiceRoute({...p,uniformNarrator:true,dubMixed:true},v.group))
       return {...deliveryPreview(p,x),canDub}
@@ -1435,6 +1450,7 @@ export function createDrama(c){
       reserve()
       b.res??=b.provider==='h3'?'768p':'480p'
       if(b.provider==='h3')check(['768p','1080p'].includes(b.res),'H3 仅支持 768P 和 1080P')
+      check(b.provider!=='sdxx'||b.res==='480p','SD 2.6 Flash XX 仅支持 480P 增强')
       check(b.provider!=='la'||b.res==='480p','LA 仅允许 480P 生成后增强至 1080P')
       check(b.res!=='480p'||c.mock||c.keys?.mediakitApiKey,'480P 自动增强需配置 MEDIAKIT_API_KEY')
       if(!c.mock){
@@ -1445,7 +1461,7 @@ export function createDrama(c){
         if(!isYoukou(b))check(({relay:c.keys.gptImageApiKey,wan:c.keys.dashscopeApiKey,seed:c.keys.seedanceApiKey})[b.provider],'所选视频渠道未配置')
       }
       check(b.product?.trim()&&owns(owner,b.productImage),'缺少商品或图片')
-      check(['video','idea','text'].includes(b.kind)&&['wan','seed','relay','la','h3'].includes(b.provider)&&['9:16','16:9'].includes(b.ratio)&&(b.provider==='h3'||['480p','720p','1080p'].includes(b.res))&&!(b.provider==='seed'&&b.res==='1080p'),'设置错误')
+      check(['video','idea','text'].includes(b.kind)&&['wan','seed','relay','la','h3','sdxx'].includes(b.provider)&&['9:16','16:9'].includes(b.ratio)&&(b.provider==='h3'||['480p','720p','1080p'].includes(b.res))&&!(b.provider==='seed'&&b.res==='1080p'),'设置错误')
       check(b.kind==='video'?owns(owner,b.source):b.text?.trim(),b.kind==='video'?'原片不存在或已过期，请清除后重新解析或上传':'缺少稿件')
       check(['none','source','custom'].includes(b.bgm)&&(b.bgm!=='custom'||owns(owner,b.track)),'请选择配乐')
       check(!b.scene||owns(owner,b.scene),'场景图片不存在')
@@ -1506,6 +1522,7 @@ export function createDrama(c){
           const d=fields.duration_seconds??fields.seconds
           const values=d?.values??d?.enum??d?.allowed_values
           const allowed=Array.from({length:29},(_,i)=>i+2).filter(n=>Array.isArray(values)?values.some(v=>Number(v)===n):n>=(d?.min??4)&&n<=(d?.max??15))
+          .filter(n=>p.provider!=='sdxx'||n>=4)
           .filter(n=>p.provider!=='h3'||(n>=4&&n<=15))
           check(allowed.some(n=>n>=4),'所选模型没有可用的主线时长')
           p.adaptive=p.kind==='video';p.allowedSeconds=allowed;p.segmentMax=Math.max(...allowed)
@@ -1734,7 +1751,7 @@ export function createDrama(c){
       const priorLines=p.plan.groups.flatMap(g=>g.shots.filter(s=>s.text).map(s=>s.text))
       p.confirmedEdits=b.lines.map(s=>s.trim()).filter((s,i)=>s!==priorLines[i]||p.confirmedEdits?.includes(s))
       p.allowSpeechRedo=b.allowOneRedo===true&&b.allowSpeechRedo===true
-      p.redoSeconds=(p.director||p.allowSpeechRedo)&&b.allowOneRedo===true&&['la','h3'].includes(p.provider)?Math.min(15,Math.max(...draft.groups.map(g=>g.seconds))):0
+      p.redoSeconds=(p.director||p.allowSpeechRedo)&&b.allowOneRedo===true&&isYoukou(p)?Math.min(15,Math.max(...draft.groups.map(g=>g.seconds))):0
       if(draft.groups.length!==p.clips.length)flow.record(p,'分镜自动拆段','完成',{changes:draft.groups.length-p.clips.length,segments:draft.groups.length})
       if(manual)flow.record(p,'文案手动放行','人工操作')
       installDraft(p,draft);p.auto=false

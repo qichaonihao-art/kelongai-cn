@@ -72,3 +72,15 @@ test('第三方 H3 两档按秒计费，独立于其他 MiniMax 渠道',async t=
    assert.equal(billFor(p).total,expected)
  }
 })
+
+test('SD XX 按每秒一毛核算，增强独立计费',async t=>{
+ const db=new DatabaseSync(':memory:')
+ t.after(()=>db.close())
+ const stats=createUsageStatsService({getDb:()=>db,minDate:null})
+ const p={id:'sdxx',book:{items:[]}}
+ const meter=projectMeter(stats.recordUsage,()=>{})
+ await meter.run(p,async()=>{
+   meter.usage({category:'video',subType:'drama',provider:'sdxx',model:'youkou-sd26-flash-xx',resolution:'480p',durationSeconds:30,eventKey:'sdxx1'})
+ })
+ assert.equal(billFor(p).total,3)
+})

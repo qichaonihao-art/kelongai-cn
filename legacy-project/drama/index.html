@@ -561,7 +561,7 @@ dialog :is(.row>*,.charge>*,.flowEntry>*,.jobRow>*,#historyList>div,#jobStats>di
 <label id=artBox><input type=checkbox id=art><span id=artText></span></label>
 </section>
 <section><h3><b>05</b>视频与配乐</h3>
-<label for=provider>视频模型与规格</label><div class=specs><select id=provider onchange="resolutionHint(true)"><option value=la selected>万相 3.0 · LA（480P 增强）</option><option value=h3>MiniMax H3 · 普通版</option><option value=relay>第三方万相 3.0</option><option value=wan>官方万相 3.0</option><option value=seed>Seedance 2.5</option></select><select id=ratio aria-label="画面比例"><option>9:16</option><option>16:9</option></select><select id=res aria-label="生成分辨率" onchange="resolutionHint()"><option value=480p selected>480P → 增强至 1080P</option><option value=720p>720P 直出</option><option value=1080p>1080P 直出</option><option value=768p disabled hidden>768P 直出</option></select></div>
+<label for=provider>视频模型与规格</label><div class=specs><select id=provider onchange="resolutionHint(true)"><option value=la selected>万相 3.0 · LA（480P 增强）</option><option value=h3>MiniMax H3 · 普通版</option><option value=sdxx>sd2.6 Flash 按秒 XX（480P 增强）</option><option value=relay>第三方万相 3.0</option><option value=wan>官方万相 3.0</option><option value=seed>Seedance 2.5</option></select><select id=ratio aria-label="画面比例"><option>9:16</option><option>16:9</option></select><select id=res aria-label="生成分辨率" onchange="resolutionHint()"><option value=480p selected>480P → 增强至 1080P</option><option value=720p>720P 直出</option><option value=1080p>1080P 直出</option><option value=768p disabled hidden>768P 直出</option></select></div>
 <small id=resolutionHint></small>
 <label for=bgm>背景音乐</label><select id=bgm onchange="toggle()"><option value=source>沿用原片配乐</option><option value=none>无配乐</option><option value=custom>自选音乐</option></select><div id=musicSettings><label for=musicLevel>配乐强度</label><select id=musicLevel><option value=match>跟随原片</option><option value=strong>稍强（+3 dB）</option><option value=soft>稍弱（−3 dB）</option></select><small>轻剪会平滑调整偏轻的配乐。无法获取原片响度时使用均衡音量。</small></div><input id=music type=file aria-label="自选音乐" accept=".wav,.mp3,.m4a" style="display:none">
 <label><input type=checkbox id=sub checked>按实说内容生成字幕，自动校正常见错字，存疑时提醒试听</label>
@@ -1200,7 +1200,7 @@ function statusFor(item){
   text=issues[0]||item.phase;info=issues.slice(1,3).join(' · ')||'请查看下方提示';tone='attention'
  }else if(active.length||waiting){
   text=active.slice(0,2).join(' · ')||'等待生成'
-  info=[['la','h3'].includes(item.provider)?item.provider.toUpperCase()+' 提交和生成中 '+clips.filter(x=>['提交中','生成中'].includes(x.status)).length+' 段（上限 5）':'',active.length>2?'另有 '+(active.length-2)+' 段处理中':'',waiting?waiting+' 段排队':''].filter(Boolean).join(' · ')
+  info=[['la','h3','sdxx'].includes(item.provider)?item.provider.toUpperCase()+' 提交和生成中 '+clips.filter(x=>['提交中','生成中'].includes(x.status)).length+' 段（共享上限 '+(item.generationLimit||5)+'）':'',active.length>2?'另有 '+(active.length-2)+' 段处理中':'',waiting?waiting+' 段排队':''].filter(Boolean).join(' · ')
  }else if(item.working||item.phase==='分析中')info='处理中，进度会自动更新'
  else if(item.phase==='等待轻剪')info=item.plan?.billable>item.plan?.duration?'请打开支持辅助画面的 Mac 轻剪':'请保持本机轻剪在线'
  else if(item.phase==='合成中')info='轻剪正在合成成片'
@@ -1296,7 +1296,7 @@ $('pairForm').onsubmit=async e=>{
 window.addEventListener('pagehide',rememberReview)
 window.addEventListener('beforeunload',e=>{rememberReview();if(dirty||sending||loadingLink){e.preventDefault();e.returnValue=''}})
 function resolutionHint(switched=false){
- const seed=value('provider')==='seed',la=value('provider')==='la',h3=value('provider')==='h3'
+ const seed=value('provider')==='seed',la=['la','sdxx'].includes(value('provider')),h3=value('provider')==='h3'
  const res=$('res')
  res.disabled=la
  for(const option of Array.from(res.options)){
@@ -1311,7 +1311,7 @@ function resolutionHint(switched=false){
  if(res.value==='768p')res.value='480p'
  if(la){
    $('res').value='480p'
-   $('resolutionHint').textContent='全平台最多同时生成 5 段，逐段增强，增强单独排队。\n系统自动判断主场景、对白与插镜。插镜和增强另计费。\n仅向 LA 上传所需图片和参考声音，不上传原片。'
+   $('resolutionHint').textContent=value('provider')==='sdxx'?'SD 2.6 Flash XX · 每段 4–30 秒，每秒 0.10 元。480P 生成，逐段增强至 1080P，增强另计费。只上传所需图片和声音。':'第三方渠道默认共享 10 段并发，逐段增强，增强单独排队。\n系统自动判断主场景、对白与插镜。插镜和增强另计费。\n仅向所选渠道上传所需图片和参考声音，不上传原片。'
    return
  }
  if(seed&&value('res')==='1080p')$('res').value='480p'
@@ -1917,7 +1917,7 @@ function addActor(saved){
 $('newForm').onsubmit=e=>{e.preventDefault();if(!token)return bind()
  const picked=value('actors')
  if(picked!==''&&!Array.from($('cast').children).some(card=>card.actor?.image===actors[picked]?.image))return alert('人物库选中了演员，但尚未加入项目。请点「＋ 添加演员」，或改回「上传新演员」取消选择。')
- if(!value('facts')||!value('product'))return alert('请填写商品名称与实情');if(value('kind')!=='video'&&!value('text'))return alert('请填写参考内容');if(loadingLink)return;if(value('kind')==='video'&&!linked&&!$('src').files.length)return alert(value('shareText')?'请先点击「解析视频」':'请粘贴分享链接或上传参考视频');if(!hasView('photo'))return alert('请提供商品正面图');if(!confirm(($('auto').checked&&value('kind')==='video'&&value('lookMode')==='source'?'未选到人物照时将按描述继续，跨段长相可能变化。':'')+(value('kind')==='video'&&value('roomMode')==='frame'&&$('cleanFrames').checked?'无干净截图时将发送原帧给 Nano 3 修复，每处最多 2 张，全项目最多 5 张，约 0.18 元/张。请确认有权使用截图中的人物及商品。':'')+(['la','h3'].includes(value('provider'))?'选择 '+value('provider').toUpperCase()+' 渠道，生成时会上传所需参考图和参考声音。':'')+($('auto').checked&&value('res')==='480p'?'每段 480P 生成后自动增强至 1080P，增强另计费。':'')+($('art').checked?'启用付费参考图，最多4张。':'')+($('auto').checked?'将调用付费分析及整片视频生成，上限 '+value('limit')+' 秒（含辅助画面）。确认按供应商计费？':'将调用付费分析模型，含商品文案核对与必要的补改。视频生成需另行确认。')))return
+ if(!value('facts')||!value('product'))return alert('请填写商品名称与实情');if(value('kind')!=='video'&&!value('text'))return alert('请填写参考内容');if(loadingLink)return;if(value('kind')==='video'&&!linked&&!$('src').files.length)return alert(value('shareText')?'请先点击「解析视频」':'请粘贴分享链接或上传参考视频');if(!hasView('photo'))return alert('请提供商品正面图');if(!confirm(($('auto').checked&&value('kind')==='video'&&value('lookMode')==='source'?'未选到人物照时将按描述继续，跨段长相可能变化。':'')+(value('kind')==='video'&&value('roomMode')==='frame'&&$('cleanFrames').checked?'无干净截图时将发送原帧给 Nano 3 修复，每处最多 2 张，全项目最多 5 张，约 0.18 元/张。请确认有权使用截图中的人物及商品。':'')+(['la','h3','sdxx'].includes(value('provider'))?'选择 '+value('provider').toUpperCase()+' 渠道，生成时会上传所需参考图和参考声音。':'')+($('auto').checked&&value('res')==='480p'?'每段 480P 生成后自动增强至 1080P，增强另计费。':'')+($('art').checked?'启用付费参考图，最多4张。':'')+($('auto').checked?'将调用付费分析及整片视频生成，上限 '+value('limit')+' 秒（含辅助画面）。确认按供应商计费？':'将调用付费分析模型，含商品文案核对与必要的补改。视频生成需另行确认。')))return
  run(async()=>{
  if(value('kind')==='video'&&value('roomMode')==='manual'&&!chosen($('scene')))throw Error('请先上传主场景图')
  rememberFacts()
@@ -1954,10 +1954,11 @@ function cost(seconds,provider='la',res='480p'){
    const rate=res==='1080p' ? 0.049 : 0.0252
    return '按 H3 '+res.toUpperCase()+' 每秒 '+rate+' 元，预计视频生成费 '+(seconds*rate).toFixed(4)+' 元（其他费用另计，以服务商为准）。'
  }
+ if(provider==='sdxx')return '按 SD 2.6 Flash XX 480P 每秒 0.10 元，预计 '+(seconds*.1).toFixed(2)+' 元（不含增强、语音和审核，实际以服务商为准）。'
  return '按 LA 480P 参考单价 0.126 元/秒，预计 '+(seconds*.126).toFixed(3)+' 元（不含增强、语音和审核，实际以服务商为准）。'
 }
 function estimate(){
- $('estimate').textContent=['la','h3'].includes(value('provider'))?cost(+value('limit')||0,value('provider'),value('res')):''
+ $('estimate').textContent=['la','h3','sdxx'].includes(value('provider'))?cost(+value('limit')||0,value('provider'),value('res')):''
 }
 $('res').addEventListener('change',estimate)
 $('limit').addEventListener('input',estimate)
@@ -2038,7 +2039,7 @@ function send(op,b={},paid=false){
  }
  const clips=op==='generate'?p.plan.groups.filter((g,i)=>p.clips[i].status==='待生成').slice(0,b.trial?2:24):op==='redo'?[b.group]:[]
  const summary=clips.length?(p.res==='480p'?'按 480P 生成，逐段增强至 1080P，增强另计费。':p.res+' 直出。')+'将生成 '+clips.length+' 段，共 '+clips.reduce((a,g)=>a+g.seconds,0)+' 秒。':''
- if(!confirm((clips.length?materialSummary(clips):'')+(clips.length&&['la','h3'].includes(p.provider)?'将向 '+p.provider.toUpperCase()+' 上传分段参考图及声音。':'')+summary+(clips.length&&p.rooms?.some(r=>Number.isFinite(r.frameAt))?'将发送所选原片截图，请先确认人脸和原商品遮挡。':'')+(clips.length&&p.visualCheck?'每段另计一次视觉抽检费用。':'')+(clips.length&&['la','h3'].includes(p.provider)?cost(clips.reduce((n,g)=>n+g.seconds,0),p.provider,p.res):'')+'本次操作会产生模型费用，确认提交？'))return
+ if(!confirm((clips.length?materialSummary(clips):'')+(clips.length&&['la','h3','sdxx'].includes(p.provider)?'将向 '+p.provider.toUpperCase()+' 上传分段参考图及声音。':'')+summary+(clips.length&&p.rooms?.some(r=>Number.isFinite(r.frameAt))?'将发送所选原片截图，请先确认人脸和原商品遮挡。':'')+(clips.length&&p.visualCheck?'每段另计一次视觉抽检费用。':'')+(clips.length&&['la','h3','sdxx'].includes(p.provider)?cost(clips.reduce((n,g)=>n+g.seconds,0),p.provider,p.res):'')+'本次操作会产生模型费用，确认提交？'))return
 }run(()=>{
  if(op==='redo'||op==='generate')banner('正在核对分镜','修改过的画面和台词需先通过审核，通过后才会提交视频','running')
  return api(op,{...b,id:p.id,rev:p.rev})
@@ -2259,7 +2260,7 @@ function copyDesk(){
  (p.productCheck?.failed?'<div class=warn>'+esc((p.productCheck.reason||(p.error?.includes('商品文案未通过核对')?p.error:'商品文案尚未通过核对。')).replace('请点「重新转移商品文案」。',''))+'<p>如果下方文案已正确，可保留当前文字，仅跳过商品复核。提交前仍会显示费用。</p><button class=blue onclick="approveCopy(true)">我已核对，按当前文案生成</button></div>':p.smartTransfer&&!p.productCheck&&!p.plan.patches?.length?'<p class=warn>商品转移尚未核实，请确认商品名称与用法。</p>':'')+
  (p.productChanges?.length?'<details><summary>已修正 '+p.productChanges.length+' 处商品文案，查看对照</summary>'+p.productChanges.map(x=>'<p>'+esc(x.before)+' → '+esc(x.after)+'</p>').join('')+'</details>':'')+
  (notes.length?'<p class=warn>'+esc([...new Set(notes)].join('\n'))+'</p>':'')+rows.join('')+
- (p.kind==='video'&&['la','h3'].includes(p.provider)&&!p.redoUsed?'<label><input type=checkbox id=allowOneRedo>人物口播明显加词或漏句时，允许自动重做一段（最多 15 秒，另计费，保留原版）</label>'+(p.director?'<small>与两次画面检查确认的返工共用一次额度。</small>':''):'')+
+ (p.kind==='video'&&['la','h3','sdxx'].includes(p.provider)&&!p.redoUsed?'<label><input type=checkbox id=allowOneRedo>人物口播明显加词或漏句时，允许自动重做一段（最多 15 秒，另计费，保留原版）</label>'+(p.director?'<small>与两次画面检查确认的返工共用一次额度。</small>':''):'')+
  '<button class=blue onclick="approveCopy()">确认文案并生成整片</button>'+(p.sourceCast&&missingPeople().length?'<small>可不选人物照，直接按描述继续生成。</small>':'')+'<p>提交前显示预计费用。未授权不会自动重做收费视频。</p></div>'
 }
 // Both views share the original input nodes, including draft recovery and undo.
@@ -2299,7 +2300,7 @@ function approveCopy(manual=false){
    const repairScenes=!!p.cleanFrames&&p.rooms?.some(r=>!r.skip&&!r.cleanup&&(!r.image||r.image!==r.audited))
    const repairs=repairScenes?'必要时修复未通过检查的场景，约 ¥0.18/张，全项目最多自动处理 5 张。':''
    const splitNotice=quote.segments>p.plan.groups.length?'为保留全部台词，已从 '+p.plan.groups.length+' 段自动拆为 '+quote.segments+' 段。\n':''
-   const price=['la','h3'].includes(p.provider)?cost(quote.seconds,p.provider,p.res):'按所选模型计费。'
+   const price=['la','h3','sdxx'].includes(p.provider)?cost(quote.seconds,p.provider,p.res):'按所选模型计费。'
    const allowOneRedo=!!$('allowOneRedo')?.checked
    const missing=p.sourceCast?missingPeople():[]
    const picks=missing.map((name,i)=>({name,el:$('quickPortrait'+i)})).filter(x=>x.el&&chosen(x.el))
@@ -2383,13 +2384,13 @@ function draw(poll=false){
 
 
  if(p.clips.some(x=>x.status==='结果未知'))html+='<p class=warn>请先查供应商记录，系统不会自动重发</p>'
- html+='<p>'+({h3:'MiniMax H3 · 普通版 · 最多 5 段并发',la:'万相 3.0 · LA · 最多 5 段并发',relay:'第三方万相 3.0',wan:'官方万相 3.0',seed:'Seedance 2.5'}[p.provider])+' · '+p.ratio+' · '+(p.res==='480p'?'480P 生成 → 1080P 增强':p.res+' 直出')+' · '+p.plan.duration+' 秒　'+p.plan.groups.length+' 段</p><p class=warn>'+esc([...new Set(currentWarnings())].join('\n'))+'</p><p class=castNote>'+esc(p.cast)+'</p>'
+ html+='<p>'+({sdxx:'SD 2.6 Flash XX · 共享上限 '+(p.generationLimit||10)+' 段并发',h3:'MiniMax H3 · 普通版 · 共享上限 '+(p.generationLimit||5)+' 段并发',la:'万相 3.0 · LA · 共享上限 '+(p.generationLimit||5)+' 段并发',relay:'第三方万相 3.0',wan:'官方万相 3.0',seed:'Seedance 2.5'}[p.provider])+' · '+p.ratio+' · '+(p.res==='480p'?'480P 生成 → 1080P 增强':p.res+' 直出')+' · '+p.plan.duration+' 秒　'+p.plan.groups.length+' 段</p><p class=warn>'+esc([...new Set(currentWarnings())].join('\n'))+'</p><p class=castNote>'+esc(p.cast)+'</p>'
  if(p.plan.layout){
   const l=p.plan.layout,extra=p.plan.groups.length-l.mainCount
   html+='<div class="strategy"><b>自动判断 · '+esc(l.label)+'</b><p>'+esc(l.reason)+'</p><strong>预计成片 '+p.plan.duration+' 秒　·　计费生成 '+p.plan.billable+' 秒</strong><p>主线 '+l.mainCount+' 段，辅助画面 '+extra+' 段。'+(extra?'辅助画面只覆盖画面，保留主线人声与字幕。请用已更新的 Mac 轻剪合成。':'')+'</p></div>'
  }
  if(p.music)html+=`<button data-music="${esc(p.music)}" onclick="play(this.dataset.music,this)" onpointerenter="preparePreview(this.dataset.music,'audio')" onfocus="preparePreview(this.dataset.music,'audio')">试听分离配乐</button>`
- if(['la','h3'].includes(p.provider))html+='<p>'+cost(p.plan.billable??p.plan.duration,p.provider,p.res)+'</p>'
+ if(['la','h3','sdxx'].includes(p.provider))html+='<p>'+cost(p.plan.billable??p.plan.duration,p.provider,p.res)+'</p>'
  html+=roomLibrary(clean)
  html+=reviewPhotos()+roleControls()+voiceReview()
  if(p.clips.some(c=>c.status==='待生成'))html+=btn('AI 检查并修正全片','previewFix()')

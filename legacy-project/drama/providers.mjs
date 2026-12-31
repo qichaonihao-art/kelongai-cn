@@ -70,7 +70,7 @@ export function providers(c,root,file,publish){
  const run=(...args)=>exec('ffmpeg',['-v','error','-nostdin','-threads','1','-protocol_whitelist','file,pipe',...args],{timeout:180000,maxBuffer:4000000})
  const channel=relay(c)
  const gate={next:0},key=process.env.DRAMA_YOUKOU_API_KEY?.trim()
- const la=createLA(file,key,fetch,{gate}),h3=createLA(file,key,fetch,{gate,h3:true})
+ const la=createLA(file,key,fetch,{gate}),h3=createLA(file,key,fetch,{gate,h3:true}),sdxx=createLA(file,key,fetch,{gate,sdxx:true})
  async function frame(id,time,size=896){
      let jpeg
      for(const t of new Set([time,Math.max(0,time-.35)])){
@@ -84,7 +84,7 @@ export function providers(c,root,file,publish){
  }
  return {
  estimateMusic:(source,music)=>musicProfile(file(source),file(music),true),
- channel,la,h3,tone:(id,start,end)=>measureTone(file(id),start,end),repair:makeRepair(keys,file,probe,undefined,usage),
+ channel,la,h3,sdxx,tone:(id,start,end)=>measureTone(file(id),start,end),repair:makeRepair(keys,file,probe,undefined,usage),
  suggest:(rows,product,expected)=>suggest(rows,product,keys,c.lite,fetch,expected,usage),
  async draw(prompt,size,refs=[]){
   const task=await c.nano('/images/generations',keys.gptImageApiKey,{model:'gemini-nano-banana-3',n:1,output_format:'png',...(refs.length?{image_urls:refs.map(publish)}:{}),size,prompt,resolution:'1K',thinking_level:'minimal'})
@@ -228,6 +228,7 @@ export function providers(c,root,file,publish){
  },
  async submit(p,g,ref,attempt,onRetry){
   if(p.provider==='h3')return h3.submit(p,g,ref,attempt,onRetry)
+  if(p.provider==='sdxx')return sdxx.submit(p,g,ref,attempt,onRetry)
   if(p.provider==='la')return la.submit(p,g,ref,attempt,onRetry)
   const media=[...ref.images.map(id=>({type:'reference_image',url:publish(id)})),...ref.audio.map(id=>({type:'reference_audio',url:publish(id)}))]
   if(p.provider==='relay')return channel.submit(p,g,ref.prompt,media,attempt)
@@ -241,6 +242,7 @@ export function providers(c,root,file,publish){
  },
  async poll(p,id){
   if(p.provider==='h3')return h3.poll(id)
+  if(p.provider==='sdxx')return sdxx.poll(id)
   if(p.provider==='la')return la.poll(id)
   if(p.provider==='relay')return channel.poll(id)
   const w=p.provider==='wan'

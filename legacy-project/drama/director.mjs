@@ -73,7 +73,7 @@ export function severeVisualIssue(v){
 export function retryChoice(p,report){
  const used=Array.isArray(p.redoHistory)?p.redoHistory:(p.redoUsed?[p.redoUsed]:[])
  const maxRedos=Number.isInteger(p.redoMax)?p.redoMax:(Array.isArray(p.redoHistory)?2:1)
- if(!p.auto||used.length>=maxRedos||!p.redoSeconds||!['la','h3'].includes(p.provider))return
+ if(!p.auto||used.length>=maxRedos||!p.redoSeconds||!['la','h3','sdxx'].includes(p.provider))return
  const proof={subtitle:/字幕|花字|叠字|乱码/,product:/商品|图案|支架|变形|摆台/,cast:/换装|换人|衣服|服装|发型|分身/,continuity:/重复摆放|跳位|衔接/}
  for(const [i,issues] of report.entries()){
    if(used.some(r=>r.i===i))continue
