@@ -102,6 +102,28 @@ try {
   assert.deepEqual(submissions, [{
     video_url: 'local-test-media', scene: 'aigc', tool_version: 'standard', resolution: '1080p',
   }]);
+  async function raw(bytes, ticket = '') {
+    const req = Readable.from([bytes]);
+    req.url = '/api/video-library/videos?fileName=test.mp4&folderName=uploads';
+    req.headers = { host: 'localhost', 'content-type': 'video/mp4', 'x-library-background': '1', 'x-library-ticket': ticket };
+    let result;
+    await handleUploadVideoLibrary(req, { writeHead() {}, end(body) { result = JSON.parse(body); } });
+    return result;
+  }
+  const bytes = await fixture('960x540');
+  const results = await Promise.all([raw(bytes), raw(bytes), raw(bytes)]);
+  assert.equal(results.filter(r => r.duplicate === false).length, 1);
+  assert.equal(new Set(results.map(r => r.item.id)).size, 1);
+  const id = results[0].item.id;
+  assert.equal(results.find(r => !r.duplicate).item.enhancement.status, 'checking');
+  const status = () => db.prepare('SELECT status FROM video_enhancement_tasks WHERE source_item_id=?').get(id).status;
+  const limit = Date.now() + 5000;
+  while (status() === 'checking' && Date.now() < limit) await new Promise(r => setTimeout(r, 20));
+  assert.equal(status(), 'skipped');
+  db.prepare('UPDATE video_library_items SET sha256=? WHERE id=?').run('remuxed', id);
+  assert.equal((await raw(bytes)).item.id, id);
+  assert.equal((await raw(Buffer.alloc(0), 'invalid')).retryViaServer, true);
+  console.log('并发去重、后台检测、重封装去重、直传失败回退通过');
   console.log('本地视频上传自动增强：低清入队、高清跳过、重复上传去重与补建、损坏素材保留、1080P标准版提交均通过');
 } finally {
   globalThis.fetch = originalFetch;

@@ -27,7 +27,8 @@ import { buildOssSignedDownloadUrl, buildOssSignedInlineUrl, createBandwidthThro
 import { createServer } from 'node:http';
 import { createUploadBudget } from './upload-budget.mjs';
 import { execFile, spawn } from 'node:child_process';
-import { createReadStream, createWriteStream, existsSync, readFileSync, statSync } from 'node:fs';
+import { prepareDirect, importDirect } from './library-direct.mjs';
+import { createReadStream, createWriteStream, existsSync, readFileSync, statSync, renameSync } from 'node:fs';
 import { copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, statfs, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
@@ -4832,7 +4833,31 @@ async function handleSaveSeedanceVideoToLibrary(req, res) {
   }
 }
 
+// Record checking before returning to the browser. Limit probes independently
+// of the browser's upload concurrency, including across multiple workstations.
+let localChecks = Promise.resolve();
+function scheduleLibraryCheck(item, req) {
+  const existing = dbGetVideoEnhancementTaskBySource(item.id);
+  if (existing && existing.status !== 'checking') return;
+  const task = existing || dbQueueVideoEnhancement({
+    sourceItemId: item.id, publicToken: randomBytes(24).toString('hex'),
+    inputBaseUrl: resolvePublicBaseUrl(req),
+  });
+  dbUpdateVideoEnhancementTask(task.id, { status: 'checking', nextPollAt: 0 });
+  localChecks = localChecks.then(async () => {
+    if (dbGetVideoEnhancementTaskBySource(item.id)?.status !== 'checking') return;
+    await queueVideoEnhancementForLibraryItem(item, { enabled: true });
+    scheduleVideoLibraryOssOffload(item.id);
+  }).catch(() => {
+    console.warn('[library] background check failed', item.id);
+    if (dbGetVideoEnhancementTaskBySource(item.id)?.status === 'checking') {
+      dbUpdateVideoEnhancementTask(task.id, { status: 'failed', errorMessage: '视频检测失败，请重试增强' });
+    }
+  }).catch(() => {});
+}
+
 async function handleUploadVideoLibrary(req, res) {
+  const asyncCheck = req.headers['x-library-background'] === '1';
   let filePath = '';
   let tempPath = '';
   try {
@@ -4892,7 +4917,21 @@ async function handleUploadVideoLibrary(req, res) {
           callback(null, buf);
         },
       });
-      await pipeline(req, hasher, createWriteStream(tempPath, { flags: 'wx' }));
+      const ticket = req.headers['x-library-ticket'];
+      if (ticket) {
+        try {
+          await importDirect(ticket, mimeType, async (source, size) => {
+            await pipeline(source, hasher, createWriteStream(tempPath, { flags: 'wx' }));
+            if (fileSize !== size) throw new Error('文件不完整');
+          });
+        } catch {
+          await unlink(tempPath).catch(() => {});
+          sendJson(res, 409, { retryViaServer: true, error: '直传暂不可用' });
+          return;
+        }
+      } else {
+        await pipeline(req, hasher, createWriteStream(tempPath, { flags: 'wx' }));
+      }
       if (fileSize <= 0) {
         await unlink(tempPath).catch(() => {});
         tempPath = '';
@@ -4902,11 +4941,20 @@ async function handleUploadVideoLibrary(req, res) {
       sha256 = hash.digest('hex');
     }
 
-    const existing = dbFindVideoLibraryByHash(sha256);
+    // OSS faststart remuxing may update sha256; stored_name retains the input hash.
+    const originalKey = sha256 + getVideoLibraryExtension(originalFileName, mimeType);
+    const existing = dbFindVideoLibraryByHash(sha256) || normalizeVideoLibraryItem(
+      getCollectionDb().prepare('SELECT * FROM video_library_items WHERE stored_name = ? LIMIT 1').get(originalKey)
+    );
     if (existing) {
       if (tempPath) {
         await unlink(tempPath).catch(() => {});
         tempPath = '';
+      }
+      if (asyncCheck) {
+        if (!dbGetVideoEnhancementTaskBySource(existing.id) && existsSync(path.join(VIDEO_LIBRARY_DIR, originalKey))) scheduleLibraryCheck(existing, req);
+        sendJson(res, 200, { ok: true, duplicate: true, item: dbGetVideoLibraryItem(existing.id) });
+        return;
       }
       const enhancementResult = await queueVideoEnhancementForLibraryItem(existing, { enabled: true, req });
       sendJson(res, 200, {
@@ -4918,8 +4966,10 @@ async function handleUploadVideoLibrary(req, res) {
 
     const extension = getVideoLibraryExtension(originalFileName, mimeType);
     const storedName = `${sha256}${extension}`;
-    filePath = path.join(VIDEO_LIBRARY_DIR, storedName);
-    await rename(tempPath, filePath);
+    const destination = path.join(VIDEO_LIBRARY_DIR, storedName);
+    // Same-directory rename: keep hash lookup + rename + insert in one event-loop turn.
+    renameSync(tempPath, destination);
+    filePath = destination;
     tempPath = '';
     const item = dbInsertVideoLibraryItem({
       folderName,
@@ -4930,6 +4980,8 @@ async function handleUploadVideoLibrary(req, res) {
       sha256,
       note: formatVideoLibrarySourceNote({ source: 'local' }),
     });
+    filePath = ''; // after commit a response error must never delete the original
+    if (asyncCheck) scheduleLibraryCheck(item, req);
     void ensureVideoLibraryPreview({ id: item.id, stored_name: storedName, sha256 }).catch(() => {});
     void ensureVideoLibraryThumbnail({ id: item.id, stored_name: storedName, sha256 }).catch((thumbnailError) => {
       console.warn('[video library] thumbnail_generation_failed', {
@@ -4937,6 +4989,10 @@ async function handleUploadVideoLibrary(req, res) {
         message: thumbnailError?.message || '',
       });
     });
+    if (asyncCheck) {
+      sendJson(res, 201, { ok: true, duplicate: false, item: dbGetVideoLibraryItem(item.id) });
+      return;
+    }
     // 本地上传与创意视频入库共用480P检测及1080P自动增强流程。
     const enhancementResult = await queueVideoEnhancementForLibraryItem(item, { enabled: true, req });
     sendJson(res, 201, {
@@ -26583,6 +26639,14 @@ function buildBackgroundTasksSummary(deviceId, batchDeviceId = deviceId) {
     return;
   }
 
+  if (req.method === 'POST' && url.pathname === '/api/video-library/upload-ticket') {
+    const mime = normalizeVideoLibraryMimeType(url.searchParams.get('fileName') || '', url.searchParams.get('type') || '');
+    const ticket = req.headers['x-library-background'] === '1' && process.env.OSS_LIBRARY_DIRECT !== '0'
+      ? prepareDirect(resolveOssMediaConfig(), Number(url.searchParams.get('size')), mime) : null;
+    sendJson(res, 200, { ticket });
+    return;
+  }
+
   if (req.method === 'POST' && url.pathname === '/api/video-library/videos') {
     await handleUploadVideoLibrary(req, res);
     return;
@@ -26750,6 +26814,10 @@ if (process.env.KELONG_SKIP_LISTEN !== '1') {
     reconcileVideoLibraryOssFileSizesOnStartup().catch((error) => {
       console.error('[video-library] reconcile_oss_file_size_startup_failed', { message: error?.message || '' });
     });
+    for (const row of getCollectionDb().prepare("SELECT source_item_id FROM video_enhancement_tasks WHERE status='checking' AND external_task_id='' AND attempt_count=0").all()) {
+      const item = dbGetVideoLibraryItem(row.source_item_id);
+      if (item) scheduleLibraryCheck(item);
+    }
     scheduleVideoEnhancementWorker(500);
     personReplacement.start();
     setInterval(() => void tickNanoImages(), 4000).unref();

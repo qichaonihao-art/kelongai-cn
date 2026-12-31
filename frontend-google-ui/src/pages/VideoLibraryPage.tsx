@@ -63,7 +63,10 @@ interface UploadProgress {
   uploaded: number;
   duplicates: number;
   failed: number;
-  currentName: string;
+  active: { name: string; stage: string; percent: number }[];
+  percent: number;
+  speed: number;
+  remaining: number;
   errors: string[];
 }
 
@@ -697,39 +700,63 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
       uploaded: 0,
       duplicates: 0,
       failed: invalidFiles.length,
-      currentName: '',
+      active: [], percent: 0, speed: 0, remaining: 0,
       errors: [
         ...invalidFiles.map((file) => `${file.name}：不是支持的视频格式`),
       ],
     };
-    setUploadProgress(progress);
-
-    for (const file of validFiles) {
-      progress = { ...progress, currentName: file.name };
-      setUploadProgress(progress);
-      try {
-        const result = await uploadVideoLibraryVideo(file, folderDraft);
-        if (result.item?.id) markVideoLibraryItemsRead([result.item]);
-        progress = {
-          ...progress,
-          completed: progress.completed + 1,
-          uploaded: progress.uploaded + (result.duplicate ? 0 : 1),
-          duplicates: progress.duplicates + (result.duplicate ? 1 : 0),
-        };
-      } catch (uploadError) {
-        const message = uploadError instanceof Error ? uploadError.message : '上传失败';
-        progress = {
-          ...progress,
-          completed: progress.completed + 1,
-          failed: progress.failed + 1,
-          errors: [...progress.errors, `${file.name}：${message}`],
-        };
-      }
-      setUploadProgress(progress);
+    const active = new Map<number, { loaded: number; stage: string }>();
+    const total = validFiles.reduce((sum, file) => sum + file.size, 0);
+    let cursor = 0, settled = 0, transferred = 0, limit = 3;
+    const samples = [{ time: performance.now(), bytes: 0 }];
+    function render() {
+      const time = performance.now();
+      samples.push({ time, bytes: transferred });
+      while (samples.length > 2 && samples[1].time < time - 4000) samples.shift();
+      const elapsed = time - samples[0].time;
+      const speed = elapsed < 500 ? 0 : (transferred - samples[0].bytes) * 1000 / elapsed;
+      let loaded = settled;
+      const rows = Array.from(active, ([i, state]) => {
+        loaded += state.loaded;
+        const file = validFiles[i];
+        return { name: file.name, stage: state.stage, percent: Math.floor(state.loaded * 100 / (file.size || 1)) };
+      });
+      setUploadProgress({ ...progress, active: rows, speed,
+        percent: progress.completed === progress.total ? 100 : Math.min(99, Math.floor(loaded * 100 / (total || 1))),
+        remaining: speed ? Math.ceil((total - loaded) / speed) : 0 });
     }
-
-    progress = { ...progress, currentName: '' };
-    setUploadProgress(progress);
+    async function worker(slot: number) {
+      while (cursor < validFiles.length && slot < limit) {
+        const index = cursor++;
+        const file = validFiles[index];
+        active.set(index, { loaded: 0, stage: '准备上传' });
+        render();
+        try {
+          const result = await uploadVideoLibraryVideo(file, folderDraft, (loaded, stage) => {
+            if (stage === '等待重试') limit = Math.max(1, limit - 1);
+            transferred += Math.max(0, loaded - (active.get(index)?.loaded || 0));
+            active.set(index, { loaded, stage });
+          });
+          if (result.duplicate) progress.duplicates++;
+          else progress.uploaded++;
+          markVideoLibraryItemsRead([result.item]);
+        } catch (error) {
+          progress.failed++;
+          progress.errors = [...progress.errors, file.name + ' · ' + (error instanceof Error ? error.message : '上传失败')];
+        } finally {
+          active.delete(index);
+          settled += file.size;
+          progress.completed++;
+          render();
+        }
+      }
+    }
+    const timer = window.setInterval(render, 250);
+    try {
+      await Promise.all([worker(0), worker(1), worker(2)]);
+    } finally {
+      window.clearInterval(timer);
+    }
     setIsUploading(false);
     setSelectedFolder(folderDraft);
     await refresh({ folder: folderDraft });
@@ -1741,13 +1768,20 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
             {uploadProgress && (
               <div className="mt-5 rounded-2xl bg-slate-50 p-4">
                 <div className="flex items-center justify-between text-xs font-black text-slate-600">
-                  <span>{isUploading ? `正在上传 ${uploadProgress.completed + 1}/${uploadProgress.total}` : '上传完成'}</span>
+                  <span>{isUploading ? `上传进度 ${uploadProgress.percent}%` : '上传完成'}</span>
                   <span>{uploadProgress.completed}/{uploadProgress.total}</span>
                 </div>
                 <div className="mt-2 h-2 overflow-hidden rounded-full bg-slate-200">
-                  <div className="h-full rounded-full bg-sky-500 transition-all" style={{ width: `${uploadProgress.total ? (uploadProgress.completed / uploadProgress.total) * 100 : 0}%` }} />
+                  <div className="h-full rounded-full bg-sky-500 transition-all" style={{ width: `${uploadProgress.percent}%` }} />
                 </div>
-                {uploadProgress.currentName && <p className="mt-2 truncate text-xs font-semibold text-slate-500">{uploadProgress.currentName}</p>}
+                {isUploading && <div className="mt-3 space-y-2 text-xs font-semibold text-slate-600">
+                  <div className="text-sky-700">{uploadProgress.speed > 0 ? formatVideoLibrarySize(uploadProgress.speed) + '/秒' : '正在处理'}
+                    {uploadProgress.remaining > 0 && ' · 预计还需 ' + (uploadProgress.remaining > 60 ? Math.ceil(uploadProgress.remaining / 60) + ' 分钟' : uploadProgress.remaining + ' 秒')}</div>
+                  {uploadProgress.active.map((row, i) => <div key={i} className="flex gap-3">
+                    <span className="min-w-0 flex-1 truncate" title={row.name}>{row.name}</span>
+                    <span>{row.stage}</span><span className="w-10 text-right tabular-nums">{row.percent}%</span>
+                  </div>)}
+                </div>}
                 {!isUploading && <p className="mt-3 text-xs font-black text-slate-600">成功 {uploadProgress.uploaded} 个 · 已存在 {uploadProgress.duplicates} 个 · 失败 {uploadProgress.failed} 个</p>}
                 {uploadProgress.errors.length > 0 && <div className="mt-3 max-h-28 overflow-y-auto rounded-xl bg-red-50 px-3 py-2 text-[11px] font-bold leading-5 text-red-600">{uploadProgress.errors.map((message) => <p key={message}>{message}</p>)}</div>}
               </div>
@@ -1755,7 +1789,7 @@ export default function VideoLibraryPage({ onBack, onNavigate }: VideoLibraryPag
 
             <button type="button" onClick={isUploading ? undefined : handleFilePick} disabled={isUploading} className="mt-5 flex w-full items-center justify-center gap-2 rounded-2xl bg-sky-500 py-3.5 text-sm font-black text-white shadow-sm hover:bg-sky-600 disabled:opacity-60">
               {isUploading ? <Loader2 className="size-4 animate-spin" /> : <Upload className="size-4" />}
-              {isUploading ? '正在逐个上传，请勿关闭' : uploadProgress ? '继续选择视频' : '选择多个视频并上传'}
+              {isUploading ? '上传及入库中，请勿关闭' : uploadProgress ? '继续选择视频' : '选择多个视频并上传'}
             </button>
             {uploadProgress && !isUploading && <button type="button" onClick={() => setIsUploadOpen(false)} className="mt-2 w-full rounded-2xl py-2.5 text-sm font-black text-slate-500 hover:bg-slate-100">完成</button>}
           </div>
