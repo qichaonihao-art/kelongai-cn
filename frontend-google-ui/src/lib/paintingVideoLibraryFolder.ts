@@ -99,6 +99,32 @@ function productKey(value = '') {
     .replace(/^(?:目标|完整|指定)?(?:产品|物体|元素|款式|物品|商品|画面|图案|内容)$/, '');
 }
 
+type FolderEntry = { folder: string; key: string; kinds: Set<ProductType> };
+
+// Recommendations only affect the order of manual choices. Keep ties in library order.
+function recommendFolders(entries: FolderEntry[], type: ProductType | undefined, names: string[], descriptions: string[]) {
+  const keys = names.map(productKey).filter(key => key.length >= 2);
+  const parts = descriptions.map(productKey);
+  const ranked = entries.flatMap(({ folder, key, kinds }) => {
+    if (key.length < 2 || GENERIC_VIDEO_LIBRARY_FOLDERS.has(folder.trim()) || kinds.size > 1) return [];
+    if (type && kinds.size && !kinds.has(type)) return [];
+    const rank = keys.includes(key) ? 4
+      : keys.some(name => name.includes(key) || key.includes(name)) ? 3
+      : parts.some(part => part.includes(key)) ? 2 : 0;
+    if (!rank) return [];
+    return [{ folder, score: rank * 2 + Number(type ? kinds.has(type) : kinds.size > 0) }];
+  });
+  return ranked.sort((a, b) => b.score - a.score).slice(0, 3).map(item => item.folder);
+}
+
+export type FolderOption = { folder: string; recommended: boolean };
+export function folderOptions(folders: string[], recommendations: string[] = []): FolderOption[] {
+  const rest = new Set(folders);
+  const top = recommendations.filter(folder => rest.delete(folder));
+  return [...top.map(folder => ({ folder, recommended: true })),
+    ...Array.from(rest, folder => ({ folder, recommended: false }))];
+}
+
 // 单条入库只使用当前任务的证据。商品类型用来排除异类或区分同名，不能压过作品名。
 export async function resolvePaintingVideoLibraryFolder(options: {
   folders: string[];
@@ -109,11 +135,9 @@ export async function resolvePaintingVideoLibraryFolder(options: {
   requireMatch?: boolean;
   target?: VideoFolderTarget;
   productType?: ProductType;
-}): Promise<{ folder: string; source: VideoLibraryFolderChoiceSource; folderId: number | null }> {
+}): Promise<{ folder: string; source: VideoLibraryFolderChoiceSource; folderId: number | null; recommendations?: string[] }> {
   const { painting, target, lastFolder, loadBinding } = options;
   const prompt = painting?.prompt || '';
-  const choose = (folder = '', source: VideoLibraryFolderChoiceSource = folder ? 'matched' : 'manual', folderId: number | null = null) =>
-    ({folder, source, folderId});
   const { replacementTargets, cleanedPrompt } = parsePromptForFolderMatch(prompt);
   const isReplacement = Boolean(target?.replaceWith || /【产品元素替换：|元素替换复刻|替换为|替换成|换成/.test(prompt));
   const positiveParts = cleanedPrompt.split(/[，。；！、\n,;!]/)
@@ -122,18 +146,48 @@ export async function resolvePaintingVideoLibraryFolder(options: {
   // 形态只从当前商品提取。替换时原片中的挂画、摆件等不能参与目标判断。
   const selected = options.productType || target?.productType || productTypeFromPrompt(prompt);
   const requested = productTypes(target?.replaceWith);
-  if (options.requireMatch && (requested.size > 1 || (selected && requested.size && !requested.has(selected)))) return choose();
+
   const inferred = isReplacement
     ? productTypes(replacementTargets.join('，'))
     : productTypes(positiveParts.join('，'));
-  const imageTypes = productTypes(painting?.name);
+  const from = productKey(target?.replaceFrom);
+  const originalName = prompt.match(/(?:把|将)([^，。；\n]{1,60}?)(?:替换为|替换成|换成)/)?.[1];
+  const original = productKey(originalName);
+  const oldTypes = productTypes(target?.replaceFrom || originalName);
+  const old = (key: string) => from.includes(key) || original.includes(key);
+  const imageKey = productKey(painting?.name);
+  // An old task may carry the source filename. Its format cannot decide the replacement's format.
+  const sourceImage = isReplacement && imageKey.length >= 2 && old(imageKey);
+  const imageTypes = productTypes(sourceImage ? '' : painting?.name);
   const evidence = new Set([...imageTypes, ...inferred]);
-  if (options.requireMatch && !selected && !requested.size && evidence.size > 1) return choose();
+
   const direct = productTypes(target?.directName);
   const type = selected || [...requested][0] || [...imageTypes][0] || [...inferred][0]
     || (!isReplacement && direct.size === 1 ? [...direct][0] : undefined);
 
   const entries = options.folders.map(folder => ({ folder, key: productKey(folder), kinds: productTypes(folder) }));
+  const sameArtNewForm = type && oldTypes.size === 1 && !oldTypes.has(type);
+  const explicit = target?.replaceWith || '';
+  const hasExplicit = productKey(explicit).length >= 2 && !GENERIC_REPLACEMENT_TARGET_PATTERN.test(explicit);
+  const conflicting = requested.size > 1 || (selected && requested.size && !requested.has(selected))
+    || (!selected && !requested.size && evidence.size > 1);
+  function choose(folder = '', source: VideoLibraryFolderChoiceSource = folder ? 'matched' : 'manual', folderId: number | null = null) {
+    const choice = { folder, source, folderId };
+    if (folder || !options.requireMatch) return choice;
+    // Never suggest the source clip or the last folder merely because it was used before.
+    const name = painting?.name || '';
+    let names = [name];
+    if (isReplacement) {
+      names = hasExplicit ? [explicit] : [...replacementTargets, name].filter(value => sameArtNewForm || !old(productKey(value)));
+    } else if (!name && target?.directName && !productKey(prompt).includes(productKey(target.directName))) {
+      names = [target.directName];
+    }
+    const descriptions = isReplacement ? [] : [painting?.subject || '', ...positiveParts];
+    const recommendations = recommendFolders(entries, conflicting ? undefined : type, names, descriptions);
+    return recommendations.length ? { ...choice, recommendations } : choice;
+  }
+  if (options.requireMatch && conflicting) return choose();
+
   const labeledKeys = new Set(entries.filter(entry => entry.kinds.size).map(entry => entry.key));
   const candidates = entries.flatMap(({folder, key, kinds}) => {
     if (GENERIC_VIDEO_LIBRARY_FOLDERS.has(folder.trim()) || key.length < 2 || kinds.size > 1) return [];
@@ -158,18 +212,10 @@ export async function resolvePaintingVideoLibraryFolder(options: {
     return best.filter(c => !best.some(other => other.key !== c.key && key.includes(other.key) && other.key.includes(c.key))
       && (c.typed || !best.some(other => other.key === c.key && other.typed)));
   }
-  const explicit = target?.replaceWith || '';
-  if (productKey(explicit).length >= 2 && !GENERIC_REPLACEMENT_TARGET_PATTERN.test(explicit)) {
+  if (hasExplicit) {
     const hits = match(explicit);
     return choose(hits.length === 1 ? hits[0].folder : '');
   }
-  const from = productKey(target?.replaceFrom);
-  const originalName = prompt.match(/(?:把|将)([^，。；\n]{1,60}?)(?:替换为|替换成|换成)/)?.[1];
-  const original = productKey(originalName);
-  const oldTypes = productTypes(target?.replaceFrom || originalName);
-  const sameArtNewForm = type && oldTypes.size === 1 && !oldTypes.has(type);
-  const old = (key: string) => from.includes(key) || original.includes(key);
-  const imageKey = productKey(painting?.name);
   if (options.requireMatch && labeledKeys.has(imageKey) && !candidates.some(c => c.key === imageKey)
     && !isReplacement) return choose();
   const imageHits = match(painting?.name || '').filter(c => !isReplacement || !old(c.key) || (sameArtNewForm && imageKey === c.key));

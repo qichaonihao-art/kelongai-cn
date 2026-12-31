@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { productImageHint, extractProductHintFromFileName, resolvePaintingVideoLibraryFolder as resolve } from './src/lib/paintingVideoLibraryFolder';
+import { folderOptions, productImageHint, extractProductHintFromFileName, resolvePaintingVideoLibraryFolder as resolve } from './src/lib/paintingVideoLibraryFolder';
 
 const folders = ['通用素材', '青云志', '新款青云志', '千元机', '新款千元机', '百福临门'];
 let bindingReads = 0;
@@ -162,3 +162,33 @@ assert.equal(await same({painting:{name:'弥勒佛'},productType:'ornament',fold
 console.log('PASS: same artwork across three physical formats, source/target changes, ambiguous bindings');
 assert.equal(await same({painting:{name:'弥勒佛'},productType:'hanging',folders:[forms[0],'五路财神挂画'],loadBinding:async()=>({folderName:'五路财神挂画'})}), '');
 assert.equal(await same({target:{replaceWith:'金山弥勒佛',productType:'sticker'},folders:['金山弥勒佛挂画','弥勒佛贴画']}), '');
+
+const library = ['通用素材', '背靠金山挂画', '金山弥勒佛摆件', ...forms, '五路财神'];
+const manualOptions = async (input: Partial<Parameters<typeof resolve>[0]>) => {
+  const choice = await resolve({folders:library,lastFolder:'背靠金山挂画',requireMatch:true,...input});
+  assert.equal(choice.folder, '');
+  assert.equal(choice.folderId, null);
+  assert.equal(choice.source, 'manual');
+  return folderOptions(input.folders ?? library, choice.recommendations);
+};
+for (const input of [
+  {painting:{prompt:'画面展示弥勒佛。'}},
+  {painting:{name:'弥勒佛'}},
+  {target,painting:{name:'背靠金山挂画',prompt:'把背靠金山替换为弥勒佛'}},
+]) {
+  const options = await manualOptions(input);
+  assert.deepEqual(options.filter(o => o.recommended).map(o => o.folder), forms);
+  assert.deepEqual(options.map(o => o.folder), [...forms, ...library.filter(folder => !forms.includes(folder))]);
+}
+const batchChoices = await manualOptions({
+  folders:['弥勒佛挂画','新款弥勒佛摆件','弥勒佛贴画','金山弥勒佛摆台','通用素材'],
+  painting:{name:'弥勒佛'}, productType:'ornament',
+});
+assert.deepEqual(batchChoices.filter(o=>o.recommended).map(o=>o.folder), ['新款弥勒佛摆件','金山弥勒佛摆台']);
+assert.deepEqual(await manualOptions({painting:{prompt:'请保持运镜，不要出现弥勒佛。'}}),folderOptions(library));
+assert.deepEqual(await manualOptions({target:{replaceWith:'图片中的摆件',replaceFrom:'背靠金山'},painting:{name:'背靠金山'}}),folderOptions(library));
+assert.deepEqual(await manualOptions({folders:forms.slice(1),painting:{name:'弥勒佛'},productType:'ornament'}),folderOptions(forms.slice(1)));
+const confident = await resolve({folders:library,lastFolder:'',painting:{name:'弥勒佛摆台'},requireMatch:true});
+assert.equal(confident.folder, forms[0]);
+assert.equal(confident.recommendations, undefined);
+console.log('PASS: ranked manual suggestions only, capped at three, stable remaining order and format filtering');

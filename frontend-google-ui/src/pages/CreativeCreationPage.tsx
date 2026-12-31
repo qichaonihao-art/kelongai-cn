@@ -5,7 +5,7 @@ import { noteUsageAction } from '../lib/usageTelemetry';
 import type { CreativeTaskDestination } from '../lib/taskCapsuleNavigation';
 import { observeVideoActivity, readCreativeActivities, startReverseActivity } from '../lib/creativeTaskActivity';
 import { ORNAMENT_MARKER, ORNAMENT_STRUCTURE_VERSION, ornamentVideoReferenceGuide } from '../../../legacy-project/ornament-creative.mjs';
-import { extractProductHintFromFileName, productImageHint, resolvePaintingVideoLibraryFolder, type VideoLibraryFolderChoiceSource, type VideoFolderTarget } from '@/src/lib/paintingVideoLibraryFolder';
+import { extractProductHintFromFileName, folderOptions, type FolderOption, productImageHint, resolvePaintingVideoLibraryFolder, type VideoLibraryFolderChoiceSource, type VideoFolderTarget } from '@/src/lib/paintingVideoLibraryFolder';
 import PersonReplacementPanel from '@/src/components/PersonReplacementPanel';
 import Resolution720pConfirmModal from '@/src/components/Resolution720pConfirmModal';
 import UploadHistoryPreview from '@/src/components/UploadHistoryPreview';
@@ -377,6 +377,22 @@ function saveLastVideoLibraryFolder(folder: string) {
   } catch {
     // 浏览器禁止本地存储时，仍允许本次保存流程正常进行。
   }
+}
+
+function FolderChoiceName({ folder, recommended }: FolderOption) {
+  return (
+    <>
+      <FolderOpen className="size-4 shrink-0" />
+      <span className="min-w-0 break-all">
+        {recommended && (
+          <span className="mb-1 flex w-fit items-center gap-1 rounded-md bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+            <Sparkles className="size-3" aria-hidden="true" />智能推荐
+          </span>
+        )}
+        {folder}
+      </span>
+    </>
+  );
 }
 
 function getVideoLibraryFolderChoiceLabel(source: VideoLibraryFolderChoiceSource): string {
@@ -1855,7 +1871,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
   const folderRequest = useRef(0);
   const folderContext = useRef<{prompt: string; target?: VideoFolderTarget; file?: File} | null>(null);
   const [seedanceLibrarySaveTarget, setSeedanceLibrarySaveTarget] = useState<SeedanceLibrarySaveTarget | null>(null);
-  const [videoLibraryFolders, setVideoLibraryFolders] = useState<string[]>([]);
+  const [videoLibraryFolders, setVideoLibraryFolders] = useState<FolderOption[]>([]);
   const [selectedVideoLibraryFolder, setSelectedVideoLibraryFolder] = useState(loadLastVideoLibraryFolder);
   const [videoLibraryFolderChoiceSource, setVideoLibraryFolderChoiceSource] = useState<VideoLibraryFolderChoiceSource>('fallback');
   const [showVideoLibraryFolderChoices, setShowVideoLibraryFolderChoices] = useState(false);
@@ -1940,7 +1956,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
   const [paintingBatchStartOrder, setPaintingBatchStartOrder] = useState<PaintingBatchStartOrder>('group1');
   const [paintingBatchRequestedCount, setPaintingBatchRequestedCount] = useState('');
   const [paintingBatchRandomOrder, setPaintingBatchRandomOrder] = useState<number[]>(createRandomPaintingDirectionOrder);
-  const [paintingBatchFolderList, setPaintingBatchFolderList] = useState<string[]>([]);
+  const [paintingBatchFolderList, setPaintingBatchFolderList] = useState<FolderOption[]>([]);
   const [paintingUsedDirections, setPaintingUsedDirections] = useState<number[]>([]);
   const [paintingBatchActiveRunId, setPaintingBatchActiveRunId] = useState<string | null>(null);
   const [paintingBatchDetail, setPaintingBatchDetail] = useState<PaintingBatchRunDetail | null>(null);
@@ -4102,7 +4118,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
       const choice = await chooseLibraryFolder(target, availableFolders);
       if (folderRequest.current !== request) return;
       setShowVideoLibraryFolderChoices(!choice.folder);
-      setVideoLibraryFolders(availableFolders);
+      setVideoLibraryFolders(folderOptions(availableFolders, choice.recommendations));
       setSelectedVideoLibraryFolder(choice.folder);
       setVideoLibraryFolderChoiceSource(choice.source);
     } catch (error) {
@@ -4114,7 +4130,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
 
   async function handleSaveSeedanceToLibrary() {
     const target = seedanceLibrarySaveTarget;
-    if (!target || isSavingToVideoLibrary || isVideoLibraryFolderLoading || !selectedVideoLibraryFolder || !videoLibraryFolders.includes(selectedVideoLibraryFolder)) return;
+    if (!target || isSavingToVideoLibrary || isVideoLibraryFolderLoading || !selectedVideoLibraryFolder || !videoLibraryFolders.some(item => item.folder === selectedVideoLibraryFolder)) return;
     setIsSavingToVideoLibrary(true);
     setVideoLibrarySaveError('');
     try {
@@ -5243,7 +5259,6 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
       const folders = await getVideoLibraryFolders();
       if (!folders.length) throw new Error('请先在视频素材库创建文件夹，再开始批量生成。');
       const availableFolders = folders;
-      setPaintingBatchFolderList(availableFolders);
       let imageHash = '';
       try {
         imageHash = await sha256File(paintingImage.file);
@@ -5272,6 +5287,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
       } else {
         setPaintingUsedDirections([]);
       }
+      setPaintingBatchFolderList(folderOptions(availableFolders, choice.recommendations));
       setPaintingBatchFolder(choice.folder);
       setPaintingBatchFolderId(choice.folderId);
       setPaintingBatchFolderChoiceSource(choice.source);
@@ -5399,7 +5415,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
   }
 
   async function handlePaintingConfirmBatch(confirmed720p = false) {
-    if (!paintingBatchFolder || !paintingBatchFolderList.includes(paintingBatchFolder)) {
+    if (!paintingBatchFolder || !paintingBatchFolderList.some(item => item.folder === paintingBatchFolder)) {
       setPaintingBatchSubmitError('请先选择本批次要保存的素材库文件夹。');
       return;
     }
@@ -9356,7 +9372,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
                           <span className="truncate">{selectedVideoLibraryFolder || '请选择保存文件夹'}</span>
                         </div>
                         <div className="mt-1 text-[10px] leading-4 text-indigo-600">
-                          {!selectedVideoLibraryFolder ? '暂时无法确定产品，请从下方选择' : getVideoLibraryFolderChoiceLabel(videoLibraryFolderChoiceSource)}
+                          {!selectedVideoLibraryFolder ? '请确认画芯和形态，手动选择文件夹' : getVideoLibraryFolderChoiceLabel(videoLibraryFolderChoiceSource)}
                         </div>
                       </div>
                       <button
@@ -9370,7 +9386,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
                     </div>
                     {showVideoLibraryFolderChoices && (
                       <div className="mt-3 grid max-h-56 grid-cols-2 gap-2 overflow-y-auto pr-1 sm:grid-cols-3">
-                        {videoLibraryFolders.map((folder) => (
+                        {videoLibraryFolders.map(({ folder, recommended }) => (
                           <button
                             key={folder}
                             type="button"
@@ -9387,8 +9403,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
                                 : "border-slate-200 bg-white text-slate-600 hover:border-indigo-200 hover:bg-indigo-50/50"
                             )}
                           >
-                            <FolderOpen className="size-4 shrink-0" />
-                            <span className="break-all">{folder}</span>
+                            <FolderChoiceName folder={folder} recommended={recommended} />
                           </button>
                         ))}
                       </div>
@@ -9624,7 +9639,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
                         <span className="truncate">{paintingBatchFolder || '请选择保存文件夹'}</span>
                       </div>
                       <div className="mt-1 text-[10px] leading-4 text-rose-600">
-                        {!paintingBatchFolder ? '暂时无法确定产品，请从下方选择' : getVideoLibraryFolderChoiceLabel(paintingBatchFolderChoiceSource)}
+                        {!paintingBatchFolder ? '请确认画芯和形态，手动选择文件夹' : getVideoLibraryFolderChoiceLabel(paintingBatchFolderChoiceSource)}
                       </div>
                     </div>
                     <button
@@ -9638,7 +9653,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
                   </div>
                   {showPaintingBatchFolderChoices && (
                     <div className="mt-3 grid max-h-40 grid-cols-2 gap-2 overflow-y-auto pr-1">
-                      {paintingBatchFolderList.map((folder) => (
+                      {paintingBatchFolderList.map(({ folder, recommended }) => (
                         <button
                           key={folder}
                           type="button"
@@ -9656,8 +9671,7 @@ export default function CreativeCreationPage({ onBack, onNavigate, onSwitchToCop
                               : 'border-slate-200 bg-white text-slate-600 hover:border-rose-200 hover:bg-rose-50/50'
                           )}
                         >
-                          <FolderOpen className="size-4 shrink-0" />
-                          <span className="break-all">{folder}</span>
+                          <FolderChoiceName folder={folder} recommended={recommended} />
                         </button>
                       ))}
                     </div>
