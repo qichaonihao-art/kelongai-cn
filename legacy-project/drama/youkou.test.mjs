@@ -287,3 +287,80 @@ test('素材参数或权限错误不重传，视频下单 408 绝不重发',asyn
  assert.equal(b.orders.length,1)
  assert.equal(b.retries.length,0)
 })
+
+test('SD 2.6 Flash XX 只发 480P，校验时长、图片音频绑定和目录，保留订单',async t=>{
+ const name='sd2.6 Flash 按秒 XX'
+ const dir=mkdtempSync(join(tmpdir(),'sdxx-test-'))
+ t.after(()=>rmSync(dir,{recursive:true,force:true}))
+ const path=id=>join(dir,id)
+ for(const id of ['a.jpg','b.wav'])writeFileSync(path(id),'data')
+ let uploads=0,posts=0
+ const api=createLA(path,'test',async(url,options)=>{
+   if(url.endsWith('/catalog'))return Response.json({data:[{name,parameters:{'/v1/videos':{fields:{
+     resolution:{status:'supported',values:['480P','720P']},duration_seconds:{min:4,max:30}
+   }}}}]})
+   if(url.endsWith('/media/uploads'))return Response.json({status:'ready',media_id:'m'+(++uploads)},{status:201})
+   if(url.endsWith('/tasks/42'))return Response.json({id:'42',status:'completed'})
+   assert.equal(url,base+'/videos')
+   posts++
+   assert.equal(options.headers['Idempotency-Key'],'once')
+   assert.deepEqual(JSON.parse(options.body),{model:name,resolution:'480P',aspect_ratio:'9:16',duration_seconds:30,
+     input_images:[{media_id:'m1'}],input_audios:[{media_id:'m2'}],prompt:'@图1：商品'})
+   return Response.json({id:'42'},{status:202})
+ },{sdxx:true})
+ await assert.rejects(api.submit({...p,res:'720p'},g,ref,'a'),/480P/)
+ for(const seconds of [3,31])await assert.rejects(api.ready({...p,seconds}),/4 至 30/)
+ await assert.rejects(api.ready({...p,audios:1,images:0}),/声音需要/)
+ await assert.rejects(createLA(path,'test',async()=>catalog(),{sdxx:true}).ready(p),/未找到调用名/)
+ const id=await api.submit({...p,adaptive:true,segmentMax:30},{seconds:30},{...ref,audio:['b.wav']},'once')
+ assert.equal(id,'42')
+ assert.equal((await api.poll(id)).status,'completed')
+ assert.equal(posts,1)
+})
+
+test('三个渠道共用三个上传槽，失败后释放，不产生视频订单',async t=>{
+ const dir=mkdtempSync(join(tmpdir(),'shared-upload-'))
+ t.after(()=>rmSync(dir,{recursive:true,force:true}))
+ writeFileSync(join(dir,'a.jpg'),'jpeg')
+ const gate={next:0}
+ let peak=0,running=0,total=0,release
+ const barrier=new Promise(resolve=>{release=resolve})
+ const models=['Wan3.0-Video','MiniMax H3视频生成','sd2.6 Flash 按秒 XX']
+ const apis=models.map((model,i)=>createLA(id=>join(dir,id),'test',async url=>{
+   if(url.endsWith('/catalog'))return Response.json({data:[{model,resolutions:[i===1?'768p':'480P'],endpoint:'/v1/videos'}]})
+   assert.ok(url.endsWith('/media/uploads'))
+   total++
+   peak=Math.max(peak,++running)
+   if(total===3)release()
+   await barrier
+   running--
+   return Response.json({},{status:422})
+ },{gate,h3:i===1,sdxx:i===2}))
+ await Promise.all(Array.from({length:10},(_,i)=>assert.rejects(apis[i%3].submit({...p,id:String(i),res:i%3===1?'768p':'480p'},g,ref,'k'+i),/422/)))
+ assert.equal(total,10)
+ assert.equal(peak,3)
+ assert.equal(gate.uploads,0)
+})
+
+test('同一段参考图并发、乱序完成仍按输入顺序提交一次',async t=>{
+ const dir=mkdtempSync(join(tmpdir(),'la-order-'))
+ t.after(()=>rmSync(dir,{recursive:true,force:true}))
+ const images=['a.jpg','b.jpg','c.jpg','d.jpg']
+ images.forEach((name,i)=>writeFileSync(join(dir,name),Buffer.from([255,216,255,i,217])))
+ let active=0,peak=0,orders=0
+ const api=createLA(id=>join(dir,id),'test',async(url,o)=>{
+   if(url===base+'/catalog')return catalog()
+   if(url===base+'/media/uploads'){
+     peak=Math.max(peak,++active)
+     const i=Buffer.from(await o.body.get('file').arrayBuffer())[3]
+     await new Promise(done=>setTimeout(done,i?5:35))
+     active--
+     return Response.json({media_id:'id'+i,status:'ready'},{status:201})
+   }
+   orders++
+   assert.deepEqual(JSON.parse(o.body).input_images,images.map((_,i)=>({media_id:'id'+i})))
+   return Response.json({id:1,status_url:'/v1/tasks/1'},{status:202})
+ })
+ await api.submit(p,g,{...ref,images},'attempt01')
+ assert.deepEqual([peak,orders],[3,1])
+})

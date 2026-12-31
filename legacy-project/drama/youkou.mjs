@@ -7,7 +7,7 @@ import {check} from './plan.mjs'
 
 const exec=createMediaProcessExecutor(promisify(execFile))
 const root='https://api.youkou.cc/v1'
-export const isYoukou=p=>p.provider==='la'||p.provider==='h3'
+export const isYoukou=p=>['la','h3','sdxx'].includes(p.provider)
 const mime={jpg:'image/jpeg',png:'image/png',webp:'image/webp',mp3:'audio/mpeg',wav:'audio/wav'}
 export function laTask(value){
  const id=String(value??'').replace(/^video_/,'')
@@ -50,9 +50,25 @@ function errorHint(error,key,detail){
 function reason(status){
  return ({401:'密钥无效',402:'余额不足',403:'请检查密钥权限',404:'未找到模型、素材或任务',413:'素材过大',429:'请求过于频繁'})[status]||'请核对服务商记录'
 }
-export function createLA(file,key,request=fetch,{h3=false,gate={next:0},sleep=wait}={}){
- const model=h3?'MiniMax H3视频生成':'Wan3.0-Video'
+export function createLA(file,key,request=fetch,{h3=false,sdxx=false,gate={next:0},sleep=wait}={}){
+ const model=sdxx?'sd2.6 Flash 按秒 XX':h3?'MiniMax H3视频生成':'Wan3.0-Video'
  const media=new Map()
+ // Limit allocation before reading each file, across all channels.
+ gate.waiters??=[]
+ gate.uploads??=0
+ async function limitedUpload(p,id,onRetry){
+   if(gate.uploads>=3)await new Promise(resolve=>gate.waiters.push(resolve))
+   else gate.uploads++
+   try{
+     ensureActive(p)
+     if(Date.now()<gate.cooldown)throw Object.assign(Error('服务商限流，稍后继续'),{laCancelled:true})
+     return await upload(p,id,onRetry)
+   }finally{
+     const next=gate.waiters.shift()
+     if(next)next()
+     else gate.uploads--
+   }
+ }
  // Space actual POSTs after shared uploads resolve. Never wait for video generation.
 
  let validUntil=0,checking,contract,resolutions
@@ -69,6 +85,7 @@ export function createLA(file,key,request=fetch,{h3=false,gate={next:0},sleep=wa
      if(route==='/videos'&&r.status===503&&detail?.error?.code==='media_processing_pending'){
        err.message='LA 提示素材仍在处理，本段是否受理尚未确认。请核对本段时长和开场画面，勿重复下单（503 · media_processing_pending）'
      }
+     if(r.status===429)gate.cooldown=Date.now()+30000
      err.status=r.status
      err.rejected=[400,401,402,403,404,413,415,422].includes(r.status)
      throw err
@@ -116,6 +133,11 @@ export function createLA(file,key,request=fetch,{h3=false,gate={next:0},sleep=wa
  }
  async function ready(input={}){
    const fields=await readCatalog()
+   if(sdxx){
+     check(input.res==='480p','LA 仅支持 480P 增强')
+     check(input.seconds==null||Number.isInteger(input.seconds)&&input.seconds>=4&&input.seconds<=30,'LA 每段仅支持 4 至 30 秒')
+     check((input.images||0)<=10&&(input.audios||0)<=5&&(!input.audios||input.images),'LA 最多 10 张图、5 段音频，声音需要搭配图片')
+   }
    if(h3){
      check(['768p','1080p'].includes(input.res)&&resolutions.includes(input.res),'H3 目录未开放所选清晰度，未提交')
      check((input.images||0)<=9&&(input.audios||0)<=3&&(!input.audios||input.images),'H3 最多 9 张图、3 段音频，音频需要搭配图片')
@@ -164,7 +186,7 @@ export function createLA(file,key,request=fetch,{h3=false,gate={next:0},sleep=wa
      check(pos>=12,'声音格式转换失败')
      bytes.writeUInt32LE(bytes.length-pos-8,pos+4)
    }else bytes=await readFile(file(id))
-   check(mime[ext]&&bytes.length<=(mime[ext].startsWith('audio')?15:20)*1024*1024,'LA 素材格式或大小超限')
+   check(mime[ext]&&bytes.length<=(mime[ext].startsWith('audio')?15:sdxx?30:20)*1024*1024,'LA 素材格式或大小超限')
    const data=await sendFile(p,new Blob([bytes],{type:mime[ext]}),ext,onRetry)
    check(data.status==='ready','LA 参考素材尚未确认就绪，未提交视频，请稍后重试')
    if(h3&&mime[ext].startsWith('audio')&&Number.isFinite(Number(data.duration_seconds))&&Number(data.duration_seconds)<2){
@@ -179,7 +201,7 @@ export function createLA(file,key,request=fetch,{h3=false,gate={next:0},sleep=wa
    if(old&&old.until>Date.now())return old.pending
    for(const [name,item] of media)if(item.until<=Date.now())media.delete(name)
    if(media.size>=256)media.delete(media.keys().next().value)
-   const pending=upload(p,id,onRetry).catch(e=>{if(media.get(k)?.pending===pending)media.delete(k);throw e})
+   const pending=limitedUpload(p,id,onRetry).catch(e=>{if(media.get(k)?.pending===pending)media.delete(k);throw e})
    media.set(k,{pending,until:Date.now()+3600000})
    return pending
  }
@@ -192,15 +214,24 @@ export function createLA(file,key,request=fetch,{h3=false,gate={next:0},sleep=wa
      check(ref.images.length<=10&&ref.audio.length<=5&&attempt,'请检查 LA 参考素材和分段编号')
      const prompt=ref.prompt.replace(/^(图\d+：|音频\d+仅参考)/gm,'@$1')
      const fields=await ready({res:p.res,ratio:p.ratio,seconds:g.seconds,images:ref.images.length,audios:ref.audio.length,prompt})
-     check(prompt.trim()&&[...prompt].length<=20000&&Buffer.byteLength(prompt)<=80000,'请检查 LA 提示词长度')
-     const input_images=[],input_audios=[]
-     for(const id of ref.images)input_images.push(await reference(p,id,onRetry))
-     for(const id of ref.audio)input_audios.push(await reference(p,id,onRetry))
+     check(prompt.trim()&&[...prompt].length<=(sdxx?15000:20000)&&Buffer.byteLength(prompt)<=(sdxx?60000:80000),'请检查 LA 提示词长度')
+     // The shared gate limits file reads and uploads across all projects.
+     const ids=[...ref.images,...ref.audio],uploaded=[]
+     let next=0,failure
+     async function consume(){
+       while(!failure&&next<ids.length){
+         const i=next++
+         try{uploaded[i]=await reference(p,ids[i],onRetry)}catch(e){failure??=e}
+       }
+     }
+     await Promise.all([consume(),consume(),consume()])
+     if(failure)throw failure
+     const input_images=uploaded.slice(0,ref.images.length),input_audios=uploaded.slice(ref.images.length)
      const payload={model,prompt,resolution:h3?p.res:'480P',aspect_ratio:p.ratio,duration_seconds:g.seconds}
      if(input_images.length)payload.input_images=input_images
      if(input_audios.length)payload.input_audios=input_audios
-     if(!h3&&fields.count?.status==='supported')payload.count=1
-     if(!h3&&fields.output_format?.status==='supported'&&choices(fields.output_format)?.includes('mp4'))payload.output_format='mp4'
+     if(!sdxx&&!h3&&fields.count?.status==='supported')payload.count=1
+     if(!sdxx&&!h3&&fields.output_format?.status==='supported'&&choices(fields.output_format)?.includes('mp4'))payload.output_format='mp4'
      body=JSON.stringify(payload)
    }catch(e){throw Object.assign(e,{beforeSend:true})}
    const slot=Math.max(Date.now(),gate.next)
@@ -208,6 +239,7 @@ export function createLA(file,key,request=fetch,{h3=false,gate={next:0},sleep=wa
    const delay=slot-Date.now()
    if(delay>0)await new Promise(resolve=>setTimeout(resolve,delay))
    ensureActive(p)
+   if(Date.now()<gate.cooldown)throw Object.assign(Error('服务商限流，稍后继续'),{laCancelled:true,beforeSend:true})
    const r=await call('/videos',{method:'POST',headers:{'Content-Type':'application/json','Idempotency-Key':attempt},body},120000)
    check(r.status===202,'LA 提交结果未知，请核对原任务')
    const data=await r.json().catch(()=>null)
@@ -241,10 +273,10 @@ export function createLA(file,key,request=fetch,{h3=false,gate={next:0},sleep=wa
    return call('/tasks/'+laTask(task)+'/content?delivery=stream',{},180000)
  }
  function label(fn){
-   if(!h3)return fn
+   if(!h3&&!sdxx)return fn
    return async(...args)=>{
      try{return await fn(...args)}catch(e){
-       if(typeof e.message==='string'&&e.message.includes('LA '))e.message=e.message.replace('LA ','MiniMax H3 ')
+       if(typeof e.message==='string'&&e.message.includes('LA '))e.message=e.message.replace('LA ',sdxx?'SD 2.6 Flash XX ':'MiniMax H3 ')
        throw e
      }
    }

@@ -248,7 +248,7 @@ export function deliveryPreview(p,clip){
 export function speechRetry(p){
  const used=Array.isArray(p.redoHistory)?p.redoHistory:(p.redoUsed?[p.redoUsed]:[])
  const maxRedos=Number.isInteger(p.redoMax)?p.redoMax:(Array.isArray(p.redoHistory)?2:1)
- if(!p.auto||!p.copyRun||!p.allowSpeechRedo||used.length>=maxRedos||!p.redoSeconds||!['la','h3'].includes(p.provider))return
+ if(!p.auto||!p.copyRun||!p.allowSpeechRedo||used.length>=maxRedos||!p.redoSeconds||!['la','h3','sdxx'].includes(p.provider))return
  for(const [i,c] of p.clips.entries()){
    if(used.some(r=>r.i===i))continue
    const v=c.versions[c.selected]

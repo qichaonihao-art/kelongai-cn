@@ -137,7 +137,7 @@ export function prepare(p,g,{draftOnly=false}={}){
   const refs=productRefs(p)
   const images=[],audio=[],map=[]
   const view=s=>p.provider==='h3'||p.speechFlow?cleanAction(s):s
-  if(p.provider==='h3')map.push('交付无字幕的摄影原片。第0帧直接进入指定场景和动作，绝不先展示参考照片、商品白底图、封面或拼图。全屏不叠加标题、歌词、字幕或贴纸，保留商品实物原有印字。台词仅发声，不显示在画面。')
+  if(['h3','sdxx'].includes(p.provider))map.push('交付无字幕的摄影原片。第0帧直接进入指定场景和动作，绝不先展示参考照片、商品白底图、封面或拼图。全屏不叠加标题、歌词、字幕或贴纸，保留商品实物原有印字。台词仅发声，不显示在画面。')
   if(fx){
     if(map.length)map[0]=map[0].replace('或贴纸','或带字贴纸')
     map.push('仅按以下时间和位置还原无字装饰效果：'+fx+'。按标注动静还原，避开脸、商品和底部字幕区域。装饰层禁止添加任何字母、文字贴纸、原片字幕、水印和界面。')
@@ -221,7 +221,8 @@ export function prepare(p,g,{draftOnly=false}={}){
     if(a?.voice){audio.push(a.voice);voiceTime+=a.length;map.push('音频'+audio.length+'仅参考'+name+'音色，不复述样本'+(p.speechFlow?'。该角色全程固定此声音，出镜与离镜一致。严格沿用样本的年龄感、音区、气息、音色粗细、语速和方言，不因外貌或转场改变嗓音。忽略样本配乐和底噪':''))}
   }
   if(p.provider==='h3')check(images.length<=9,'H3 每段最多 9 张参考图')
-  check(voiceTime<=15&&audio.length<=3,'本段参考声音合计超15秒或超过3人')
+  if(p.provider==='sdxx')check(voiceTime<=30&&audio.length<=5,'SD 2.6 Flash XX 参考声音合计最多 30 秒、5 段')
+  else check(voiceTime<=15&&audio.length<=3,'本段参考声音合计超15秒或超过3人')
   if(multi&&!dub?.pure&&g.shots.some(audible)){
     map.push(staging)
     if(room&&p.cast)map.push('全片人物关系与初始站位仅作参考，以本段开场和指定对白为准，不朗读：'+String(p.cast).slice(0,360))

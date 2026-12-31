@@ -5,7 +5,7 @@ import {identity,fitSpeech,budget,scene} from './continuity.mjs'
 const styles={talk:'单人主场景',dialogue:'同场对话',drama:'多人剧情',scenes:'多场景',product:'商品展示',standard:'按原分镜'}
 export function strategyPrompt(p){
  if(!p.adaptive)return ''
- const insertMin=p.provider==='h3'?4:2
+ const insertMin=['h3','sdxx'].includes(p.provider)?4:2
  return [
  '先基于人物、画面变化、说话人和动作判断整片类型，新增顶层 strategy 字段，取 talk 单人同场连续讲述（允许短暂插画面）、dialogue 同场对话、drama 多人复杂剧情、scenes 实质性多场景切换、product 纯商品展示。不要因偶尔商品特写误判为换场。另写 reason 一句具体依据。',
  '主线 groups 按完整句、动作结束和自然停顿划分基础段，每段4到15秒、最多4镜。talk 不足15秒的连续句子可合成一镜。系统会按镜头和停顿将相邻主讲段组合到最多'+p.segmentMax+'秒，同场对话至多'+Math.min(20,p.segmentMax)+'秒。不要强行凑满。人物位置、朝向、服装、相机、手和商品状态在段尾和下段开场衔接。多人剧情不拆动作，多场景在换场切开，纯商品依展示动作分段。',
