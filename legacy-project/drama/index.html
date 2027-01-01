@@ -2427,17 +2427,19 @@ function actionSummaryCard(clean,canDub){
    }
    if(reason)items.push({i,reason,btns})
  })
+ const healedOk=(p.healLog||[]).filter(h=>h.outcome==='ok')
+ const healPill=healedOk.length?'<details class="muted" style="margin-top:8px;font-size:12px"><summary style="cursor:pointer;color:#059669;font-weight:600">已自动自愈 '+healedOk.length+' 处小问题（点击查看详情）</summary><div style="margin-top:6px;display:grid;gap:4px">'+healedOk.slice(-8).map(h=>'<div><strong>第 '+h.segment+' 段 · '+esc(h.action)+'</strong>：'+esc(h.reason||'')+'</div>').join('')+'</div></details>':''
  if(items.length){
    return '<div class="todoCard alert"><h4><span>当前有 '+items.length+' 段需要处理（其余 '+doneOk+' 段已通过'+(running?'，'+running+' 段处理中':'')+'）</span></h4>'+
-     items.map(it=>'<div class=todoItem><div class=todoText><strong>第 '+(it.i+1)+' 段</strong>'+esc(it.reason)+'</div><div class=todoBtns>'+it.btns+btn('定位','jumpToClip('+it.i+')')+'</div></div>').join('')+'</div>'
+     items.map(it=>'<div class=todoItem><div class=todoText><strong>第 '+(it.i+1)+' 段</strong>'+esc(it.reason)+'</div><div class=todoBtns>'+it.btns+btn('定位','jumpToClip('+it.i+')')+'</div></div>').join('')+healPill+'</div>'
  }
  if(!p.working&&p.phase==='分段生成'&&doneOk===p.clips.length){
-   return '<div class="todoCard ready"><h4><span>全部 '+p.clips.length+' 段已核对通过，可以直接出片</span>'+btn(p.outputs?.length?'另存合成新版':'交付轻剪',"send('deliver')",'blue')+'</h4></div>'
+   return '<div class="todoCard ready"><h4><span>全部 '+p.clips.length+' 段已核对通过，可以直接出片</span>'+btn(p.outputs?.length?'另存合成新版':'交付轻剪',"send('deliver')",'blue')+'</h4>'+healPill+'</div>'
  }
  if(running){
-   return '<div class="todoCard"><h4><span>正在后台处理中：已完成 '+doneOk+' / '+p.clips.length+' 段，其余 '+running+' 段生成/增强中…</span></h4></div>'
+   return '<div class="todoCard"><h4><span>正在后台处理中：已完成 '+doneOk+' / '+p.clips.length+' 段，其余 '+running+' 段生成/增强中…</span></h4>'+healPill+'</div>'
  }
- return ''
+ return healPill?'<div class="todoCard">'+healPill+'</div>':''
 }
 function draw(poll=false){
  resetSuggestions()

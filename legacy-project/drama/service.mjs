@@ -17,6 +17,8 @@ import {catalog,sceneCandidates,frames,cleanPrompt,still} from './scenes.mjs'
 import {identity,fitSpeech,lipFixes} from './continuity.mjs'
 import {voiceRoute,fitWindows,safeCuts} from './voice-route.mjs'
 import {deviation,planSpeechPatch} from './voice-check.mjs'
+import {preflightPlan} from './preflight.mjs'
+import {healClipSpeech,pickSmartSpeechRetry,recordHeal} from './self-heal.mjs'
 import {reviewEdits,signature,suggestEdits} from './consistency.mjs'
 import {track,stepFor} from './timeline.mjs'
 import {arrange} from './strategy.mjs'
@@ -718,6 +720,12 @@ export function createDrama(c){
        p.speakerReview=await secondLook(p,ops)
        p.plan.warnings.push(narratorWarning)
      }
+     if(p.quality&&p.kind==='video'){
+       const pf=preflightPlan(p,p.plan)
+       p.preflight={pace:pf.pace,fixes:pf.fixes,tips:pf.tips}
+       for(const fix of pf.fixes)recordHeal(p,{segment:fix.segment,tier:'L0',action:fix.kind==='duration'?'生成前自动延长时间':'生成前标记画外音',reason:fix.detail,outcome:'ok'})
+       for(const w of pf.warnings)p.plan.warnings.push(w)
+     }
      p.clips=p.plan.groups.map(()=>({versions:[],selected:-1,status:'待生成'}))
      p.phase='待审稿'
      if(p.auto&&p.autoDescription&&p.sourceCast&&p.portraitIssue){
@@ -998,6 +1006,14 @@ export function createDrama(c){
        if(delta!=='unknown'&&delta!=='ok')warn('音高或音色与参考差异较大，请试听')
      }catch{warn('声音检测未完成，请试听原声')}
    }
+   if(speechBroken){
+     const healed=await healClipSpeech({
+       p,g,clip,v,segment:p.clips.indexOf(clip)+1,ops,
+       patchClip:patchSpeechClip,save,
+       recordFlow:(proj,step,res,meta)=>flow.record(proj,step,res,meta),
+     })
+     if(healed.healed)return
+   }
    const norm=s=>String(s||'').replace(/[\s\p{P}]/gu,'')
    const expLen=norm(shots.map(s=>s.text).join('')).length,gotLen=norm(v.rows.map(r=>r.text).join('')).length
    const majorMismatch=expLen>0&&(gotLen===0||Math.abs(gotLen-expLen)>Math.max(4,Math.ceil(expLen*.2)))
@@ -1217,7 +1233,7 @@ export function createDrama(c){
            const archivePath=path(uid()+'.mp4')
            void concatDramaParts(enhancedParts.map(pt=>({file:path(pt.id),mute:!!pt.mute,seconds:pt.seconds,rows:pt.rows})),archivePath,p.ratio)
              .then(merged=>archiveDramaToLibrary(p,archivePath,merged.duration,merged.width,merged.height))
-             .catch(e=>console.warn('剧情1080P成片自动入库失败',msg(e)))
+             .catch(e=>{p.libraryError=msg(e);save();flow.record(p,'存入素材库','异常',{},e);console.warn('剧情1080P成片自动入库失败',msg(e))})
              .finally(()=>{try{rmSync(archivePath,{force:true})}catch{}})
          }
        }catch(e){
@@ -1234,7 +1250,7 @@ export function createDrama(c){
      const archivePath=path(uid()+'.mp4')
      void concatDramaParts(parts.map(pt=>({file:path(pt.id),mute:!!pt.mute,seconds:pt.seconds,rows:pt.rows})),archivePath,p.ratio)
        .then(merged=>archiveDramaToLibrary(p,archivePath,merged.duration,merged.width,merged.height))
-       .catch(e=>console.warn('剧情1080P成片自动入库失败',msg(e)))
+       .catch(e=>{p.libraryError=msg(e);save();flow.record(p,'存入素材库','异常',{},e);console.warn('剧情1080P成片自动入库失败',msg(e))})
        .finally(()=>{try{rmSync(archivePath,{force:true})}catch{}})
    }
  }
@@ -1390,10 +1406,11 @@ export function createDrama(c){
          if(speechHold(p,after)&&!speechHold(p,before)){rc.selected=previous;rc.ref=before.ref;rc.task=before.task;compareCast(p)}
          activeSpeechRedo.decided=true
        }
-       const retry=speechRetry(p)
+       const retry=pickSmartSpeechRetry(p)
        if(retry){
          p.redoHistory.push(retry)
          p.redoUsed=retry
+         recordHeal(p,{segment:retry.i+1,tier:'L2',action:'自动纠偏重做',reason:retry.reason||'口播偏差超出修音范围',outcome:'retry'})
          try{
            enqueue(p,[retry.i],retry.correction||'上版有加词或漏句。只说本段指定台词，每句一次，不朗读音色样本、摆放说明和前后段。保持自然语速，禁止赶读。')
            flow.record(p,'口播纠偏','开始',{segment:retry.i+1,redoCount:p.redoHistory.length})
@@ -1445,7 +1462,7 @@ export function createDrama(c){
    rememberOutput(p)
    if(p.phase==='分析中'){p.phase='分析中断';track(p)}
    if(p.phase==='合成增强中'){p.phase='分段生成';p.error='上次整片增强因服务重启中断，请重新点击交付轻剪'}
-   if(p.postEnhance&&!p.libraryItemId&&typeof c.saveToLibrary==='function'&&p.delivery?.parts?.length&&['等待轻剪','合成中','已交付'].includes(p.phase)){
+   if((p.postEnhance||c.postEnhance)&&!p.libraryItemId&&typeof c.saveToLibrary==='function'&&p.delivery?.parts?.length&&['等待轻剪','合成中','已交付'].includes(p.phase)){
      const dParts=p.delivery.parts
      if(dParts.length===1&&existsSync(path(dParts[0].id))){
        const [outW,outH]=p.ratio==='9:16'?[1080,1920]:[1920,1080]
@@ -1454,7 +1471,7 @@ export function createDrama(c){
        const archivePath=path(uid()+'.mp4')
        void concatDramaParts(dParts.map(pt=>({file:path(pt.id),mute:!!pt.mute,seconds:pt.seconds,rows:pt.rows})),archivePath,p.ratio)
          .then(merged=>archiveDramaToLibrary(p,archivePath,merged.duration,merged.width,merged.height))
-         .catch(e=>console.warn('启动补录剧情成片入库失败',msg(e)))
+         .catch(e=>{p.libraryError=msg(e);save();console.warn('启动补录剧情成片入库失败',msg(e))})
          .finally(()=>{try{rmSync(archivePath,{force:true})}catch{}})
      }
    }

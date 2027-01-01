@@ -1,5 +1,6 @@
 import { createMediaProcessExecutor } from '../media-process-queue.mjs';
 import {createReadStream,statSync} from 'node:fs'
+import {writeFile,rm} from 'node:fs/promises'
 import {promisify} from 'node:util'
 import {execFile} from 'node:child_process'
 import {check} from './plan.mjs'
@@ -109,8 +110,9 @@ export async function finishEnhance(source,cloud,target,ratio,visualOnly=false){
  return out.duration
 }
 
-// Concatenate approved subtitle-free segments into one clean full video for single-pass
-// 1080P enhancement and/or Video Library archiving, shifting subtitle timestamps cleanly.
+// Concatenate approved subtitle-free segments into one clean full video for Video Library archiving.
+// Normalizes each segment sequentially into MPEG-TS (stream-copying matching H.264 video so 2C2G servers
+// never OOM from opening 6+ 1080P decoders at once), then muxes with zero re-encoding in <1s.
 export async function concatDramaParts(parts,target,ratio='9:16'){
  check(Array.isArray(parts)&&parts.length>0,'缺少待拼接的分段')
  const firstInfo=await tracks(parts[0].file)
@@ -118,36 +120,50 @@ export async function concatDramaParts(parts,target,ratio='9:16'){
  const targetW=firstInfo.video.width>0?firstInfo.video.width:(portrait?720:1280)
  const targetH=firstInfo.video.height>0?firstInfo.video.height:(portrait?1280:720)
  const w=targetW%2?targetW-1:targetW,h=targetH%2?targetH-1:targetH
- const args=['-nostdin','-v','error','-y','-filter_threads','1']
- const filters=[],concatInputs=[],mergedRows=[]
+ const tsFiles=[],mergedRows=[]
+ const listPath=target+'.concat.txt'
  let offset=0
- for(let i=0;i<parts.length;i++){
-   const part=parts[i]
-   const info=i===0?firstInfo:await tracks(part.file)
-   args.push('-protocol_whitelist','file,pipe','-threads','1','-i',part.file)
-   filters.push(`[${i}:v]scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h},setsar=1,fps=30,format=yuv420p,setpts=PTS-STARTPTS[v${i}]`)
-   if(part.mute||!info.audio){
-     filters.push(`anullsrc=r=48000:cl=stereo:d=${info.duration.toFixed(3)}[a${i}]`)
-   }else{
-     filters.push(`[${i}:a]aresample=48000,aformat=channel_layouts=stereo,asetpts=PTS-STARTPTS[a${i}]`)
-   }
-   concatInputs.push(`[v${i}][a${i}]`)
-   for(const row of part.rows||[]){
-     const start=Math.round((offset+(Number(row.start)||0))*1000)/1000
-     const end=Math.round((offset+(Number(row.end)||0))*1000)/1000
-     const shifted={...row,start,end}
-     if(Array.isArray(row.words)){
-       shifted.words=row.words.map(wd=>({...wd,start:Math.round((offset+(Number(wd.start)||0))*1000)/1000,end:Math.round((offset+(Number(wd.end)||0))*1000)/1000}))
+ try{
+   for(let i=0;i<parts.length;i++){
+     const part=parts[i]
+     const info=i===0?firstInfo:await tracks(part.file)
+     const ts=target+'.part'+i+'.ts'
+     tsFiles.push(ts)
+     const sameVideo=info.video.width===w&&info.video.height===h&&info.video.codec_name==='h264'
+     const vArgs=sameVideo
+       ?['-c:v','copy','-bsf:v','h264_mp4toannexb']
+       :['-vf',`scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h},setsar=1,fps=30,format=yuv420p`,'-c:v','libx264','-preset','veryfast','-crf','18','-pix_fmt','yuv420p','-threads','1']
+     if(part.mute||!info.audio){
+       await exec('ffmpeg',['-nostdin','-v','error','-y','-filter_threads','1',
+         '-protocol_whitelist','file,pipe','-threads','1','-i',part.file,
+         '-f','lavfi','-i',`anullsrc=r=48000:cl=stereo:d=${info.duration.toFixed(3)}`,
+         '-map','0:v:0','-map','1:a:0',...vArgs,'-c:a','aac','-ar','48000','-ac','2','-b:a','192k','-shortest','-f','mpegts',ts],
+         {timeout:180000,killSignal:'SIGKILL'})
+     }else{
+       await exec('ffmpeg',['-nostdin','-v','error','-y','-filter_threads','1',
+         '-protocol_whitelist','file,pipe','-threads','1','-i',part.file,
+         '-map','0:v:0','-map','0:a:0',...vArgs,'-c:a','aac','-ar','48000','-ac','2','-b:a','192k','-f','mpegts',ts],
+         {timeout:180000,killSignal:'SIGKILL'})
      }
-     mergedRows.push(shifted)
+     for(const row of part.rows||[]){
+       const start=Math.round((offset+(Number(row.start)||0))*1000)/1000
+       const end=Math.round((offset+(Number(row.end)||0))*1000)/1000
+       const shifted={...row,start,end}
+       if(Array.isArray(row.words)){
+         shifted.words=row.words.map(wd=>({...wd,start:Math.round((offset+(Number(wd.start)||0))*1000)/1000,end:Math.round((offset+(Number(wd.end)||0))*1000)/1000}))
+       }
+       mergedRows.push(shifted)
+     }
+     offset+=info.duration
    }
-   offset+=info.duration
+   await writeFile(listPath,tsFiles.map(f=>"file '"+f.replace(/'/g,"'\\''")+"'").join('\n')+'\n')
+   await exec('ffmpeg',['-nostdin','-v','error','-y','-protocol_whitelist','file,pipe','-f','concat','-safe','0','-i',listPath,'-c','copy','-bsf:a','aac_adtstoasc','-movflags','+faststart',target],{timeout:180000,killSignal:'SIGKILL'})
+   const out=await tracks(target)
+   return {duration:out.duration,width:out.video.width,height:out.video.height,rows:mergedRows}
+ }finally{
+   await rm(listPath,{force:true}).catch(()=>{})
+   for(const ts of tsFiles)await rm(ts,{force:true}).catch(()=>{})
  }
- filters.push(`${concatInputs.join('')}concat=n=${parts.length}:v=1:a=1[vout][aout]`)
- args.push('-filter_complex',filters.join(';'),'-map','[vout]','-map','[aout]','-c:v','libx264','-preset','veryfast','-crf','18','-pix_fmt','yuv420p','-c:a','aac','-b:a','192k','-movflags','+faststart',target)
- await exec('ffmpeg',args,{timeout:600000,killSignal:'SIGKILL'})
- const out=await tracks(target)
- return {duration:out.duration,width:out.video.width,height:out.video.height,rows:mergedRows}
 }
 
 // Mix optional background music gently into an archived library copy without re-encoding video.

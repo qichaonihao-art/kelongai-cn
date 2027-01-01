@@ -10,6 +10,7 @@ import {createLA} from './youkou.mjs'
 import {samplesFor} from './voices.mjs'
 import {relay} from './relay.mjs'
 import {suggest} from './captions.mjs'
+import {judgeSpeech} from './speech-judge.mjs'
 import {execFile} from 'node:child_process'
 import {promisify} from 'node:util'
 import {mkdtemp,copyFile,rm,readFile} from 'node:fs/promises'
@@ -86,6 +87,7 @@ export function providers(c,root,file,publish){
  estimateMusic:(source,music)=>musicProfile(file(source),file(music),true),
  channel,la,h3,sdxx,tone:(id,start,end)=>measureTone(file(id),start,end),repair:makeRepair(keys,file,probe,undefined,usage),
  suggest:(rows,product,expected)=>suggest(rows,product,keys,c.lite,fetch,expected,usage),
+ judgeSpeech:ctx=>judgeSpeech(ctx,{keys,model:c.lite,request:fetch,usage}),
  async draw(prompt,size,refs=[]){
   const task=await c.nano('/images/generations',keys.gptImageApiKey,{model:'gemini-nano-banana-3',n:1,output_format:'png',...(refs.length?{image_urls:refs.map(publish)}:{}),size,prompt,resolution:'1K',thinking_level:'minimal'})
   return task?.task_id
