@@ -4727,7 +4727,7 @@ async function handleDeleteVideoLibraryCategory(req, res, rawId) {
 async function saveDramaVideoToLibrary({ filePath, originalName, note = '', width = 0, height = 0, durationSeconds = 0, folderName = '剧情视频' }) {
   if (!filePath || !existsSync(filePath)) throw new Error('待入库成片文件不存在');
   await mkdir(VIDEO_LIBRARY_DIR, { recursive: true });
-  const normalizedFolder = normalizeVideoLibraryFolderName(folderName || '剧情视频');
+  const normalizedFolder = sanitizeVideoLibraryFolder(folderName || '剧情视频');
   dbEnsureVideoLibraryFolder(normalizedFolder);
   const hash = createHash('sha256');
   await new Promise((resolve, reject) => {
