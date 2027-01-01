@@ -82,9 +82,9 @@ export function makeRepair(keys,file,probe,service,record){
      await inflight.get(key)
    }
    const voice=p.dramaVoices[ref.voice]
-   const synth=async line=>{
+   const synth=async(line,rate)=>{
      for(let i=0;i<6;i++){
-       try{return await service.synthesize({apiKey,model:ALIYUN_VOICE_MODEL,voice,text:line})}
+       try{return await service.synthesize({apiKey,model:ALIYUN_VOICE_MODEL,voice,text:line,...(rate&&rate!==1?{rate}:{})})}
        catch(e){if(!/音色正在准备/.test(e.message)||i===5)throw e;await wait(3000)}
      }
    }
@@ -255,7 +255,7 @@ function measureActiveRms(pcm){
 
 // Replace only the requested windows. Trim in samples rather than using a
 // frame-level volume envelope, which can bleed the old voice across a cut.
-export async function muxNarration(source,target,duration,{windows,pure,minSpeed=.94,maxSpeed=1.08,matchLevel=false},synth,probe){
+export async function muxNarration(source,target,duration,{windows,pure,minSpeed=.94,maxSpeed=1.08,matchLevel=false,nativeRate=false},synth,probe){
  const tmp=[]
  const rate=48000,at=t=>Math.round(t*rate)*4 // stereo signed 16-bit PCM
  if(!(duration>0&&duration<=31)||!windows.length)throw Error('旁白时间异常')
@@ -281,7 +281,7 @@ export async function muxNarration(source,target,duration,{windows,pure,minSpeed
      tmp.push(path)
      const line=spoken(w.text).replace(/(\d)\s*[×xX*]\s*(?=\d)/g,'$1乘以')
      await writeFile(path,await synth(line),{flag:'wx',mode:0o600})
-     const seconds=await probe(path)
+     let seconds=await probe(path)
      let winStart=w.start,winEnd=w.end
      let span=winEnd-winStart
      let pad=Math.min(.28,span*.08)
@@ -295,6 +295,12 @@ export async function muxNarration(source,target,duration,{windows,pure,minSpeed
          pad=Math.min(.22,span*.06)
          speed=Math.max(minSpeed,seconds/(span-pad))
        }
+     }
+     if(nativeRate&&seconds>0&&speed>maxSpeed&&speed<=1.85){
+       const targetRate=Math.min(1.5,Math.max(1.12,Math.round(speed*.96*100)/100))
+       await writeFile(path,await synth(line,targetRate),{mode:0o600})
+       seconds=await probe(path)
+       speed=Math.max(minSpeed,seconds/(span-pad))
      }
      if(!(seconds>0&&speed<=maxSpeed))throw Error(maxSpeed>1.08?'字数或时长差异过大，语速会失真，建议单段重做':'旁白过长，无法自然读完')
      const delay=Math.round(Math.min(.12,Math.max(0,(span-seconds/speed)*.36))*1000)

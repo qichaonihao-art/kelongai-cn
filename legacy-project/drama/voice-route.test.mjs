@@ -152,7 +152,19 @@ test('原声修错字规划：支持放宽容错(±3字或15%)、音色正常仅
  await muxNarration(f('src'),f('patched'),4,{windows:[{start:1,end:3,text:'修错字'}],pure:false,minSpeed:.85,maxSpeed:1.18,matchLevel:true},synth,probe)
  assert.equal(hash('patched'),hash('src'))
  assert.ok(Math.abs(await probe(f('patched'))-4)<.05)
- // 2.5s TTS into a 2.0s window -> >1.18x speed -> cleanly rejected with clear message
+ // 2.5s TTS into a 2.0s window -> >1.18x speed -> cleanly rejected without nativeRate
  const tooLong=async()=>ff('-f','lavfi','-i','sine=f=700:d=2.5','-ar','24000','-f','wav','pipe:1')
  await assert.rejects(muxNarration(f('src'),f('bad'),4,{windows:[{start:1,end:3,text:'太长'}],pure:false,minSpeed:.85,maxSpeed:1.18,matchLevel:true},tooLong,probe),/语速会失真/)
+ // With nativeRate: true, TTS retries with a faster native speaking rate and succeeds naturally
+ const rates=[]
+ const adaptive=async(_line,rate)=>{
+   rates.push(rate??1)
+   const dur=rate>1?(2.5/rate).toFixed(2):'2.5'
+   return ff('-f','lavfi','-i','sine=f=700:d='+dur,'-ar','24000','-f','wav','pipe:1')
+ }
+ await muxNarration(f('src'),f('native'),4,{windows:[{start:1,end:3,text:'语速稍快'}],pure:true,minSpeed:.85,maxSpeed:1.25,nativeRate:true},adaptive,probe)
+ assert.equal(rates.length,2)
+ assert.equal(rates[0],1)
+ assert.ok(rates[1]>1.15&&rates[1]<=1.5)
+ assert.equal(hash('native'),hash('src'))
 })

@@ -880,6 +880,7 @@ export function createDrama(c){
        minSpeed:.85,
        maxSpeed:1.25,
        matchLevel:!plan.pure,
+       nativeRate:true,
      },save)
      let rows
      for(let attempt=0;attempt<2;attempt++){
