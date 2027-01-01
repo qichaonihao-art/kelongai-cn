@@ -4471,15 +4471,29 @@ async function ensureVideoLibraryThumbnail(row) {
     const input = local || buildOssSignedInlineUrl({ ...config, publicOrigin: config.internalOrigin }, key,
       { ttlSeconds: 900, quantizeSeconds: 1 });
     const temp = `${thumbnailPath}.${randomUUID()}.jpg`;
+    const durationHint = Number(row.duration_seconds ?? row.durationSeconds ?? 0);
+    const seekAttempts = durationHint >= 1.5 ? ['0.6', '0'] : ['0.3', '0'];
     try {
-      await execFileAsync('ffmpeg', [
-        '-y', '-loglevel', 'error',
-        ...(local ? [] : ['-protocol_whitelist', 'https,http,tcp,tls', '-rw_timeout', '8000000']),
-        '-i', input,
-        '-vf', `thumbnail=30,scale=${VIDEO_LIBRARY_THUMBNAIL_MAX_WIDTH}:-2:force_original_aspect_ratio=decrease`,
-        '-frames:v', '1', '-q:v', '4', temp,
-      ], { timeout: 30_000, killSignal: 'SIGKILL' });
-      if (!hasVideoLibraryCover(temp)) throw new Error('封面为空');
+      let generated = false;
+      for (const ss of seekAttempts) {
+        try {
+          await execFileAsync('ffmpeg', [
+            '-y', '-loglevel', 'error',
+            ...(local ? [] : ['-protocol_whitelist', 'https,http,tcp,tls', '-rw_timeout', '8000000']),
+            ...(ss !== '0' ? ['-ss', ss] : []),
+            '-i', input,
+            '-vf', `thumbnail=30,scale=${VIDEO_LIBRARY_THUMBNAIL_MAX_WIDTH}:-2:force_original_aspect_ratio=decrease`,
+            '-frames:v', '1', '-pix_fmt', 'yuvj420p', '-q:v', '4', temp,
+          ], { timeout: 30_000, killSignal: 'SIGKILL' });
+          if (hasVideoLibraryCover(temp)) {
+            generated = true;
+            break;
+          }
+        } catch (err) {
+          if (ss === '0') throw err;
+        }
+      }
+      if (!generated) throw new Error('封面为空');
       await rename(temp, thumbnailPath);
       videoLibraryThumbnailCooldown.delete(thumbnailPath);
       return thumbnailPath;
@@ -4758,7 +4772,10 @@ async function saveDramaVideoToLibrary({ filePath, originalName, note = '', widt
     durationSeconds: Number(durationSeconds || 0),
     variant: 'enhanced',
   });
-  void ensureVideoLibraryThumbnail({ id: item.id, stored_name: storedName, sha256 }).catch(() => {});
+  await ensureVideoLibraryThumbnail({ id: item.id, stored_name: storedName, sha256, duration_seconds: Number(durationSeconds || 0) }).catch((err) => {
+    console.warn('[video library] drama thumbnail generation failed:', err?.message || '');
+  });
+  scheduleVideoLibraryOssOffload(item.id);
   return item;
 }
 

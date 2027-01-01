@@ -1229,13 +1229,6 @@ export function createDrama(c){
          p.delivery={job:uid(),parts:enhancedParts,bgm,musicMix:mixFor(p),sub:p.sub,state:'等待轻剪'}
          flow.record(p,'交给轻剪','完成',{segments:enhancedParts.length,enhanced:true})
          p.error='';p.phase='等待轻剪';save()
-         if(typeof c.saveToLibrary==='function'){
-           const archivePath=path(uid()+'.mp4')
-           void concatDramaParts(enhancedParts.map(pt=>({file:path(pt.id),mute:!!pt.mute,seconds:pt.seconds,rows:pt.rows})),archivePath,p.ratio)
-             .then(merged=>archiveDramaToLibrary(p,archivePath,merged.duration,merged.width,merged.height))
-             .catch(e=>{p.libraryError=msg(e);save();flow.record(p,'存入素材库','异常',{},e);console.warn('剧情1080P成片自动入库失败',msg(e))})
-             .finally(()=>{try{rmSync(archivePath,{force:true})}catch{}})
-         }
        }catch(e){
          p.phase='分段生成';p.error='定稿增强失败：'+msg(e)
          throw e
@@ -1246,13 +1239,6 @@ export function createDrama(c){
    p.delivery={job:uid(),parts,...(inserts.length?{inserts}:{}),bgm,musicMix:mixFor(p),sub:p.sub,state:'等待轻剪'}
    flow.record(p,'交给轻剪','完成',{segments:p.clips.length})
    delete p.autoCompose;p.error='';p.phase='等待轻剪'
-   if(p.postEnhance&&typeof c.saveToLibrary==='function'&&!c.mock&&!inserts.length){
-     const archivePath=path(uid()+'.mp4')
-     void concatDramaParts(parts.map(pt=>({file:path(pt.id),mute:!!pt.mute,seconds:pt.seconds,rows:pt.rows})),archivePath,p.ratio)
-       .then(merged=>archiveDramaToLibrary(p,archivePath,merged.duration,merged.width,merged.height))
-       .catch(e=>{p.libraryError=msg(e);save();flow.record(p,'存入素材库','异常',{},e);console.warn('剧情1080P成片自动入库失败',msg(e))})
-       .finally(()=>{try{rmSync(archivePath,{force:true})}catch{}})
-   }
  }
  async function downloadVideo(url,file,laId,provider){
    if(c.mock)return ops.download(url,file)
@@ -1462,19 +1448,6 @@ export function createDrama(c){
    rememberOutput(p)
    if(p.phase==='分析中'){p.phase='分析中断';track(p)}
    if(p.phase==='合成增强中'){p.phase='分段生成';p.error='上次整片增强因服务重启中断，请重新点击交付轻剪'}
-   if((p.postEnhance||c.postEnhance)&&!p.libraryItemId&&typeof c.saveToLibrary==='function'&&p.delivery?.parts?.length&&['等待轻剪','合成中','已交付'].includes(p.phase)){
-     const dParts=p.delivery.parts
-     if(dParts.length===1&&existsSync(path(dParts[0].id))){
-       const [outW,outH]=p.ratio==='9:16'?[1080,1920]:[1920,1080]
-       void archiveDramaToLibrary(p,path(dParts[0].id),Number(dParts[0].seconds||p.plan?.duration||0),outW,outH)
-     }else if(dParts.length>1&&dParts.every(pt=>existsSync(path(pt.id)))){
-       const archivePath=path(uid()+'.mp4')
-       void concatDramaParts(dParts.map(pt=>({file:path(pt.id),mute:!!pt.mute,seconds:pt.seconds,rows:pt.rows})),archivePath,p.ratio)
-         .then(merged=>archiveDramaToLibrary(p,archivePath,merged.duration,merged.width,merged.height))
-         .catch(e=>{p.libraryError=msg(e);save();console.warn('启动补录剧情成片入库失败',msg(e))})
-         .finally(()=>{try{rmSync(archivePath,{force:true})}catch{}})
-     }
-   }
    for(const x of p.clips||[]){
      if(x.status==='提交增强中')x.status='增强结果未知'
      if(x.status==='提交中')x.status='结果未知'
@@ -1708,6 +1681,48 @@ export function createDrama(c){
         }
         db.files[id]={owner,hash,title,uploaded:Date.now()};save();return json({id})
       }catch(e){rmSync(file,{force:true});throw e}
+    }
+    if(op==='upload-final'){
+      reserve()
+      check(typeof c.saveToLibrary==='function','未开启视频素材库归档')
+      const projectId=url.searchParams.get('id')||''
+      const job=url.searchParams.get('job')||''
+      const lease=url.searchParams.get('lease')||''
+      const p=list.find(x=>x.id===projectId)
+      check(p,'项目不存在')
+      const d=p.delivery
+      check(d&&d.job===job&&(d.state==='已交付'||(d.state==='合成中'&&d.lease===lease)),'交付任务已失效')
+      const tmpId=uid()+'.mp4',file=path(tmpId)
+      try{
+        const cap=limited(350e6)
+        await pipeline(req,cap,createWriteStream(file,{flags:'wx'}))
+        const fd=await import('node:fs/promises').then(fs=>fs.open(file))
+        const header=Buffer.alloc(16)
+        try{await fd.read(header)}finally{await fd.close()}
+        check(header.toString('latin1',4,8)==='ftyp','回传文件不是有效的 MP4 视频')
+        const info=await tracks(file)
+        let rawName=''
+        try{rawName=cleanName(decodeURIComponent(url.searchParams.get('name')||req.headers['x-drama-name']||''))}catch{}
+        const now=new Date()
+        const stamp=`${now.getMonth()+1}月${now.getDate()}日_${String(now.getHours()).padStart(2,'0')}-${String(now.getMinutes()).padStart(2,'0')}`
+        const originalName=rawName||(p.product||'剧情成片')+`_${stamp}_成片.mp4`
+        const item=await c.saveToLibrary({
+          filePath:file,
+          originalName:originalName.endsWith('.mp4')?originalName:originalName+'.mp4',
+          note:`剧情剪辑 · 轻剪最终成片（含字幕） · ${String(p.provider||'').toUpperCase()}`,
+          width:info.video?.width||0,
+          height:info.video?.height||0,
+          durationSeconds:info.duration||0,
+          folderName:'剧情视频',
+        })
+        if(item?.id){p.libraryItemId=item.id;delete p.libraryError;save()}
+        flow.record(p,'存入素材库','完成',{from:'轻剪回传',itemId:item?.id})
+        return json({ok:true,itemId:item?.id||null,folderName:'剧情视频'})
+      }catch(e){
+        p.libraryError=msg(e);save()
+        flow.record(p,'存入素材库','异常',{from:'轻剪回传'},e)
+        throw e
+      }finally{rmSync(file,{force:true})}
     }
     let size=0,chunks=[]
     for await(const b of req){size+=b.length;check(size<500000,'请求过大');chunks.push(b)}
