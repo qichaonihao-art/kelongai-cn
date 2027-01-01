@@ -114,7 +114,7 @@ function splitExpectedToRows(expected,rows){
  const readableIdx=[]
  for(let i=0;i<expChars.length;i++)if(READABLE_RE.test(expChars[i]))readableIdx.push(i)
  const expLen=readableIdx.length
- const rowLens=rows.map(r=>Array.from(String(r?.text||'')).filter(c=>READABLE_RE.test(c)).length)
+ const rowLens=rows.map(r=>Array.from(spoken(String(r?.text||''))).filter(c=>READABLE_RE.test(c)).length)
  const gotLen=rowLens.reduce((a,b)=>a+b,0)
  if(!expLen||!gotLen)return null
  const chunks=[]
@@ -152,24 +152,34 @@ function splitExpectedToRows(expected,rows){
 }
 
 // Plan a low-cost TTS speech patch aligned to the clip's existing ASR sentence windows.
-// Widened tolerance: up to +-3 chars or +-15% of expected length.
+// Widened tolerance: up to +-4 chars or +-25% of expected length; also rescues silent clips in full mode.
 export function planSpeechPatch(p,v,{mode}={}){
  if(!p?.quality||p.kind!=='video'||p.cleaned||!p.voiceConsent||!p.extract)return null
- if(!v?.group?.shots?.length||!Array.isArray(v.rows)||!v.rows.length||!(v.seconds>0))return null
+ if(!v?.group?.shots?.length||!Array.isArray(v.rows)||!(v.seconds>0))return null
  const shots=v.group.shots.filter(s=>s.text?.trim())
  if(!shots.length)return null
  const speaker=shots[0].speaker
  if(!speaker||shots.some(s=>s.speaker!==speaker))return null
  const ref=p.bindings?.find(b=>b.name===speaker)??p.actors?.find(a=>a.name===speaker)
  if(ref?.mode!=='source'||!ref.voice||!p.samples?.some(s=>s.voice===ref.voice))return null
- const validRows=v.rows.filter(r=>r?.text?.trim()&&Number.isFinite(r.start)&&Number.isFinite(r.end)&&r.end>r.start+.15)
- if(!validRows.length)return null
  const expected=shots.map(s=>s.text).join('')
+ const expLen=Array.from(spoken(expected)).filter(c=>READABLE_RE.test(c)).length
+ if(!expLen)return null
+ const validRows=v.rows.filter(r=>r?.text?.trim()&&Number.isFinite(r.start)&&Number.isFinite(r.end)&&r.end>r.start+.15)
+ if(!validRows.length){
+   // Rescue silent / unrecognized clips directly in full mode using the clip span.
+   if(v.seconds<1.5)return null
+   const start=Math.min(.2,v.seconds*.05),end=Math.max(start+.5,v.seconds-.15)
+   return {
+     ref,mode:'full',pure:true,
+     windows:[{start,end,flexStart:.05,flexEnd:Math.max(end,v.seconds-.1),text:expected}],
+     changedRows:1,totalRows:1,
+   }
+ }
  const recognized=validRows.map(r=>r.text).join('')
- const expLen=Array.from(expected).filter(c=>READABLE_RE.test(c)).length
- const gotLen=Array.from(recognized).filter(c=>READABLE_RE.test(c)).length
- if(!expLen||!gotLen)return null
- const maxDiff=Math.max(3,Math.round(expLen*.15))
+ const gotLen=Array.from(spoken(recognized)).filter(c=>READABLE_RE.test(c)).length
+ if(!gotLen)return null
+ const maxDiff=Math.max(4,Math.round(expLen*.25))
  if(Math.abs(gotLen-expLen)>maxDiff)return null
  const speechDiff=normSpeech(recognized)!==normSpeech(expected)
  const toneDrifted=v.toneDelta==='suspect'||v.toneDelta==='strong'
@@ -187,11 +197,13 @@ export function planSpeechPatch(p,v,{mode}={}){
  const chosenMode=preferFull?'full':'partial'
  const targetRows=chosenMode==='full'?aligned:aligned.filter(x=>x.changed)
  if(!targetRows.length)return null
- // Merge adjacent windows with tiny gap and expand gently into surrounding silence without colliding.
+ // Merge adjacent windows with tiny gap (in full mode, merge gaps <0.55s so arbitrary ASR
+ // mid-sentence splits don't chop one natural sentence into cramped TTS fragments).
+ const mergeGap=chosenMode==='full'?.55:.15
  const windows=[]
  for(const item of targetRows){
    const prev=windows.at(-1)
-   if(prev&&item.start-prev.end<.15){
+   if(prev&&item.start-prev.end<mergeGap){
      prev.end=item.end
      prev.text+=item.text
    }else windows.push({start:item.start,end:item.end,text:item.text})
@@ -200,13 +212,25 @@ export function planSpeechPatch(p,v,{mode}={}){
    for(const w of windows){
      const prevRow=aligned.filter(r=>r.end<=w.start+.01).at(-1)
      const nextRow=aligned.find(r=>r.start>=w.end-.01)
-     const minStart=prevRow?Math.min(w.start,prevRow.end+.04):0
-     const maxEnd=nextRow?Math.max(w.end,nextRow.start-.04):v.seconds
+     const minStart=prevRow?Math.min(w.start,prevRow.end+.05):0
+     const maxEnd=nextRow?Math.max(w.end,nextRow.start-.05):Math.max(w.end,v.seconds-.15)
      w.start=Math.max(minStart,w.start-.05)
      w.end=Math.min(maxEnd,w.end+.05)
+     w.flexStart=minStart
+     w.flexEnd=maxEnd
+   }
+ }else{
+   // In full mode we replace the whole track, so each window may expand into unused
+   // silence up to the next sentence (or clip end - 0.15s) if TTS speaks slightly slower.
+   for(let j=0;j<windows.length;j++){
+     const w=windows[j]
+     const prevEnd=j>0?windows[j-1].end+.06:0
+     const nextStart=j+1<windows.length?windows[j+1].start-.06:Math.max(w.end,v.seconds-.15)
+     w.flexStart=Math.min(w.start,j===0?Math.min(w.start,.2):prevEnd)
+     w.flexEnd=Math.max(w.end,nextStart)
    }
  }
- if(windows.some(w=>!(w.end-w.start>=.35)))return null
+ if(windows.some(w=>!((w.flexEnd??w.end)-(w.flexStart??w.start)>=.35)))return null
  return {
    ref,
    mode:chosenMode,
@@ -257,9 +281,21 @@ export async function muxNarration(source,target,duration,{windows,pure,minSpeed
      tmp.push(path)
      const line=spoken(w.text).replace(/(\d)\s*[×xX*]\s*(?=\d)/g,'$1乘以')
      await writeFile(path,await synth(line),{flag:'wx',mode:0o600})
-     const seconds=await probe(path),span=w.end-w.start
-     const pad=Math.min(.28,span*.08)
-     const speed=Math.max(minSpeed,seconds/(span-pad))
+     const seconds=await probe(path)
+     let winStart=w.start,winEnd=w.end
+     let span=winEnd-winStart
+     let pad=Math.min(.28,span*.08)
+     let speed=Math.max(minSpeed,seconds/(span-pad))
+     if(speed>maxSpeed&&(w.flexEnd>winEnd||w.flexStart<winStart)){
+       const availStart=Math.max(cursor,w.flexStart??winStart)
+       const availEnd=Math.min(duration,w.flexEnd??winEnd)
+       if(availEnd-availStart>span){
+         winStart=availStart;winEnd=availEnd
+         span=winEnd-winStart
+         pad=Math.min(.22,span*.06)
+         speed=Math.max(minSpeed,seconds/(span-pad))
+       }
+     }
      if(!(seconds>0&&speed<=maxSpeed))throw Error(maxSpeed>1.08?'字数或时长差异过大，语速会失真，建议单段重做':'旁白过长，无法自然读完')
      const delay=Math.round(Math.min(.12,Math.max(0,(span-seconds/speed)*.36))*1000)
      const voice=await decode(path,'atempo='+speed,span+.2)
@@ -273,7 +309,7 @@ export async function muxNarration(source,target,duration,{windows,pure,minSpeed
          }
        }
      }
-     const start=at(w.start),end=at(w.end),offset=start+at(delay/1000)
+     const start=at(winStart),end=at(winEnd),offset=start+at(delay/1000)
      if(!voice.length||offset+voice.length>end)throw Error(maxSpeed>1.08?'字数或时长差异过大，语速会失真，建议单段重做':'旁白过长，无法自然读完')
      const fadeFrames=Math.min(Math.round(rate*.035),Math.floor((end-start)/8))
      for(let f=0;f<fadeFrames;f++){
@@ -299,7 +335,7 @@ export async function muxNarration(source,target,duration,{windows,pure,minSpeed
        const mixed=Math.max(-32768,Math.min(32767,pcm.readInt16LE(dst)+voice.readInt16LE(pos)))
        pcm.writeInt16LE(mixed,dst)
      }
-     cursor=w.end
+     cursor=winEnd
    }
    const raw=target+'.pcm'
    tmp.push(raw)

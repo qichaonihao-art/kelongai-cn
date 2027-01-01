@@ -125,13 +125,14 @@ test('原声修错字规划：支持放宽容错(±3字或15%)、音色正常仅
  assert.equal(partial?.windows.length,1)
  assert.match(partial.windows[0].text,/路宽一丈/)
 
- // 2. toneDelta='suspect' -> auto full mode, keeps all 3 original sentence windows
+ // 2. toneDelta='suspect' -> auto full mode, merges close ASR fragments (<0.55s gap) into continuous window with flexEnd
  const full=planSpeechPatch(proj,{seconds:14,group,rows,toneDelta:'suspect'})
  assert.equal(full?.mode,'full')
  assert.equal(full?.pure,true)
- assert.equal(full?.windows.length,3)
+ assert.equal(full?.windows.length,1)
  assert.equal(full?.windows[0].start,.2)
- assert.equal(full?.windows[2].end,11.5)
+ assert.equal(full?.windows[0].end,11.5)
+ assert.ok(full?.windows[0].flexEnd>=13.8)
 
  // 3. Widened tolerance: +3 chars accepted, +10 chars rejected
  const plus3=planSpeechPatch(proj,{seconds:14,group,rows:[rows[0],{...rows[1],text:'那老话说啊，心宽一寸，路宽一张。'},rows[2]],toneDelta:'ok'})

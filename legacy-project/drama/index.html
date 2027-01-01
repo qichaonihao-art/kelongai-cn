@@ -1232,7 +1232,7 @@ function statusFor(item){
  }else if(active.length||waiting){
   text=active.slice(0,2).join(' · ')||'等待生成'
   info=[['la','h3','sdxx'].includes(item.provider)?item.provider.toUpperCase()+' 提交和生成中 '+clips.filter(x=>['提交中','生成中'].includes(x.status)).length+' 段（共享上限 '+(item.generationLimit||5)+'）':'',active.length>2?'另有 '+(active.length-2)+' 段处理中':'',waiting?waiting+' 段排队':''].filter(Boolean).join(' · ')
- }else if(item.working||item.phase==='分析中')info='处理中，进度会自动更新'
+ }else if(item.working||item.phase==='分析中'||item.phase==='合成增强中')info='处理中，进度会自动更新'
  else if(item.phase==='等待轻剪')info=item.plan?.billable>item.plan?.duration?'请打开支持辅助画面的 Mac 轻剪':'请保持本机轻剪在线'
  else if(item.phase==='合成中')info='轻剪正在合成成片'
  else if(item.phase==='已取消'){tone='review';text='已取消';info='任务已取消，可新建项目重新开始'}
@@ -2383,7 +2383,7 @@ function jumpToClip(i){
  if(el){el.scrollIntoView({behavior:'smooth',block:'center'});el.style.outline='2px solid #146dd5';setTimeout(()=>{if(el)el.style.outline=''},1400)}
 }
 function actionSummaryCard(clean,canDub){
- if(clean||!p.clips?.length||['已交付','已取消','合成中','等待轻剪'].includes(p.phase))return ''
+ if(clean||!p.clips?.length||['已交付','已取消','合成中','合成增强中','等待轻剪'].includes(p.phase))return ''
  const items=[]
  let doneOk=0,running=0
  p.clips.forEach((x,i)=>{
@@ -2452,7 +2452,7 @@ function draw(poll=false){
  gallery(p);statusFor(p);if(!p){release($('detail'));return}
  $('linkPreview').querySelector('video')?.pause()
  const clean=p.clips?.every(x=>x.status==='待生成')
- const canCancel=!p.working&&!['已交付','已取消','合成中'].includes(p.phase)
+ const canCancel=!p.working&&!['已交付','已取消','合成中','合成增强中'].includes(p.phase)
  let html='<section><div class=row style="justify-content:space-between;align-items:baseline;margin-bottom:8px"><h3 style="margin:0">'+esc(p.product)+'<time>'+new Date(p.created).toLocaleString()+'</time></h3>'+(canCancel?btn('取消任务',"if(confirm('确定取消当前任务吗？未提交的分段不会再生成，已有费用记录保留在历史任务中。'))send('cancel')",'ghost'):'')+'</div>'+(p.tip?'<p>'+esc(p.tip)+'</p>':'')+'<div class=warn>'+esc(p.phase==='待审稿'&&(p.productCheck?.failed&&p.error?.includes('商品文案未通过核对')||p.portraitIssue&&p.error?.includes(p.portraitIssue))?'':p.error?.includes('旁白身份存疑')?'若是两个人说话，保留独立旁白并确认文案即可。':p.error)+'</div>'
  if(p.phase==='已取消')html+='<p>当前任务已取消。可点右上角「＋ 新建项目」重新开始，或在「历史任务」中一键复用资料。</p>'
  if(p.outputs?.length){
@@ -2572,7 +2572,7 @@ function draw(poll=false){
  btn('绑定已确认的供应商任务',"bindTask("+i+")")
  if(collapseEditor)s+='<details class=clip-editor data-clip='+i+(openEditors.has(String(i))?' open':'')+' ontoggle="if(this.open)fitAllShots()"><summary>展开编辑本段分镜与台词（修改后再点重做）</summary>'+editorHtml+'</details>'
  return s+'</article>'}).join('')
- html+='<div class=actions>'+(p.phase==='已取消'?'':(p.clips.some(x=>x.status==='排队')?btn('停止后续排队',"send('halt')"):'')+(p.clips.some(x=>x.status==='待生成')?btn(p.bindings?.length?'核对并保存音色与分镜':'核对并保存修改','save()'):'')+(clean?btn('试前两段',"send('generate',{trial:true},true)"):'')+(p.clips.some(x=>x.status==='待生成')?btn('生成全部待处理段',"send('generate',{},true)"):'')+(p.clips.every(x=>x.status==='已完成')&&!['合成中','等待轻剪','已交付','分段生成'].includes(p.phase)?btn(p.outputs?.length?'另存合成新版':'交付轻剪',"send('deliver')"):'')+(canCancel?btn('取消任务',"if(confirm('确定取消当前任务吗？未提交的分段不会再生成，已有费用记录保留在历史任务中。'))send('cancel')"):'') )+'</div><p>生成使用已保存稿。生成后修改请选单段重做。'+esc(p.delivery?.result)+'</p>'
+ html+='<div class=actions>'+(p.phase==='已取消'?'':(p.clips.some(x=>x.status==='排队')?btn('停止后续排队',"send('halt')"):'')+(p.clips.some(x=>x.status==='待生成')?btn(p.bindings?.length?'核对并保存音色与分镜':'核对并保存修改','save()'):'')+(clean?btn('试前两段',"send('generate',{trial:true},true)"):'')+(p.clips.some(x=>x.status==='待生成')?btn('生成全部待处理段',"send('generate',{},true)"):'')+(p.clips.every(x=>x.status==='已完成')&&!['合成中','合成增强中','等待轻剪','已交付','分段生成'].includes(p.phase)?btn(p.outputs?.length?'另存合成新版':'交付轻剪',"send('deliver')"):'')+(canCancel?btn('取消任务',"if(confirm('确定取消当前任务吗？未提交的分段不会再生成，已有费用记录保留在历史任务中。'))send('cancel')"):'') )+'</div><p>生成使用已保存稿。生成后修改请选单段重做。'+esc(p.delivery?.result)+'</p>'
  if(compact)html+='</details>'
  }
  release($('detail'));$('detail').innerHTML=html+'</section>';switchReview();fitAllShots();$('detail').querySelectorAll('input[type=file]').forEach(makeSlot);p.rooms?.forEach((r,i)=>{if((r.image||r.pendingImage)&&$('roomPic'+i))display($('roomPic'+i),remote(r.image||r.pendingImage),'image',r.name)});if(open&&$('originalScript'))$('originalScript').open=true

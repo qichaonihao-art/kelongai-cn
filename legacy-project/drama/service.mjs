@@ -878,7 +878,7 @@ export function createDrama(c){
        windows:plan.windows,
        pure:plan.pure,
        minSpeed:.85,
-       maxSpeed:1.18,
+       maxSpeed:1.25,
        matchLevel:!plan.pure,
      },save)
      let rows
@@ -1205,7 +1205,10 @@ export function createDrama(c){
          }
        }
        try{
-         const enhancedParts=await Promise.all(parts.map((pt,idx)=>enhanceOne(pt,idx)))
+         const settled=await Promise.allSettled(parts.map((pt,idx)=>enhanceOne(pt,idx)))
+         const failed=settled.map((r,idx)=>r.status==='rejected'?`第 ${idx+1} 段：${msg(r.reason)}`:'').filter(Boolean)
+         if(failed.length)throw Error(failed.join('；')+'（其余已完成段已缓存，重试不会重复扣费）')
+         const enhancedParts=settled.map(r=>r.value)
          p.delivery={job:uid(),parts:enhancedParts,bgm,musicMix:mixFor(p),sub:p.sub,state:'等待轻剪'}
          flow.record(p,'交给轻剪','完成',{segments:enhancedParts.length,enhanced:true})
          p.error='';p.phase='等待轻剪';save()
@@ -1441,11 +1444,17 @@ export function createDrama(c){
    rememberOutput(p)
    if(p.phase==='分析中'){p.phase='分析中断';track(p)}
    if(p.phase==='合成增强中'){p.phase='分段生成';p.error='上次整片增强因服务重启中断，请重新点击交付轻剪'}
-   if(p.postEnhance&&!p.libraryItemId&&typeof c.saveToLibrary==='function'&&p.delivery?.parts?.length===1&&['等待轻剪','合成中','已交付'].includes(p.phase)){
-     const fullFile=path(p.delivery.parts[0].id)
-     if(existsSync(fullFile)){
+   if(p.postEnhance&&!p.libraryItemId&&typeof c.saveToLibrary==='function'&&p.delivery?.parts?.length&&['等待轻剪','合成中','已交付'].includes(p.phase)){
+     const dParts=p.delivery.parts
+     if(dParts.length===1&&existsSync(path(dParts[0].id))){
        const [outW,outH]=p.ratio==='9:16'?[1080,1920]:[1920,1080]
-       void archiveDramaToLibrary(p,fullFile,Number(p.delivery.parts[0].seconds||p.plan?.duration||0),outW,outH)
+       void archiveDramaToLibrary(p,path(dParts[0].id),Number(dParts[0].seconds||p.plan?.duration||0),outW,outH)
+     }else if(dParts.length>1&&dParts.every(pt=>existsSync(path(pt.id)))){
+       const archivePath=path(uid()+'.mp4')
+       void concatDramaParts(dParts.map(pt=>({file:path(pt.id),mute:!!pt.mute,seconds:pt.seconds,rows:pt.rows})),archivePath,p.ratio)
+         .then(merged=>archiveDramaToLibrary(p,archivePath,merged.duration,merged.width,merged.height))
+         .catch(e=>console.warn('启动补录剧情成片入库失败',msg(e)))
+         .finally(()=>{try{rmSync(archivePath,{force:true})}catch{}})
      }
    }
    for(const x of p.clips||[]){
@@ -2228,7 +2237,7 @@ export function createDrama(c){
     }else if(op==='recheckDirector'&&p.director&&p.phase==='分段生成'&&p.clips.every(c=>c.status==='已完成')){
       p.auto=false
       void finishReview(p)
-    }else if(op==='deliver'&&!['合成中','等待轻剪','已交付'].includes(p.phase)&&p.clips.every(x=>x.status==='已完成'))deliver(p)
+    }else if(op==='deliver'&&!['合成中','合成增强中','等待轻剪','已交付'].includes(p.phase)&&p.clips.every(x=>x.status==='已完成'))deliver(p)
     else throw Error('当前状态不允许此操作')
     p.timing??={steps:[],partial:true}
     p.rev++;save();flow.action(p,op,b);json({ok:true})
