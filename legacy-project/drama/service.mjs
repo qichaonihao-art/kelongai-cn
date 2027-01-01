@@ -1101,10 +1101,16 @@ export function createDrama(c){
    let uploadFile=videoFile,tmpBgm=''
    try{
      if(bgmFile&&existsSync(bgmFile)){
-       tmpBgm=path(uid()+'.mp4')
-       const bgmVol=p.musicLevel==='strong'?0.22:p.musicLevel==='soft'?0.11:0.16
-       await mixDramaBgm(videoFile,bgmFile,tmpBgm,bgmVol)
-       uploadFile=tmpBgm
+       try{
+         tmpBgm=path(uid()+'.mp4')
+         const bgmVol=p.musicLevel==='strong'?0.22:p.musicLevel==='soft'?0.11:0.16
+         await mixDramaBgm(videoFile,bgmFile,tmpBgm,bgmVol)
+         uploadFile=tmpBgm
+       }catch(bgmErr){
+         console.warn('剧情成片入库混入BGM失败，改用原人声版本入库',msg(bgmErr))
+         if(tmpBgm)try{rmSync(tmpBgm,{force:true})}catch{}
+         tmpBgm='';uploadFile=videoFile
+       }
      }
      const now=new Date()
      const stamp=`${now.getMonth()+1}月${now.getDate()}日_${String(now.getHours()).padStart(2,'0')}-${String(now.getMinutes()).padStart(2,'0')}`
@@ -1115,9 +1121,12 @@ export function createDrama(c){
        width,height,durationSeconds,
        folderName:'剧情视频',
      })
-     if(item?.id){p.libraryItemId=item.id;save()}
+     if(item?.id){p.libraryItemId=item.id;delete p.libraryError;save()}
+     flow.record(p,'存入素材库','完成')
      return item
    }catch(e){
+     p.libraryError=msg(e);save()
+     flow.record(p,'存入素材库','异常',{},e)
      console.warn('剧情成片自动存入素材库失败',msg(e))
      return null
    }finally{
@@ -1147,42 +1156,69 @@ export function createDrama(c){
    if(needsFullEnhance){
      p.phase='合成增强中';p.error='';delete p.autoCompose;save()
      queue(p,async()=>{
-       const concatId=uid()+'.mp4',concatPath=path(concatId)
-       const cloudPath=path(uid()+'.mp4')
-       const enhancedId=uid()+'.mp4',enhancedPath=path(enhancedId)
-       try{
-         reserve()
-         stage(p,'拼接整片')
-         const merged=await concatDramaParts(parts.map(pt=>({file:path(pt.id),mute:!!pt.mute,seconds:pt.seconds,rows:pt.rows})),concatPath,p.ratio)
-         stage(p,'整片增强 1080P')
-         const uri=await hd.uploadSource(concatPath)
-         const task=await hd.submitEnhance(uri)
-         check(task,'整片增强未返回任务编号')
-         const deadline=Date.now()+15*60*1000
-         let resultUrl=''
-         while(Date.now()<deadline){
-           await new Promise(resolve=>setTimeout(resolve,5000))
-           const polled=await hd.pollEnhance(task)
-           if(polled.failed)throw Error(polled.message||'整片增强失败')
-           if(polled.url){resultUrl=polled.url;break}
+       const clipsSnapshot=p.clips.map(c=>c.versions[c.selected])
+       let doneCount=0
+       const totalCount=parts.length
+       stage(p,`并发增强 1080P（0/${totalCount}）`)
+       const enhanceOne=async(pt,idx)=>{
+         const ver=clipsSnapshot[idx]
+         if(ver?.enhancedId&&existsSync(path(ver.enhancedId))){
+           doneCount++
+           stage(p,`并发增强 1080P（${doneCount}/${totalCount}）`)
+           return {...pt,id:ver.enhancedId,seconds:ver.enhancedSeconds||pt.seconds}
          }
-         check(resultUrl,'整片增强超时，请稍后重试交付')
-         await downloadVideo(resultUrl,cloudPath)
-         const enhancedSeconds=await finishEnhance(concatPath,cloudPath,enhancedPath,p.ratio,false)
-         meter.usage({eventKey:'drama:enhance:'+task,category:'media',subType:'drama_enhance',provider:'volcengine',model:'mediakit-enhance-video',status:'succeeded',durationSeconds:enhancedSeconds,unit:'second'})
-         db.files[enhancedId]={owner:p.owner}
-         if(canTransfer(p,{enhanced:true}))transfer.warm(enhancedId)
-         const [outW,outH]=p.ratio==='9:16'?[1080,1920]:[1920,1080]
-         p.delivery={job:uid(),parts:[{id:enhancedId,rows:merged.rows,edits:[],seconds:enhancedSeconds}],bgm,musicMix:mixFor(p),sub:p.sub,state:'等待轻剪'}
-         flow.record(p,'交给轻剪','完成',{segments:1,enhanced:true})
+         if(ver?.enhanced&&existsSync(path(pt.id))){
+           doneCount++
+           stage(p,`并发增强 1080P（${doneCount}/${totalCount}）`)
+           return pt
+         }
+         const cloudPath=path(uid()+'.mp4')
+         const enhancedId=uid()+'.mp4',enhancedPath=path(enhancedId)
+         try{
+           reserve()
+           const uri=await hd.uploadSource(path(pt.id))
+           const task=await hd.submitEnhance(uri)
+           check(task,`第 ${idx+1} 段增强未返回任务编号`)
+           const deadline=Date.now()+10*60*1000
+           let resultUrl=''
+           while(Date.now()<deadline){
+             await new Promise(resolve=>setTimeout(resolve,5000))
+             const polled=await hd.pollEnhance(task)
+             if(polled.failed)throw Error(polled.message||`第 ${idx+1} 段增强失败`)
+             if(polled.url){resultUrl=polled.url;break}
+           }
+           check(resultUrl,`第 ${idx+1} 段增强超时，请重试交付`)
+           await downloadVideo(resultUrl,cloudPath)
+           const enhancedSeconds=await finishEnhance(path(pt.id),cloudPath,enhancedPath,p.ratio,Boolean(pt.mute))
+           meter.usage({eventKey:'drama:enhance:'+task,category:'media',subType:'drama_enhance',provider:'volcengine',model:'mediakit-enhance-video',status:'succeeded',durationSeconds:enhancedSeconds,unit:'second'})
+           db.files[enhancedId]={owner:p.owner}
+           if(ver){ver.enhancedId=enhancedId;ver.enhancedSeconds=enhancedSeconds;save()}
+           if(canTransfer(p,{enhanced:true}))transfer.warm(enhancedId)
+           doneCount++
+           stage(p,`并发增强 1080P（${doneCount}/${totalCount}）`)
+           return {...pt,id:enhancedId,seconds:enhancedSeconds}
+         }catch(e){
+           rmSync(enhancedPath,{force:true});delete db.files[enhancedId]
+           throw e
+         }finally{
+           rmSync(cloudPath,{force:true})
+         }
+       }
+       try{
+         const enhancedParts=await Promise.all(parts.map((pt,idx)=>enhanceOne(pt,idx)))
+         p.delivery={job:uid(),parts:enhancedParts,bgm,musicMix:mixFor(p),sub:p.sub,state:'等待轻剪'}
+         flow.record(p,'交给轻剪','完成',{segments:enhancedParts.length,enhanced:true})
          p.error='';p.phase='等待轻剪';save()
-         void archiveDramaToLibrary(p,enhancedPath,enhancedSeconds,outW,outH)
+         if(typeof c.saveToLibrary==='function'){
+           const archivePath=path(uid()+'.mp4')
+           void concatDramaParts(enhancedParts.map(pt=>({file:path(pt.id),mute:!!pt.mute,seconds:pt.seconds,rows:pt.rows})),archivePath,p.ratio)
+             .then(merged=>archiveDramaToLibrary(p,archivePath,merged.duration,merged.width,merged.height))
+             .catch(e=>console.warn('剧情1080P成片自动入库失败',msg(e)))
+             .finally(()=>{try{rmSync(archivePath,{force:true})}catch{}})
+         }
        }catch(e){
-         rmSync(enhancedPath,{force:true});delete db.files[enhancedId]
-         p.phase='分段生成';p.error='整片增强失败：'+msg(e)
+         p.phase='分段生成';p.error='定稿增强失败：'+msg(e)
          throw e
-       }finally{
-         rmSync(concatPath,{force:true});rmSync(cloudPath,{force:true})
        }
      })
      return
@@ -1405,6 +1441,13 @@ export function createDrama(c){
    rememberOutput(p)
    if(p.phase==='分析中'){p.phase='分析中断';track(p)}
    if(p.phase==='合成增强中'){p.phase='分段生成';p.error='上次整片增强因服务重启中断，请重新点击交付轻剪'}
+   if(p.postEnhance&&!p.libraryItemId&&typeof c.saveToLibrary==='function'&&p.delivery?.parts?.length===1&&['等待轻剪','合成中','已交付'].includes(p.phase)){
+     const fullFile=path(p.delivery.parts[0].id)
+     if(existsSync(fullFile)){
+       const [outW,outH]=p.ratio==='9:16'?[1080,1920]:[1920,1080]
+       void archiveDramaToLibrary(p,fullFile,Number(p.delivery.parts[0].seconds||p.plan?.duration||0),outW,outH)
+     }
+   }
    for(const x of p.clips||[]){
      if(x.status==='提交增强中')x.status='增强结果未知'
      if(x.status==='提交中')x.status='结果未知'

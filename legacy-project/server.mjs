@@ -4756,7 +4756,7 @@ async function saveDramaVideoToLibrary({ filePath, originalName, note = '', widt
     height: Number(height || 0),
     fps: 0,
     durationSeconds: Number(durationSeconds || 0),
-    variant: 'enhanced_1080p',
+    variant: 'enhanced',
   });
   void ensureVideoLibraryThumbnail({ id: item.id, stored_name: storedName, sha256 }).catch(() => {});
   return item;

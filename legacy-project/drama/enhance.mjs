@@ -151,15 +151,16 @@ export async function concatDramaParts(parts,target,ratio='9:16'){
 }
 
 // Mix optional background music gently into an archived library copy without re-encoding video.
+// Uses -stream_loop -1 instead of aloop=size=2e9 so memory stays tiny on 2C2G servers.
 export async function mixDramaBgm(videoPath,bgmPath,targetPath,bgmVolume=0.16){
  const info=await tracks(videoPath)
  const fadeStart=Math.max(0,info.duration-1.5)
- const graph=`[1:a]aresample=48000,aformat=channel_layouts=stereo,aloop=loop=-1:size=2000000000,atrim=duration=${info.duration.toFixed(3)},afade=t=out:st=${fadeStart.toFixed(3)}:d=1.5,volume=${bgmVolume}[bgm];`+
+ const graph=`[1:a]aresample=48000,aformat=channel_layouts=stereo,atrim=duration=${info.duration.toFixed(3)},afade=t=out:st=${fadeStart.toFixed(3)}:d=1.5,volume=${bgmVolume}[bgm];`+
    `[0:a]aresample=48000,aformat=channel_layouts=stereo[v];`+
    `[v][bgm]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95[out]`
  await exec('ffmpeg',['-nostdin','-v','error','-y','-filter_threads','1',
    '-protocol_whitelist','file,pipe','-i',videoPath,
-   '-protocol_whitelist','file,pipe','-i',bgmPath,
+   '-protocol_whitelist','file,pipe','-stream_loop','-1','-i',bgmPath,
    '-filter_complex',graph,'-map','0:v:0','-map','[out]',
    '-c:v','copy','-c:a','aac','-b:a','192k','-movflags','+faststart',targetPath],{timeout:300000,killSignal:'SIGKILL'})
  return tracks(targetPath)
